@@ -12,7 +12,7 @@ use stencil_screen::{Buttons, Mods, keys::Code, proto::Request};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{Phase, ScreenView, Tern, focused, input::send, open, paint::Zoom};
-use crate::session::{ScreenCodec, ScreenQuality};
+use crate::session::{ScreenCodec, ScreenKeys, ScreenQuality};
 
 /// Settle after a command (ms of app time).
 const SETTLED_MS: f64 = 300.0;
@@ -75,6 +75,13 @@ pub enum Script {
 	/// `lossless`, `high`, `balanced` or `low`.
 	#[op("screen quality {preset}")]
 	Quality(PresetArg),
+	/// Sets how shortcuts go to the focused screen block's host: `translate` or
+	/// `pressed`.
+	#[op("screen keys {mode}")]
+	Keys(KeysArg),
+	/// Turns playback of the focused screen block's host sound on or off.
+	#[op("screen sound {on}")]
+	Sound(OnOff),
 	/// Turns sending input to the focused screen block's host on or off.
 	#[op("screen control {on}")]
 	Control(OnOff),
@@ -189,6 +196,33 @@ impl fmt::Display for PresetArg {
 
 impl Arg for PresetArg {}
 
+/// A keyboard mode `screen keys` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeysArg(ScreenKeys);
+
+impl FromStr for KeysArg {
+	type Err = &'static str;
+
+	fn from_str(name: &str) -> Result<Self, Self::Err> {
+		match name {
+			"translate" => Ok(Self(ScreenKeys::Translate)),
+			"pressed" => Ok(Self(ScreenKeys::AsPressed)),
+			_ => Err("expected translate or pressed"),
+		}
+	}
+}
+
+impl fmt::Display for KeysArg {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(match self.0 {
+			ScreenKeys::Translate => "translate",
+			ScreenKeys::AsPressed => "pressed",
+		})
+	}
+}
+
+impl Arg for KeysArg {}
+
 impl Script {
 	/// Runs it on the focused screen block (`open`: a new one).
 	///
@@ -255,6 +289,16 @@ impl Script {
 				});
 			},
 			Self::Quality(preset) => app.session.set_screen_quality(id, preset.0),
+			Self::Keys(mode) => {
+				app.session.set_screen_keys(id, mode.0);
+				app.render();
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Sound(on) => {
+				app.session.set_screen_sound(id, on.on());
+				app.render();
+				return Ok(Settle::After(SETTLED_MS));
+			},
 			Self::Control(control) => {
 				app.session.set_screen_control(id, control.on());
 				app.render();
@@ -386,6 +430,10 @@ mod tests {
 			"screen quality low",
 			"screen quality custom jpeg 40 2000",
 			"screen quality custom lossless 80 0",
+			"screen keys translate",
+			"screen keys pressed",
+			"screen sound on",
+			"screen sound off",
 			"screen control off",
 			"screen click 120 64.5",
 			"screen key enter",

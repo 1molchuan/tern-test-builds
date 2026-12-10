@@ -83,6 +83,30 @@ The screen block's toolbar:
   (Ctrl+Alt+Esc), which lets go of the pointer and leaves the block view
   only. Switching to another window or block lets go too. Shortcuts the
   system keeps for itself (⌘Tab, Ctrl+Alt+Del) stay with it.
+- **Keys** appears when the keyboard conventions differ, as when a Mac
+  controls Windows or Linux, or the reverse. **Translate shortcuts** is the
+  default; **Send keys as pressed** passes them through unchanged. A new
+  screen block starts with the choice last made for the same machine.
+  - **From a Mac**: left ⌘ works as Ctrl (⌘C, ⌘V, ⌘Z, ⌘-click); right ⌘
+    stays the Windows/Super key, and ⌃ stays Ctrl. ⌘← and ⌘→ go to the
+    start and end of the line (Home and End); ⌘↑ and ⌘↓ go to the start
+    and end of the document (Ctrl+Home and Ctrl+End). ⌥← and ⌥→ move by
+    word (Ctrl+← and Ctrl+→), ⌥⌫ deletes a word (Ctrl+⌫), and ⌘Q
+    closes the window (Alt+F4).
+  - **From a PC**: left Ctrl works as ⌘; right Ctrl and the Windows/Super
+    key work as ⌃, so right Ctrl+C still interrupts a terminal. Home and
+    End go to the start and end of the line (⌘← and ⌘→); left Ctrl+Home
+    and Ctrl+End go to the start and end of the document (⌘↑ and ⌘↓).
+    Left Ctrl+← and Ctrl+→ move by word (⌥← and ⌥→), left Ctrl+⌫ deletes
+    a word (⌥⌫), and Alt+F4 quits the app (⌘Q). Left Ctrl+C and Ctrl+V
+    copy and paste through the clipboard, just like ⌘C and ⌘V from a Mac.
+- **Sound** plays the other computer’s sound on this computer. It’s off by
+  default and appears only if the other computer can share sound (macOS 13
+  or later, Windows, or Linux with PulseAudio or PipeWire). It never appears
+  when viewing this computer’s own screen. When sharing from a Mac, Tern’s
+  own sound is left out. The bitrate follows **Quality**, from 128 kbps
+  down to 48 kbps for **Low bandwidth**. A new screen block starts with the
+  sound setting last used for the same machine.
 - **Quality**: **Auto** (lossless from this machine, JPEG from another),
   **Lossless**, **High**, **Balanced** and **Low bandwidth**, or a
   **Custom** codec, JPEG quality and bitrate cap. Only the codecs the remote

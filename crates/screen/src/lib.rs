@@ -23,6 +23,8 @@
 //! server presses and releases modifier keys to match, and releases every
 //! key and button it holds when the viewer lets go
 //! ([`proto::Request::Release`]) or leaves.
+//! Viewers can use [`translate`] to adapt shortcuts to the host's keyboard
+//! convention.
 //!
 //! Hosts: macOS (`ScreenCaptureKit`, Quartz events), Windows (DXGI desktop
 //! duplication, `SendInput`), Linux on X11 (`MIT-SHM`, `XDamage`, `XFixes`,
@@ -55,6 +57,8 @@
 
 use std::fmt;
 
+#[cfg(desktop)]
+mod audio;
 mod i18n;
 pub mod keys;
 mod mirror;
@@ -66,10 +70,12 @@ mod scale;
 mod server;
 #[cfg(desktop)]
 pub mod source;
+mod speaker;
 #[cfg(desktop)]
 mod stream;
 #[cfg(desktop)]
 mod synthetic;
+pub mod translate;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -81,6 +87,7 @@ mod win;
 pub use mirror::{Mirror, Region};
 #[cfg(desktop)]
 pub use server::Server;
+pub use speaker::Speaker;
 
 /// Whether this target can host a screen ([`Server`] and [`source`] exist).
 /// Every target can view one ([`Mirror`]).

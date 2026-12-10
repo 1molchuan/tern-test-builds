@@ -17,8 +17,8 @@ use super::{
 	auth::Cause,
 	connection::{Authed, preauth},
 	proxy::{
-		FRONT_PRIORITY, HISTORY_PRIORITY, Lane, Lanes, PANE_PRIORITY, Writers, downstream, stamp,
-		upstream,
+		AUDIO_PRIORITY, FRONT_PRIORITY, HISTORY_PRIORITY, Lane, Lanes, PANE_PRIORITY, Writers,
+		downstream, stamp, upstream,
 	},
 	*,
 };
@@ -299,37 +299,56 @@ fn only_clients_that_take_late_screens_get_scrollback_on_a_stream_of_its_own() {
 	assert_eq!(lanes.lane(Route::History(3)), Route::History(3));
 	assert_eq!(lanes.lane(Route::Pane(3)), Route::Pane(3));
 	assert_eq!(lanes.lane(Route::Screen(3)), Route::Screen(3));
+	lanes.greeted(wire::VERSION);
+	assert_eq!(lanes.lane(Route::Audio(3)), Route::Audio(3));
 }
 
-/// Control, screen sharing and the shown panes go first, the other
-/// panes next, scrollback last; a pane's open stream moves as it comes
-/// on screen and leaves it, the others' stay where they are.
+/// Screen sound goes first, then control, screen frames and the shown
+/// panes, the other panes next, scrollback last. A pane's open stream
+/// moves as it comes on screen and leaves it; the others stay where they are.
 #[test]
-fn the_shown_panes_streams_go_ahead_of_the_others_and_scrollback_last() {
+fn sound_goes_ahead_of_frames_and_shown_panes_go_ahead_of_the_others() {
 	let mut lanes = Lanes::default();
-	lanes.greeted(wire::PULL_LEVEL);
-	let mut asked = Vec::new();
-	for route in [Route::Pane(1), Route::Pane(2), Route::History(1), Route::Screen(9)] {
-		let (priority, rx) = watch::channel(lanes.priority(route));
-		let (frames, _) = Budget::default().channel();
-		lanes.open.insert(route, Lane { frames, priority });
-		asked.push(rx);
-	}
-	let now =
-		|asked: &[watch::Receiver<i32>]| asked.iter().map(|rx| *rx.borrow()).collect::<Vec<_>>();
+	lanes.greeted(wire::VERSION);
+	let asked =
+		[Route::Pane(1), Route::Pane(2), Route::History(1), Route::Screen(9), Route::Audio(9)].map(
+			|route| {
+				let (priority, rx) = watch::channel(lanes.priority(route));
+				let (frames, _) = Budget::default().channel();
+				lanes.open.insert(route, Lane { frames, priority });
+				rx
+			},
+		);
+	let now = || asked.each_ref().map(|rx| *rx.borrow());
+	let [.., frames, sound] = now();
+	assert!(sound > frames, "sound goes ahead of screen frames");
 	// Before the client says what it shows (one before the pull level
 	// never does), every pane is behind control.
-	assert_eq!(now(&asked), [PANE_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+	let background =
+		[PANE_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY, AUDIO_PRIORITY];
+	assert_eq!(now(), background);
 	lanes.show(&[2]);
-	assert_eq!(now(&asked), [PANE_PRIORITY, FRONT_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+	assert_eq!(now(), [
+		PANE_PRIORITY,
+		FRONT_PRIORITY,
+		HISTORY_PRIORITY,
+		FRONT_PRIORITY,
+		AUDIO_PRIORITY
+	]);
 	assert!(asked[1].has_changed().expect("open"), "an open stream moves at once");
 	assert!(!asked[0].has_changed().expect("open"), "an unmoved one is left alone");
 	lanes.show(&[1, 3]);
-	assert_eq!(now(&asked), [FRONT_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+	assert_eq!(now(), [
+		FRONT_PRIORITY,
+		PANE_PRIORITY,
+		HISTORY_PRIORITY,
+		FRONT_PRIORITY,
+		AUDIO_PRIORITY
+	]);
 	assert_eq!(lanes.priority(Route::Pane(3)), FRONT_PRIORITY, "a stream yet to open");
 	assert_eq!(lanes.priority(Route::History(3)), HISTORY_PRIORITY, "scrollback stays last");
 	lanes.show(&[]);
-	assert_eq!(now(&asked), [PANE_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+	assert_eq!(now(), background);
 }
 
 /// The same two frames fit separately, but not together. Either send

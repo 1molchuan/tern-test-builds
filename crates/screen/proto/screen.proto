@@ -66,7 +66,8 @@ message Quality {
   Codec codec = 1;
   // JPEG quality, 1 to 100 (IJG scale); 0: the host's default.
   uint32 jpeg_quality = 2;
-  // At most this many kilobits a second of frames; 0: no cap.
+  // The cap in kilobits a second; 0: no cap. Frames use what sound leaves,
+  // with a minimum so frames still flow.
   uint32 bitrate = 3;
 }
 
@@ -163,6 +164,9 @@ message Request {
     SessionEnv session = 4;
     // How frames encode; unset (an older viewer): `lossy` says.
     Quality quality = 5;
+    // Share the host's sound at this many kilobits a second; 0 (including
+    // an older viewer): no sound. Older hosts ignore this field.
+    uint32 audio = 6;
   }
   // Frames now fit within `size` (unset: the display's own).
   message Fit {
@@ -217,6 +221,11 @@ message Request {
   message Release {}
   // Ends the session.
   message Close {}
+  // Share the host's sound at `bitrate` kilobits a second without starting
+  // over, or stop sharing sound when `bitrate` is 0.
+  message Audio {
+    uint32 bitrate = 1;
+  }
 
   oneof kind {
     Open open = 1;
@@ -232,6 +241,8 @@ message Request {
     // Frames from now on encode as it says (no reconnect); sent only to a
     // host that listed codecs (`Event.Host.codecs`).
     Quality quality = 11;
+    // Sent only to a host that advertised sound (`Event.Host.audio`).
+    Audio audio = 12;
   }
 }
 
@@ -245,6 +256,8 @@ message Event {
     // host): it takes no `Quality` request, and `Open.lossy` alone picks.
     // Values this build does not know are skipped, not the message.
     repeated Codec codecs = 3;
+    // Whether the host can share its sound; false from older hosts.
+    bool audio = 4;
   }
   // Sharing `display` as frames of `width` × `height`.
   message Started {
@@ -279,6 +292,16 @@ message Event {
   message Failed {
     Failure failure = 1;
   }
+  // A 20 ms Opus packet (48 kHz stereo); does not use frame credit.
+  message Audio {
+    // From 1 per session, including across sound off/on. A jump is a gap.
+    uint64 seq = 1;
+    bytes data = 2;
+  }
+  // Set: sound cannot be shared; unset: sound flows again.
+  message AudioStatus {
+    Failure failure = 1;
+  }
 
   oneof kind {
     Host host = 1;
@@ -289,5 +312,8 @@ message Event {
     Clipboard clipboard = 6;
     Input input = 7;
     Failed failed = 8;
+    // Only sent in response to a request for sound. Older viewers ignore them.
+    Audio audio = 9;
+    AudioStatus audio_status = 10;
   }
 }

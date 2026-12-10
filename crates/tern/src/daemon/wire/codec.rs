@@ -979,9 +979,9 @@ impl Reply {
 	///
 	/// The network service routes each pane's replies (snapshot, blobs,
 	/// images, output, exit, failure, keep-open, password input, prompt
-	/// values and config, lens views), each pane's scrollback
-	/// and each screen session's to a stream of their own, so a flood of
-	/// output, frames or scrollback never delays the rest.
+	/// values and config, lens views), each pane's scrollback, and each screen
+	/// session's frames and other events to separate streams. Sound packets have
+	/// their own higher-priority stream so they never wait behind frames.
 	pub const fn route(&self) -> Option<Route> {
 		match self {
 			Self::History { pane, .. } => Some(Route::History(*pane)),
@@ -1000,6 +1000,9 @@ impl Reply {
 			| Self::PromptConfig { pane, .. }
 			| Self::LensView { pane, .. }
 			| Self::Synced { pane, .. } => Some(Route::Pane(*pane)),
+			Self::Screen { id, event: stencil_screen::proto::Event::Audio { .. } } => {
+				Some(Route::Audio(*id))
+			},
 			Self::Screen { id, .. } => Some(Route::Screen(*id)),
 			_ => None,
 		}

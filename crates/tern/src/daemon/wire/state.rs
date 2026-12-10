@@ -408,6 +408,8 @@ pub enum Route {
 	/// front of it — for windows of [`LATE_SNAPSHOTS`] on; an older window's
 	/// goes as [`Self::Pane`].
 	History(u64),
-	/// Everything a screen sharing session reports ([`Reply::Screen`]).
+	/// A screen sharing session's frames and other events ([`Reply::Screen`]).
 	Screen(u64),
+	/// A screen sharing session's sound packets, ahead of its frames.
+	Audio(u64),
 }

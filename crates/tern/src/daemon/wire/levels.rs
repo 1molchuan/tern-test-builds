@@ -154,13 +154,16 @@ use super::*;
 /// sizes apply reads its checkout and shows it itself (TSP `checkout`),
 /// from what windows say ([`Request::Checkout`]), so windows send none
 /// ([`CHECKOUT_LEVEL`]).
+/// 75: screen hosts share their sound (`stencil_screen::proto::Event::Host`'s
+/// `audio`, `Open::audio`, `Request::Audio`, `Event::Audio`,
+/// `Event::AudioStatus`) on a stream of its own ([`Route::Audio`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 74;
+pub const VERSION: u32 = 75;
 
 /// The first level whose windows draw omp's job lines (the surface feature
 /// `jobs`, a `col` with role `omp.hud.jobs` in a surface's dock).

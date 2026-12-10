@@ -19,11 +19,11 @@
 //! pointer, and a zoomed display pans with a drag or the wheel in view
 //! only, with ⌃⌥ held and the wheel while controlling), switches between
 //! control and view only, grabs the pointer, says what is shown (`host ·
-//! display · frame size`), picks the quality frames come at (presets, or
-//! the codec, JPEG quality and bitrate cap one by one, among the codecs the
-//! host lists; applied without reconnecting) and shows the block full
-//! screen. The canvas places the display ([`paint::placement`]) and draws
-//! the host's pointer: under the local pointer while that drives it (the
+//! display · frame size`), switches the host's sound on or off when offered,
+//! picks the quality frames come at (presets, or the codec, JPEG quality
+//! and bitrate cap one by one; applied without reconnecting) and shows the
+//! block full screen. The canvas places the display ([`paint::placement`]) and
+//! draws the host's pointer: under the local pointer while that drives it (the
 //! local one hidden), else where the host reports it. Cards
 //! over it say it is connecting, the host is unreachable, or sharing
 //! failed, with what fixes it (try again; on this Mac, the System Settings
@@ -64,7 +64,7 @@ mod paint;
 #[cfg(native)]
 pub mod world;
 
-use std::{cell::RefCell, fmt::Write as _, rc::Rc};
+use std::{cell::RefCell, fmt::Write as _, num::NonZeroU32, rc::Rc};
 
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, Slider, SubmitPolicy, TextArea};
@@ -72,6 +72,7 @@ use stencil_math::Vec2;
 use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
 	proto::{Codec, Cursor, Event, Open, Quality, Request, SessionEnv},
+	translate::{Convention, Translator},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui, gfx, ui};
@@ -87,7 +88,7 @@ use super::{
 use crate::{
 	daemon::client::{Client, ScreenSession},
 	session::{
-		Pane, ScreenBlock, ScreenCodec, ScreenQuality,
+		Pane, ScreenBlock, ScreenCodec, ScreenKeys, ScreenQuality,
 		hosts::{self, HostId, HostState},
 	},
 };
@@ -135,13 +136,17 @@ impl Link {
 		}
 	}
 
-	/// The next event but frames (those decode into the mirror).
+	/// The next chrome or input event; frames go to the mirror and sound is not
+	/// shown.
 	fn try_recv(&self) -> Option<Event> {
 		match self {
 			Self::Daemon(session) => session.try_recv(),
 			#[cfg(desktop)]
 			Self::Local(local) => loop {
 				let event = local.server.try_recv()?;
+				if matches!(event, Event::Audio { .. }) {
+					continue;
+				}
 				if let Some(event) = local.mirror.apply(event) {
 					return Some(event);
 				}
@@ -204,29 +209,35 @@ enum Note {
 #[derive(Clone, Debug, PartialEq)]
 struct Face {
 	/// The picker's label.
-	display: String,
+	display:       String,
 	/// How large the display shows.
-	zoom:    Zoom,
+	zoom:          Zoom,
 	/// Control or view only.
-	control: bool,
+	control:       bool,
 	/// The pointer and keys go to the host now (grabbing may start).
-	drives:  bool,
+	drives:        bool,
 	/// The pointer is grabbed.
-	grab:    bool,
+	grab:          bool,
 	/// The block covers the window.
-	full:    bool,
+	full:          bool,
+	/// Whether the viewer and host use different shortcut conventions.
+	keys:          bool,
+	/// Whether sound is on, or `None` when it is not offered.
+	sound:         Option<bool>,
+	/// What the host says when it cannot share the requested sound.
+	sound_failure: Option<String>,
 	/// The quality asked for; `None` while the host lists no codecs (an
 	/// older one, or before it says).
-	quality: Option<ScreenQuality>,
+	quality:       Option<ScreenQuality>,
 	/// `host · display · frame size`.
-	status:  String,
+	status:        String,
 	/// The card over the canvas.
-	note:    Note,
+	note:          Note,
 	/// Why input goes nowhere (the host refuses it), and whether this
 	/// machine's settings can fix it.
-	banner:  Option<(String, bool)>,
+	banner:        Option<(String, bool)>,
 	/// The release chord's keys (empty when unbound).
-	release: String,
+	release:       String,
 }
 
 /// What the window did for its screen blocks: the pointer lock and the
@@ -243,93 +254,128 @@ pub struct WindowHold {
 /// One screen block's mounted view and its session.
 pub struct ScreenView {
 	/// The block.
-	id:       u64,
+	id:            u64,
 	/// `.tn-screen`.
-	root:     NodeId,
+	root:          NodeId,
 	/// The pane body it mounts in and goes back to after full screen.
-	body:     NodeId,
+	body:          NodeId,
 	/// The display picker.
-	pick:     NodeId,
+	pick:          NodeId,
 	/// Its label.
-	picked:   NodeId,
+	picked:        NodeId,
 	/// The zoom menu, its label the zoom.
-	zoomed:   NodeId,
+	zoomed:        NodeId,
 	/// Control or view only.
-	control:  NodeId,
+	control:       NodeId,
 	/// Grab the pointer.
-	grabber:  NodeId,
+	grabber:       NodeId,
+	/// The shortcut mode menu.
+	keys:          NodeId,
+	/// Whether to play the host's sound.
+	sound:         NodeId,
 	/// The quality menu.
-	quality:  NodeId,
+	quality:       NodeId,
 	/// Its label.
-	rated:    NodeId,
+	rated:         NodeId,
 	/// Full screen.
-	fuller:   NodeId,
+	fuller:        NodeId,
 	/// Its glyph.
-	glyph:    NodeId,
+	glyph:         NodeId,
 	/// Its label.
-	said:     NodeId,
+	said:          NodeId,
 	/// `host · display · frame size`.
-	status:   NodeId,
+	status:        NodeId,
 	/// The canvas's box (a scroller at actual size).
-	stage:    NodeId,
+	stage:         NodeId,
 	/// The painted canvas.
-	canvas:   NodeId,
+	canvas:        NodeId,
 	/// The hidden text input that takes the keys.
-	input:    NodeId,
+	input:         NodeId,
 	/// Cards over the canvas.
-	note:     NodeId,
+	note:          NodeId,
 	/// The view-only banner.
-	banner:   NodeId,
+	banner:        NodeId,
 	/// What the painter draws.
-	scene:    Rc<RefCell<Scene>>,
+	scene:         Rc<RefCell<Scene>>,
 	/// The session, while the block shows.
-	link:     Option<Link>,
+	link:          Option<Link>,
 	/// [`Request::Open`] went out on `link`.
-	opened:   bool,
+	opened:        bool,
 	/// The block as the session was last opened or changed for.
-	applied:  Option<ScreenBlock>,
+	applied:       Option<ScreenBlock>,
 	/// Where the session stands.
-	phase:    Phase,
+	phase:         Phase,
 	/// The host's operating system, once it said.
-	os:       Option<Os>,
+	os:            Option<Os>,
 	/// What the host can share.
-	displays: Vec<Display>,
+	displays:      Vec<Display>,
 	/// What it shares.
-	display:  Option<Display>,
+	display:       Option<Display>,
 	/// The frame's size.
-	frame:    Option<[u32; 2]>,
+	frame:         Option<[u32; 2]>,
 	/// The frame's image and its size.
-	image:    Option<(ImageKey, [u32; 2])>,
+	image:         Option<(ImageKey, [u32; 2])>,
 	/// Frames shown since the view mounted.
-	frames:   u64,
+	frames:        u64,
 	/// When the last frame showed (scripts wait for frames to stop).
-	shown_at: Option<Instant>,
+	shown_at:      Option<Instant>,
 	/// Why the host refuses input, while it does.
-	refused:  Option<Failure>,
+	refused:       Option<Failure>,
 	/// The frame size last asked for (`None`: the display's own).
-	fit:      Option<[u32; 2]>,
+	fit:           Option<[u32; 2]>,
 	/// When it was asked (document ms).
-	fit_at:   f64,
-	/// Input state: buttons and keys held on the host, the last pointer.
-	held:     input::Held,
+	fit_at:        f64,
+	/// Input state: physical keys and buttons sent, and the last pointer.
+	held:          input::Held,
+	/// Maps viewer key events to host shortcuts.
+	translator:    Translator,
+	/// The viewer and host conventions and whether translation is enabled.
+	keymap:        Option<(Convention, Convention, bool)>,
 	/// When the release chord last switched it to view only, while it may
 	/// still be pressed again to go to the host.
-	released: Option<input::Released>,
+	released:      Option<input::Released>,
 	/// The grabbed pointer, while grabbed.
-	grab:     Option<input::Grab>,
+	grab:          Option<input::Grab>,
 	/// Where a drag panning the display was last (viewport px).
-	panning:  Option<Vec2>,
+	panning:       Option<Vec2>,
 	/// The block covers the window.
-	full:     bool,
+	full:          bool,
 	/// The codecs the host encodes (empty: an older host).
-	codecs:   Vec<Codec>,
+	codecs:        Vec<Codec>,
 	/// The quality last asked of the host.
-	asked:    Option<Quality>,
+	asked:         Option<Quality>,
+	/// Whether the host listed sound sharing.
+	host_audio:    bool,
+	/// The sound bitrate last asked of the host (`None`: off).
+	asked_audio:   Option<NonZeroU32>,
+	/// Why the host cannot share its sound, while it cannot.
+	audio_failure: Option<Failure>,
 	/// The chrome as last shown.
-	face:     Option<Face>,
+	face:          Option<Face>,
 }
 
 impl ScreenView {
+	/// Rebuilds shortcut translation if its conventions or mode changed.
+	fn translate_keys(&mut self, viewer: Convention, keys: ScreenKeys) {
+		let keymap = self
+			.os
+			.map(|os| (viewer, Convention::of(os), keys == ScreenKeys::Translate));
+		if self.keymap == keymap {
+			return;
+		}
+		input::release(self);
+		self.translator = keymap.map_or_else(Translator::default, |(viewer, host, translate)| {
+			Translator::new(viewer, host, translate)
+		});
+		self.keymap = keymap;
+	}
+
+	/// The viewer's shortcuts if they differ from the host's.
+	fn foreign_keys(&self) -> Option<Convention> {
+		let (viewer, host, _) = self.keymap?;
+		(viewer != host).then_some(viewer)
+	}
+
 	/// Shows the block over the whole window (`full`) or back in its pane.
 	/// A pane clips what it holds, so while full screen the block lives
 	/// beside `panel` (`#panel`), under the document's root.
@@ -402,6 +448,60 @@ impl ScreenView {
 			self.asked = Some(wanted);
 		}
 	}
+
+	/// Whether to offer sound; playing this machine's sound back through its
+	/// daemon would echo.
+	fn sound_offered(&self) -> bool {
+		#[cfg(desktop)]
+		let local = matches!(self.link, Some(Link::Local(_)));
+		#[cfg(not(desktop))]
+		let local = false;
+		self.host_audio && (local || !hosts::on_this_machine(hosts::host_of(self.id)))
+	}
+
+	/// The sound bitrate this block wants, if sound is on and offered.
+	fn wanted_audio(&self, block: &ScreenBlock) -> Option<NonZeroU32> {
+		(block.sound && self.sound_offered()).then(|| block.quality.audio_kbps())
+	}
+
+	/// Changes sound on an opened link, without reopening the display.
+	fn ask_audio(&mut self, block: &ScreenBlock) {
+		let wanted = self.wanted_audio(block);
+		if self.host_audio
+			&& wanted != self.asked_audio
+			&& let Some(link) = &self.link
+		{
+			link.send(Request::Audio(wanted));
+			self.asked_audio = wanted;
+			if wanted.is_none() {
+				self.audio_failure = None;
+			}
+		}
+	}
+
+	/// Opens or restarts the display, with the current quality and sound
+	/// settings.
+	fn send_open(&mut self, block: &ScreenBlock, fit: Option<[u32; 2]>) {
+		if let Some(link) = &self.link {
+			let open = open_request(self.id, block, fit, self.wanted_audio(block));
+			self.asked = Some(open.quality);
+			self.asked_audio = open.audio;
+			self.audio_failure = None;
+			link.send(Request::Open(open));
+		}
+	}
+
+	/// Clears link-specific state after a session closes.
+	fn forget_link(&mut self, ui: &mut Ui<Tern>) {
+		input::forget(ui, self);
+		self.opened = false;
+		self.applied = None;
+		self.asked = None;
+		self.host_audio = false;
+		self.asked_audio = None;
+		self.audio_failure = None;
+		self.phase = Phase::Connecting;
+	}
 }
 
 /// Mounts screen block `id`'s view into its pane body.
@@ -435,6 +535,12 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 				</button>
 				<span class="sc-sp"/>
 				<span ref=status class="sc-status"/>
+				<button ref=keys class="btn sm quiet icon sc-keys off" aria-haspopup="menu"
+					title={tr!("widgets.screen.keys")} aria-label={tr!("widgets.screen.keys")}
+					on:click={move |app: &mut Tern, ev| keys_menu(app, id, ev.current)}><i:keyboard/></button>
+				<button ref=sound class="btn sm quiet icon sc-sound off" role="switch"
+					title={tr!("widgets.screen.sound")} aria-label={tr!("widgets.screen.sound")}
+					on:click={move |app: &mut Tern, _| toggle_sound(app, id)}/>
 				<button ref=quality class="btn sm quiet sc-q" aria-haspopup="menu"
 					on:click={move |app: &mut Tern, ev| quality_menu(app, id, ev.current)}>
 					<i:sliders/><span ref=rated class="lbl"/><i:chev/>
@@ -485,6 +591,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		zoomed: r.zoomed,
 		control: r.control,
 		grabber: r.grabber,
+		keys: r.keys,
+		sound: r.sound,
 		quality: r.quality,
 		rated: r.rated,
 		fuller: r.fuller,
@@ -512,12 +620,17 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		fit: None,
 		fit_at: f64::NEG_INFINITY,
 		held: input::Held::default(),
+		translator: Translator::default(),
+		keymap: None,
 		released: None,
 		grab: None,
 		panning: None,
 		full: false,
 		codecs: Vec::new(),
 		asked: None,
+		host_audio: false,
+		asked_audio: None,
+		audio_failure: None,
 		face: None,
 	}
 }
@@ -627,12 +740,16 @@ pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("screen_sync").entered();
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let ids: Vec<u64> = app.stage.screen_views_ref().map(|v| v.id).collect();
+	let viewer = input::convention(app.session.settings.keyboard());
 	for id in ids {
 		let shown = visible.contains(&id);
 		let block = block_of(app, id);
 		let host = hosts::host_of(id);
 		let reach = reach(app, host);
 		connect(app, id, shown, &block, &reach);
+		if let Some(view) = app.stage.screen_mut(id) {
+			view.translate_keys(viewer, block.keys);
+		}
 		let face = face(app, id, &block, &reach);
 		let Tern { ui, stage, .. } = app;
 		if let Some(view) = stage.screen_mut(id) {
@@ -668,11 +785,7 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		view.cover(ui, panel, false);
 		if view.link.take().is_some() {
 			tracing::debug!(id, "screen session closed: hidden");
-			input::forget(ui, view);
-			view.opened = false;
-			view.applied = None;
-			view.asked = None;
-			view.phase = Phase::Connecting;
+			view.forget_link(ui);
 		}
 		return;
 	}
@@ -710,11 +823,9 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 	else {
 		return;
 	};
-	if applied.display != block.display
-		&& let Some(link) = &view.link
-	{
+	if applied.display != block.display {
 		// Another display: the session starts over on it, fitted as now.
-		link.send(Request::Open(open_request(id, block, view.fit)));
+		view.send_open(block, view.fit);
 		view.phase = Phase::Connecting;
 	}
 	if applied.control && !block.control {
@@ -735,22 +846,29 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 	if applied.quality != block.quality {
 		view.ask_quality(block.quality, here || hosts::on_this_machine(host));
 	}
+	view.ask_audio(block);
 	view.applied = Some(block.clone());
 }
 
 /// The [`Open`] block `id` sends, its frames fitting `fit` (device px;
 /// `None`: the display's own size), at the block's quality (automatic:
 /// frames from another machine may come lossy, photographic tiles as
-/// JPEG); a Linux host on this machine shares the graphical session this
-/// window is in, which a session daemon started before the compositor does
-/// not know.
-fn open_request(id: u64, block: &ScreenBlock, fit: Option<[u32; 2]>) -> Open {
+/// JPEG) and with sound at `audio` kbit/s (`None`: off). A Linux host on
+/// this machine shares the graphical session this window is in, which a
+/// session daemon started before the compositor does not know.
+fn open_request(
+	id: u64,
+	block: &ScreenBlock,
+	fit: Option<[u32; 2]>,
+	audio: Option<NonZeroU32>,
+) -> Open {
 	let here = hosts::on_this_machine(hosts::host_of(id));
 	Open {
 		display: block.display.clone(),
 		fit,
 		quality: block.quality.resolve(here),
 		session: (here && cfg!(target_os = "linux")).then(SessionEnv::current),
+		audio,
 	}
 }
 
@@ -813,9 +931,7 @@ pub fn fit(app: &mut Tern) -> bool {
 			// Fitted frames want the canvas's size first.
 			if zoom != Zoom::Fit || canvas.is_some() {
 				let fit = wanted_fit(zoom, canvas, view.display.as_ref());
-				let open = open_request(id, &block, fit);
-				view.asked = Some(open.quality);
-				link.send(Request::Open(open));
+				view.send_open(&block, fit);
 				view.opened = true;
 				view.fit = fit;
 				view.fit_at = now;
@@ -852,10 +968,11 @@ pub fn poll(app: &mut Tern) {
 		})
 		.collect();
 	let mut changed = false;
+	let viewer = input::convention(app.session.settings.keyboard());
 	for (id, block, here) in ids {
 		let Tern { ui, stage, system, .. } = app;
 		if let Some(view) = stage.screen_mut(id) {
-			changed |= receive(ui, system, view, &block, here);
+			changed |= receive(ui, system, view, &block, here, viewer);
 		}
 	}
 	if changed {
@@ -871,6 +988,7 @@ fn receive(
 	view: &mut ScreenView,
 	block: &ScreenBlock,
 	here: bool,
+	viewer: Convention,
 ) -> bool {
 	let control = block.control;
 	let _span = tracing::trace_span!("screen_receive", id = view.id).entered();
@@ -881,13 +999,15 @@ fn receive(
 	let mut failed = false;
 	let mut listed = false;
 	while let Some(event) = link.try_recv() {
-		// The pointer's moves change only the canvas.
-		changed |= !matches!(event, Event::CursorAt { .. });
+		// Pointer moves change only the canvas; sound packets never change the
+		// chrome.
+		changed |= !matches!(event, Event::CursorAt { .. } | Event::Audio { .. });
 		match event {
-			Event::Host { os, displays, codecs } => {
+			Event::Host { os, displays, codecs, audio } => {
 				view.os = Some(os);
 				view.displays = displays;
 				view.codecs = codecs;
+				view.host_audio = audio;
 				listed = true;
 			},
 			Event::Started { display, width, height } => {
@@ -922,6 +1042,8 @@ fn receive(
 				}
 			},
 			Event::Input(refusal) => view.refused = refusal,
+			Event::Audio { .. } => {},
+			Event::AudioStatus(failure) => view.audio_failure = failure,
 			Event::Failed(failure) => {
 				tracing::debug!(id = view.id, kind = ?failure.kind, "screen sharing failed");
 				view.phase = Phase::Failed(failure);
@@ -929,14 +1051,15 @@ fn receive(
 			},
 		}
 	}
-	if listed {
-		// A host without the codec asked for gets one it has.
-		view.ask_quality(block.quality, here);
-	}
 	if failed {
 		// The session released everything it held.
 		input::forget(ui, view);
 		view.grab = None;
+	}
+	if listed {
+		view.translate_keys(viewer, block.keys);
+		// A host without the codec asked for gets one it has.
+		view.ask_quality(block.quality, here);
 	}
 	let ScreenView { link, image, scene, canvas, .. } = view;
 	let Some(link) = link.as_ref() else {
@@ -1091,6 +1214,12 @@ fn face(app: &Tern, id: u64, block: &ScreenBlock, reach: &Reach) -> Option<Face>
 				here && cfg!(target_os = "macos") && refusal.kind == FailureKind::InputPermission;
 			(refusal.message.clone(), fixable)
 		});
+	let sound = view.sound_offered().then_some(block.sound);
+	let sound_failure = view
+		.audio_failure
+		.as_ref()
+		.filter(|_| sound == Some(true))
+		.map(|failure| failure.message.clone());
 	Some(Face {
 		display,
 		zoom: view.zoom(),
@@ -1098,6 +1227,9 @@ fn face(app: &Tern, id: u64, block: &ScreenBlock, reach: &Reach) -> Option<Face>
 		drives: view.live(block.control),
 		grab: view.grabbed(),
 		full: view.full,
+		keys: view.foreign_keys().is_some(),
+		sound,
+		sound_failure,
 		quality: (!view.codecs.is_empty()).then_some(block.quality),
 		status,
 		note,
@@ -1174,6 +1306,25 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 		};
 		ui.set_attr(view.grabber, "title", title);
 		ui.toggle_class(view.root, "grab", face.grab);
+	}
+	if was(|f| f.keys) != Some(face.keys) {
+		ui.toggle_class(view.keys, "off", !face.keys);
+	}
+	if before.as_ref().and_then(|f| f.sound) != face.sound {
+		ui.toggle_class(view.sound, "off", face.sound.is_none());
+		if let Some(on) = face.sound {
+			ui.set_attr(view.sound, "aria-checked", if on { "true" } else { "false" });
+			ui.clear_children(view.sound);
+			Component::<Tern>::mount(if on { Icon::Volume } else { Icon::VolumeX }, ui, view.sound);
+		}
+	}
+	if before.as_ref().and_then(|f| f.sound_failure.as_ref()) != face.sound_failure.as_ref() {
+		ui.toggle_class(view.sound, "failed", face.sound_failure.is_some());
+		let title = face
+			.sound_failure
+			.clone()
+			.map_or_else(|| tr!("widgets.screen.sound"), std::borrow::Cow::Owned);
+		ui.set_attr(view.sound, "title", title);
 	}
 	if before.as_ref().map(|f| f.quality) != Some(face.quality) {
 		ui.toggle_class(view.quality, "off", face.quality.is_none());
@@ -1419,10 +1570,8 @@ fn retry(app: &mut Tern, id: u64) {
 	let block = block_of(app, id);
 	if let Some(view) = app.stage.screen_mut(id) {
 		view.phase = Phase::Connecting;
-		if let Some(link) = view.link.as_ref().filter(|_| view.opened) {
-			let open = open_request(id, &block, view.fit);
-			view.asked = Some(open.quality);
-			link.send(Request::Open(open));
+		if view.opened {
+			view.send_open(&block, view.fit);
 		}
 	}
 	app.render();
@@ -1435,10 +1584,7 @@ fn reconnect(app: &mut Tern, id: u64) {
 		&& view.link.take().is_some()
 	{
 		tracing::debug!(id, "screen session reconnecting");
-		input::forget(&mut app.ui, view);
-		view.opened = false;
-		view.applied = None;
-		view.phase = Phase::Connecting;
+		view.forget_link(&mut app.ui);
 	}
 	app.render();
 }
@@ -1457,6 +1603,16 @@ fn main_display(app: &mut Tern, id: u64) {
 fn toggle_control(app: &mut Tern, id: u64) {
 	let on = block_of(app, id).control;
 	app.session.set_screen_control(id, !on);
+	app.render();
+}
+
+/// Switches playback of block `id`'s host sound on or off.
+fn toggle_sound(app: &mut Tern, id: u64) {
+	let Some(block) = app.session.pane(id).and_then(Pane::screen) else {
+		return;
+	};
+	let on = !block.sound;
+	app.session.set_screen_sound(id, on);
 	app.render();
 }
 
@@ -1742,6 +1898,35 @@ fn quality_detail(q: Quality) -> String {
 	};
 	let cap = bitrate_text(q.bitrate.map_or(0, std::num::NonZeroU32::get));
 	format!("{codec} · {cap}")
+}
+
+/// The shortcut mode menu under `anchor` for keyboards with different
+/// conventions.
+fn keys_menu(app: &mut Tern, id: u64, anchor: NodeId) {
+	let Some(viewer) = app.stage.screen(id).and_then(ScreenView::foreign_keys) else {
+		return;
+	};
+	let current = block_of(app, id).keys;
+	let detail = match viewer {
+		Convention::Mac => tr!("widgets.screen.command_as_ctrl"),
+		Convention::Pc => tr!("widgets.screen.ctrl_as_command"),
+	};
+	let select = move |mode| {
+		move |app: &mut Tern| {
+			app.session.set_screen_keys(id, mode);
+			app.render();
+		}
+	};
+	let items = vec![
+		MenuItem::new(tr!("widgets.screen.translate_shortcuts"))
+			.detail(detail)
+			.radio(current == ScreenKeys::Translate)
+			.on_click(select(ScreenKeys::Translate)),
+		MenuItem::new(tr!("widgets.screen.keys_as_pressed"))
+			.radio(current == ScreenKeys::AsPressed)
+			.on_click(select(ScreenKeys::AsPressed)),
+	];
+	menus::toggle_below(app, anchor, items);
 }
 
 /// The quality menu under `anchor`.
@@ -2031,6 +2216,10 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"chosen": block.display,
 				"actual": block.actual,
 				"control": block.control,
+				"sound": block.sound,
+				"sound_offered": v.sound_offered(),
+				"sound_kbps": v.asked_audio.map(NonZeroU32::get),
+				"sound_failure": v.audio_failure.as_ref().map(|f| &f.message),
 				"zoom": match v.zoom() {
 					Zoom::Fit => serde_json::Value::from("fit"),
 					Zoom::Scale(s) => serde_json::Value::from(f64::from(s)),

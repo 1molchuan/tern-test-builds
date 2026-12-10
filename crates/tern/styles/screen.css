@@ -1,5 +1,5 @@
 /* Screen blocks (view/screen): a toolbar (display · zoom · control · grab ·
-   status · quality · full screen) over the shared display's canvas,
+   status · keys · sound · quality · full screen) over the shared display's canvas,
    letterboxed on a faint well or zoomed and panned (the canvas paints the
    placement itself). Cards over the canvas say it connects, its host is
    gone or sharing failed; a glass pill says why input goes nowhere. Full
@@ -21,7 +21,7 @@
 }
 
 /* bar: display picker · zoom · control · grab · spacer · status ·
-   quality · full screen */
+   keys · sound · quality · full screen */
 .sc-bar {
 	flex: none;
 	display: flex;
@@ -104,7 +104,9 @@
 	height: 10px;
 	color: var(--t3);
 }
-/* a host that lists no codecs (an older Tern) picks no quality */
+/* keys only across conventions; sound and quality only when offered */
+.sc-keys.off,
+.sc-sound.off,
 .sc-q.off {
 	display: none;
 }
@@ -112,6 +114,8 @@
 	opacity: 0.45;
 	pointer-events: none;
 }
+.sc-keys,
+.sc-sound,
 .sc-full {
 	flex: none;
 	width: 26px;
@@ -120,6 +124,9 @@
 		width: 14px;
 		height: 14px;
 	}
+}
+.sc-sound.failed .ico {
+	color: var(--bad-ink);
 }
 /* controlling: the switch keeps its accent tint, which answers the pointer
    a step at a time (the kit's quiet button would swap it for gray) */

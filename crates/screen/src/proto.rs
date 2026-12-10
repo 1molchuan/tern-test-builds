@@ -25,6 +25,13 @@ use crate::{
 /// Most frames a server keeps in flight without an [`Request::Ack`].
 pub const WINDOW: u64 = 2;
 
+/// Sample rate of shared sound, in Hz.
+pub const AUDIO_RATE: u32 = 48_000;
+/// Channels of shared sound, interleaved stereo.
+pub const AUDIO_CHANNELS: u16 = 2;
+/// Frames of shared sound per Opus packet (20 ms).
+pub const AUDIO_FRAME: usize = 960;
+
 /// The variables that say which graphical session a Linux process is in:
 /// where its compositor, X server and D-Bus session bus are, and what
 /// desktop it is.
@@ -107,8 +114,8 @@ pub struct Quality {
 	pub codec:   Codec,
 	/// JPEG quality, 1 to 100 (IJG scale), of JPEG tiles.
 	pub jpeg:    u8,
-	/// At most this many kilobits a second of frames (the host waits
-	/// longer between frames to keep under it); `None`: no cap.
+	/// The cap in kilobits a second; `None`: no cap. The host subtracts
+	/// sound's bitrate, if requested, while keeping a minimum for frames.
 	pub bitrate: Option<NonZeroU32>,
 }
 
@@ -153,6 +160,9 @@ pub struct Open {
 	/// `None`: the one the host's own process is in. Only a Linux host
 	/// reads it.
 	pub session: Option<SessionEnv>,
+	/// Share the host's sound at this bitrate in kilobits a second.
+	/// `None` (also from older viewers): no sound. Older hosts ignore it.
+	pub audio:   Option<NonZeroU32>,
 }
 
 /// Viewer → host.
@@ -214,6 +224,10 @@ pub enum Request {
 	/// host that listed codecs ([`Event::Host::codecs`]): an older one
 	/// ignores it.
 	Quality(Quality),
+	/// Turn sound on at this bitrate (kilobits a second), change its rate,
+	/// or turn it off (`None`). Only for hosts with [`Event::Host::audio`];
+	/// older hosts ignore it.
+	Audio(Option<NonZeroU32>),
 	/// The viewer let go (lost focus): release every key and button held.
 	Release,
 	/// Ends the session (capture stops, everything held is released).
@@ -267,6 +281,8 @@ pub enum Event {
 		/// which takes no [`Request::Quality`] and reads only whether
 		/// [`Open::quality`] is lossy.
 		codecs:   Vec<Codec>,
+		/// Whether it can share its sound; false from older hosts.
+		audio:    bool,
 	},
 	/// Sharing `display` as frames of `width` × `height`: the next frame
 	/// covers all of it. Again after [`Request::Fit`] or a mode change.
@@ -302,6 +318,17 @@ pub enum Event {
 	Input(Option<Failure>),
 	/// Sharing stopped; [`Request::Open`] tries again.
 	Failed(Failure),
+	/// One 20 ms Opus packet (48 kHz stereo), independent of frame credit.
+	/// Only for viewers that ask for sound; older viewers ignore it.
+	Audio {
+		/// From 1 per session, including across sound off/on; a jump is a gap.
+		seq:  u64,
+		/// The encoded packet.
+		data: Vec<u8>,
+	},
+	/// `Some`: the host's sound cannot be shared; `None`: sound flows again.
+	/// Older viewers ignore it.
+	AudioStatus(Option<Failure>),
 }
 
 /// Why bytes did not decode to a message this build handles.
@@ -603,6 +630,7 @@ impl From<&Request> for pb::Request {
 						.collect(),
 				}),
 				quality: Some(open.quality.into()),
+				audio:   open.audio.map_or(0, NonZeroU32::get),
 			}),
 			Request::Fit(fit) => Kind::Fit(request::Fit { size: fit.map(Into::into) }),
 			Request::Ack(seq) => Kind::Ack(request::Ack { seq: *seq }),
@@ -630,6 +658,9 @@ impl From<&Request> for pb::Request {
 			Request::Release => Kind::Release(request::Release {}),
 			Request::Close => Kind::Close(request::Close {}),
 			Request::Quality(quality) => Kind::Quality((*quality).into()),
+			Request::Audio(bitrate) => {
+				Kind::Audio(request::Audio { bitrate: bitrate.map_or(0, NonZeroU32::get) })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -650,6 +681,7 @@ impl TryFrom<pb::Request> for Request {
 					None => Quality::LOSSLESS,
 				},
 				session: m.session.map(|session| session.vars.into_iter().collect()),
+				audio:   NonZeroU32::new(m.audio),
 			}),
 			Kind::Fit(m) => Self::Fit(m.size.map(Into::into)),
 			Kind::Ack(m) => Self::Ack(m.seq),
@@ -675,6 +707,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Release(request::Release {}) => Self::Release,
 			Kind::Close(request::Close {}) => Self::Close,
 			Kind::Quality(m) => Self::Quality(m.try_into()?),
+			Kind::Audio(m) => Self::Audio(NonZeroU32::new(m.bitrate)),
 		})
 	}
 }
@@ -683,7 +716,7 @@ impl From<&Event> for pb::Event {
 	fn from(event: &Event) -> Self {
 		use event::Kind;
 		let kind = match event {
-			Event::Host { os, displays, codecs } => Kind::Host(event::Host {
+			Event::Host { os, displays, codecs, audio } => Kind::Host(event::Host {
 				os:       match os {
 					Os::Mac => pb::Os::Mac,
 					Os::Windows => pb::Os::Windows,
@@ -691,6 +724,7 @@ impl From<&Event> for pb::Event {
 				} as i32,
 				displays: displays.iter().map(pb::Display::from).collect(),
 				codecs:   codecs.iter().map(|&c| pb::Codec::from(c) as i32).collect(),
+				audio:    *audio,
 			}),
 			Event::Started { display, width, height } => Kind::Started(event::Started {
 				display: Some(display.into()),
@@ -710,6 +744,10 @@ impl From<&Event> for pb::Event {
 				Kind::Input(event::Input { failure: failure.as_ref().map(pb::Failure::from) })
 			},
 			Event::Failed(failure) => Kind::Failed(event::Failed { failure: Some(failure.into()) }),
+			Event::Audio { seq, data } => Kind::Audio(event::Audio { seq: *seq, data: data.clone() }),
+			Event::AudioStatus(failure) => Kind::AudioStatus(event::AudioStatus {
+				failure: failure.as_ref().map(pb::Failure::from),
+			}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -731,6 +769,7 @@ impl TryFrom<pb::Event> for Event {
 				displays: m.displays.into_iter().map(Display::from).collect(),
 				// A newer host's codecs are skipped, not its displays.
 				codecs:   m.codecs.into_iter().filter_map(codec_of).collect(),
+				audio:    m.audio,
 			},
 			Kind::Started(m) => Self::Started {
 				display: m.display.ok_or(DecodeError::Malformed)?.into(),
@@ -750,6 +789,11 @@ impl TryFrom<pb::Event> for Event {
 			Kind::Clipboard(m) => Self::Clipboard(m.text),
 			Kind::Input(m) => Self::Input(m.failure.map(Failure::try_from).transpose()?),
 			Kind::Failed(m) => Self::Failed(failure_of(m.failure)?),
+			Kind::Audio(m) if m.seq != 0 && !m.data.is_empty() => {
+				Self::Audio { seq: m.seq, data: m.data }
+			},
+			Kind::Audio(_) => return Err(DecodeError::Malformed),
+			Kind::AudioStatus(m) => Self::AudioStatus(m.failure.map(Failure::try_from).transpose()?),
 		})
 	}
 }
@@ -778,6 +822,7 @@ mod tests {
 				fit:     Some([1280, 720]),
 				quality: Quality::LOSSY,
 				session: None,
+				audio:   NonZeroU32::new(96),
 			}),
 			Request::Open(Open {
 				quality: Quality { codec: Codec::Jpeg, jpeg: 35, bitrate: NonZeroU32::new(2_500) },
@@ -817,6 +862,8 @@ mod tests {
 			Request::Release,
 			Request::Close,
 			Request::Quality(Quality::LOSSLESS),
+			Request::Audio(Some(NonZeroU32::MIN)),
+			Request::Audio(None),
 			Request::Quality(Quality {
 				codec:   Codec::Jpeg,
 				jpeg:    100,
@@ -831,9 +878,15 @@ mod tests {
 				os:       Os::Linux,
 				displays: vec![display(), Display::default()],
 				codecs:   Codec::ALL.to_vec(),
+				audio:    true,
 			},
-			Event::Host { os: Os::Windows, displays: vec![], codecs: vec![Codec::Jpeg] },
-			Event::Host { os: Os::Mac, displays: vec![], codecs: vec![] },
+			Event::Host {
+				os:       Os::Windows,
+				displays: vec![],
+				codecs:   vec![Codec::Jpeg],
+				audio:    true,
+			},
+			Event::Host { os: Os::Mac, displays: vec![], codecs: vec![], audio: false },
 			Event::Started { display: display(), width: 1920, height: 1080 },
 			Event::Started { display: Display::default(), width: 0, height: 0 },
 			Event::Frame { seq: 7, tiles: vec![] },
@@ -878,6 +931,9 @@ mod tests {
 			Event::Failed(Failure::new(FailureKind::CapturePermission, "")),
 			Event::Failed(Failure::new(FailureKind::Unsupported, "no session")),
 			Event::Failed(Failure::new(FailureKind::Other, "?")),
+			Event::Audio { seq: u64::MAX - 3, data: vec![0xf8, 0xff, 0xfe] },
+			Event::AudioStatus(Some(Failure::new(FailureKind::Unsupported, "no sound device"))),
+			Event::AudioStatus(None),
 		]
 	}
 
@@ -919,6 +975,7 @@ mod tests {
 				lossy:   false,
 				session: None,
 				quality: None,
+				audio:   0,
 			})),
 		};
 		assert_eq!(Request::decode(&old.encode_to_vec()), Ok(Request::Open(Open::default())));
@@ -967,6 +1024,7 @@ mod tests {
 				os:       pb::Os::Linux as i32,
 				displays: vec![pb::Display::from(&display())],
 				codecs:   vec![9, pb::Codec::Jpeg as i32, 0],
+				audio:    false,
 			})),
 		};
 		assert_eq!(
@@ -975,6 +1033,7 @@ mod tests {
 				os:       Os::Linux,
 				displays: vec![display()],
 				codecs:   vec![Codec::Jpeg],
+				audio:    false,
 			})
 		);
 	}
@@ -1033,6 +1092,7 @@ mod tests {
 				os:       77,
 				displays: vec![],
 				codecs:   vec![],
+				audio:    false,
 			})),
 		};
 		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Unknown));
@@ -1052,6 +1112,7 @@ mod tests {
 				os:       0,
 				displays: vec![],
 				codecs:   vec![],
+				audio:    false,
 			})),
 		};
 		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Malformed));
@@ -1068,6 +1129,10 @@ mod tests {
 		assert_eq!(Event::decode(&started.encode_to_vec()), Err(DecodeError::Malformed));
 		let failed = pb::Event { kind: Some(event::Kind::Failed(event::Failed { failure: None })) };
 		assert_eq!(Event::decode(&failed.encode_to_vec()), Err(DecodeError::Malformed));
+		for (seq, data) in [(0, vec![0xf8]), (1, vec![])] {
+			let audio = pb::Event { kind: Some(event::Kind::Audio(event::Audio { seq, data })) };
+			assert_eq!(Event::decode(&audio.encode_to_vec()), Err(DecodeError::Malformed));
+		}
 		let frame = |tile: pb::Tile| pb::Event {
 			kind: Some(event::Kind::Frame(event::Frame { seq: 1, tiles: vec![tile] })),
 		};

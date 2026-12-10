@@ -34,9 +34,13 @@ use crate::daemon::{
 	wire::{self, Reply, Request, Route},
 };
 
+/// The highest send priority: screen sound packets go ahead of frames
+/// so playback doesn't stall behind them.
+pub(super) const AUDIO_PRIORITY: i32 = 3;
+
 /// The send priority (noq sends higher first, the same round robin) of
-/// control, screen sharing and the streams of the panes the client shows
-/// ([`Request::Shown`]): what the user waits on.
+/// control, screen sharing frames and the streams of the panes the client
+/// shows ([`Request::Shown`]): what the user waits on.
 pub(super) const FRONT_PRIORITY: i32 = 2;
 
 /// The send priority of the other panes' streams: their screens and output
@@ -63,7 +67,7 @@ pub(super) struct Lanes {
 	/// Each stream's writer, by what it carries.
 	pub(super) open: HashMap<Route, Lane>,
 	/// Screen sharing sessions the client closed: what they still report is
-	/// dropped rather than opening their stream again (a client never reuses
+	/// dropped rather than opening their streams again (a client never reuses
 	/// a session id).
 	closed:          HashSet<u64>,
 	/// Whether pages travel independently of the pane's stream. Older
@@ -94,10 +98,12 @@ impl Lanes {
 	}
 
 	/// The send priority of the stream for `route` (as [`Self::lane`]
-	/// maps it): screen sharing and the shown panes' streams with control,
-	/// the other panes' below them, scrollback last.
+	/// maps it): screen sound first, then screen sharing frames and the
+	/// shown panes' streams with control, the other panes below them, and
+	/// scrollback last.
 	pub(super) fn priority(&self, route: Route) -> i32 {
 		match route {
+			Route::Audio(_) => AUDIO_PRIORITY,
 			Route::Screen(_) => FRONT_PRIORITY,
 			Route::Pane(pane) if self.shown.contains(&pane) => FRONT_PRIORITY,
 			Route::Pane(_) => PANE_PRIORITY,
@@ -131,9 +137,9 @@ pub(super) struct Streams {
 /// Relays between the client and its daemon until either leaves: requests
 /// up the control stream (the hello stamped with the verified identity),
 /// replies down in `streams.codec` — each pane's, each pane's scrollback
-/// and each screen sharing session's on its own stream, the rest on
-/// control — and serves the tunnel streams the client opens as
-/// `streams.forward` allows ([`tunnel`]).
+/// and each screen sharing session's on its own stream, with a separate
+/// higher-priority sound stream, the rest on control — and serves the
+/// tunnel streams the client opens as `streams.forward` allows ([`tunnel`]).
 pub(super) async fn proxy(
 	conn: &Conn,
 	send: SendStream,
@@ -167,7 +173,7 @@ pub(super) async fn proxy(
 
 /// Client requests to the daemon, `greeting` (the hello the client's
 /// login carried) first; a screen sharing session's close also finishes
-/// its stream (once what is queued on it went out).
+/// its streams (once what is queued on them went out).
 #[tracing::instrument(level = "trace", skip_all, name = "remote_upstream")]
 pub(super) async fn upstream(
 	mut recv: RecvStream,
@@ -196,8 +202,9 @@ pub(super) async fn upstream(
 		if let Some(id) = request.as_ref().and_then(Request::closes_screen) {
 			let mut lanes = lanes.lock();
 			lanes.closed.insert(id);
-			// The writer finishes the stream when its sender drops.
+			// Each writer finishes its stream when its sender drops.
 			lanes.open.remove(&Route::Screen(id));
+			lanes.open.remove(&Route::Audio(id));
 		}
 		write_frame(&mut to_daemon, &payload).await?;
 	}
@@ -263,14 +270,14 @@ pub(super) async fn downstream(
 		};
 		let mut lanes = lanes.lock();
 		let route = lanes.lane(route);
-		if let Route::Screen(id) = route
+		if let Route::Screen(id) | Route::Audio(id) = route
 			&& lanes.closed.contains(&id)
 		{
 			continue;
 		}
 		let priority = lanes.priority(route);
 		let lane = lanes.open.entry(route).or_insert_with(|| {
-			let (Route::Pane(id) | Route::History(id) | Route::Screen(id)) = route;
+			let (Route::Pane(id) | Route::History(id) | Route::Screen(id) | Route::Audio(id)) = route;
 			let conn = conn.clone();
 			let open = async move {
 				let mut stream = conn.open_uni().await.map_err(io::Error::other)?;

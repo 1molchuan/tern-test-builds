@@ -1024,7 +1024,7 @@ fn sqlite_messages_round_trip_as_control_traffic() {
 }
 
 #[test]
-fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
+fn screen_messages_round_trip_with_sound_on_a_separate_stream() {
 	use stencil_screen::{
 		Buttons, Display, Failure, FailureKind, Mods as ScreenMods, Os, Rect,
 		keys::Code,
@@ -1036,9 +1036,12 @@ fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
 			fit:     Some([800, 600]),
 			quality: screen::Quality::LOSSY,
 			session: Some(std::iter::once(("WAYLAND_DISPLAY", "wayland-1")).collect()),
+			audio:   NonZeroU32::new(96),
 		}),
 		screen::Request::Open(Open::default()),
 		screen::Request::Fit(None),
+		screen::Request::Audio(NonZeroU32::new(128)),
+		screen::Request::Audio(None),
 		screen::Request::Ack(u64::MAX),
 		screen::Request::Pointer {
 			x:       1.5,
@@ -1079,6 +1082,7 @@ fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
 			os:       Os::Linux,
 			displays: vec![display.clone(), Display::default()],
 			codecs:   vec![screen::Codec::Lossless, screen::Codec::Jpeg],
+			audio:    true,
 		},
 		screen::Event::Started { display, width: 1512, height: 982 },
 		screen::Event::Frame {
@@ -1109,6 +1113,8 @@ fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
 		screen::Event::Clipboard(String::from("ü")),
 		screen::Event::Input(Some(Failure::new(FailureKind::InputPermission, "Accessibility"))),
 		screen::Event::Input(None),
+		screen::Event::AudioStatus(Some(Failure::new(FailureKind::Unsupported, "No audio device"))),
+		screen::Event::AudioStatus(None),
 		screen::Event::Failed(Failure::new(FailureKind::Other, "Too many screens open")),
 	];
 	for (id, event) in (1..).zip(events) {
@@ -1116,6 +1122,12 @@ fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
 		assert_eq!(message.route(), Some(Route::Screen(id)), "{message:?}");
 		assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 	}
+	let audio = Reply::Screen {
+		id:    1,
+		event: screen::Event::Audio { seq: 42, data: vec![0xfc, 0xff, 0xfe] },
+	};
+	assert_eq!(audio.route(), Some(Route::Audio(1)));
+	assert_eq!(Reply::decode(Bytes::from(audio.encode())), Ok(audio));
 	// An inner message that doesn't decode spoils the frame.
 	let mut inner = Vec::new();
 	screen::Event::Cursor(None).encode(&mut inner);

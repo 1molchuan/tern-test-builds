@@ -1051,9 +1051,14 @@ impl Shared {
 				}
 			},
 			Reply::Screen { id, event } => {
+				let audio = matches!(&event, screen::Event::Audio { .. });
 				let shown = self.subsystems().screens.get(id).cloned();
 				if let Some(shown) = shown {
 					shown.file(event);
+				}
+				// Sound plays locally without changing anything the window draws.
+				if audio {
+					return;
 				}
 			},
 			Reply::File(reply) => self.file(crate::files::client::Inbound::Reply(reply)),

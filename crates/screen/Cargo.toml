@@ -11,6 +11,8 @@ license.workspace = true
 # show screens too): frames are LZ4 or JPEG tiles.
 [dependencies]
 lz4_flex.workspace = true
+# A shared screen's sound travels as Opus (hosts encode, viewers decode).
+opus-rs.workspace = true
 parking_lot.workspace = true
 prost.workspace = true
 stencil-color.workspace = true
@@ -25,6 +27,8 @@ tracing.workspace = true
 # encodes big frames.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 flume.workspace = true
+# Accessibility permission for input posting and system sound capture.
+stencil-platform = { workspace = true, features = ["audio"] }
 stencil-thread.workspace = true
 
 # macOS hosts.
@@ -42,8 +46,6 @@ objc2-screen-capture-kit.workspace = true
 # Display names: `CoreDisplay`'s private info dictionary, looked up at run
 # time (`dlopen`).
 libc.workspace = true
-# The Accessibility permission input posting needs.
-stencil-platform.workspace = true
 
 # Windows hosts.
 [target.'cfg(windows)'.dependencies]

@@ -6,10 +6,10 @@
 //!
 //! The session keeps only what every window shows the same and the
 //! published structure restores ([`ScreenBlock`]: which display, fit or
-//! actual size, control or view only, and the quality frames come at);
+//! actual size, control or view only, shortcut mode, sound, and quality);
 //! the session with the host, the frames, the zoom and the input are each
-//! window's ([`crate::view::screen`]). A new block on a host starts at the
-//! quality of that host's newest screen block.
+//! window's ([`crate::view::screen`]). A new block on a host inherits the
+//! shortcut mode, sound, and quality of that host's newest screen block.
 
 use std::num::NonZeroU32;
 
@@ -35,9 +35,40 @@ pub struct ScreenBlock {
 	/// Pointer, wheel and keys go to the host; else view only.
 	#[serde(default = "on")]
 	pub control: bool,
+	/// Whether shortcuts translate between Mac and PC conventions.
+	#[serde(default, skip_serializing_if = "ScreenKeys::is_translate")]
+	pub keys:    ScreenKeys,
+	/// Whether to play the host's sound, when it can be shared.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub sound:   bool,
 	/// How frames encode and how fast they may go.
 	#[serde(default, skip_serializing_if = "ScreenQuality::is_auto")]
 	pub quality: ScreenQuality,
+}
+
+/// How the viewer's keyboard shortcuts go to the host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenKeys {
+	/// Translate shortcuts when the viewer and host use different conventions.
+	#[default]
+	Translate,
+	/// Send physical keys without translating.
+	AsPressed,
+}
+
+impl ScreenKeys {
+	/// Whether this is the default shortcut mode.
+	#[cfg_attr(
+		native,
+		expect(
+			clippy::trivially_copy_pass_by_ref,
+			reason = "serde's `skip_serializing_if` passes a reference"
+		)
+	)]
+	const fn is_translate(&self) -> bool {
+		matches!(self, Self::Translate)
+	}
 }
 
 /// How a screen block's photographic tiles travel ([`Codec`]).
@@ -139,6 +170,19 @@ impl ScreenQuality {
 		Some(Quality { codec, ..wanted })
 	}
 
+	/// The sound bitrate in kbit/s, scaled down for lower video quality or
+	/// tighter custom caps.
+	pub const fn audio_kbps(self) -> NonZeroU32 {
+		let kbps = match self {
+			Self::Low => 48,
+			Self::Balanced => 96,
+			Self::Custom { bitrate: Some(cap), .. } if cap.get() < 2_000 => 48,
+			Self::Custom { bitrate: Some(cap), .. } if cap.get() < 8_000 => 96,
+			Self::Auto | Self::Lossless | Self::High | Self::Custom { .. } => 128,
+		};
+		NonZeroU32::new(kbps).expect("audio bitrates are nonzero")
+	}
+
 	/// The custom quality it starts from: its own values.
 	pub fn custom(self, here: bool) -> Self {
 		let q = self.resolve(here);
@@ -163,9 +207,16 @@ impl Default for ScreenBlock {
 
 impl ScreenBlock {
 	/// A new block: the host's main display, fitted, with control, at the
-	/// automatic quality.
+	/// automatic quality, with shortcut translation and without sound.
 	pub const fn new() -> Self {
-		Self { display: None, actual: false, control: true, quality: ScreenQuality::Auto }
+		Self {
+			display: None,
+			actual:  false,
+			control: true,
+			keys:    ScreenKeys::Translate,
+			sound:   false,
+			quality: ScreenQuality::Auto,
+		}
 	}
 }
 
@@ -203,21 +254,26 @@ impl Session {
 		let focus = self.focus_id();
 		let id = self.id();
 		let host = super::hosts::host_of(id);
-		// The quality last picked for this host's screen.
-		let quality = self
+		// The keyboard mode, sound, and quality last picked for this host's
+		// screen.
+		let (keys, sound, quality) = self
 			.panes
 			.iter()
 			.rev()
 			.filter(|p| super::hosts::host_of(p.id) == host)
-			.find_map(|p| p.screen().map(|b| b.quality))
+			.find_map(|p| p.screen().map(|b| (b.keys, b.sound, b.quality)))
 			.unwrap_or_default();
-		self.push_pane(Pane::screen_block(id, cwd, ScreenBlock { quality, ..ScreenBlock::new() }));
+		self.push_pane(Pane::screen_block(id, cwd, ScreenBlock {
+			keys,
+			sound,
+			quality,
+			..ScreenBlock::new()
+		}));
 		self.open_beside(focus, id);
 		id
 	}
 
-	/// Changes screen block `id` with `change` (another display, fit or
-	/// actual size, control or view only); every window follows.
+	/// Updates screen block `id`'s shared settings; every window follows.
 	fn change_screen(&mut self, id: u64, change: impl FnOnce(&mut ScreenBlock)) {
 		let Some(block) = self.pane_mut(id).and_then(Pane::screen_mut) else {
 			return;
@@ -247,6 +303,17 @@ impl Session {
 		self.change_screen(id, |b| b.control = control);
 	}
 
+	/// Sets how keyboard shortcuts go from screen block `id` to its host.
+	pub fn set_screen_keys(&mut self, id: u64, keys: ScreenKeys) {
+		self.change_screen(id, |b| b.keys = keys);
+	}
+
+	/// Plays sound from screen block `id`'s host when `on` and sharing is
+	/// available.
+	pub fn set_screen_sound(&mut self, id: u64, on: bool) {
+		self.change_screen(id, |b| b.sound = on);
+	}
+
 	/// Asks screen block `id`'s host for frames at `quality`.
 	pub fn set_screen_quality(&mut self, id: u64, quality: ScreenQuality) {
 		self.change_screen(id, |b| b.quality = quality);
@@ -259,7 +326,7 @@ mod tests {
 
 	use stencil_screen::proto::{Codec, Quality};
 
-	use super::{ScreenBlock, ScreenCodec, ScreenQuality};
+	use super::{ScreenBlock, ScreenCodec, ScreenKeys, ScreenQuality};
 
 	#[test]
 	fn a_saved_block_without_modes_has_control_and_fits() {
@@ -267,16 +334,52 @@ mod tests {
 		assert_eq!(block, ScreenBlock::new());
 		assert!(block.control && !block.actual && block.display.is_none());
 		assert_eq!(block.quality, ScreenQuality::Auto, "an older block's quality");
+		assert_eq!(block.keys, ScreenKeys::Translate, "an older block translates shortcuts");
+		assert!(!block.sound, "an older block starts without sound");
+		let default_json = serde_json::to_value(&block).expect("serializes");
+		assert!(default_json.get("keys").is_none(), "the default shortcut mode is omitted");
+		assert!(default_json.get("sound").is_none(), "sound off is omitted");
 		let custom = ScreenQuality::Custom {
 			codec:   ScreenCodec::Jpeg,
 			jpeg:    35,
 			bitrate: NonZeroU32::new(1_500),
 		};
 		for quality in [ScreenQuality::Auto, ScreenQuality::Low, custom] {
-			let shown =
-				ScreenBlock { display: Some(String::from("2")), actual: true, control: false, quality };
+			let shown = ScreenBlock {
+				display: Some(String::from("2")),
+				actual: true,
+				control: false,
+				keys: ScreenKeys::AsPressed,
+				sound: true,
+				quality,
+			};
 			let json = serde_json::to_string(&shown).expect("serializes");
 			assert_eq!(serde_json::from_str::<ScreenBlock>(&json).expect("parses back"), shown);
+		}
+	}
+
+	#[test]
+	fn sound_bitrate_follows_the_video_preset() {
+		for (quality, kbps) in [
+			(ScreenQuality::Auto, 128),
+			(ScreenQuality::Lossless, 128),
+			(ScreenQuality::High, 128),
+			(ScreenQuality::Balanced, 96),
+			(ScreenQuality::Low, 48),
+		] {
+			assert_eq!(quality.audio_kbps().get(), kbps, "{quality:?}");
+		}
+	}
+
+	#[test]
+	fn custom_sound_bitrate_changes_at_the_cap_boundaries() {
+		for (cap, kbps) in [(0, 128), (1_999, 48), (2_000, 96), (7_999, 96), (8_000, 128)] {
+			let quality = ScreenQuality::Custom {
+				codec:   ScreenCodec::Jpeg,
+				jpeg:    75,
+				bitrate: NonZeroU32::new(cap),
+			};
+			assert_eq!(quality.audio_kbps().get(), kbps, "cap: {cap}");
 		}
 	}
 

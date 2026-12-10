@@ -4,11 +4,10 @@
 //! Points speak the display's own px: viewport px to the canvas, the canvas
 //! to the frame's place in it ([`paint::placement`]), the frame to the
 //! display. A press outside the frame (the letterbox) stays here. Keys go
-//! by their physical position (W3C key codes, which every host reports,
-//! to USB HID) with the modifier keys held after them, by position too
-//! ([`mods`]: Ctrl as Control and ⌘ or the Windows/Super key as Meta,
-//! whatever the host); text an input method
-//! commits, or a key without a position types, goes as text. A key goes one
+//! by their physical position (W3C key codes to USB HID) with the modifiers
+//! held after them. Shortcuts translate between Mac and PC conventions unless
+//! the block sends keys as pressed. Text an input method commits, or a key
+//! without a position types, goes as text. A key goes one
 //! way or the other, never both: a key sent is consumed before it can type.
 //!
 //! A grabbed pointer ([`Grab`]) drives the host's pointer by its motion
@@ -26,9 +25,14 @@
 //! that press comes back to the block as a fresh one, which releases again.
 
 use stencil_math::Vec2;
-use stencil_screen::{Button, Buttons, Mods, Os, keys::Code, proto::Request};
+use stencil_screen::{
+	Button, Buttons, Mods, Os,
+	keys::Code,
+	proto::Request,
+	translate::{Clip, Convention},
+};
 use stencil_termview::Keyboard;
-use stencil_ui::{Event, Key, KeyPress, Modifiers, PointerButton, Ui};
+use stencil_ui::{Event, Key, KeyPress, Keymap, Modifiers, PointerButton, Ui};
 use web_time::Instant;
 
 use super::{ScreenView, Tern, block_of, paint, paint::Zoom};
@@ -83,17 +87,19 @@ impl Grab {
 	}
 }
 
-/// What a block holds down on its host, so it can let go.
+/// A block's physical input and what it last sent to its host.
 #[derive(Debug, Default)]
 pub struct Held {
 	/// Pointer buttons.
 	pub buttons: Buttons,
-	/// Keys, in the order they went down.
+	/// Physical keys that went to the host, in the order they went down.
 	pub keys:    Vec<Code>,
 	/// Where the pointer was last sent (display px).
 	pub at:      Option<Vec2>,
-	/// The modifiers last sent.
-	pub mods:    Mods,
+	/// Host modifiers last sent by a key or pointer event.
+	mods:        Mods,
+	/// Physical modifiers, kept for pointer cancellation which reports none.
+	physical:    Mods,
 	/// When input last went to the host (scripts wait for what it draws).
 	pub sent:    Option<Instant>,
 }
@@ -109,11 +115,43 @@ pub struct Released {
 	pub lifted: bool,
 }
 
+/// The modifier-event keymap; web keyboards use the browser's platform.
+#[cfg(wasm)]
+fn physical_keymap(keyboard: Keyboard) -> Keymap {
+	if keyboard == Keyboard::Web {
+		stencil_platform::browser_keymap()
+	} else {
+		keyboard.keymap()
+	}
+}
+
+/// The keymap the local platform uses to report modifier events.
+#[cfg(not(wasm))]
+const fn physical_keymap(keyboard: Keyboard) -> Keymap {
+	keyboard.keymap()
+}
+
+/// The shortcut convention of the viewer's keyboard.
+#[cfg_attr(
+	not(wasm),
+	expect(clippy::missing_const_for_fn, reason = "the web client's version reads the browser")
+)]
+pub(super) fn convention(keyboard: Keyboard) -> Convention {
+	match physical_keymap(keyboard) {
+		Keymap::Apple => Convention::Mac,
+		Keymap::Pc => Convention::Pc,
+	}
+}
+
 /// The modifier keys `m` holds on `keyboard`, as the protocol carries them:
 /// by the physical key, not its role, so Ctrl (a PC's `primary`, a Mac's
 /// `secondary`) is Control and ⌘ or the Windows/Super key Meta.
-const fn mods(m: Modifiers, keyboard: Keyboard) -> Mods {
-	let held = m.physical(keyboard.keymap());
+#[cfg_attr(
+	not(wasm),
+	expect(clippy::missing_const_for_fn, reason = "the web client's version reads the browser")
+)]
+fn mods(m: Modifiers, keyboard: Keyboard) -> Mods {
+	let held = m.physical(physical_keymap(keyboard));
 	let mut bits = 0;
 	if held.shift {
 		bits |= Mods::SHIFT.0;
@@ -176,6 +214,34 @@ pub(super) fn send(view: &mut ScreenView, request: Request) {
 	if let Some(link) = &view.link {
 		link.send(request);
 		view.held.sent = Some(Instant::now());
+	}
+}
+
+/// Sends the host key events for a physical key with `held` modifiers.
+fn send_key(view: &mut ScreenView, code: Code, down: bool, held: Mods) {
+	view.held.physical = held;
+	for request in view.translator.key(code, down, held) {
+		if let Request::Key { mods, .. } = request {
+			view.held.mods = mods;
+		}
+		send(view, request);
+	}
+}
+
+/// Translates and records the modifiers for a pointer event.
+fn pointer_mods(view: &mut ScreenView, held: Mods) -> Mods {
+	let mods = view.translator.mods(held);
+	view.held.physical = held;
+	view.held.mods = mods;
+	mods
+}
+
+/// Translates wheel modifiers without changing as-pressed pointer tracking.
+fn wheel_mods(view: &mut ScreenView, held: Mods) -> Mods {
+	if view.translator.translates() {
+		pointer_mods(view, held)
+	} else {
+		view.translator.mods(held)
 	}
 }
 
@@ -268,13 +334,9 @@ pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	follow(ui, view, Some(local));
 	view.held.buttons = Buttons(view.held.buttons.0 | button(ev.button).bit().0);
 	view.held.at = Some(at);
-	view.held.mods = mods(ev.mods, keyboard);
-	let pointer = Request::Pointer {
-		x:       at.x,
-		y:       at.y,
-		buttons: view.held.buttons,
-		mods:    view.held.mods,
-	};
+	let held = pointer_mods(view, mods(ev.mods, keyboard));
+	let pointer =
+		Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: held };
 	send(view, pointer);
 	ui.set_pointer_capture(view.canvas);
 	ev.prevent();
@@ -314,12 +376,12 @@ pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(at) = spot.filter(|s| s.inside || dragging).map(|s| s.at) else {
 		return;
 	};
-	let held = mods(ev.mods, keyboard);
-	if view.held.at == Some(at) && view.held.mods == held {
+	let before = view.held.mods;
+	let held = pointer_mods(view, mods(ev.mods, keyboard));
+	if view.held.at == Some(at) && before == held {
 		return;
 	}
 	view.held.at = Some(at);
-	view.held.mods = held;
 	let pointer =
 		Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: held };
 	send(view, pointer);
@@ -358,13 +420,9 @@ pub fn pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
 		.or(view.held.at)
 		.unwrap_or_default();
 	view.held.at = Some(at);
-	view.held.mods = mods(ev.mods, keyboard);
-	let pointer = Request::Pointer {
-		x:       at.x,
-		y:       at.y,
-		buttons: view.held.buttons,
-		mods:    view.held.mods,
-	};
+	let held = pointer_mods(view, mods(ev.mods, keyboard));
+	let pointer =
+		Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: held };
 	send(view, pointer);
 	if view.held.buttons.0 == 0 {
 		ui.release_pointer_capture();
@@ -394,12 +452,9 @@ pub fn lost(app: &mut Tern, id: u64) {
 	}
 	view.held.buttons = Buttons(0);
 	let at = view.held.at.unwrap_or_default();
-	let pointer = Request::Pointer {
-		x:       at.x,
-		y:       at.y,
-		buttons: Buttons(0),
-		mods:    view.held.mods,
-	};
+	let held = pointer_mods(view, view.held.physical);
+	let pointer =
+		Request::Pointer { x: at.x, y: at.y, buttons: Buttons(0), mods: held };
 	send(view, pointer);
 }
 
@@ -463,13 +518,8 @@ pub(super) fn grab_motion(app: &mut Tern, id: u64, delta: Vec2, held: Modifiers)
 	view.scene.borrow_mut().at = Some(at);
 	ui.mark_paint(view.canvas);
 	view.held.at = Some(at);
-	view.held.mods = mods(held, keyboard);
-	send(view, Request::Pointer {
-		x:       at.x,
-		y:       at.y,
-		buttons: view.held.buttons,
-		mods:    view.held.mods,
-	});
+	let mods = pointer_mods(view, mods(held, keyboard));
+	send(view, Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods });
 }
 
 /// A press (`down`) or release of `pressed` while block `id`'s pointer is
@@ -494,13 +544,8 @@ pub(super) fn grab_button(
 	} else {
 		view.held.buttons.0 & !bit
 	});
-	view.held.mods = mods(held, keyboard);
-	send(view, Request::Pointer {
-		x:       at.x,
-		y:       at.y,
-		buttons: view.held.buttons,
-		mods:    view.held.mods,
-	});
+	let mods = pointer_mods(view, mods(held, keyboard));
+	send(view, Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods });
 }
 
 /// A scroll of `delta` CSS px (`precise`: a trackpad's, else a wheel's
@@ -520,14 +565,8 @@ pub(super) fn grab_wheel(app: &mut Tern, id: u64, delta: Vec2, precise: bool, he
 	} else {
 		delta / LINE
 	};
-	send(view, Request::Wheel {
-		x:     at.x,
-		y:     at.y,
-		dx:    d.x,
-		dy:    d.y,
-		lines: !precise,
-		mods:  mods(held, keyboard),
-	});
+	let mods = wheel_mods(view, mods(held, keyboard));
+	send(view, Request::Wheel { x: at.x, y: at.y, dx: d.x, dy: d.y, lines: !precise, mods });
 }
 
 /// A pinch over block `id`'s canvas zooms at the pointer.
@@ -585,16 +624,16 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 		ev.delta / LINE
 	};
 	let lines = !ev.precise;
-	let mods = mods(ev.mods, keyboard);
+	let mods = wheel_mods(view, mods(ev.mods, keyboard));
 	send(view, Request::Wheel { x: at.x, y: at.y, dx: d.x, dy: d.y, lines, mods });
 	ev.prevent();
 	ev.stop();
 }
 
 /// A key down in block `id`'s input. Tern's own chords bubble on to the
-/// window's keys; with control on every other key goes to the host by its
-/// position (consumed, so it types nothing here), except while an input
-/// method composes and for keys without a position, whose text arrives as
+/// window's keys; with control on other keys go to the host, translating
+/// shortcuts if enabled (consumed, so they type nothing here), except while an
+/// input method composes and for keys without a position, whose text arrives as
 /// [`text`]. The release chord pressed again right after it switched the
 /// block to view only goes to the host ([`again`]); any other key ends that
 /// chance.
@@ -637,18 +676,19 @@ pub fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		ev.stop();
 		return;
 	}
-	// ⌘C and ⌘V (the menu bar's, outside the keymap) copy and paste on the
-	// host with its own chords, this clipboard's text going first.
-	if let Some(command) = Command::native_pressed(&press) {
-		ev.prevent();
-		ev.stop();
-		command.run(app);
-		return;
-	}
 	let keyboard = app.session.settings.keyboard();
 	let Some(view) = app.stage.screen_mut(id) else {
 		return;
 	};
+	// ⌘C and ⌘V (the menu bar's, outside the keymap) use the host's own
+	// chords. A PC browser can report Ctrl in the same shortcut slot as ⌘;
+	// when translating, let the translator distinguish left and right Ctrl.
+	if let Some(command) = Command::native_pressed(&press)
+		&& (!view.translator.translates() || convention(keyboard) == Convention::Mac)
+	{
+		run_clipboard(app, ev, command);
+		return;
+	}
 	let Some(code) = code(ev.physical.code, keyboard) else {
 		ev.stop();
 		return;
@@ -659,13 +699,27 @@ pub fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	if let Some(bit) = modifier(code) {
 		held = held | bit;
 	}
+	if let Some(clip) = view.translator.clipboard(code, held) {
+		let command = match clip {
+			Clip::Copy => Command::Copy,
+			Clip::Paste => Command::Paste,
+		};
+		run_clipboard(app, ev, command);
+		return;
+	}
 	if !view.held.keys.contains(&code) {
 		view.held.keys.push(code);
 	}
-	view.held.mods = held;
-	send(view, Request::Key { code, down: true, mods: held });
+	send_key(view, code, true, held);
 	ev.prevent();
 	ev.stop();
+}
+
+/// Runs a clipboard shortcut without also sending the physical key or text.
+fn run_clipboard(app: &mut Tern, ev: &mut Event, command: Command) {
+	ev.prevent();
+	ev.stop();
+	command.run(app);
 }
 
 /// A key up in block `id`'s input: the host releases it when it went
@@ -690,11 +744,13 @@ pub fn key_up(app: &mut Tern, id: u64, ev: &mut Event) {
 	};
 	view.held.keys.remove(at);
 	let mut held = mods(ev.mods, keyboard);
-	if let Some(bit) = modifier(code) {
+	if let Some(bit) = modifier(code)
+		&& (!view.translator.translates()
+			|| !view.held.keys.iter().any(|&key| modifier(key) == Some(bit)))
+	{
 		held = Mods(held.0 & !bit.0);
 	}
-	view.held.mods = held;
-	send(view, Request::Key { code, down: false, mods: held });
+	send_key(view, code, false, held);
 	ev.prevent();
 	ev.stop();
 }
@@ -732,7 +788,7 @@ fn again(app: &Tern, id: u64, press: &KeyPress, at: f64) -> bool {
 }
 
 /// The release chord pressed again on block `id`: control comes back on
-/// and the chord, as pressed, goes to the host.
+/// and the chord goes to the host.
 fn pass(app: &mut Tern, id: u64, ev: &mut Event) {
 	tracing::debug!(id, "screen release chord passed to the host");
 	app.session.set_screen_control(id, true);
@@ -756,25 +812,32 @@ pub fn chord(view: &mut ScreenView, key: Code) {
 	} else {
 		Mods::CONTROL
 	};
-	tap(view, key, mods);
+	send(view, Request::Key { code: key, down: true, mods });
+	send(view, Request::Key { code: key, down: false, mods: Mods::NONE });
+	view.held.mods = Mods::NONE;
+	if !view.translator.translates() {
+		view.held.physical = Mods::NONE;
+	}
 }
 
 /// Presses and releases `key` on the host with `mods` held. The release
 /// lets go of the modifiers too, whatever is held here.
 fn tap(view: &mut ScreenView, key: Code, mods: Mods) {
-	send(view, Request::Key { code: key, down: true, mods });
-	send(view, Request::Key { code: key, down: false, mods: Mods::NONE });
-	view.held.mods = Mods::NONE;
+	send_key(view, key, true, mods);
+	send_key(view, key, false, Mods::NONE);
 }
 
 /// Lets go of everything `view` holds on its host.
 pub fn release(view: &mut ScreenView) {
-	if view.held.buttons.0 == 0 && view.held.keys.is_empty() {
+	let translated_mods = view.translator.translates() && view.held.mods != Mods::NONE;
+	view.translator.reset();
+	if view.held.buttons.0 == 0 && view.held.keys.is_empty() && !translated_mods {
 		return;
 	}
 	view.held.buttons = Buttons(0);
 	view.held.keys.clear();
 	view.held.mods = Mods::NONE;
+	view.held.physical = Mods::NONE;
 	send(view, Request::Release);
 }
 
@@ -782,6 +845,7 @@ pub fn release(view: &mut ScreenView) {
 /// where the local pointer was.
 pub fn forget(ui: &mut Ui<Tern>, view: &mut ScreenView) {
 	view.held = Held::default();
+	view.translator.reset();
 	view.panning = None;
 	follow(ui, view, None);
 }
@@ -832,6 +896,36 @@ mod tests {
 
 	const CTRL: Keys = Keys { shift: false, ctrl: true, alt: false, meta: false };
 	const META: Keys = Keys { shift: false, ctrl: false, alt: false, meta: true };
+
+	#[test]
+	fn a_system_swapped_mac_uses_pc_shortcuts() {
+		assert_eq!(convention(Keyboard::Apple), Convention::Mac);
+		for keyboard in [Keyboard::Windows, Keyboard::Linux, Keyboard::Swapped] {
+			assert_eq!(convention(keyboard), Convention::Pc, "{keyboard:?}");
+		}
+	}
+
+	#[test]
+	fn an_apple_keyboard_sends_the_windows_copy_shortcut() {
+		let keyboard = Keyboard::Apple;
+		let mut translator = stencil_screen::translate::Translator::new(
+			convention(keyboard),
+			Convention::of(Os::Windows),
+			true,
+		);
+		let (command, held) = sent(keyboard, Key::MetaLeft, META);
+		assert!(translator.key(command, true, held).eq([Request::Key {
+			code: Code::LEFT_CONTROL,
+			down: true,
+			mods: Mods::CONTROL,
+		}]));
+		let (c, held) = sent(keyboard, Key::KeyC, META);
+		assert!(translator.key(c, true, held).eq([Request::Key {
+			code: Code(HID_C),
+			down: true,
+			mods: Mods::CONTROL,
+		}]));
+	}
 
 	#[test]
 	fn pc_ctrl_reaches_the_host_as_ctrl() {

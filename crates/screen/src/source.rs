@@ -10,6 +10,8 @@
 //! `STENCIL_SCREEN_SOURCE=synthetic` (or [`force_synthetic`]) replaces the
 //! platform with a deterministic test pattern that draws the input it
 //! receives.
+//! While it is in effect, `STENCIL_SCREEN_OS=mac|windows|linux` overrides
+//! the advertised operating system for headless checks.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -128,8 +130,16 @@ pub trait Source: Send {
 	fn set_clipboard(&mut self, text: &str) -> Result<(), Failure>;
 }
 
-/// The host's operating system.
-pub const fn os() -> Os {
+/// The host's operating system, or the synthetic source's advertised override.
+pub fn os() -> Os {
+	if synthetic() {
+		match std::env::var("STENCIL_SCREEN_OS").as_deref() {
+			Ok("mac") => return Os::Mac,
+			Ok("windows") => return Os::Windows,
+			Ok("linux") => return Os::Linux,
+			_ => {},
+		}
+	}
 	if cfg!(target_os = "macos") {
 		Os::Mac
 	} else if cfg!(windows) {
@@ -201,7 +211,7 @@ pub fn force_synthetic() {
 }
 
 /// Whether the synthetic pattern replaces the platform.
-fn synthetic() -> bool {
+pub(crate) fn synthetic() -> bool {
 	SYNTHETIC.load(Ordering::Relaxed)
 		|| std::env::var_os("STENCIL_SCREEN_SOURCE").is_some_and(|v| v == "synthetic")
 }

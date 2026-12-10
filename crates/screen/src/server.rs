@@ -11,6 +11,7 @@
 //! source is something a sink waits for.
 
 use std::{
+	num::NonZeroU32,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
@@ -23,7 +24,7 @@ use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos, Wake};
 
 use crate::{
-	Button, Buttons, Display, Failure, FailureKind, Mods, Rect,
+	Button, Buttons, Display, Failure, FailureKind, Mods, Rect, audio,
 	keys::Code,
 	proto::{self, Codec, Cursor, Event, Open, Quality, Request, SessionEnv, Tile, TileData},
 	source::{self, Frame, Sink, Source},
@@ -37,6 +38,9 @@ const INTERVAL: Duration = Duration::from_millis(16);
 /// framing), for the bitrate cap.
 const TILE_OVERHEAD: usize = 12;
 
+/// Minimum bitrate left for frames when sound takes most of the cap.
+const MIN_VIDEO_KBPS: u32 = 128;
+
 /// How often the host's clipboard is polled while sharing.
 const CLIPBOARD_POLL: Duration = Duration::from_millis(500);
 
@@ -48,9 +52,12 @@ const BATCH: usize = 256;
 pub type Opener =
 	Box<dyn FnMut(&Display, Option<&SessionEnv>, Sink) -> Result<Box<dyn Source>, Failure> + Send>;
 
-/// One viewer's screen sharing session on the host: a thread that opens the
+/// One viewer's screen sharing session on the host.
+///
+/// The session runs on a thread that opens the
 /// [`crate::source::Source`], turns captured frames into
 /// [`Event::Frame`]s under the viewer's credit and injects its input.
+/// Sound, when requested, is captured and encoded on its own thread.
 ///
 /// Nothing is captured before [`Request::Open`]. Dropping it ends the
 /// session: capture stops and every key and button it pressed is released.
@@ -112,14 +119,16 @@ enum Msg {
 	Request(Request),
 	/// The backend reported something.
 	Nudge,
+	/// Sharing sound failed; the frame bitrate no longer reserves room for it.
+	AudioStopped,
 	/// The [`Server`] is gone.
 	Stop,
 }
 
 impl Server {
 	/// Starts the session's thread; `wake` runs whenever events wait in
-	/// [`Server::try_recv`]. It runs on the session thread and must not
-	/// block on whoever drops the server.
+	/// [`Server::try_recv`]. It can run on the session or audio thread and
+	/// must not block on whoever drops the server.
 	///
 	/// # Errors
 	///
@@ -139,11 +148,13 @@ impl Server {
 			open,
 			env: None,
 			live: None,
+			sound: audio::Stream::default(),
 			fit: None,
 			quality: Quality::LOSSLESS,
 			seq: 0,
 			acked: 0,
 			last_frame: None,
+			last_bytes: 0,
 			gap: INTERVAL,
 			held: Held::default(),
 			stream: Stream::new(),
@@ -322,6 +333,8 @@ struct Session {
 	env:        Option<SessionEnv>,
 	/// The display being shared.
 	live:       Option<Live>,
+	/// The host's independent sound stream, running only on request.
+	sound:      audio::Stream,
 	/// What frames fit within.
 	fit:        Option<[u32; 2]>,
 	/// How frames encode and how fast they may go.
@@ -332,6 +345,8 @@ struct Session {
 	acked:      u64,
 	/// When the last frame went out.
 	last_frame: Option<Instant>,
+	/// Wire size of the last frame, to update its pace if sound changes.
+	last_bytes: usize,
 	/// How long after it the next may go ([`pace`]).
 	gap:        Duration,
 	/// What the session pressed.
@@ -373,12 +388,17 @@ struct Out {
 }
 
 impl Out {
+	/// A producer with its own wake batching for the same event queue.
+	fn fork(&self) -> Self {
+		Self { events: self.events.clone(), wake: self.wake.clone(), pending: false }
+	}
+
 	fn emit(&mut self, event: Event) {
 		let _ = self.events.send(event);
 		self.pending = true;
 	}
 
-	/// Wakes the viewer's side once for every event since the last time.
+	/// Wakes the viewer's side once for the events batched since the last wake.
 	fn wake(&mut self) {
 		if std::mem::take(&mut self.pending) {
 			self.wake.wake();
@@ -474,6 +494,11 @@ impl Session {
 					live.shared.nudged.store(false, Ordering::Release);
 				}
 			},
+			Msg::AudioStopped => {
+				if self.sound.bitrate() == 0 {
+					self.gap = pace(self.last_bytes, self.quality, 0);
+				}
+			},
 			Msg::Request(request) => self.request(request),
 		}
 		false
@@ -506,6 +531,11 @@ impl Session {
 				// the old one's pace.
 				self.gap = INTERVAL;
 			},
+			Request::Audio(bitrate) => {
+				if self.live.is_some() {
+					self.set_sound(bitrate);
+				}
+			},
 			Request::Close => {
 				tracing::debug!("screen session closed by the viewer");
 				self.close();
@@ -526,13 +556,28 @@ impl Session {
 	/// Starts (or restarts) sharing.
 	fn start(&mut self, open: Open) {
 		let _span = tracing::debug_span!("screen_open").entered();
-		self.close();
+		self.close_display();
+		if open.audio.is_none() || open.session != self.env {
+			self.set_sound(None);
+		}
 		self.fit = open.fit;
 		self.quality = open.quality;
 		self.env = open.session;
 		// Frames still in flight belong to what was shared before: a viewer
 		// starting over need not acknowledge them.
 		self.acked = self.seq;
+		self.open_display(open.display.as_deref());
+		if self.live.is_some() {
+			if let Some(bitrate) = open.audio {
+				self.set_sound(Some(bitrate));
+			}
+		} else {
+			self.set_sound(None);
+		}
+	}
+
+	/// Opens the named display (or the main display) of the graphical session.
+	fn open_display(&mut self, id: Option<&str>) {
 		let displays = match source::displays(self.env.as_ref()) {
 			Ok(displays) => displays,
 			Err(failure) => {
@@ -542,9 +587,7 @@ impl Session {
 			},
 		};
 		self.out.emit(host(displays.clone()));
-		let chosen = open
-			.display
-			.as_deref()
+		let chosen = id
 			.and_then(|id| displays.iter().find(|d| d.id == id))
 			.or_else(|| displays.iter().find(|d| d.primary))
 			.or_else(|| displays.first());
@@ -586,8 +629,39 @@ impl Session {
 		});
 	}
 
-	/// Stops sharing: releases everything held, then drops the source.
+	/// Changes sound independently of the display and its frame credit.
+	fn set_sound(&mut self, bitrate: Option<NonZeroU32>) {
+		let before = self.sound.bitrate();
+		if let Some(bitrate) = bitrate {
+			let mut out = self.out.fork();
+			let inbox = self.inbox.clone();
+			if let Err(failure) = self.sound.start(self.env.as_ref(), bitrate, move |event| {
+				let stopped = matches!(event, Event::AudioStatus(Some(_)));
+				out.emit(event);
+				out.wake();
+				if stopped {
+					let _ = inbox.send(Msg::AudioStopped);
+				}
+			}) {
+				self.out.emit(Event::AudioStatus(Some(failure)));
+			}
+		} else {
+			self.sound.stop();
+		}
+		let after = self.sound.bitrate();
+		if after != before {
+			self.gap = pace(self.last_bytes, self.quality, after);
+		}
+	}
+
+	/// Stops sharing both the display and any sound.
 	fn close(&mut self) {
+		self.set_sound(None);
+		self.close_display();
+	}
+
+	/// Releases everything held, then drops the display's source.
+	fn close_display(&mut self) {
 		if let Some(mut live) = self.live.take() {
 			Inject { source: &mut *live.source, held: &mut self.held, out: &mut self.out }.release();
 			self.held.pointer = None;
@@ -697,14 +771,20 @@ impl Session {
 		}
 		self.seq += 1;
 		self.last_frame = Some(now);
-		self.gap = pace(bytes(&tiles), self.quality);
+		self.last_bytes = bytes(&tiles);
+		self.gap = pace(self.last_bytes, self.quality, self.sound.bitrate());
 		self.out.emit(Event::Frame { seq: self.seq, tiles });
 	}
 }
 
-/// What this host says it is: its OS, `displays` and the codecs it encodes.
+/// The host's displays, codecs and ability to share sound.
 fn host(displays: Vec<Display>) -> Event {
-	Event::Host { os: source::os(), displays, codecs: Codec::ALL.to_vec() }
+	Event::Host {
+		os: source::os(),
+		displays,
+		codecs: Codec::ALL.to_vec(),
+		audio: audio::available(),
+	}
 }
 
 /// Bytes `tiles` take on the wire, near enough for the bitrate cap.
@@ -721,14 +801,16 @@ fn bytes(tiles: &[Tile]) -> usize {
 		.sum()
 }
 
-/// How long after a frame of `bytes` the next may go under `quality`: the
-/// frame interval, or as long as sending it takes at the bitrate cap.
-fn pace(bytes: usize, quality: Quality) -> Duration {
+/// How long after a frame of `bytes` the next may go: at least the frame
+/// interval, or as long as sending it takes in the bandwidth sound leaves.
+fn pace(bytes: usize, quality: Quality, audio_kbps: u32) -> Duration {
 	let Some(kbps) = quality.bitrate else {
 		return INTERVAL;
 	};
+	let cap = kbps.get();
+	let video = cap.saturating_sub(audio_kbps).max(cap.min(MIN_VIDEO_KBPS));
 	#[expect(clippy::cast_precision_loss, reason = "a frame's bytes are far below 2^52")]
-	let seconds = bytes as f64 * 8.0 / (f64::from(kbps.get()) * 1000.0);
+	let seconds = bytes as f64 * 8.0 / (f64::from(video) * 1000.0);
 	INTERVAL.max(Duration::from_secs_f64(seconds))
 }
 
@@ -791,6 +873,7 @@ impl Inject<'_> {
 			| Request::Fit(_)
 			| Request::Ack(_)
 			| Request::Quality(_)
+			| Request::Audio(_)
 			| Request::Close => {},
 		}
 	}
@@ -847,28 +930,30 @@ impl Inject<'_> {
 		}
 	}
 
-	/// Holds exactly the modifiers of `mods`: presses the left key of each
-	/// one not held, releases the keys of each one held but not wanted.
+	/// Holds exactly the modifiers of `mods`, pressing new ones before
+	/// releasing old ones so a shortcut swap never taps Alt or Win alone.
 	fn mods(&mut self, mods: Mods) {
 		for (modifier, left, right) in MODIFIERS {
-			let (has_left, has_right) =
-				(self.held.keys.contains(&left), self.held.keys.contains(&right));
-			if mods.contains(modifier) {
-				if !has_left && !has_right {
-					self.key(left, true);
-				}
-			} else {
-				if has_left {
+			if mods.contains(modifier)
+				&& !self.held.keys.contains(&left)
+				&& !self.held.keys.contains(&right)
+			{
+				self.key(left, true);
+			}
+		}
+		for (modifier, left, right) in MODIFIERS {
+			if !mods.contains(modifier) {
+				if self.held.keys.contains(&left) {
 					self.key(left, false);
 				}
-				if has_right {
+				if self.held.keys.contains(&right) {
 					self.key(right, false);
 				}
 			}
 		}
 	}
 
-	/// Releases every key (last pressed first) and button held.
+	/// Lets go of all held keys and buttons.
 	fn release(&mut self) {
 		while let Some(&code) = self.held.keys.last() {
 			self.key(code, false);
@@ -1012,6 +1097,32 @@ mod tests {
 			self.within(PATIENCE).expect("an event")
 		}
 
+		/// Takes events until `done` identifies the one the test is waiting for.
+		fn wait_for(&self, mut done: impl FnMut(&Event) -> bool) -> Event {
+			let until = Instant::now() + PATIENCE;
+			loop {
+				let wait = until
+					.checked_duration_since(Instant::now())
+					.expect("wait for event");
+				let event = self.within(wait).expect("an event");
+				if done(&event) {
+					return event;
+				}
+			}
+		}
+
+		/// Other events may arrive, but no sound packet may go out.
+		fn expect_no_audio(&self) {
+			let until = Instant::now() + QUIET;
+			while let Some(wait) = until.checked_duration_since(Instant::now()) {
+				match self.within(wait) {
+					Some(Event::Audio { seq, .. }) => panic!("unexpected audio packet {seq}"),
+					Some(_) => {},
+					None => break,
+				}
+			}
+		}
+
 		/// Opens `open`: checks the host's answer and returns the frame size.
 		fn open(&self, open: Open) -> [u32; 2] {
 			self.send(Request::Open(open));
@@ -1019,6 +1130,7 @@ mod tests {
 				os:       source::os(),
 				displays: synthetic::displays(),
 				codecs:   Codec::ALL.to_vec(),
+				audio:    true,
 			});
 			self.started()
 		}
@@ -1203,6 +1315,68 @@ mod tests {
 	}
 
 	#[test]
+	fn sound_flows_without_frame_credit_and_can_stop_and_resume() {
+		let h = Harness::new();
+		let bitrate = NonZeroU32::new(96);
+		h.open(Open { audio: bitrate, ..Open::default() });
+
+		let channels = usize::from(proto::AUDIO_CHANNELS);
+		let mut decoder = opus_rs::OpusDecoder::new(proto::AUDIO_RATE.cast_signed(), channels)
+			.expect("Opus decoder");
+		let mut pcm = [0.0; proto::AUDIO_FRAME * proto::AUDIO_CHANNELS as usize];
+		let (mut frames, mut seq, mut packets, mut peak) = (0, 0, 0, 0.0_f32);
+		h.wait_for(|event| {
+			match event {
+				Event::Frame { .. } => {
+					frames += 1;
+					assert!(frames <= proto::WINDOW, "frame went out without credit");
+					h.send(Request::Text("x".into()));
+				},
+				Event::Audio { seq: next, data } => {
+					assert_eq!(*next, seq + 1);
+					seq = *next;
+					let n = decoder
+						.decode(data, proto::AUDIO_FRAME, &mut pcm)
+						.expect("Opus packet");
+					assert_eq!(n, proto::AUDIO_FRAME);
+					for sample in &pcm {
+						peak = peak.max(sample.abs());
+					}
+					if frames == proto::WINDOW {
+						packets += 1;
+					}
+				},
+				Event::AudioStatus(Some(failure)) => panic!("sound failed: {failure}"),
+				_ => {},
+			}
+			packets == 3
+		});
+		assert!(peak > 0.01, "the synthetic tone decoded as silence");
+
+		h.send(Request::Audio(None));
+		// Its response follows the stop. Drain any audio already in flight.
+		h.send(Request::Fit(None));
+		h.wait_for(|event| {
+			if let Event::Audio { seq: next, .. } = event {
+				seq = *next;
+			}
+			matches!(event, Event::Started { .. })
+		});
+		h.expect_no_audio();
+
+		h.send(Request::Audio(bitrate));
+		let next = h.wait_for(|event| matches!(event, Event::Audio { .. }));
+		assert!(matches!(next, Event::Audio { seq: next, .. } if next == seq + 1), "{next:?}");
+	}
+
+	#[test]
+	fn sound_does_not_flow_until_requested() {
+		let h = Harness::new();
+		h.open(Open::default());
+		h.expect_no_audio();
+	}
+
+	#[test]
 	fn frames_fit_the_viewer() {
 		let mut h = Harness::new();
 		let scene = synthetic::Scene::new();
@@ -1321,12 +1495,15 @@ mod tests {
 	#[test]
 	fn a_bitrate_cap_spaces_frames_by_their_size() {
 		let capped = |kbps| Quality { bitrate: std::num::NonZeroU32::new(kbps), ..Quality::LOSSY };
-		assert_eq!(pace(10_000_000, Quality::LOSSY), INTERVAL, "no cap: the frame interval");
+		assert_eq!(pace(10_000_000, Quality::LOSSY, 128), INTERVAL, "no cap: the frame interval");
 		// 250 kB at 1 Mbit/s takes two seconds.
-		assert_eq!(pace(250_000, capped(1_000)), Duration::from_secs(2));
+		assert_eq!(pace(250_000, capped(1_000), 0), Duration::from_secs(2));
 		// A small frame still waits the frame interval.
-		assert_eq!(pace(100, capped(1_000)), INTERVAL);
-		assert_eq!(pace(0, capped(1)), INTERVAL);
+		assert_eq!(pace(100, capped(1_000), 0), INTERVAL);
+		assert_eq!(pace(0, capped(1), 0), INTERVAL);
+		// Sound leaves 800 kbps in the first case, the minimum in the second.
+		assert_eq!(pace(100_000, capped(896), 96), Duration::from_secs(1));
+		assert_eq!(pace(16_000, capped(128), 256), Duration::from_secs(1));
 	}
 
 	#[test]
@@ -1412,7 +1589,20 @@ mod tests {
 			Call::Key(Code::LEFT_META, false),
 			Call::Wheel(stencil_math::Vec2::new(0.0, 3.0), true),
 		]);
-		assert_eq!(held(&h.calls(14)), (vec![], vec![]));
+		// Swapping Alt for Meta must press Meta before releasing Alt.
+		let q = Code(0x14);
+		h.send(Request::Key { code: Code::RIGHT_ALT, down: true, mods: Mods::ALT });
+		h.send(Request::Key { code: q, down: true, mods: Mods::META });
+		h.send(Request::Key { code: q, down: false, mods: Mods::NONE });
+		assert_eq!(h.calls_after(14, 6), [
+			Call::Key(Code::RIGHT_ALT, true),
+			Call::Key(Code::LEFT_META, true),
+			Call::Key(Code::RIGHT_ALT, false),
+			Call::Key(q, true),
+			Call::Key(Code::LEFT_META, false),
+			Call::Key(q, false),
+		]);
+		assert_eq!(held(&h.calls(20)), (vec![], vec![]));
 	}
 
 	#[test]
@@ -1538,6 +1728,7 @@ mod tests {
 			os:       source::os(),
 			displays: synthetic::displays(),
 			codecs:   Codec::ALL.to_vec(),
+			audio:    true,
 		});
 
 		h.send(Request::Key { code: Code(0x09), down: true, mods: Mods::NONE });
