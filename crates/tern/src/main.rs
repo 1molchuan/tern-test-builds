@@ -126,6 +126,16 @@ static TAG_MIMALLOC_MEMORY: extern "C" fn() = {
 /// `tern sandbox` holds a pane to its tab's limits
 /// ([`stencil_tern::sandbox`]); everything else is the app's command line.
 fn main() -> ExitCode {
+	let command = std::env::args().nth(1);
+	// An extension owns this process and its inherited pipes. Never detach
+	// it, hand its arguments to another Tern, or start a daemon or pane.
+	#[cfg(desktop)]
+	if command
+		.as_deref()
+		.is_some_and(stencil_window::cli::child_flag)
+	{
+		return stencil_tern::view::app::main();
+	}
 	// The launch timing starts here, not in the runtime's `main`: the
 	// window's startup timeline counts the waits below too
 	// (`stencil_window::perf`).
@@ -154,7 +164,6 @@ fn main() -> ExitCode {
 			}
 		}
 	}
-	let command = std::env::args().nth(1);
 	#[cfg(windows)]
 	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
 	// Mesa reads its software switch from the environment, which only a

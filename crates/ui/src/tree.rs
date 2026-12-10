@@ -361,6 +361,7 @@ impl From<usize> for AttrValue {
 /// `:focus-within` match against, maintained by [`crate::input`], and
 /// `:-stencil-backdrop-dark` / `-light` / `-busy`, maintained by
 /// [`crate::sense`].
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ElementState(u8);
 

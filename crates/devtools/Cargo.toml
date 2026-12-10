@@ -33,6 +33,7 @@ stencil-cfg.workspace = true
 jiff.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 # The extension that plugs the devtools into every app's windows, and the
@@ -48,12 +49,16 @@ stencil-textbuf = { workspace = true, optional = true }
 stencil-theme-geist.workspace = true
 stencil-thread.workspace = true
 stencil-trace.workspace = true
-stencil-ui = { workspace = true, features = ["inspect"] }
-stencil-window.workspace = true
+stencil-ui = { workspace = true, features = ["inspect", "serde"] }
+stencil-window = { workspace = true, features = ["serde"] }
 stencil-webview = { workspace = true, optional = true }
 tracing.workspace = true
 # The Console's Luau VM (mlua has no wasm32-unknown-unknown backend).
 mlua = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+ciborium = "0.2.2"
+stencil-harness.workspace = true
 
 [dev-dependencies]
 stencil-harness.workspace = true

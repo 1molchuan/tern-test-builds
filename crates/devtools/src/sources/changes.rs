@@ -1,10 +1,10 @@
 //! The Changes drawer: per stylesheet the devtools edited, a unified diff
 //! of its original text against the current one (+/− line tints, old and new
 //! line numbers), Revert per sheet, Copy all changes, an empty state.
-//! Sections are keyed by their texts (`Rc` identity) and rebuilt only when
-//! those change.
+//! Unchanged texts keep their diff sections, even across a publication
+//! from another process.
 
-use std::{fmt::Write as _, rc::Rc};
+use std::{fmt::Write as _, sync::Arc};
 
 use stencil_diff::{Hunk, structured_patch_hunks};
 use stencil_i18n::tr;
@@ -26,9 +26,9 @@ struct Section {
 	/// The sheet.
 	name:     String,
 	/// Its original text when rendered.
-	original: Rc<str>,
+	original: Arc<str>,
 	/// Its current text when rendered.
-	source:   Rc<str>,
+	source:   Arc<str>,
 	/// The section element.
 	node:     NodeId,
 }
@@ -86,14 +86,14 @@ impl Drawer {
 }
 
 /// The edited sheets: name, original and current text, in model order.
-fn edited(dt: &Front) -> Vec<(String, Rc<str>, Rc<str>)> {
+fn edited(dt: &Front) -> Vec<(String, Arc<str>, Arc<str>)> {
 	dt.model()
 		.sources
 		.sheets
 		.iter()
 		.filter_map(|s| {
 			let original = s.original.as_ref()?;
-			Some((s.name.clone(), Rc::clone(original), Rc::clone(&s.source)))
+			Some((s.name.clone(), Arc::clone(original), Arc::clone(&s.source)))
 		})
 		.collect()
 }
@@ -115,7 +115,7 @@ pub(super) fn render(dt: &mut Front) {
 	let mut old = std::mem::take(&mut d.sections);
 	for (name, original, source) in sheets {
 		let reuse = old.iter().position(|s| {
-			s.name == name && Rc::ptr_eq(&s.original, &original) && Rc::ptr_eq(&s.source, &source)
+			s.name == name && s.original == original && s.source == source
 		});
 		let section = if let Some(at) = reuse {
 			old.remove(at)

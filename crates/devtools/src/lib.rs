@@ -34,8 +34,11 @@
 //!
 //! The inspected document's [`Devtools`] extension owns an [`Inspector`]
 //! (the agent, like Chrome's renderer-side `DevTools` agent); the devtools
-//! window owns a [`Front`] (the front-end). Both run on the UI thread and
-//! share one [`Link`]:
+//! window owns a [`Front`] (the front-end). In desktop windows the front-end
+//! runs in its own process: requests cross inherited pipes in order, and
+//! a slow front-end receives the latest changed panel models without making
+//! the inspected window wait for layout, painting or a pipe write. Headless,
+//! both documents share one [`Link`] and the session's virtual clock:
 //!
 //! ```text
 //!  devtools window                         inspected window
@@ -80,6 +83,8 @@ pub mod application;
 pub mod audits;
 #[cfg(native)]
 pub mod console;
+#[cfg(desktop)]
+mod desktop;
 #[cfg(native)]
 pub mod device;
 #[cfg(native)]
@@ -96,6 +101,8 @@ pub mod link;
 #[cfg(native)]
 pub mod memory;
 #[cfg(native)]
+mod native_path;
+#[cfg(native)]
 pub mod node;
 #[cfg(native)]
 pub mod overlay;
@@ -103,6 +110,8 @@ pub mod overlay;
 pub mod perf;
 #[cfg(native)]
 pub mod recorder;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod remote;
 #[cfg(native)]
 pub mod rendering;
 #[cfg(all(feature = "sources", native))]

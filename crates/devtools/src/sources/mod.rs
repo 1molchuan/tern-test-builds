@@ -4,7 +4,7 @@
 //!
 //! The agent republishes the sheet list only when the document's sheet set
 //! or [`crate::edits::Edits::version`] changes; sheet text is shared as
-//! `Rc<str>` and reused while a sheet is unchanged, so an idle panel copies
+//! `Arc<str>` and reused while a sheet is unchanged, so an idle panel copies
 //! nothing. Snippets, open editors and the source-file lookup live in the
 //! front-end ([`view`]).
 
@@ -13,7 +13,7 @@ pub mod disk;
 mod editor;
 pub mod view;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use stencil_i18n::tr;
 
@@ -26,7 +26,7 @@ use crate::{
 const REFRESH_MS: f64 = 100.0;
 
 /// Where a stylesheet comes from (the navigator's groups under Page).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Group {
 	/// The engine's built-in `ua.css` (read-only).
 	UserAgent,
@@ -70,16 +70,16 @@ impl Group {
 }
 
 /// One stylesheet of the inspected document.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Sheet {
 	/// Its name (`theme.css`).
 	pub name:     String,
 	/// Where it comes from.
 	pub group:    Group,
 	/// Its current text.
-	pub source:   Rc<str>,
+	pub source:   Arc<str>,
 	/// Its text before the devtools first edited it; `None` while unedited.
-	pub original: Option<Rc<str>>,
+	pub original: Option<Arc<str>>,
 }
 
 impl Sheet {
@@ -90,7 +90,7 @@ impl Sheet {
 }
 
 /// A parse error of the last text applied to a sheet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SheetError {
 	/// The sheet.
 	pub sheet:   String,
@@ -103,7 +103,7 @@ pub struct SheetError {
 }
 
 /// What the Sources panel and the Changes drawer show.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version: u64,
@@ -121,7 +121,7 @@ impl Model {
 }
 
 /// What the Sources panel and the Changes drawer ask of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Replaces sheet `sheet`'s text with `source` (through the shared
 	/// edits, so Changes shows it); parse errors are published and logged.
@@ -229,12 +229,12 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 			&& state.signature.get(i) == signature.get(i)
 			&& model.sheets.get(i).is_some_and(|m| m.name == info.name);
 		let source = match old {
-			Some(m) if unchanged || &*m.source == info.source => Rc::clone(&m.source),
-			_ => Rc::from(info.source),
+			Some(m) if unchanged || &*m.source == info.source => Arc::clone(&m.source),
+			_ => Arc::from(info.source),
 		};
 		let original = cx.core.edits.original(info.name).map(|text| match old {
-			Some(Sheet { original: Some(o), .. }) => Rc::clone(o),
-			_ => Rc::from(text),
+			Some(Sheet { original: Some(o), .. }) => Arc::clone(o),
+			_ => Arc::from(text),
 		});
 		next.push(Sheet {
 			name: info.name.to_owned(),

@@ -16,7 +16,7 @@ use stencil_thread::{Builder, Qos};
 use stencil_ui::gfx::Surface;
 use stencil_ui::gfx::{Gpu, GpuOptions};
 
-use crate::{App, DocWindow};
+use crate::{App, Doc, DocWindow};
 
 impl<A: App> DocWindow<A> {
 	/// The app's main window, opened with `options` ([`App::window`]'s, as
@@ -49,9 +49,12 @@ const OPENS_WHEN_READY: bool = cfg!(target_os = "ios");
 /// The GPU device opening on a thread of its own ([`open_gpu`]).
 pub struct GpuOpening {
 	/// The thread: the device, or its error as text.
-	thread: JoinHandle<Result<Gpu, String>>,
+	thread:  JoinHandle<Result<Gpu, String>>,
+	/// The app's GPU settings if the first API cannot present to the window.
+	#[cfg(target_os = "linux")]
+	options: fn() -> GpuOptions,
 	/// Who the thread wakes as it ends.
-	waker:  Arc<Mutex<Waker>>,
+	waker:   Arc<Mutex<Waker>>,
 }
 
 /// Who [`GpuOpening`]'s thread wakes as it ends.
@@ -121,7 +124,12 @@ pub fn open_gpu(app: fn() -> GpuOptions) -> std::io::Result<GpuOpening> {
 		}
 		gpu
 	})?;
-	Ok(GpuOpening { thread, waker })
+	Ok(GpuOpening {
+		thread,
+		waker,
+		#[cfg(target_os = "linux")]
+		options: app,
+	})
 }
 
 /// Opens the device `options` pick, on the display server connection the
@@ -157,7 +165,12 @@ fn open(options: GpuOptions) -> Result<Gpu, stencil_ui::gfx::Error> {
 /// from either, `gpu` and none: the window refuses it as it attaches,
 /// saying why.
 #[cfg(target_os = "linux")]
-fn presentable<A: App>(gpu: Gpu, host: &Host, translucent: bool) -> (Gpu, Option<Surface>) {
+fn presentable(
+	gpu: Gpu,
+	host: &Host,
+	translucent: bool,
+	options: fn() -> GpuOptions,
+) -> (Gpu, Option<Surface>) {
 	let error = match crate::window::checked_surface(&gpu, host, translucent) {
 		Ok(surface) => return (gpu, Some(surface)),
 		Err(error) => error,
@@ -168,7 +181,7 @@ fn presentable<A: App>(gpu: Gpu, host: &Host, translucent: bool) -> (Gpu, Option
 		"the gpu cannot present to the window; trying another graphics api"
 	);
 	let without = Some(gpu.api());
-	let other = crate::gpu_options(A::gpu_options())
+	let other = crate::gpu_options(options())
 		.map_err(|err| err.to_string())
 		.and_then(|options| open(GpuOptions { without, ..options }).map_err(|err| err.to_string()));
 	let other = match other {
@@ -205,27 +218,62 @@ fn presentable<A: App>(gpu: Gpu, host: &Host, translucent: bool) -> (Gpu, Option
 /// `opens` once it attached; never returns. The window waits for `gpu` only
 /// when it attaches, so the platform launches while the device opens.
 pub fn run<A: App>(app: Box<A>, gpu: GpuOpening, opens: Vec<Event>) -> ! {
+	run_window(A::NAME, Some(A::DISPLAY_NAME), A::window(), gpu, move |gpu, options| {
+		DocWindow::app(gpu, app, options).opening(opens)
+	})
+}
+
+/// Runs a standalone desktop process with an extension's document as its
+/// root window, using the same GPU opening and platform callbacks as an app.
+///
+/// # Errors
+/// The GPU-opening thread could not start.
+#[cfg(desktop)]
+pub fn run_child<D: Doc>(
+	name: &'static str,
+	doc: D,
+	extensions: crate::Extensions<D>,
+	options: WindowOptions,
+	gpu: fn() -> GpuOptions,
+) -> std::io::Result<std::convert::Infallible> {
+	let gpu = open_gpu(gpu)?;
+	run_window(name, None, options, gpu, move |gpu, options| {
+		DocWindow::new(gpu, Box::new(doc), extensions, options).named(name)
+	})
+}
+
+fn run_window<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static>(
+	name: &'static str,
+	display: Option<&'static str>,
+	options: WindowOptions,
+	gpu: GpuOpening,
+	build: F,
+) -> ! {
 	crate::i18n::init_system_locale();
-	let options = crate::window::shown(&A::window());
-	stencil_platform::run(options.clone(), Launch::<A> {
-		pending: Some((app, gpu, options, opens)),
-		waited:  Vec::new(),
-		window:  None,
+	let options = crate::window::shown(&options);
+	stencil_platform::run(options.clone(), Launch {
+		name,
+		display,
+		pending: Some((build, gpu, options)),
+		waited: Vec::new(),
+		window: None,
 	})
 }
 
 /// The device `opening` opened, waiting for it; alerts and exits the process
 /// when there is none.
-fn opened<A: App>(opening: GpuOpening) -> Gpu {
+fn opened(opening: GpuOpening, name: &str, display: Option<&str>) -> Gpu {
 	let joined = tracing::debug_span!("gpu_join").entered();
 	let gpu = match opening.thread.join() {
 		Ok(Ok(gpu)) => gpu,
 		Ok(Err(err)) => {
-			tracing::error!(app = A::NAME, error = %err, "no GPU");
-			stencil_sys::console::alert(
-				A::DISPLAY_NAME,
-				&stencil_i18n::tr!("gpu.unavailable", error = err,),
-			);
+			tracing::error!(app = name, error = %err, "no GPU");
+			let message = stencil_i18n::tr!("gpu.unavailable", error = err,);
+			if let Some(display) = display {
+				stencil_sys::console::alert(display, &message);
+			} else {
+				stencil_trace::errln!("{name}: {message}");
+			}
 			std::process::exit(1);
 		},
 		Err(panic) => std::panic::resume_unwind(panic),
@@ -241,26 +289,31 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 /// the [`DocWindow`] every callback goes to (the platform drops events and
 /// resizes before attaching, and a window waiting for its device keeps the
 /// events, [`OPENS_WHEN_READY`]).
-struct Launch<A: App> {
+struct Launch<D: Doc, F> {
+	/// The process's window role and its label for launch failures.
+	name:    &'static str,
+	display: Option<&'static str>,
 	/// What the window is built from once it opens.
-	pending: Option<(Box<A>, GpuOpening, WindowOptions, Vec<Event>)>,
+	pending: Option<(F, GpuOpening, WindowOptions)>,
 	/// Events that came while the attached window waited for its device,
 	/// delivered once it opens.
 	waited:  Vec<Event>,
 	/// The window, once open.
-	window:  Option<DocWindow<A>>,
+	window:  Option<DocWindow<D>>,
 }
 
-impl<A: App> Launch<A> {
+impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 	/// Opens the window on `host` with the device, waiting for it if need be.
-	fn open(&mut self, host: &mut Host) -> Option<&mut DocWindow<A>> {
-		let (app, gpu, options, opens) = self.pending.take()?;
-		let gpu = opened::<A>(gpu);
-		tracing::info!(app = A::NAME, "window opening");
+	fn open(&mut self, host: &mut Host) -> Option<&mut DocWindow<D>> {
+		let (build, gpu, options) = self.pending.take()?;
+		#[cfg(target_os = "linux")]
+		let gpu_options = gpu.options;
+		let gpu = opened(gpu, self.name, self.display);
+		tracing::info!(app = self.name, "window opening");
 		let _span = tracing::debug_span!("window_attach").entered();
 		#[cfg(target_os = "linux")]
-		let (gpu, surface) = presentable::<A>(gpu, host, options.translucent());
-		let window = DocWindow::app(Rc::new(gpu), app, &options).opening(opens);
+		let (gpu, surface) = presentable(gpu, host, options.translucent(), gpu_options);
+		let window = build(Rc::new(gpu), &options);
 		#[cfg(target_os = "linux")]
 		let window = match surface {
 			Some(surface) => window.presenting(surface),
@@ -272,7 +325,9 @@ impl<A: App> Launch<A> {
 	}
 }
 
-impl<A: App> stencil_platform::App for Launch<A> {
+impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static> stencil_platform::App
+	for Launch<D, F>
+{
 	fn attached(&mut self, host: &mut Host) {
 		if OPENS_WHEN_READY
 			&& self
@@ -280,7 +335,7 @@ impl<A: App> stencil_platform::App for Launch<A> {
 				.as_ref()
 				.is_some_and(|(_, gpu, ..)| gpu.wake_when_ready(host.proxy()))
 		{
-			tracing::info!(app = A::NAME, "window waiting for the gpu device");
+			tracing::info!(app = self.name, "window waiting for the gpu device");
 			return;
 		}
 		self.open(host);

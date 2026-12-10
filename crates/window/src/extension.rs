@@ -188,6 +188,13 @@ pub struct PopupEnded {
 /// doing nothing; a driver calls each hook of each extension at most once
 /// per frame and per input event.
 pub trait Extension<A: 'static>: 'static {
+	/// The standalone window this extension runs when the executable is
+	/// relaunched with its private `--stencil-…` flag.
+	#[cfg(desktop)]
+	fn child(&self, _flag: &str) -> Option<crate::cli::Child> {
+		None
+	}
+
 	/// Runs after each update of the document (every driver): returns
 	/// whether it changed the document, so another frame is needed.
 	fn updated(&mut self, _doc: &mut Document) -> bool {
@@ -392,6 +399,12 @@ impl<A: 'static> Extensions<A> {
 	pub fn with(mut self, extension: impl Extension<A>) -> Self {
 		self.list.push(Box::new(extension));
 		self
+	}
+
+	/// The extension handling a standalone child launch.
+	#[cfg(desktop)]
+	pub(crate) fn child(&self, flag: &str) -> Option<crate::cli::Child> {
+		self.list.iter().find_map(|extension| extension.child(flag))
 	}
 
 	/// How many there are.

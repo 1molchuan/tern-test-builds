@@ -63,6 +63,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A busy DevTools window no longer holds up drawing or input in the window it inspects
+
 #### omp & agent chats
 
 - Moving the caret through a word in a chat draft no longer pushes the last word onto an extra line

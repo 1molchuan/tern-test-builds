@@ -38,23 +38,57 @@ const HISTORY: usize = 5;
 /// reaches the document, and [`Inspector::frame`] with each frame's timing;
 /// once [`Inspector::closed`], [`Inspector::detach`] and drop it.
 pub struct Inspector {
-	/// Shared with the front-end.
-	link:  Shared,
+	/// The published model, shared directly only in a headless session.
+	link:              Shared,
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub(crate) remote: Option<crate::remote::Session>,
 	/// State every domain shares.
-	core:  Core,
+	core:              Core,
 	/// Each domain's agent state.
-	agent: Agent,
+	agent:             Agent,
 }
 
 impl Inspector {
 	/// An agent and the devtools front-end it serves, for a window titled
 	/// `title`.
 	pub fn open(title: &str) -> (Self, Front) {
-		let link: Shared = Rc::new(RefCell::new(Link::default()));
-		title.clone_into(&mut link.borrow_mut().model.title);
-		let front = Front::new(Rc::clone(&link));
-		let inspector = Self { link, core: Core::default(), agent: Agent::default() };
+		let inspector = Self::new(title);
+		let front = Front::new(Rc::clone(&inspector.link));
 		(inspector, front)
+	}
+
+	fn new(title: &str) -> Self {
+		let link = Link {
+			model: crate::Model { title: title.to_owned(), ..Default::default() },
+			..Default::default()
+		};
+		Self {
+			link: Rc::new(RefCell::new(link)),
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			remote: None,
+			core: Core::default(),
+			agent: Agent::default(),
+		}
+	}
+
+	/// Starts a front-end without constructing its document on the inspected
+	/// thread.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub(crate) fn desktop(title: &str, wake: Wake) -> std::io::Result<Self> {
+		let mut inspector = Self::new(title);
+		let mut remote = crate::remote::Session::spawn(wake)?;
+		remote.publish(&inspector.link.borrow().model);
+		inspector.remote = Some(remote);
+		Ok(inspector)
+	}
+
+	/// Applies remote input before checking for a closed inspector or serving
+	/// the target.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub(crate) fn receive(&self) {
+		if let Some(remote) = &self.remote {
+			remote.receive(&mut self.link.borrow_mut());
+		}
 	}
 
 	/// Mirrors only warnings and errors from the process log into the Console.
@@ -125,6 +159,13 @@ impl Inspector {
 		// serve.
 		let mut link = self.link.borrow_mut();
 		link.model = model;
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(remote) = &mut self.remote {
+			if published || remote.locale_changed() {
+				remote.publish(&link.model);
+			}
+			return again;
+		}
 		if published {
 			link.wake_front();
 		}
@@ -307,7 +348,19 @@ impl Agent {
 }
 
 /// How serious a [`Log`] line is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+	Clone,
+	Copy,
+	Debug,
+	Default,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Hash,
+	serde::Serialize,
+	serde::Deserialize,
+)]
 pub enum Level {
 	/// `tracing::debug!` and finer.
 	Debug,
@@ -473,6 +526,25 @@ mod tests {
 	use stencil_window::Driver as _;
 
 	use crate::{Request, testing::Pair};
+
+	#[test]
+	fn stale_front_edits_leave_replacement_nodes_alone() {
+		let mut p = Pair::default();
+		let doc = p.target.document();
+		let old = doc.create(Tag::Div);
+		doc.append(doc.body(), old);
+		p.send(Request::Elements(crate::elements::Request::SetText {
+			node: old,
+			text: "stale".into(),
+		}));
+		let doc = p.target.document();
+		doc.remove(old);
+		let new = doc.create(Tag::Div);
+		doc.set_text(new, "replacement");
+		doc.append(doc.body(), new);
+		p.settle();
+		assert_eq!(p.target.document().text_content(new), "replacement");
+	}
 
 	#[test]
 	fn picking_selects_the_element_under_the_press_and_keeps_it_from_the_app() {

@@ -115,7 +115,7 @@ pub const PRESETS: &[Preset] = &[
 ];
 
 /// What the Device toolbar panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:  u64,
@@ -130,7 +130,7 @@ pub struct Model {
 }
 
 /// What the Device toolbar panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Resizes the viewport; `scale` sets the device pixel ratio (headless
 	/// only), `None` keeps it.

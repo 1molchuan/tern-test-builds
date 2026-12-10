@@ -154,7 +154,7 @@ fn markup(ui: &mut Ui<Front>, line: NodeId, r: &Row) {
 			ui.set_attr(t, "title", r.text.clone());
 		},
 		RowKind::Pseudo => {
-			span(ui, line, "dt-el-pseudo", r.tag);
+			span(ui, line, "dt-el-pseudo", &r.tag);
 		},
 		RowKind::Close => {
 			span(ui, line, "dt-tag", &format!("</{}>", r.tag));
@@ -687,7 +687,7 @@ fn tree_key(dt: &mut Front, ev: &mut Event) {
 						label:        if r.kind == RowKind::Text {
 							&r.text
 						} else {
-							r.tag
+							&r.tag
 						},
 					}
 				})
@@ -706,7 +706,7 @@ fn tree_key(dt: &mut Front, ev: &mut Event) {
 					depth:        usize::from(r.depth),
 					has_children: r.kind == RowKind::Open && r.has_children,
 					open:         r.open,
-					label:        r.tag,
+					label:        &r.tag,
 				})
 				.collect();
 			let keys: Vec<_> = (0..rows.len()).collect();
@@ -1148,7 +1148,7 @@ fn render_layout(dt: &mut Front) {
 				),
 			);
 			ui.set_attr(check, "title", stencil_i18n::tr!("inspect.elements.show_overlay"));
-			if let Some(color) = c.color {
+			if let Some(color) = c.color.as_deref() {
 				ui.set_style(check, format!("--sw:{color}"));
 			}
 			ui.append(row, check);

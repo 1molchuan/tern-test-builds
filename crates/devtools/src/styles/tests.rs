@@ -262,7 +262,7 @@ fn computed_lists_values_with_their_declarations_and_the_box_model() {
 	let row = styles
 		.computed
 		.iter()
-		.find(|c| c.property == Property::Color)
+		.find(|c| c.property == Property::Color.name())
 		.expect("color");
 	assert!(row.declared);
 	let trace: Vec<(&str, bool)> = row
@@ -274,7 +274,7 @@ fn computed_lists_values_with_their_declarations_and_the_box_model() {
 	let unset = styles
 		.computed
 		.iter()
-		.find(|c| c.property == Property::ZIndex)
+		.find(|c| c.property == Property::ZIndex.name())
 		.expect("z-index");
 	assert!(!unset.declared);
 	let boxes = styles.boxes.as_ref().expect("a box");

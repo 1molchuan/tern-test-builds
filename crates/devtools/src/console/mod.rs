@@ -37,7 +37,7 @@ pub const LIMIT: usize = 1000;
 const POLL: [f64; 2] = [1000.0, 250.0];
 
 /// What the Console panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:    u64,
@@ -63,7 +63,7 @@ pub struct Model {
 }
 
 /// What an [`Entry`] is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
 	/// Code the REPL ran, echoed.
 	Input,
@@ -75,7 +75,7 @@ pub enum Kind {
 }
 
 /// One line of the console.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
 	/// Its number: increasing, never reused.
 	pub seq:    u64,
@@ -99,7 +99,7 @@ pub struct Entry {
 }
 
 /// The type of a [`Remote`] value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ValueKind {
 	/// `nil`.
 	Nil,
@@ -122,7 +122,7 @@ pub enum ValueKind {
 }
 
 /// A Luau value as the console shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Remote {
 	/// Its type.
 	pub kind: ValueKind,
@@ -135,7 +135,7 @@ pub struct Remote {
 }
 
 /// One child of an expanded value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Prop {
 	/// Its key (`name`, `1`, `[true]`).
 	pub key:   String,
@@ -144,7 +144,7 @@ pub struct Prop {
 }
 
 /// Tab completion for the prompt.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Completion {
 	/// The prompt text before the caret it answers.
 	pub input: String,
@@ -156,7 +156,7 @@ pub struct Completion {
 
 /// What the Console panel (and Sources' snippets, Elements' "Store as
 /// global variable") ask of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Evaluates Luau `code` against the inspected document, echoing it
 	/// and its result or error to the console.

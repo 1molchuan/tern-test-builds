@@ -7,7 +7,7 @@ use stencil_window::FrameTiming;
 /// One frame of the inspected window, in ms of wall time per phase unless
 /// noted: what `stencil-window`'s frame timing records, handed to
 /// [`Inspector::frame`](crate::Inspector::frame) while the devtools are open.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FrameStats {
 	/// When the frame ran, on [`Driver::now`](stencil_window::Driver::now)'s
 	/// clock.

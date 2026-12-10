@@ -11,6 +11,7 @@ pub fn secs_to_ms(secs: f32) -> f64 {
 
 /// Whether an effect applies outside its active interval (`fill` /
 /// `animation-fill-mode`).
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Fill {
 	/// Applies only while active.
@@ -37,6 +38,7 @@ impl Fill {
 }
 
 /// Playback direction per iteration (`direction` / `animation-direction`).
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Direction {
 	/// Every iteration plays forwards.

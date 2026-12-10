@@ -22441,6 +22441,9 @@ DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
 - bzip2-rs 0.1.2 (MIT OR Apache-2.0, https://github.com/paolobarbolini/bzip2-rs): LICENSE-APACHE
+- ciborium 0.2.2 (Apache-2.0, https://github.com/enarx/ciborium): LICENSE
+- ciborium-io 0.2.2 (Apache-2.0, https://github.com/enarx/ciborium): LICENSE
+- ciborium-ll 0.2.2 (Apache-2.0, https://github.com/enarx/ciborium): LICENSE
 - codespan-reporting 0.13.1 (Apache-2.0, https://github.com/brendanzab/codespan): LICENSE
 - dugong 0.9.2 (MIT OR Apache-2.0, https://github.com/Latias94/merman): LICENSE-APACHE
 - dugong-graphlib 0.9.2 (MIT OR Apache-2.0, https://github.com/Latias94/merman): LICENSE-APACHE

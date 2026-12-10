@@ -39,7 +39,7 @@ pub const MAX_LISTENERS: usize = 12;
 const LINKS: usize = 50;
 
 /// Where an issue points.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Target {
 	/// An element: its label (`button.tb-btn`) and a detail (`2.1:1`).
 	Node {
@@ -66,7 +66,7 @@ pub enum Target {
 }
 
 /// One failed audit.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Issue {
 	/// What is wrong (`Buttons do not have an accessible name`).
 	pub title:   String,
@@ -81,7 +81,7 @@ pub struct Issue {
 }
 
 /// One category's result.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Category {
 	/// `Accessibility`, `Performance`, `Best practices`.
 	pub name:   std::borrow::Cow<'static, str>,
@@ -94,7 +94,7 @@ pub struct Category {
 }
 
 /// What the Audits panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:    u64,
@@ -107,7 +107,7 @@ pub struct Model {
 }
 
 /// What the Audits panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Audits the document now.
 	Run,

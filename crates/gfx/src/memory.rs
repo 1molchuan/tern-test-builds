@@ -6,6 +6,7 @@
 use crate::FragmentId;
 
 /// Bytes of the GPU resources a group of canvases holds, by role.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CanvasMemory {
 	/// Canvases counted.

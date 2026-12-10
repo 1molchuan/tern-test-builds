@@ -47,7 +47,7 @@ const LAYOUT_LAYER: &str = "layout";
 const LAYOUT_COLORS: &[&str] = &["#a855f7", "#0ea5e9", "#ec4899", "#10b981", "#f59e0b", "#ef4444"];
 
 /// What a [`Row`] shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RowKind {
 	/// An element's opening tag (with its closing tag when it is inline or
 	/// collapsed).
@@ -61,7 +61,9 @@ pub enum RowKind {
 }
 
 /// What a row's element is, as small pills after its tag.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Badges(u8);
 
 impl Badges {
@@ -104,7 +106,7 @@ impl Badges {
 }
 
 /// One line of the Elements tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
 	/// The node it shows.
 	pub node:         NodeId,
@@ -113,7 +115,8 @@ pub struct Row {
 	/// What it shows.
 	pub kind:         RowKind,
 	/// The tag name (`::before` for pseudo rows, empty for text).
-	pub tag:          &'static str,
+	#[serde(deserialize_with = "node::tag_name")]
+	pub tag:          Cow<'static, str>,
 	/// Attributes as shown: `id`, `class`, the rest in order, `style`.
 	/// Presence-only attributes have an empty value.
 	pub attrs:        Vec<(String, String)>,
@@ -130,7 +133,7 @@ pub struct Row {
 }
 
 /// A breadcrumb: an ancestor of the selection (or itself).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Crumb {
 	/// The element.
 	pub node:  NodeId,
@@ -139,7 +142,7 @@ pub struct Crumb {
 }
 
 /// The search bar's state.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Search {
 	/// The query.
 	pub query:   String,
@@ -150,7 +153,7 @@ pub struct Search {
 }
 
 /// A flex or grid container in the Layout pane.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Container {
 	/// The element.
 	pub node:  NodeId,
@@ -159,11 +162,11 @@ pub struct Container {
 	/// A grid (else flex) container.
 	pub grid:  bool,
 	/// Its overlay outline shows, in this color.
-	pub color: Option<&'static str>,
+	pub color: Option<Cow<'static, str>>,
 }
 
 /// The Layout pane.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Layout {
 	/// Every flex and grid container, in document order.
 	pub containers: Vec<Container>,
@@ -172,7 +175,7 @@ pub struct Layout {
 }
 
 /// One handler in the Event Listeners pane.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Listener {
 	/// The element it is on.
 	pub node:    NodeId,
@@ -183,7 +186,7 @@ pub struct Listener {
 }
 
 /// Handlers of one event kind.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ListenerGroup {
 	/// The kind.
 	pub kind:      EventKind,
@@ -194,7 +197,7 @@ pub struct ListenerGroup {
 }
 
 /// The Event Listeners pane.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Listeners {
 	/// Ancestors' handlers are listed too.
 	pub ancestors: bool,
@@ -203,7 +206,7 @@ pub struct Listeners {
 }
 
 /// A titled group of the Properties pane.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Section {
 	/// Its title.
 	pub title: std::borrow::Cow<'static, str>,
@@ -212,7 +215,7 @@ pub struct Section {
 }
 
 /// What the Elements panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:     u64,
@@ -243,7 +246,7 @@ pub struct Model {
 }
 
 /// What Copy puts on the clipboard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Copy {
 	/// The subtree as indented HTML-ish text.
 	Element,
@@ -255,7 +258,7 @@ pub enum Copy {
 
 /// What the Elements panel (and the Styles pane's `:hov` and `.cls`) ask of
 /// the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Forces `flag` (`:hover`, `:active`, `:focus`, `:focus-visible`,
 	/// `:focus-within`) on `node`, or stops forcing it.
@@ -344,6 +347,37 @@ pub enum Request {
 	RemoveListeners(NodeId, EventKind),
 }
 
+impl Request {
+	/// The target may have removed the node since the inspector displayed it.
+	const fn node(&self) -> Option<NodeId> {
+		match self {
+			Self::ForceState { node, .. }
+			| Self::ToggleClass { node, .. }
+			| Self::SetAttr { node, .. }
+			| Self::RemoveAttr { node, .. }
+			| Self::RenameAttr { node, .. }
+			| Self::SetText { node, .. }
+			| Self::Expand(node, _)
+			| Self::ExpandRecursive(node)
+			| Self::CollapseChildren(node)
+			| Self::Remove(node)
+			| Self::ToggleHidden(node)
+			| Self::Duplicate(node)
+			| Self::Move(node, _)
+			| Self::ScrollIntoView(node)
+			| Self::Focus(node)
+			| Self::Copy(node, _)
+			| Self::LayoutOverlay(node, _)
+			| Self::RemoveListeners(node, _) => Some(*node),
+			Self::Undo
+			| Self::Redo
+			| Self::Search(_)
+			| Self::SearchStep(_)
+			| Self::ListenerAncestors(_) => None,
+		}
+	}
+}
+
 /// An undoable DOM edit.
 #[derive(Debug)]
 enum Edit {
@@ -406,6 +440,9 @@ pub struct State {
 
 /// Applies `request`.
 pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, request: Request) {
+	if request.node().is_some_and(|node| !cx.doc().contains(node)) {
+		return;
+	}
 	state.dirty = true;
 	match request {
 		Request::ForceState { node, flag, on } => force(state, cx, node, flag, on),
@@ -726,6 +763,12 @@ fn apply(doc: &mut Document, edit: &Edit, forward: bool) {
 		if forward { new } else { old }
 	}
 	match edit {
+		Edit::Attr { node, .. }
+		| Edit::Classes { node, .. }
+		| Edit::Style { node, .. }
+		| Edit::Text { node, .. }
+		| Edit::Place { node, .. }
+			if !doc.contains(*node) => {},
 		Edit::Attr { node, name, old, new } => match pick(forward, old, new) {
 			Some(value) => doc.set_attr(*node, name, value.clone()),
 			None => doc.remove_attr(*node, name),
@@ -754,11 +797,14 @@ fn apply(doc: &mut Document, edit: &Edit, forward: bool) {
 
 /// Puts `node` at `at` (detached for `None`).
 fn place(doc: &mut Document, node: NodeId, at: Place) {
+	if at.is_some_and(|(parent, _)| !doc.contains(parent)) {
+		return;
+	}
 	if doc.parent(node).is_some() {
 		doc.detach(node);
 	}
 	if let Some((parent, next)) = at {
-		let next = next.filter(|n| doc.parent(*n) == Some(parent));
+		let next = next.filter(|n| doc.contains(*n) && doc.parent(*n) == Some(parent));
 		doc.insert_before(parent, node, next);
 	}
 }
@@ -1063,7 +1109,7 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &HashSet<NodeId>, out
 					node,
 					depth,
 					kind: RowKind::Close,
-					tag,
+					tag: tag.into(),
 					attrs: Vec::new(),
 					text: String::new(),
 					has_children: true,
@@ -1085,7 +1131,7 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &HashSet<NodeId>, out
 						node,
 						depth,
 						kind: RowKind::Text,
-						tag: "",
+						tag: "".into(),
 						attrs: Vec::new(),
 						text: clip(text, TEXT_MAX),
 						has_children: false,
@@ -1108,7 +1154,7 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &HashSet<NodeId>, out
 				node,
 				depth,
 				kind: RowKind::Pseudo,
-				tag: node::pseudo_name(pseudo),
+				tag: node::pseudo_name(pseudo).into(),
 				attrs: Vec::new(),
 				text: String::new(),
 				has_children: false,
@@ -1148,7 +1194,7 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &HashSet<NodeId>, out
 			node,
 			depth,
 			kind: RowKind::Open,
-			tag: tag.name(),
+			tag: tag.name().into(),
 			attrs: row_attrs(doc, node),
 			text: if inline {
 				only_text.map_or_default(|t| t.trim().to_owned())
@@ -1419,7 +1465,7 @@ fn layout(state: &State, doc: &Document, skip: Option<NodeId>, selected: Option<
 				.overlays
 				.iter()
 				.position(|o| *o == node)
-				.map(|i| LAYOUT_COLORS[i % LAYOUT_COLORS.len()]);
+				.map(|i| Cow::Borrowed(LAYOUT_COLORS[i % LAYOUT_COLORS.len()]));
 			containers.push(Container { node, label: node::describe(doc, node), grid, color });
 		}
 		stack.extend(n.children.iter().rev());

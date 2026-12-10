@@ -255,7 +255,12 @@ impl Front {
 
 	/// Sets how the agent wakes this window.
 	pub fn set_waker(&mut self, wake: Wake) {
-		self.link.borrow_mut().wake_front = wake;
+		let mut link = self.link.borrow_mut();
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(peer) = &link.peer {
+			peer.waker(wake.clone());
+		}
+		link.wake_front = wake;
 	}
 
 	/// The system appearance is (now) dark or light.
@@ -267,6 +272,8 @@ impl Front {
 	/// Renders what the agent published since the last refresh (on every
 	/// wake).
 	pub fn refresh(&mut self) {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		crate::remote::receive(&mut self.link.borrow_mut());
 		let revision = stencil_i18n::revision();
 		if self.locale != revision {
 			self.locale = revision;

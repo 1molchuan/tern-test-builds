@@ -678,6 +678,7 @@ impl SelectorArgument<Compound> for Selector {
 }
 
 /// A supported pseudo-element.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PseudoElement {
 	/// `::before`.
@@ -725,6 +726,22 @@ impl HighlightName {
 	#[must_use]
 	pub fn name(self) -> Arc<str> {
 		Arc::clone(&HIGHLIGHTS.lock()[self.0 as usize])
+	}
+}
+
+// Interning is process-local: transmit the spelling, not the table index.
+#[cfg(feature = "serde")]
+impl serde::Serialize for HighlightName {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.serialize_str(&self.name())
+	}
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for HighlightName {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+		Ok(Self::new(&name))
 	}
 }
 

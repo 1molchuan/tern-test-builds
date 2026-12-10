@@ -2,7 +2,7 @@
 //! snippet) with its [`CodeView`] over a [`Document`], and the
 //! [`CodeHost`] the views reach them through.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use stencil_code::{CodeHost, CodeMut, CodeView, DocMut, Document};
 use stencil_textbuf::Transaction;
@@ -59,7 +59,7 @@ pub struct File {
 	/// The document version last saved (to disk, or the snippet store).
 	pub saved:   u64,
 	/// The sheet text last loaded from the agent.
-	pub shown:   Option<Rc<str>>,
+	pub shown:   Option<Arc<str>>,
 	/// The parse errors shown as diagnostics.
 	pub errors:  Vec<SheetError>,
 	/// A line and column to go to once the view has laid out.

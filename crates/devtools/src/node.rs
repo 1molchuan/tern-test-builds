@@ -1,7 +1,26 @@
 //! How the devtools name inspected nodes: `div#root.panel.on` in labels,
 //! breadcrumbs, console links and the highlight's tag.
 
-use stencil_ui::{Document, NodeId, NodeKind, css::PseudoElement};
+use std::borrow::Cow;
+
+use stencil_ui::{Document, NodeId, NodeKind, Tag, css::PseudoElement};
+
+/// Recover static tag spellings so cloning a received tree row does not
+/// allocate per tag. Text and generated content use labels instead of tags.
+pub(crate) fn tag_name<'de, D: serde::Deserializer<'de>>(
+	d: D,
+) -> Result<Cow<'static, str>, D::Error> {
+	let name = <String as serde::Deserialize>::deserialize(d)?;
+	Ok(match name.as_str() {
+		"" => Cow::Borrowed(""),
+		"::before" => Cow::Borrowed("::before"),
+		"::after" => Cow::Borrowed("::after"),
+		_ => match Tag::from_name(&name) {
+			Some(tag) => Cow::Borrowed(tag.name()),
+			None => Cow::Owned(name),
+		},
+	})
+}
 
 /// Classes [`describe`] lists before it elides the rest with `…`.
 const CLASSES: usize = 4;

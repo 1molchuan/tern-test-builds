@@ -41,7 +41,7 @@ const SURFACE: Size = Size::new(320.0, 200.0);
 const NEAR_CENTER: f32 = 16.0;
 
 /// What the Recorder panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:   u64,
@@ -56,6 +56,7 @@ pub struct Model {
 	/// The script was just copied.
 	pub copied:    bool,
 	/// The outcome of the last save: the file written, or why not.
+	#[serde(with = "crate::native_path::outcome")]
 	pub saved:     Option<Result<PathBuf, String>>,
 }
 
@@ -67,7 +68,7 @@ impl Model {
 }
 
 /// One scenario line and how its replay went.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Step {
 	/// The scenario line.
 	pub line:   String,
@@ -76,7 +77,7 @@ pub struct Step {
 }
 
 /// How a step's replay went.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Status {
 	/// Not replayed.
 	#[default]
@@ -90,7 +91,7 @@ pub enum Status {
 }
 
 /// How fast a replay goes (Chrome's replay speeds).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Speed {
 	/// One step per frame; recorded waits only.
 	#[default]
@@ -129,7 +130,7 @@ impl Speed {
 }
 
 /// What the Recorder panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Starts (a new recording, the viewport's `size` first) or stops
 	/// recording.
@@ -161,7 +162,7 @@ pub enum Request {
 	/// Copies the script to the clipboard.
 	Copy,
 	/// Writes the script to this file (its directories created).
-	Save(PathBuf),
+	Save(#[serde(with = "crate::native_path")] PathBuf),
 }
 
 /// The agent's Recorder state for one inspected document.

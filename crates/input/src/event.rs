@@ -8,6 +8,7 @@ macro_rules! event_kinds {
 	($($(#[$doc:meta])* $variant:ident = $dom:literal,)*) => {
 		/// Events handlers can subscribe to (`on:<name>` in markup, `<name>`
 		/// being [`EventKind::dom_name`]).
+		#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 		pub enum EventKind {
 			$($(#[$doc])* $variant,)*

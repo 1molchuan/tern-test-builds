@@ -129,6 +129,7 @@ pub trait Driver {
 /// Media features an extension emulates for a document
 /// ([`Driver::emulate`], Playwright's `emulateMedia`; the devtools'
 /// Rendering drawer); `None` follows the system.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Emulation {
 	/// `prefers-color-scheme: dark` (the system appearance

@@ -235,6 +235,8 @@ pub mod web;
 mod window;
 
 pub use app::{App, Mode};
+#[cfg(desktop)]
+pub use boot::run_child;
 #[cfg(native)]
 pub use channel::{Channel, ChannelHooks, ChannelWindow, set_channels};
 pub use convert::translate;

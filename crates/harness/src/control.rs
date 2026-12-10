@@ -49,6 +49,7 @@ use stencil_thread::{Builder, Qos, Wake};
 use stencil_trace::profile::{self, Recorded, Stopping};
 use stencil_ui::a11y::accesskit::{Action, Affine, AriaCurrent, Live, Node, NodeId, Role, Toggled};
 
+pub use crate::live::{REMOTE_OUT, RemoteTarget, install_remote_source, remote_target};
 use crate::scenario;
 
 /// Where a control channel listens.

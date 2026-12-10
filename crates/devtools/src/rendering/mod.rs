@@ -50,7 +50,7 @@ const BORDER_LAYER: &str = "rendering-layers";
 const HUD_LAYER: &str = "rendering-hud";
 
 /// What the Rendering tab can turn on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Flag {
 	/// Green flashes over repainted elements.
 	PaintFlashing,
@@ -93,7 +93,7 @@ impl Flag {
 }
 
 /// The options that are on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Flags {
 	/// [`Flag::PaintFlashing`].
 	pub paint:  bool,
@@ -128,7 +128,7 @@ impl Flags {
 }
 
 /// What the Rendering tab shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version: u64,
@@ -139,7 +139,7 @@ pub struct Model {
 }
 
 /// What the Rendering tab asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Turns an option on or off.
 	Set(Flag, bool),

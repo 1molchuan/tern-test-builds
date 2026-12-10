@@ -12,6 +12,8 @@
 
 pub mod view;
 
+use std::borrow::Cow;
+
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_ui::{Document, NodeId, NodeKind, gfx::CanvasMemory};
@@ -24,10 +26,11 @@ const ROOTS: usize = 200;
 const CANVASES: usize = 40;
 
 /// One tag's count in a [`Snapshot`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TagCount {
 	/// The tag's name (`div`).
-	pub tag:      &'static str,
+	#[serde(deserialize_with = "node::tag_name")]
+	pub tag:      Cow<'static, str>,
 	/// Elements with it.
 	pub count:    usize,
 	/// Of those, how many are detached.
@@ -35,7 +38,7 @@ pub struct TagCount {
 }
 
 /// The root of a detached subtree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Detached {
 	/// The root node.
 	pub node:        NodeId,
@@ -49,7 +52,7 @@ pub struct Detached {
 
 /// A fragment canvas in a [`GpuSnapshot`]: the GPU memory one element's
 /// retained recording holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpuCanvas {
 	/// The element it draws (`None`: a recording no element of the
 	/// document records, such as a tab's still).
@@ -69,7 +72,7 @@ pub struct GpuCanvas {
 
 /// The GPU memory the renderer drawing the document held at a snapshot
 /// ([`stencil_ui::gfx::Renderer::memory`]), in bytes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpuSnapshot {
 	/// What the device holds for the whole process, driver padding and
 	/// drawables included (`None` off Metal).
@@ -133,7 +136,7 @@ impl GpuSnapshot {
 }
 
 /// What the inspected document held at one moment.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
 	/// Which snapshot this is (1 for the first).
 	pub id:           u32,
@@ -188,7 +191,7 @@ impl Snapshot {
 }
 
 /// What the Memory panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:  u64,
@@ -199,7 +202,7 @@ pub struct Model {
 }
 
 /// What the Memory panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Takes a snapshot.
 	Snapshot,
@@ -285,10 +288,10 @@ fn take(cx: &mut Cx<'_>) -> Snapshot {
 	}
 	out.tags = tags
 		.into_iter()
-		.map(|(tag, (count, detached))| TagCount { tag, count, detached })
+		.map(|(tag, (count, detached))| TagCount { tag: tag.into(), count, detached })
 		.collect();
 	out.tags
-		.sort_by(|a, b| b.count.cmp(&a.count).then(a.tag.cmp(b.tag)));
+		.sort_by(|a, b| b.count.cmp(&a.count).then(a.tag.cmp(&b.tag)));
 	out.images = doc.images.len();
 	out.image_bytes = doc
 		.images

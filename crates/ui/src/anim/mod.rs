@@ -267,6 +267,7 @@ const DUE_SLACK_MS: f64 = effect::PAST_JUMP_MS / 2.0;
 
 /// Handle to an effect: an animation started with [`Document::animate`], or
 /// a CSS transition or animation ([`Document::animations`]).
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AnimId(u64);
 

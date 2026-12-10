@@ -113,7 +113,7 @@ pub fn cost(stats: &FrameStats) -> f64 {
 }
 
 /// Why frames ran: how many had each cause (a frame may have several).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Why {
 	/// Input events arrived.
 	pub input:     usize,
@@ -186,7 +186,7 @@ pub fn percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 /// Median, 95th percentile and maximum of some ms values.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stat {
 	/// 50th percentile.
 	pub p50: f64,
@@ -209,7 +209,7 @@ impl Stat {
 }
 
 /// What a stopped recording found.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Summary {
 	/// Frames recorded.
 	pub frames:    usize,
@@ -348,9 +348,10 @@ pub fn count(n: impl TryInto<u64>) -> String {
 }
 
 /// A finished Perfetto trace.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Saved {
 	/// The trace file.
+	#[serde(with = "crate::native_path")]
 	pub path:   PathBuf,
 	/// Entries written.
 	pub events: u64,
@@ -359,9 +360,10 @@ pub struct Saved {
 }
 
 /// The Perfetto trace's state.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Trace {
 	/// The file being written while a trace records.
+	#[serde(with = "crate::native_path::optional")]
 	pub recording: Option<PathBuf>,
 	/// The last trace that finished.
 	pub saved:     Option<Saved>,
@@ -370,7 +372,7 @@ pub struct Trace {
 }
 
 /// What the Performance panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:   u64,
@@ -395,7 +397,7 @@ pub struct Model {
 }
 
 /// What the Performance panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Starts (`true`) or stops a recording.
 	Record(bool),

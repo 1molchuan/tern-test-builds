@@ -1,6 +1,6 @@
-//! [`Link`]: the state an inspected window and its devtools window share on
-//! the UI thread. The front-end queues [`Request`]s and describes what it
-//! shows ([`View`]); the agent publishes the [`Model`].
+//! The agent's published [`Model`], the front-end's [`View`] and its queued
+//! [`Request`]s. Desktop windows keep a link on each side of a private pipe;
+//! headless companions share one in the session.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -20,6 +20,8 @@ pub type Shared = Rc<RefCell<Link>>;
 /// The channel between [`crate::Inspector`] and [`crate::Front`].
 #[derive(Default)]
 pub struct Link {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub(crate) peer: Option<crate::remote::Peer>,
 	/// Requests the front-end queued, applied at the inspected driver's
 	/// next [`crate::Inspector::serve`].
 	pub requests:    Vec<Request>,
@@ -44,7 +46,12 @@ impl Link {
 	}
 
 	/// Wakes the inspected driver (the front-end changed [`Link::view`]).
-	pub fn wake_target(&self) {
+	pub fn wake_target(&mut self) {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(peer) = &self.peer {
+			peer.input(self.view, std::mem::take(&mut self.requests));
+			return;
+		}
 		self.wake_target.wake();
 	}
 
@@ -55,6 +62,7 @@ impl Link {
 }
 
 /// What the front-end asks of the agent.
+#[cfg_attr(desktop, derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug)]
 pub enum Request {
 	/// Selects an element (`$0`), or nothing.
@@ -96,6 +104,7 @@ pub enum Request {
 }
 
 /// What [`Request::Highlight`] shows in the inspected window.
+#[cfg_attr(desktop, derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Highlight {
 	/// An element's box model (margin, border, padding, content) and its
@@ -153,6 +162,7 @@ pub struct Model {
 }
 
 /// What the front-end shows.
+#[cfg_attr(desktop, derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
 	/// The main panel.
@@ -196,6 +206,7 @@ macro_rules! tabs {
 		$($(#[$vmeta:meta])* $variant:ident => $key:literal, $message:literal $(if $feature:literal)?),+ $(,)?
 	}) => {
 		$(#[$meta])*
+		#[cfg_attr(desktop, derive(serde::Serialize, serde::Deserialize))]
 		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 		pub enum $name {
 			$($(#[$vmeta])* $(#[cfg(feature = $feature)])? $variant),+

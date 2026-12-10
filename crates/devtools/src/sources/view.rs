@@ -18,7 +18,7 @@
 //!
 //! Keys: ⌘S apply and save, ⌘W close the tab, ⌘⏎ run the snippet.
 
-use std::{collections::HashMap, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use stencil_code::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout};
 use stencil_i18n::tr;
@@ -348,11 +348,11 @@ fn open(dt: &mut Front, key: Key) -> Option<usize> {
 		Key::Sheet(name) => {
 			let model = dt.model();
 			let sheet = model.sources.sheet(name)?;
-			(Rc::clone(&sheet.source), sheet.read_only(), name.clone(), "css")
+			(Arc::clone(&sheet.source), sheet.read_only(), name.clone(), "css")
 		},
 		Key::Snippet(n) => {
 			let snippet = dt.panels.sources.snippets.iter().find(|s| s.n == *n)?;
-			(Rc::from(snippet.text.as_str()), false, snippet.name.clone(), "lua")
+			(Arc::from(snippet.text.as_str()), false, snippet.name.clone(), "lua")
 		},
 	};
 	let Front { ui, panels, .. } = dt;
@@ -500,7 +500,7 @@ fn activate(dt: &mut Front, i: usize) {
 				.sources
 				.sheet(&name)
 				.filter(|s| !s.read_only())
-				.map(|s| Rc::clone(s.original.as_ref().unwrap_or(&s.source)))
+				.map(|s| Arc::clone(s.original.as_ref().unwrap_or(&s.source)))
 		};
 		let p = &mut dt.panels.sources;
 		if let Some(text) = text {
@@ -609,13 +609,13 @@ fn sync_files(dt: &mut Front) {
 			.model()
 			.sources
 			.sheet(&name)
-			.map(|s| (Rc::clone(&s.source), s.original.is_none()));
+			.map(|s| (Arc::clone(&s.source), s.original.is_none()));
 		let Some((source, unedited)) = sheet else {
 			continue;
 		};
 		let Front { ui, panels, .. } = dt;
 		let file = &mut panels.sources.files[i];
-		if file.shown.as_ref().is_none_or(|s| !Rc::ptr_eq(s, &source)) {
+		if file.shown.as_ref() != Some(&source) {
 			let idle = file.doc.version == file.applied;
 			if idle && file.doc.text != *source {
 				file.doc.reset(Rope::from(&*source));

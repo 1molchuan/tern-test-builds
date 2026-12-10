@@ -48,6 +48,19 @@ use stencil_trace::{errln, outln};
 
 use crate::{App, Mode, boot, launch};
 
+/// An extension's standalone desktop entrypoint. It receives the owning
+/// app's name (for shots) and GPU settings, not an instance of the app.
+#[cfg(desktop)]
+pub type Child =
+	fn(&'static str, fn() -> crate::GpuOptions) -> std::io::Result<std::convert::Infallible>;
+
+/// Whether a private argument requests an extension child, so an executable
+/// with its own pre-launch work can skip that work and enter the runtime.
+#[cfg(desktop)]
+pub fn child_flag(arg: &str) -> bool {
+	arg.starts_with("--stencil-")
+}
+
 /// The window flag that exits once the first frame is interactive.
 const EXIT_AFTER_FIRST_FRAME: &str = "--exit-after-first-frame";
 
@@ -102,13 +115,26 @@ pub fn start<A: App>() -> Vec<String> {
 	crate::i18n::init_system_locale();
 	stencil_platform::set_launch_marker(crate::perf::launch_mark);
 	stencil_platform::set_app_identity(A::identity());
-	#[cfg(feature = "webview")]
-	stencil_platform::set_webview_policy(A::WEB_VIEWS);
-	launch::set_associations((A::BUNDLE.associations)());
 	#[cfg(target_os = "android")]
 	let args = stencil_platform::android::args();
 	#[cfg(not(target_os = "android"))]
-	let args = std::env::args().skip(1).collect();
+	let args: Vec<String> = std::env::args().skip(1).collect();
+	#[cfg(desktop)]
+	if let Some(flag) = args.first().filter(|arg| child_flag(arg)) {
+		trace::<A>(Some("extension-child"));
+		let error = match A::extensions::<A>().child(flag) {
+			Some(child) => match child(A::NAME, A::gpu_options) {
+				Err(error) => error.to_string(),
+				Ok(never) => match never {},
+			},
+			None => format!("unknown extension child {flag}"),
+		};
+		errln!("{}: {error}", A::NAME);
+		std::process::exit(1);
+	}
+	#[cfg(feature = "webview")]
+	stencil_platform::set_webview_policy(A::WEB_VIEWS);
+	launch::set_associations((A::BUNDLE.associations)());
 	A::argv(args)
 }
 

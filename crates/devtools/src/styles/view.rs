@@ -20,7 +20,7 @@
 //! a filter, Show all, and every longhand with a ▸ trace of the
 //! declarations that set it and a live marker on animated ones.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use stencil_hash::HashSet;
 use stencil_icons::Icon;
@@ -236,7 +236,7 @@ pub struct Panel {
 	/// Rendered rows.
 	c_rows:        Vec<ComputedRow>,
 	/// Rows with their trace open.
-	c_open:        HashSet<Property>,
+	c_open:        HashSet<Cow<'static, str>>,
 	/// Version last rendered.
 	c_seen:        Option<u64>,
 	/// The box model rendered.
@@ -1208,11 +1208,12 @@ fn add_class_key(dt: &mut Front, ev: &mut Event) {
 
 /// Every property name, longhands registered so far included, sorted, for
 /// completion.
-fn property_names() -> Vec<&'static str> {
-	let mut names: Vec<&'static str> = Property::all_longhands()
+fn property_names<'a>(registered: &'a [Cow<'static, str>]) -> Vec<&'a str> {
+	let mut names: Vec<_> = Property::BUILTIN_LONGHANDS
 		.iter()
 		.chain(Property::SHORTHANDS)
 		.map(|p| p.name())
+		.chain(registered.iter().map(AsRef::as_ref))
 		.filter(|n| !n.starts_with("--") && !n.is_empty())
 		.collect();
 	names.sort_unstable();
@@ -1424,12 +1425,12 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 		return;
 	}
 	let query = text.trim().to_ascii_lowercase();
-	let vars = dt.model().styles.vars.clone();
 	let items: Vec<String> = if query.is_empty() {
 		Vec::new()
 	} else {
-		let names = property_names();
-		let all = vars.iter().map(String::as_str).chain(names.iter().copied());
+		let model = dt.model();
+		let names = property_names(&model.styles.registered);
+		let all = model.styles.vars.iter().map(String::as_str).chain(names);
 		let (prefix, rest): (Vec<&str>, Vec<&str>) = all
 			.filter(|n| n.contains(query.as_str()) && *n != query)
 			.partition(|n| n.starts_with(query.as_str()));
@@ -1797,7 +1798,7 @@ fn render_computed(dt: &mut Front) {
 		.filter(|c| panel.show_all || c.declared)
 		.filter(|c| {
 			filter.is_empty()
-				|| c.property.name().contains(filter.as_str())
+				|| c.property.contains(filter.as_str())
 				|| c.value.to_ascii_lowercase().contains(filter.as_str())
 		})
 		.map(|c| {
@@ -1850,7 +1851,7 @@ fn build_computed_row(ui: &mut Ui<Front>, row: NodeId, c: &Computed, open: bool)
 			"dt-st-tw"
 		},
 	);
-	let name = c.property.name();
+	let name = c.property.as_ref();
 	if !c.trace.is_empty() {
 		ui.toggle_class(tw, "on", open);
 		ui.set_attr(tw, "role", "button");
@@ -1859,11 +1860,11 @@ fn build_computed_row(ui: &mut Ui<Front>, row: NodeId, c: &Computed, open: bool)
 		ui.set_attr(tw, "aria-label", label.clone());
 		ui.set_attr(tw, "title", label);
 		ui!(ui, tw => <i:chev-r/>);
-		let property = c.property;
+		let property = c.property.clone();
 		ui.on(line, EventKind::Click, move |dt: &mut Front, _| {
 			let panel = &mut dt.panels.styles;
 			if !panel.c_open.remove(&property) {
-				panel.c_open.insert(property);
+				panel.c_open.insert(property.clone());
 			}
 			panel.c_seen = None;
 			render_computed(dt);

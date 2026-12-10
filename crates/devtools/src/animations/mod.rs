@@ -42,7 +42,9 @@ pub const LIVE_MS: f64 = 50.0;
 const SHOWN_ITERATIONS: f64 = 3.0;
 
 /// The inspected timeline's playback speed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Speed {
 	/// Real time.
 	#[default]
@@ -86,7 +88,7 @@ impl Speed {
 }
 
 /// What the Animations panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:  u64,
@@ -113,7 +115,7 @@ impl Model {
 }
 
 /// Effects that started together.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Group {
 	/// Stable id (requests name groups by it).
 	pub id:       u64,
@@ -135,7 +137,7 @@ pub struct Group {
 }
 
 /// What started an effect.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
 	/// A CSS transition.
 	Transition,
@@ -166,7 +168,7 @@ impl Kind {
 }
 
 /// Where an effect stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Play {
 	/// Advancing (its delay included).
 	Running,
@@ -179,7 +181,7 @@ pub enum Play {
 }
 
 /// One effect of a [`Group`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Effect {
 	/// Its id in the inspected document.
 	pub id:         AnimId,
@@ -333,7 +335,7 @@ impl Group {
 }
 
 /// What the Animations panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Forgets every recorded group (effects running now are not recorded
 	/// again).

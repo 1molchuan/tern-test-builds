@@ -81,22 +81,46 @@ impl Devtools {
 	/// Opens the devtools on `driver`'s document as the window or companion
 	/// [`NAME`], or brings them to the front.
 	fn open(&mut self, driver: &mut dyn Driver, quiet: bool) -> Result<(), String> {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(remote) = self
+			.inspector
+			.as_ref()
+			.and_then(|inspector| inspector.remote.as_ref())
+		{
+			remote.raise();
+			return Ok(());
+		}
 		if self.inspector.is_some() {
 			driver.raise(NAME);
 			return Ok(());
 		}
-		let (mut inspector, front) = Inspector::open(&driver.title());
+		let title = driver.title();
+		let mut inspector = {
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			if driver.synced().host.is_some() {
+				Inspector::desktop(&title, driver.waker())
+					.map_err(|why| tr!("command.open_failed", why = why.to_string()))?
+			} else {
+				Self::companion(driver, &title)?
+			}
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			Self::companion(driver, &title)?
+		};
 		if quiet {
 			inspector.quiet_process_log();
 		}
-		inspector.set_waker(driver.waker());
-		let options = options(front.title());
-		let extensions = Extensions::default().with(Chrome::default());
-		driver
-			.open(Opening::new(NAME, options, front, extensions))
-			.map_err(|why| tr!("command.open_failed", why = why.as_str()))?;
 		self.inspector = Some(inspector);
 		Ok(())
+	}
+
+	fn companion(driver: &mut dyn Driver, title: &str) -> Result<Inspector, String> {
+		let (mut inspector, front) = Inspector::open(title);
+		inspector.set_waker(driver.waker());
+		let extensions = Extensions::default().with(Chrome::default());
+		driver
+			.open(Opening::new(NAME, options(front.title()), front, extensions))
+			.map_err(|why| tr!("command.open_failed", why = why.as_str()))?;
+		Ok(inspector)
 	}
 
 	/// Closes the devtools, the agent first undoing what it changed in the
@@ -157,6 +181,11 @@ fn take_toggle(doc: &Document) -> bool {
 }
 
 impl<D: Doc> Extension<D> for Devtools {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn child(&self, flag: &str) -> Option<stencil_window::cli::Child> {
+		(flag == crate::remote::FLAG).then_some(crate::desktop::run)
+	}
+
 	fn commands(&self) -> Option<CommandSet> {
 		Some(COMMANDS)
 	}
@@ -224,6 +253,8 @@ impl<D: Doc> Extension<D> for Devtools {
 		let Some(inspector) = &mut self.inspector else {
 			return metered;
 		};
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		inspector.receive();
 		if inspector.closed() {
 			self.close(driver);
 			return true;
@@ -251,7 +282,7 @@ impl<D: Doc> Extension<D> for Devtools {
 
 /// The devtools window: `title`, beside the inspected window, its traffic
 /// lights in the toolbar.
-fn options(title: String) -> WindowOptions {
+pub(crate) fn options(title: String) -> WindowOptions {
 	WindowOptions {
 		title,
 		size: Size::new(1180.0, 780.0),
@@ -302,6 +333,16 @@ impl Doc for Front {
 	}
 
 	fn sync(&mut self, host: &mut Host) {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if self
+			.link
+			.borrow()
+			.peer
+			.as_ref()
+			.is_some_and(crate::remote::Peer::take_raise)
+		{
+			host.window().show(true);
+		}
 		for effect in self.take_effects() {
 			let failed = match &effect {
 				Effect::Reveal(path) => host.reveal_path(path),

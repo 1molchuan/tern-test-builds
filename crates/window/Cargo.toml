@@ -23,6 +23,7 @@ webview = ["stencil-platform/webview"]
 
 [dependencies]
 parking_lot.workspace = true
+serde = { workspace = true, optional = true }
 serde_json.workspace = true
 stencil-i18n.workspace = true
 stencil-macros.workspace = true

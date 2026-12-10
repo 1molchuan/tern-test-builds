@@ -8,6 +8,7 @@
 //! end-point tangents.
 
 /// Where the jumps of a `steps()` easing happen.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StepPosition {
 	/// `jump-start` / `start`: the first jump happens at the start.
@@ -21,6 +22,7 @@ pub enum StepPosition {
 }
 
 /// A CSS `<easing-function>`.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TimingFunction {
 	/// `linear`.

@@ -23,6 +23,8 @@
 pub mod source;
 pub mod view;
 
+use std::borrow::Cow;
+
 use stencil_hash::HashMap;
 use stencil_math::{Insets, Size};
 use stencil_ui::{
@@ -45,7 +47,7 @@ const REFRESH_MS: f64 = 100.0;
 const ANIMATING_MS: f64 = 50.0;
 
 /// A block of declarations edits address.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BlockRef {
 	/// An element's inline style (`element.style`).
 	Inline(NodeId),
@@ -61,7 +63,9 @@ pub enum BlockRef {
 }
 
 /// What a declaration does for the element.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Status {
 	/// It gives the element (some of) its values.
 	#[default]
@@ -102,7 +106,7 @@ impl Status {
 }
 
 /// A longhand a shorthand expanded to, or an animated value.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Longhand {
 	/// Property name.
 	pub name:   String,
@@ -113,7 +117,7 @@ pub struct Longhand {
 }
 
 /// One declaration as authored.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Decl {
 	/// Property name (custom properties with `--`).
 	pub name:      String,
@@ -130,7 +134,9 @@ pub struct Decl {
 }
 
 /// What kind of block a [`Section`] shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum SectionKind {
 	/// `element.style`.
 	#[default]
@@ -142,7 +148,7 @@ pub enum SectionKind {
 }
 
 /// One block of the Styles pane.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Section {
 	/// What it is.
 	pub kind:        SectionKind,
@@ -171,7 +177,7 @@ pub struct Section {
 }
 
 /// One declaration the Computed pane's ▸ lists for a property.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TraceLine {
 	/// The declared value.
 	pub value:   String,
@@ -190,10 +196,10 @@ pub struct TraceLine {
 }
 
 /// One computed longhand.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Computed {
 	/// The longhand.
-	pub property: Property,
+	pub property: Cow<'static, str>,
 	/// Its computed value's text.
 	pub value:    String,
 	/// An animation overrides it now.
@@ -206,7 +212,7 @@ pub struct Computed {
 }
 
 /// The box model in CSS px: `[top, right, bottom, left]` per ring.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BoxModel {
 	/// `position` and its offsets (`top`, `right`, `bottom`, `left`) when
 	/// not `static`.
@@ -222,7 +228,7 @@ pub struct BoxModel {
 }
 
 /// What the Styles and Computed panes show.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:     u64,
@@ -243,6 +249,9 @@ pub struct Model {
 	pub boxes:       Option<BoxModel>,
 	/// Custom properties in scope, for name completion.
 	pub vars:        Vec<String>,
+	/// Additional longhands registered by the inspected app (not necessarily
+	/// registered in the inspector process), for property name completion.
+	pub registered:  Vec<Cow<'static, str>>,
 	/// Bumped when `+` made a rule: the pane opens a declaration editor in
 	/// [`Model::fresh_block`].
 	pub fresh:       u64,
@@ -251,7 +260,7 @@ pub struct Model {
 }
 
 /// What the Styles and Computed panes ask of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Sets declaration `index` of `block` to `text` (`name: value` with
 	/// an optional ` !important`), enabling it; empty text removes it.
@@ -478,7 +487,9 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	let edits = cx.core.edits.version;
 	let rebuild = std::mem::take(&mut state.dirty);
 	let built = build(state, cx.doc(), node, computed, rebuild, edits);
-	let changed = model.node != Some(node)
+	let registered = &Property::all_longhands()[Property::BUILTIN_LONGHANDS.len()..];
+	let changed = model.registered.len() != registered.len()
+		|| model.node != Some(node)
 		|| model.label != built.label
 		|| model.classes != built.classes
 		|| model.sections != built.sections
@@ -495,6 +506,11 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		model.computed = built.computed;
 		model.boxes = built.boxes;
 		model.vars = built.vars;
+		model.registered.extend(
+			registered[model.registered.len()..]
+				.iter()
+				.map(|p| Cow::Borrowed(p.name())),
+		);
 		cx.bump(&mut model.version);
 	}
 }
@@ -699,14 +715,11 @@ fn animate(cx: &mut Cx<'_>, model: &mut Model, node: NodeId, computed: bool) {
 	let animating = animated(doc, node);
 	let mut changed = model.animating != animating;
 	if computed {
-		for row in &mut model.computed {
-			if n.anim().animates(row.property) {
-				let value = n
-					.style()
-					.computed
-					.get(row.property)
-					.css(row.property)
-					.to_string();
+		// computed_list follows the engine's longhand id order. Touch only
+		// animated longhands; the front needs their names, not local ids.
+		for &(p, _) in n.anim().overlay() {
+			if let Some(row) = model.computed.get_mut(p.index()) {
+				let value = n.style().computed.get(p).css(p).to_string();
 				if row.value != value {
 					row.value = value;
 					changed = true;
@@ -1135,7 +1148,7 @@ fn computed_list(doc: &Document, node: NodeId, cascade: &Cascade) -> Vec<Compute
 			}
 			let animated = n.anim().animates(property);
 			Computed {
-				property,
+				property: property.name().into(),
 				value: value.css(property).to_string(),
 				animated,
 				declared: animated || !trace.is_empty(),

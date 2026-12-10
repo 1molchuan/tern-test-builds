@@ -24,7 +24,7 @@ use crate::{agent::Cx, link::Tab};
 const EVERY: f64 = 250.0;
 
 /// One compositing layer.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Layer {
 	/// Nesting depth (0: top level).
 	pub depth:        usize,
@@ -92,7 +92,7 @@ impl Layer {
 }
 
 /// What the Layers panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:  u64,
@@ -105,7 +105,7 @@ pub struct Model {
 }
 
 /// What the Layers panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Reads the layers again now.
 	Refresh,

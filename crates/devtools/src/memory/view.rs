@@ -516,14 +516,14 @@ impl Panel {
 		let mut rows: Vec<(&str, usize, Option<i128>, usize)> = now
 			.tags
 			.iter()
-			.map(|t| (t.tag, t.count, delta(t.tag), t.detached))
+			.map(|t| (t.tag.as_ref(), t.count, delta(&t.tag), t.detached))
 			.collect();
 		// Tags the previous snapshot had and this one has not.
 		if let Some(before) = before {
 			for t in &before.tags {
-				if now.tag(t.tag) == 0 {
+				if now.tag(&t.tag) == 0 {
 					let gone = -i128::try_from(t.count).unwrap_or(0);
-					rows.push((t.tag, 0, Some(gone), 0));
+					rows.push((&t.tag, 0, Some(gone), 0));
 				}
 			}
 		}

@@ -7484,6 +7484,7 @@ version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
 dependencies = [
+ "serde",
  "version_check",
 ]
 
@@ -7914,6 +7915,7 @@ version = "0.1.0"
 dependencies = [
  "cssparser 0.38.0",
  "parking_lot",
+ "serde",
  "stencil-color",
  "stencil-i18n",
  "stencil-math",
@@ -7997,10 +7999,12 @@ dependencies = [
 name = "stencil-devtools"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "flume",
  "jiff",
  "mlua",
  "parking_lot",
+ "serde",
  "serde_json",
  "smallvec",
  "stencil-cfg",
@@ -8255,6 +8259,7 @@ dependencies = [
  "objc2-quartz-core",
  "parking_lot",
  "pollster",
+ "serde",
  "smallvec",
  "stencil-cfg",
  "stencil-checkout",
@@ -8454,6 +8459,7 @@ name = "stencil-input"
 version = "0.1.0"
 dependencies = [
  "parking_lot",
+ "serde",
  "stencil-color",
  "stencil-math",
 ]
@@ -9578,6 +9584,7 @@ dependencies = [
  "flume",
  "hashbrown 0.17.1",
  "parking_lot",
+ "serde",
  "slotmap",
  "smallvec",
  "stencil-cfg",
@@ -9668,6 +9675,7 @@ dependencies = [
  "console_error_panic_hook",
  "parking_lot",
  "png",
+ "serde",
  "serde_json",
  "stencil-cfg",
  "stencil-chrome",

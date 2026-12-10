@@ -59,7 +59,7 @@ use std::{
 	any::Any,
 	cell::RefCell,
 	collections::VecDeque,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
@@ -108,8 +108,10 @@ struct Hub {
 	/// Requests not yet run, in arrival order.
 	queue:    VecDeque<Request>,
 	/// Registered windows in attach order: name, [`Registration`] number,
-	/// wake.
-	windows:  Vec<(&'static str, u64, Proxy)>,
+	/// local wake or forwarding destination.
+	windows:  Vec<(&'static str, u64, Destination)>,
+	/// One forwarded request holds the endpoint queue until the child replies.
+	remote:   Option<Forwarded>,
 	/// The last [`Registration`] number given.
 	issued:   u64,
 	/// Where client threads' wakes go (the main window, once it registers).
@@ -124,6 +126,82 @@ struct Hub {
 	commands: Commands,
 	/// The endpoint served, until `quit` removes its socket file.
 	endpoint: Option<Endpoint>,
+}
+
+/// Where the next control request for a registered window is executed.
+enum Destination {
+	Local(Proxy),
+	Remote(flume::Sender<Request>),
+}
+
+/// A control reply returning over an extension's private transport.
+struct Forwarded {
+	id:     u64,
+	client: flume::Sender<String>,
+	answer: flume::Receiver<String>,
+}
+
+impl Forwarded {
+	/// Delivers the answer; a closed transport is a command failure, never
+	/// a stalled client. `closed` also cancels a still-pending answer.
+	fn finish(&self, closed: bool) -> bool {
+		let text = match self.answer.try_recv() {
+			Ok(text) => text,
+			Err(flume::TryRecvError::Empty) if !closed => return false,
+			Err(_) => control::reply(Err("target window disconnected".to_owned())),
+		};
+		let _ = self.client.send(text);
+		true
+	}
+}
+
+/// The shot directory passed to a standalone document of a live session.
+pub const REMOTE_OUT: &str = "STENCIL_CONTROL_SHOT_DIR";
+
+/// A standalone document's place among the live `target` windows. Hold it
+/// on the UI thread; dropping it unregisters the target and answers any
+/// client still waiting on it.
+#[must_use]
+pub struct RemoteTarget {
+	_registration: Registration,
+	out:           PathBuf,
+	_ui_thread:    std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl RemoteTarget {
+	/// Where the parent writes its live shots; pass to the child as
+	/// [`REMOTE_OUT`], so a shot of either document goes to the same folder.
+	pub fn out(&self) -> &Path {
+		&self.out
+	}
+}
+
+/// Registers an extension child with the live control hub, if installed.
+///
+/// `requests` must accept a request without waiting (e.g. unbounded).
+/// Forward its `line` to the child and return the child's JSON reply on its
+/// `reply` sender, then wake the inspected window. At most one forwarded
+/// command is outstanding across the whole endpoint.
+pub fn remote_target(name: &'static str, requests: flume::Sender<Request>) -> Option<RemoteTarget> {
+	HUB.with_borrow_mut(|hub| {
+		let hub = hub.as_mut()?;
+		let registration = hub.register(name, Destination::Remote(requests));
+		Some(RemoteTarget {
+			_registration: registration,
+			out:           hub.out.clone(),
+			_ui_thread:    std::marker::PhantomData,
+		})
+	})
+}
+
+/// Installs only the child document's live control channel when the parent
+/// runs the harness. No listener or world commands: the parent routes
+/// commands to the child through an [`add_source`] queue.
+pub fn install_remote_source(page: &'static str) {
+	if let Some(out) = std::env::var_os(REMOTE_OUT) {
+		install_hub(page, Commands::runtime(), None, PathBuf::from(out));
+		set_channels(|_| Channel { state: Box::new(Live::default()), hooks: &HOOKS });
+	}
 }
 
 thread_local! {
@@ -146,26 +224,31 @@ pub fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
 /// opened from now on gets its control channel: the app's own windows run
 /// `A`'s world commands too.
 pub fn install<A: Harness>(listener: Option<Listener>, out: PathBuf) {
+	install_hub(A::NAME, Commands::of::<A>(), listener, out);
+	set_channels(channel::<A>);
+}
+
+fn install_hub(page: &'static str, commands: Commands, listener: Option<Listener>, out: PathBuf) {
 	let main = Later::default();
 	let endpoint = listener.as_ref().map(|listener| listener.endpoint.clone());
 	// No listener: a channel whose sender is gone, so never a request.
 	let rx = listener
 		.map_or_else(|| flume::bounded(0).1, |listener| listener.spawn(Wake::Later(main.clone())));
 	let hub = Hub {
-		page: A::NAME,
+		page,
 		rx,
 		queue: VecDeque::new(),
 		windows: Vec::new(),
+		remote: None,
 		issued: 0,
 		main,
 		target: MAIN.to_owned(),
 		held: None,
 		out,
-		commands: Commands::of::<A>(),
+		commands,
 		endpoint,
 	};
 	HUB.with_borrow_mut(|h| *h = Some(hub));
-	set_channels(channel::<A>);
 }
 
 /// What a window calls on its channel.
@@ -206,6 +289,14 @@ impl Drop for Registration {
 				let hub = hub.as_mut()?;
 				let at = hub.windows.iter().position(|(_, n, _)| *n == self.0)?;
 				let (name, ..) = hub.windows.remove(at);
+				if hub
+					.remote
+					.as_ref()
+					.is_some_and(|request| request.id == self.0)
+					&& let Some(request) = hub.remote.take()
+				{
+					request.finish(true);
+				}
 				if hub.target == name && !hub.windows.iter().any(|(n, ..)| *n == name) {
 					MAIN.clone_into(&mut hub.target);
 				}
@@ -229,10 +320,16 @@ fn register(name: &'static str, proxy: Proxy) -> Option<Registration> {
 			let proxy = proxy.clone();
 			hub.main.set(Wake::new(move || proxy.wake()));
 		}
-		hub.issued += 1;
-		hub.windows.push((name, hub.issued, proxy));
-		Some(Registration(hub.issued))
+		Some(hub.register(name, Destination::Local(proxy)))
 	})
+}
+
+impl Hub {
+	fn register(&mut self, name: &'static str, destination: Destination) -> Registration {
+		self.issued += 1;
+		self.windows.push((name, self.issued, destination));
+		Registration(self.issued)
+	}
 }
 
 /// Which window runs `line`, by the set its first word belongs to: `None`
@@ -258,6 +355,12 @@ fn next(me: &'static str) -> Option<Request> {
 		loop {
 			while let Ok(request) = hub.rx.try_recv() {
 				hub.queue.push_back(request);
+			}
+			if let Some(pending) = &hub.remote {
+				if !pending.finish(false) {
+					return None;
+				}
+				hub.remote = None;
 			}
 			if hub.held.is_some_and(|h| h != me) {
 				return None;
@@ -295,8 +398,19 @@ fn next(me: &'static str) -> Option<Request> {
 			if window == me {
 				return hub.queue.pop_front();
 			}
-			if let Some((.., proxy)) = hub.windows.iter().find(|(n, ..)| *n == window) {
-				proxy.wake();
+			if let Some((_, id, destination)) = hub.windows.iter().find(|(n, ..)| *n == window) {
+				match destination {
+					Destination::Local(proxy) => proxy.wake(),
+					Destination::Remote(send) => {
+						let Request { line, reply: client } = hub.queue.pop_front()?;
+						let (reply, answer) = flume::bounded(1);
+						if let Err(error) = send.try_send(Request { line, reply }) {
+							let _ = client.send(control::reply(Err(error.to_string())));
+							continue;
+						}
+						hub.remote = Some(Forwarded { id: *id, client, answer });
+					},
+				}
 				return None;
 			}
 			let request = hub.queue.pop_front()?;
@@ -490,6 +604,9 @@ fn adopt(window: &mut dyn ChannelWindow) {
 	live(window)
 		.sources
 		.extend(SOURCES.with_borrow_mut(std::mem::take));
+	// A source handed over before attach could already have received lines
+	// (and their wake before the document had a waker).
+	woke(window);
 }
 
 /// [`ChannelHooks::woke`]: queues the lines the control sources brought
@@ -1377,4 +1494,67 @@ fn stats(window: &mut dyn ChannelWindow) -> Value {
 		window.stats(map);
 	}
 	stats
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Queue a client's next line without a socket or event loop.
+	fn enqueue(line: &str) -> flume::Receiver<String> {
+		let (reply, answer) = flume::unbounded();
+		HUB.with_borrow_mut(|hub| {
+			hub.as_mut()
+				.unwrap()
+				.queue
+				.push_back(Request { line: line.to_owned(), reply });
+		});
+		answer
+	}
+
+	#[test]
+	fn commands_wait_for_the_child_reply_but_app_state_still_comes_from_main() {
+		install_hub("test", Commands::runtime(), None, PathBuf::new());
+		let (send, received) = flume::unbounded();
+		let _target = remote_target("inspector", send).unwrap();
+		let _switched = enqueue("target inspector");
+		let child_stats = enqueue("stats");
+		let _app_state = enqueue("state");
+		assert!(next(MAIN).is_none());
+		let request = received.try_recv().unwrap();
+		assert_eq!(request.line, "stats");
+		assert!(next(MAIN).is_none());
+		let text = control::reply(Ok(Some(json!({ "target": "inspector" }))));
+		request.reply.send(text.clone()).unwrap();
+		assert_eq!(next(MAIN).unwrap().line, "state");
+		assert_eq!(child_stats.try_recv().unwrap(), text);
+		assert!(received.is_empty());
+		HUB.with_borrow_mut(|hub| *hub = None);
+	}
+
+	#[test]
+	fn closing_a_remote_target_answers_the_waiting_client_and_retargets_queued_input() {
+		install_hub("test", Commands::runtime(), None, PathBuf::new());
+		let (send, received) = flume::unbounded();
+		let target = remote_target("inspector", send).unwrap();
+		let switched = enqueue("target inspector");
+		let child_wait = enqueue("wait 100");
+		let later_input = enqueue("key Escape");
+		assert!(next(MAIN).is_none());
+		assert_eq!(switched.try_recv().unwrap(), control::reply(Ok(None)));
+		let request = received.try_recv().unwrap();
+		assert_eq!(request.line, "wait 100");
+		assert!(next(MAIN).is_none());
+		assert!(received.is_empty());
+
+		drop(target);
+		let result: Value = serde_json::from_str(&child_wait.try_recv().unwrap()).unwrap();
+		assert_eq!(result["ok"], false);
+		assert!(request.reply.send(String::new()).is_err());
+		let resumed = next(MAIN).expect("input queued behind the wait now runs on main");
+		assert_eq!(resumed.line, "key Escape");
+		resumed.reply.send(control::reply(Ok(None))).unwrap();
+		assert_eq!(later_input.try_recv().unwrap(), control::reply(Ok(None)));
+		HUB.with_borrow_mut(|hub| *hub = None);
+	}
 }

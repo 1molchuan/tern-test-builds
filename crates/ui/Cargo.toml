@@ -19,6 +19,8 @@ capture = []
 # animation listing (`Document::animations`), the accessibility audit
 # (`a11y::audit`) and the restyle/layout work trace (`WorkTrace`).
 inspect = []
+# Value types sent by developer tools. Keys keep both slot and generation.
+serde = ["dep:serde", "slotmap/serde", "stencil-css/serde", "stencil-input/serde", "stencil-math/serde", "stencil-gfx/serde"]
 # Embeds `sheet!` stylesheets as shipping builds (`cfg(stencil_shipping)`) do:
 # without comments and without their source file, which devtools' save and
 # `css reload` need. Off by default.
@@ -31,6 +33,7 @@ bytemuck.workspace = true
 flume.workspace = true
 hashbrown.workspace = true
 parking_lot.workspace = true
+serde = { workspace = true, optional = true }
 slotmap.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true

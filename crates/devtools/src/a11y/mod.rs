@@ -33,7 +33,7 @@ use crate::{
 const EVERY: f64 = 100.0;
 
 /// One visible row of the tree (children of collapsed rows left out).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
 	/// The AccessKit id.
 	pub key:    u64,
@@ -54,7 +54,7 @@ pub struct Row {
 }
 
 /// An ancestor in [`Detail::path`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Crumb {
 	/// The element it was made from.
 	pub node: Option<NodeId>,
@@ -66,7 +66,7 @@ pub struct Crumb {
 
 /// The selected element's accessibility node (the Elements sidebar's
 /// Accessibility pane).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Detail {
 	/// The element.
 	pub node:        Option<NodeId>,
@@ -93,7 +93,7 @@ pub struct Detail {
 }
 
 /// What the Accessibility panel and pane show.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:  u64,
@@ -107,7 +107,7 @@ pub struct Model {
 }
 
 /// What the Accessibility panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Expands or collapses the row with AccessKit id `key`.
 	Toggle {

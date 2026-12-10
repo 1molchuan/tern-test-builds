@@ -21,7 +21,7 @@ use crate::{agent::Cx, link::Tab};
 const EVERY: f64 = 1000.0;
 
 /// One element's web view.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WebView {
 	/// The element whose box the page fills.
 	pub node:    NodeId,
@@ -40,7 +40,7 @@ pub struct WebView {
 }
 
 /// What the Application panel shows.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:  u64,
@@ -59,7 +59,7 @@ pub struct Model {
 }
 
 /// What the Application panel asks of the agent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
 	/// Refreshes now.
 	Refresh,

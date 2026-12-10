@@ -13,6 +13,7 @@ stencil-i18n.workspace = true
 stencil-hash.workspace = true
 bytemuck.workspace = true
 parking_lot.workspace = true
+serde = { workspace = true, optional = true }
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-math.workspace = true

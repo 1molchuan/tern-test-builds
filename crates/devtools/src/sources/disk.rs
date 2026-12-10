@@ -36,9 +36,8 @@ impl Finder {
 	/// Starts looking up sheet `name` with original text `text`, from the
 	/// crate selected by Cargo, or the working directory; `wake` runs once
 	/// it answered.
-	pub fn find(&self, name: String, text: std::rc::Rc<str>, wake: Wake) {
+	pub fn find(&self, name: String, text: std::sync::Arc<str>, wake: Wake) {
 		let tx = self.tx.clone();
-		let text = text.to_string();
 		let start = std::env::var_os("CARGO_MANIFEST_DIR")
 			.map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
 		// A dedicated thread: the walk blocks on the disk. The user asked
