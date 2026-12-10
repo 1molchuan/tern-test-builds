@@ -7923,6 +7923,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-data"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-hash",
+ "stencil-thread",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
 name = "stencil-db"
 version = "0.1.0"
 dependencies = [
@@ -7962,6 +7976,20 @@ dependencies = [
  "tempfile",
  "tracing",
  "web-time",
+]
+
+[[package]]
+name = "stencil-deps"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-data",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
+ "yaml-rust",
 ]
 
 [[package]]

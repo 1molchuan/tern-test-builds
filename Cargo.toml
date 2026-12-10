@@ -43,7 +43,9 @@ stencil-clawdi = { path = "crates/clawdi" }
 stencil-code = { path = "crates/code" }
 stencil-color = { path = "crates/color" }
 stencil-css = { path = "crates/css" }
+stencil-data = { path = "crates/data" }
 stencil-db = { path = "crates/db" }
+stencil-deps = { path = "crates/deps" }
 stencil-devtools = { path = "crates/devtools" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-diagram-view = { path = "crates/diagram-view" }
