@@ -27,9 +27,13 @@
 # omp's packages/coding-agent/src/cli/build-manifest.ts). The manifest names
 # the product, the version, the channel (stable), the source
 # ($GITHUB_REPOSITORY@$GITHUB_SHA) and every file's sha256, size, target
-# (PLATFORM-ARCH) and name; the signature is Stencil Labs, Inc.'s Cloud KMS
-# key's RSA signature over SHA-256 of `stencil.build-manifest.v1\n` and the
-# manifest (codesign.ts sign-message, with the same OIDC token: Bun is
+# (PLATFORM-ARCH) and name, and for each archive (KIND archive) a `tree
+# <digest> <PLATFORM-ARCH>` line: the digest of the tree it unpacks to
+# (tree-digest.ts), which installed Terns require of a tree patch's result
+# before they patch instead of downloading the archive. The signature is
+# Stencil Labs, Inc.'s Cloud KMS key's RSA signature over SHA-256 of
+# `stencil.build-manifest.v1\n` and the manifest (codesign.ts
+# sign-message, with the same OIDC token: Bun is
 # needed). Before anything is created the signature is checked with openssl
 # against the keys Tern pins (KEYS in signed.rs): a build clients would
 # refuse is never published.
@@ -95,8 +99,13 @@ declare_file() {
 }
 
 files='[]'
+trees=()
 for spec in "$@"; do
 	declare_file "$spec"
+	if [[ $kind == archive ]]; then
+		digest=$(bun "$here/tree-digest.ts" "$file")
+		trees+=("tree ${digest%% *} $platform-$arch")
+	fi
 done
 
 # The signed manifest of every file above, signed and checked.
@@ -109,6 +118,9 @@ manifest="$work/$product-build-manifest.txt"
 	printf 'product %s\nversion %s\nchannel stable\nsource %s@%s\n' \
 		"$product" "$version" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 	jq -r '.[] | "file \(.sha256) \(.size) \(.platform)-\(.arch) \(.name)"' <<<"$files"
+	if ((${#trees[@]})); then
+		printf '%s\n' "${trees[@]}"
+	fi
 } >"$manifest"
 {
 	printf 'stencil.build-manifest.v1\n'
