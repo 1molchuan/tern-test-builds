@@ -9,6 +9,7 @@ use crate::daemon::handoff_token;
 
 /// What `tern acp …` was asked to do.
 #[derive(Debug, PartialEq, Eq)]
+#[expect(clippy::large_enum_variant, reason = "one per process")]
 pub(super) enum Invocation {
 	/// `--typed=<cli> ARGS…`: a shell wrapper's typed agent CLI, its
 	/// arguments as typed.
@@ -62,6 +63,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 			"--continue" if inline.is_none() => set_start(&mut chat, Start::Continue)?,
 			"--sessions" if inline.is_none() => set_start(&mut chat, Start::Pick)?,
 			"--model" => chat.model = Some(value()?),
+			"--effort" => chat.effort = Some(value()?),
 			"--mode" => chat.mode = Some(value()?),
 			"--prompt" => chat.prompt = Some(value()?),
 			"--add-dir" => chat.add_dirs.push(PathBuf::from(value()?)),
@@ -140,16 +142,25 @@ mod tests {
 			(&["claude", "--resume", "x:y"], Some(direct("claude", Start::Resume("x:y".into())))),
 			(&["gemini", "--sessions"], Some(direct("gemini", Start::Pick))),
 			(
-				&["codex", "--continue", "--model", "o3", "--mode=auto", "--prompt", "fix it"],
+				&[
+					"codex",
+					"--continue",
+					"--model",
+					"o3",
+					"--effort=high",
+					"--mode=auto",
+					"--prompt",
+					"fix it",
+				],
 				Some(Invocation::Direct {
 					agent: "codex".into(),
 					chat:  Chat {
-						start:    Start::Continue,
-						model:    Some("o3".into()),
-						mode:     Some("auto".into()),
-						prompt:   Some("fix it".into()),
-						add_dirs: Vec::new(),
-						handoff:  None,
+						start: Start::Continue,
+						model: Some("o3".into()),
+						effort: Some("high".into()),
+						mode: Some("auto".into()),
+						prompt: Some("fix it".into()),
+						..Chat::default()
 					},
 				}),
 			),

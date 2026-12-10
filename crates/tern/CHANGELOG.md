@@ -13,13 +13,24 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `tern acp --effort <level>` selects the agent's reasoning effort for the session it opens, by id or by name
+
 ### Changed
 
+- Typed `claude`, `codex`, `copilot` and `agy` commands carry the session to resume, continue or fork and a first prompt, model and extra directories into the chat
 - PiP cards turn to face their pane again and lean toward the pointer when you hover them
 
 #### omp & agent chats
 
 - Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
+
+### Fixed
+
+#### omp & agent chats
+
+- `agy`, `claude`, `codex` and `copilot` typed with permission, effort or mode flags (such as `agy --dangerously-skip-permissions` or `codex --yolo`) open in Tern's chat with them instead of the agent's own interface
 
 ## 0.9.51
 

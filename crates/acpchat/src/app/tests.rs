@@ -17,7 +17,7 @@ use super::{
 	prompts::{Gate, Lane, decoded_len, limit_images, run_status, settled_of, taken},
 	render::legacy_current,
 	requests::{Cancel, Scope, Sheet, withdrawn_error},
-	session::{legacy_find, list_request, mcp_for, merge_meta, place_of, usable_dirs},
+	session::{config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, usable_dirs},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
 };
@@ -328,6 +328,37 @@ fn a_plan_sheets_answer_reads_back_as_its_outcome() {
 		assert_eq!(plan_outcome(&outcome.to_result()), outcome);
 	}
 	assert_eq!(plan_outcome(&json!({})), cursor::PlanOutcome::Cancelled);
+}
+
+#[test]
+fn launch_options_pick_config_values_by_id_then_name() {
+	// Antigravity's: models without their thinking levels, which a level
+	// option of its own picks.
+	let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+		{"id": "model", "name": "Model", "category": "model", "type": "select",
+			"currentValue": "gemini-4-neon", "options": [
+				{"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+				{"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"}]},
+		{"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
+			"type": "select", "currentValue": "high", "options": [
+				{"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra"}]},
+	]))
+	.expect("config");
+	let pick = |category, wanted| {
+		config_pick(&config, &category, wanted)
+			.map(|(id, value, current)| (id.0.to_string(), value.0.to_string(), current))
+	};
+	let model = acp::SessionConfigOptionCategory::Model;
+	let level = acp::SessionConfigOptionCategory::ThoughtLevel;
+	let hit = |id: &str, value: &str, current| Some((id.to_owned(), value.to_owned(), current));
+	assert_eq!(pick(model.clone(), "gemini 4 carbon"), hit("model", "gemini-4-carbon", false));
+	assert_eq!(pick(model.clone(), "gemini-4-neon"), hit("model", "gemini-4-neon", true));
+	// Its legacy list's id, which `--model` then sets.
+	assert_eq!(pick(model, "gemini-4-neon-high"), None);
+	assert_eq!(pick(level.clone(), "xhigh"), hit("thought_level", "xhigh", false));
+	assert_eq!(pick(level.clone(), "extra"), hit("thought_level", "xhigh", false));
+	assert_eq!(pick(level, "max"), None);
+	assert_eq!(pick(acp::SessionConfigOptionCategory::Mode, "plan"), None);
 }
 
 #[test]

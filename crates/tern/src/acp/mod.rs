@@ -3,10 +3,10 @@
 //! ([`stencil_acpchat`]).
 //!
 //! - `tern acp <id> [--resume <session> | --fork <session> | --continue |
-//!   --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir
-//!   <path>]…` opens agent `id`'s chat; `tern acp --resume <id>:<session>` (or
-//!   `--fork`, with `--handoff <token>` naming what the fork handed over) is
-//!   how the daemon reopens one.
+//!   --sessions] [--model <model>] [--effort <level>] [--mode <mode>] [--prompt
+//!   <text>] [--add-dir <path>]…` opens agent `id`'s chat; `tern acp --resume
+//!   <id>:<session>` (or `--fork`, with `--handoff <token>` naming what the
+//!   fork handed over) is how the daemon reopens one.
 //! - Sessions get Settings › Agents' MCP servers for the agent
 //!   ([`mcp_servers`]) and the `--add-dir` directories, which a `/fork` hands
 //!   its copy, as the chat has them then, along with the message a 'Fork from
@@ -52,30 +52,38 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chat {
 	/// Which session.
-	start:    Start,
+	start:       Start,
 	/// A model to select.
-	model:    Option<String>,
+	model:       Option<String>,
+	/// A reasoning effort to select.
+	effort:      Option<String>,
 	/// A mode to select.
-	mode:     Option<String>,
+	mode:        Option<String>,
 	/// A first prompt to send.
-	prompt:   Option<String>,
+	prompt:      Option<String>,
 	/// Directories the session may reach besides the working directory, as
 	/// given (relative ones against it).
-	add_dirs: Vec<PathBuf>,
+	add_dirs:    Vec<PathBuf>,
 	/// The token of what the fork this chat opens handed over
 	/// (`--handoff`, with `--fork`).
-	handoff:  Option<String>,
+	handoff:     Option<String>,
+	/// Flags for the ACP server of an agent whose CLI speaks ACP itself, as
+	/// typed with its CLI: what the chat can't set over ACP (`agy
+	/// --dangerously-skip-permissions`, `copilot --yolo`).
+	server_args: Vec<String>,
 }
 
 impl Default for Chat {
 	fn default() -> Self {
 		Self {
-			start:    Start::New,
-			model:    None,
-			mode:     None,
-			prompt:   None,
-			add_dirs: Vec::new(),
-			handoff:  None,
+			start:       Start::New,
+			model:       None,
+			effort:      None,
+			mode:        None,
+			prompt:      None,
+			add_dirs:    Vec::new(),
+			handoff:     None,
+			server_args: Vec::new(),
 		}
 	}
 }
@@ -239,7 +247,7 @@ fn to_acp(server: McpServer) -> acp::McpServer {
 /// Runs `agent`'s chat in this pane until it ends; `agents` is the catalog
 /// it was found in, `settings` hold its MCP servers.
 fn run_chat(
-	agent: Agent,
+	mut agent: Agent,
 	agents: Vec<Agent>,
 	chat: Chat,
 	dirs: Dirs,
@@ -288,6 +296,9 @@ fn run_chat(
 		let cache = dirs.cache.clone();
 		Box::new(move |request: &ForkRequest<'_>| fork::fork_pane(&cache, request)) as _
 	});
+	if let catalog::Launch::Native { args } = &mut agent.launch {
+		args.extend(chat.server_args);
+	}
 	let mcp_servers = mcp_servers(settings, &agent.id);
 	let host_tools = host_tools(settings, &agent.id);
 	// The chat creates it when it first writes there.
@@ -307,6 +318,7 @@ fn run_chat(
 		cwd,
 		start,
 		model: chat.model,
+		effort: chat.effort,
 		mode: chat.mode,
 		prompt: chat.prompt,
 		dirs,

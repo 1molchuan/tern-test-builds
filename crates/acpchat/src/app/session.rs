@@ -108,6 +108,23 @@ pub(super) fn merge_meta(base: Option<acp::Meta>, extra: acp::Meta) -> acp::Meta
 	meta
 }
 
+/// The value of `config`'s select option of `category` matching `wanted` by
+/// id, else by name (case-insensitively): the option's id, the value, and
+/// whether it is the current one.
+pub(super) fn config_pick(
+	config: &[acp::SessionConfigOption],
+	category: &acp::SessionConfigOptionCategory,
+	wanted: &str,
+) -> Option<(acp::SessionConfigId, acp::SessionConfigValueId, bool)> {
+	let (option, select) = select_of(config, category)?;
+	let values = choices(select);
+	let hit = values
+		.iter()
+		.find(|v| &*v.value.0 == wanted)
+		.or_else(|| values.iter().find(|v| v.name.eq_ignore_ascii_case(wanted)))?;
+	Some((option.id.clone(), hit.value.clone(), hit.value == select.current_value))
+}
+
 /// The legacy model matching `model` by id, else by name
 /// (case-insensitively).
 pub(super) fn legacy_find<'a>(
@@ -415,6 +432,9 @@ impl App {
 			if let Some(model) = self.launch.model.clone() {
 				self.apply_model(&model);
 			}
+			if let Some(effort) = self.launch.effort.clone() {
+				self.apply_effort(&effort);
+			}
 			if let Some(mode) = self.launch.mode.clone() {
 				self.apply_mode(&mode);
 			}
@@ -429,43 +449,54 @@ impl App {
 	}
 
 	/// `--model`: the model option's value matching `model` by id, else by
-	/// name (case-insensitively).
+	/// name (case-insensitively), else the legacy model list's.
 	pub(super) fn apply_model(&mut self, model: &str) {
-		let found =
-			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Model)
-				.and_then(|(option, select)| {
-					let values = choices(select);
-					let hit = values
-						.iter()
-						.find(|v| &*v.value.0 == model)
-						.or_else(|| values.iter().find(|v| v.name.eq_ignore_ascii_case(model)))?;
-					Some((option.id.clone(), hit.value.clone(), hit.value == select.current_value))
-				});
-		let has_option =
-			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Model)
-				.is_some();
-		let legacy = if has_option {
-			None
-		} else {
-			self
+		let config = &self.transcript.session.config;
+		match config_pick(config, &acp::SessionConfigOptionCategory::Model, model) {
+			Some((_, _, true)) => {},
+			Some((id, value, false)) => {
+				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+			},
+			// A model only the legacy list has: Antigravity lists each model's
+			// thinking levels there as models of their own.
+			None => match self
 				.session
 				.legacy
 				.as_ref()
 				.and_then(|m| legacy_find(m, model).map(|hit| (hit.id.clone(), hit.id == m.current)))
-		};
-		match (found, legacy) {
-			(Some((_, _, true)), _) | (None, Some((_, true))) => {},
-			(Some((id, value, false)), _) => {
+			{
+				Some((_, true)) => {},
+				Some((id, false)) => self.set_legacy_model(id),
+				None => {
+					self.transcript.notice(
+						Tone::Warning,
+						stencil_i18n::tr!(
+							"app_session.has_no_model_named",
+							agent = self.name(),
+							model = model
+						),
+					);
+				},
+			},
+		}
+	}
+
+	/// `--effort`: the thought-level option's value matching `effort` by id,
+	/// else by name (case-insensitively).
+	pub(super) fn apply_effort(&mut self, effort: &str) {
+		let config = &self.transcript.session.config;
+		match config_pick(config, &acp::SessionConfigOptionCategory::ThoughtLevel, effort) {
+			Some((_, _, true)) => {},
+			Some((id, value, false)) => {
 				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
 			},
-			(None, Some((id, false))) => self.set_legacy_model(id),
-			(None, None) => {
+			None => {
 				self.transcript.notice(
 					Tone::Warning,
 					stencil_i18n::tr!(
-						"app_session.has_no_model_named",
+						"app_session.has_no_effort_named",
 						agent = self.name(),
-						model = model
+						effort = effort
 					),
 				);
 			},
@@ -502,18 +533,11 @@ impl App {
 		if let Some(id) = by_mode {
 			return self.set_mode(id);
 		}
-		let by_option =
-			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
-				.and_then(|(option, select)| {
-					let values = choices(select);
-					let hit = values
-						.iter()
-						.find(|v| &*v.value.0 == mode)
-						.or_else(|| values.iter().find(|v| v.name.eq_ignore_ascii_case(mode)))?;
-					Some((option.id.clone(), hit.value.clone()))
-				});
-		match by_option {
-			Some((id, value)) => self.set_config(id, acp::SessionConfigOptionValue::value_id(value)),
+		let config = &self.transcript.session.config;
+		match config_pick(config, &acp::SessionConfigOptionCategory::Mode, mode) {
+			Some((id, value, _)) => {
+				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+			},
 			None => {
 				self.transcript.notice(
 					Tone::Warning,

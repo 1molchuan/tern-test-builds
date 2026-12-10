@@ -79,6 +79,8 @@ pub struct Launch {
 	pub start:         Start,
 	/// A model to select once the session exists.
 	pub model:         Option<String>,
+	/// A reasoning effort (thought level) to select once the session exists.
+	pub effort:        Option<String>,
 	/// A mode to select once the session exists.
 	pub mode:          Option<String>,
 	/// A first prompt to send.
