@@ -343,6 +343,11 @@
 .sf-prefs .pf-menu.still {
 	animation: none;
 }
+/* its row stacks over the rows after it: a row that is a stacking context of its own (the reader's focus plate
+   isolates it) keeps the menu's z-index inside it, and the later rows would paint over the menu and take its clicks */
+.sf-prefs .pf-row.editing {
+	z-index: 1;
+}
 
 /* ---------- the docked sheet's page strip, as Tern's own settings sheet has it (tern prefs.css):
    one row at every width. The icons give up width evenly down to their glyphs, and under that
