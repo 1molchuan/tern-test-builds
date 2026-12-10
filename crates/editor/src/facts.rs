@@ -76,6 +76,11 @@ pub struct FactProvider {
 /// certificates/keys, binary plists, …) register rows here.
 pub const PROVIDERS: &[FactProvider] = &[
 	crate::facts_exec::PROVIDER,
+	crate::facts_ml::PROVIDER,
+	crate::facts_lnk::PROVIDER,
+	crate::facts_torrent::PROVIDER,
+	crate::facts_midi::PROVIDER,
+	crate::facts_openpgp::PROVIDER,
 	crate::facts_calendar_contact::PROVIDER,
 	crate::facts_video::PROVIDER,
 	crate::facts_audio::PROVIDER,

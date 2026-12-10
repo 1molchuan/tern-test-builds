@@ -1,6 +1,7 @@
 //! Executable and binary object metadata fact extraction and content sniffing:
-//! ELF, Mach-O (including Universal/Fat binaries, code signatures and
-//! entitlements), PE/COFF (including `.obj`/`.o` objects and Authenticode), and
+//! ELF (including CUDA `.cubin`), Mach-O (including Universal/Fat binaries,
+//! code signatures and entitlements), PE/COFF (including `.obj`/`.o` objects,
+//! Windows `.com` launchers and Authenticode), legacy DOS MZ/COM, and
 //! WebAssembly modules.
 //!
 //! Every parser operates strictly on untrusted byte slices with bounds-checked
@@ -86,11 +87,14 @@ pub fn sniff_magic(path: &Path, head: &[u8]) -> Option<Kind> {
 	if has_coff_extension(path) && is_coff_object(head) {
 		return Some(Kind::Unsupported);
 	}
+	if has_com_extension(path) && is_dos_mz_header(head) {
+		return Some(Kind::Unsupported);
+	}
 	None
 }
 
 /// Extracts executable facts from `bytes` at `path` if they match ELF, Mach-O,
-/// Fat Mach-O, PE, COFF object, or WebAssembly.
+/// Fat Mach-O, PE, COFF object, DOS MZ/COM, or WebAssembly.
 pub fn extract(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
 	if is_elf_magic(bytes) {
 		return parse_elf(bytes);
@@ -107,7 +111,10 @@ pub fn extract(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
 	if is_wasm_magic(bytes) {
 		return parse_wasm(bytes);
 	}
-	parse_coff(path, bytes)
+	if let Some(sheet) = parse_coff(path, bytes) {
+		return Some(sheet);
+	}
+	parse_dos(path, bytes)
 }
 
 /// Returns whether `head` looks like a binary COFF object header (`.obj`/`.o`).
@@ -155,6 +162,35 @@ fn has_coff_extension(path: &Path) -> bool {
 		.extension()
 		.and_then(|e| e.to_str())
 		.is_some_and(|ext| ext.eq_ignore_ascii_case("obj") || ext.eq_ignore_ascii_case("o"))
+}
+
+/// Whether `path` ends with `.com` (ASCII case-insensitive).
+fn has_com_extension(path: &Path) -> bool {
+	path
+		.extension()
+		.and_then(|e| e.to_str())
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("com"))
+}
+
+/// Whether `path` ends with `.exe` or `.com` (ASCII case-insensitive).
+fn has_dos_extension(path: &Path) -> bool {
+	path
+		.extension()
+		.and_then(|e| e.to_str())
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("com"))
+}
+
+/// Whether `head` begins with a structurally valid 16-bit DOS `MZ`/`ZM` header.
+fn is_dos_mz_header(head: &[u8]) -> bool {
+	if head.len() < 28 || !matches!(head.get(..2), Some(b"MZ" | b"ZM")) {
+		return false;
+	}
+	let (Some(cblp), Some(cp), Some(cparhdr)) =
+		(read_u16_le(head, 2), read_u16_le(head, 4), read_u16_le(head, 8))
+	else {
+		return false;
+	};
+	cblp <= 511 && cp >= 1 && cparhdr >= 2 && usize::from(cparhdr).saturating_mul(16) <= head.len()
 }
 
 /// Whether `head` begins with the 4-byte ELF magic (`\x7fELF`).
@@ -394,6 +430,8 @@ fn elf_arch_name(machine: u16) -> String {
 		50 => String::from("ia64"),
 		62 => String::from("x86_64"),
 		183 => String::from("aarch64"),
+		190 => String::from("cuda"),
+		224 => String::from("amdgpu"),
 		243 => String::from("riscv"),
 		247 => String::from("bpf"),
 		258 => String::from("loongarch"),
@@ -1510,6 +1548,57 @@ fn parse_coff(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
 	}
 
 	Some(FactSheet { kind: Some(String::from("COFF Object")), rows, ..FactSheet::default() })
+}
+
+/// Returns whether `bytes` contains non-text binary bytes, guarding raw `.com`
+/// detection against plain text files.
+fn is_binary_com(bytes: &[u8]) -> bool {
+	let window = bytes.get(..bytes.len().min(SNIFF_LEN)).unwrap_or(bytes);
+	match std::str::from_utf8(window) {
+		Err(_) => true,
+		Ok(text) => text
+			.bytes()
+			.any(|b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c)),
+	}
+}
+
+/// Parses a legacy 16-bit DOS `MZ` executable (`.exe`/`.com`) or raw 16-bit
+/// DOS `.com` binary into a [`FactSheet`].
+fn parse_dos(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
+	if has_dos_extension(path) && is_dos_mz_header(bytes) {
+		let relocs = read_u16_le(bytes, 6).unwrap_or(0);
+		let ip = read_u16_le(bytes, 20).unwrap_or(0);
+		let cs = read_u16_le(bytes, 22).unwrap_or(0);
+		let mut rows = Vec::new();
+		push_row(&mut rows, "Architecture", "x86 (16-bit)");
+		push_row(&mut rows, "Format", "DOS MZ");
+		push_row(&mut rows, "Type", "Executable");
+		if relocs > 0 {
+			push_row(&mut rows, "Relocations", relocs.to_string());
+		}
+		if cs != 0 || ip != 0 {
+			push_row(&mut rows, "Entry point", format!("{cs:04x}:{ip:04x}"));
+		}
+		return Some(FactSheet {
+			kind: Some(String::from("DOS Executable")),
+			rows,
+			..FactSheet::default()
+		});
+	}
+	if has_com_extension(path) && !bytes.is_empty() && bytes.len() <= 65_280 && is_binary_com(bytes)
+	{
+		let mut rows = Vec::new();
+		push_row(&mut rows, "Architecture", "x86 (16-bit)");
+		push_row(&mut rows, "Format", "DOS COM (raw 16-bit)");
+		push_row(&mut rows, "Type", "Executable");
+		push_row(&mut rows, "Load address", "0x0100");
+		return Some(FactSheet {
+			kind: Some(String::from("DOS COM Executable")),
+			rows,
+			..FactSheet::default()
+		});
+	}
+	None
 }
 
 /// Reads `(VirtualAddress, Size)` for PE Data Directory entry `index`.
@@ -2742,6 +2831,76 @@ mod tests {
 		assert_eq!(row(&sheet, "Type"), Some("COFF Object"));
 		assert_eq!(row(&sheet, "Sections"), Some("2 (.text, .rdata)"));
 		assert_eq!(row(&sheet, "Symbols"), Some("5"));
+	}
+
+	#[test]
+	fn cuda_cubin_elf_extracts_cuda_arch_and_sections() {
+		let cubin = build_elf64(
+			Endian::Little,
+			2,   // ET_EXEC
+			190, // EM_CUDA
+			None,
+			&[],
+		);
+		assert_eq!(sniff_magic(Path::new("kernel.cubin"), &cubin), Some(Kind::Unsupported));
+		let sheet = extract(Path::new("kernel.cubin"), &cubin).expect("CUDA ELF cubin parses");
+		assert_eq!(sheet.kind.as_deref(), Some("ELF Executable"));
+		assert_eq!(row(&sheet, "Architecture"), Some("cuda"));
+		assert_eq!(row(&sheet, "Format"), Some("64-bit, little-endian"));
+		assert_eq!(row(&sheet, "Type"), Some("Executable"));
+		assert!(row(&sheet, "Sections").unwrap().contains(".text"));
+
+		// Relocatable device object (`ET_REL`, `EM_CUDA`) and `EM_AMDGPU`.
+		let rel_cubin = build_elf64(Endian::Little, 1, 190, None, &[]);
+		let rel_sheet = extract(Path::new("device.cubin"), &rel_cubin).expect("relocatable cubin");
+		assert_eq!(rel_sheet.kind.as_deref(), Some("ELF Relocatable object"));
+		assert_eq!(row(&rel_sheet, "Architecture"), Some("cuda"));
+
+		let amdgpu = build_elf64(Endian::Little, 3, 224, None, &[]);
+		let amd_sheet = extract(Path::new("shader.hsaco"), &amdgpu).expect("AMDGPU ELF");
+		assert_eq!(row(&amd_sheet, "Architecture"), Some("amdgpu"));
+	}
+
+	#[test]
+	fn com_pe_dos_mz_and_raw_dos_com_extract_metadata() {
+		// Windows PE `.com` console launcher (e.g. `tern.com`).
+		let pe_com = build_pe(true, false, true);
+		assert_eq!(sniff_magic(Path::new("tern.com"), &pe_com), Some(Kind::Unsupported));
+		let pe_sheet = extract(Path::new("tern.com"), &pe_com).expect("PE .com parses");
+		assert_eq!(pe_sheet.kind.as_deref(), Some("PE Executable"));
+		assert_eq!(row(&pe_sheet, "Architecture"), Some("x86_64"));
+		assert_eq!(row(&pe_sheet, "Format"), Some("PE32+ (64-bit)"));
+		assert_eq!(row(&pe_sheet, "Subsystem"), Some("Windows Console"));
+		assert_eq!(row(&pe_sheet, "Code signature"), Some("Authenticode (PKCS#7)"));
+
+		// Legacy 16-bit DOS MZ `.com` executable.
+		let mut dos_mz = vec![0u8; 64];
+		dos_mz[..2].copy_from_slice(b"MZ");
+		dos_mz[2..4].copy_from_slice(&64u16.to_le_bytes()); // e_cblp
+		dos_mz[4..6].copy_from_slice(&1u16.to_le_bytes()); // e_cp
+		dos_mz[6..8].copy_from_slice(&2u16.to_le_bytes()); // e_crlc (2 relocations)
+		dos_mz[8..10].copy_from_slice(&2u16.to_le_bytes()); // e_cparhdr (32 bytes)
+		dos_mz[20..22].copy_from_slice(&0x0100u16.to_le_bytes()); // e_ip
+		dos_mz[22..24].copy_from_slice(&0x0000u16.to_le_bytes()); // e_cs
+		assert_eq!(sniff_magic(Path::new("legacy.com"), &dos_mz), Some(Kind::Unsupported));
+		let mz_sheet = extract(Path::new("legacy.com"), &dos_mz).expect("DOS MZ .com parses");
+		assert_eq!(mz_sheet.kind.as_deref(), Some("DOS Executable"));
+		assert_eq!(row(&mz_sheet, "Architecture"), Some("x86 (16-bit)"));
+		assert_eq!(row(&mz_sheet, "Format"), Some("DOS MZ"));
+		assert_eq!(row(&mz_sheet, "Relocations"), Some("2"));
+		assert_eq!(row(&mz_sheet, "Entry point"), Some("0000:0100"));
+
+		// Raw 16-bit DOS `.com` binary (`mov ah, 9; mov dx, 0109h; int 21h;
+		// ret`).
+		let raw_com = b"\xb4\x09\xba\x09\x01\xcd\x21\xc3Hello$";
+		let com_sheet = extract(Path::new("hello.com"), raw_com).expect("raw DOS .com parses");
+		assert_eq!(com_sheet.kind.as_deref(), Some("DOS COM Executable"));
+		assert_eq!(row(&com_sheet, "Architecture"), Some("x86 (16-bit)"));
+		assert_eq!(row(&com_sheet, "Format"), Some("DOS COM (raw 16-bit)"));
+		assert_eq!(row(&com_sheet, "Load address"), Some("0x0100"));
+
+		// Plain text with `.com` extension does not false-positive.
+		assert_eq!(extract(Path::new("domains.com"), b"example.com\n"), None);
 	}
 
 	#[test]

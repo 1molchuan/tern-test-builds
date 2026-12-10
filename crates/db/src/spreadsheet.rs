@@ -39,14 +39,14 @@ use crate::table::{Batches, Error, Statistics, Table, text};
 const CHUNK_ROWS: usize = 4096;
 
 /// Maximum columns materialized in a sheet (Excel's `XFD` limit).
-const MAX_COLS: usize = 16_384;
+pub const MAX_COLS: usize = 16_384;
 
 /// Maximum rows materialized in a sheet (Excel's row limit).
-const MAX_ROWS: usize = 1_048_576;
+pub const MAX_ROWS: usize = 1_048_576;
 
 /// Maximum total cells materialized for one sheet (`rows × cols`), guarding
 /// against sparse-coordinate and repeated-row OOM bombs.
-const MAX_TOTAL_CELLS: usize = 4_000_000;
+pub const MAX_TOTAL_CELLS: usize = 4_000_000;
 
 /// Maximum XML element nesting depth allowed while streaming a part.
 const MAX_XML_DEPTH: usize = 256;
@@ -76,10 +76,10 @@ pub struct OpenedSheet {
 
 /// Which sheet a `CREATE VIRTUAL TABLE` call selects.
 #[derive(Clone, Debug, Default)]
-struct OpenArgs {
-	sheet:  Option<String>,
-	index:  Option<usize>,
-	header: bool,
+pub struct OpenArgs {
+	pub(crate) sheet:  Option<String>,
+	pub(crate) index:  Option<usize>,
+	pub(crate) header: bool,
 }
 
 /// Format-specific error wrapped inside [`Error::Format`].
@@ -189,7 +189,7 @@ pub fn open_ods_sheets(path: &Path) -> Result<Vec<OpenedSheet>, Error> {
 
 /// Reads a workbook file from disk while enforcing [`Limits::DEFAULT`]'s total
 /// byte ceiling before allocating.
-fn read_file_bounded(path: &Path, format: &'static str) -> Result<Vec<u8>, Error> {
+pub fn read_file_bounded(path: &Path, format: &'static str) -> Result<Vec<u8>, Error> {
 	let meta =
 		std::fs::metadata(path).map_err(|source| Error::Io { path: path.to_owned(), source })?;
 	if meta.len() > Limits::DEFAULT.max_total_size {
@@ -202,8 +202,8 @@ fn read_file_bounded(path: &Path, format: &'static str) -> Result<Vec<u8>, Error
 	std::fs::read(path).map_err(|source| Error::Io { path: path.to_owned(), source })
 }
 
-/// Parses `CREATE VIRTUAL TABLE … USING xlsx|ods('file', …)` options.
-fn parse_options(options: &[(String, String)]) -> Result<OpenArgs, Error> {
+/// Parses `CREATE VIRTUAL TABLE … USING xlsx|ods|xls('file', …)` options.
+pub fn parse_options(options: &[(String, String)]) -> Result<OpenArgs, Error> {
 	let mut args = OpenArgs { sheet: None, index: None, header: true };
 	for (name, value) in options {
 		match name.as_str() {
@@ -228,7 +228,7 @@ fn parse_options(options: &[(String, String)]) -> Result<OpenArgs, Error> {
 }
 
 /// Deduplicates sheet names into SQLite-unique table names (case-insensitive).
-fn dedup_sheet_tables(sheets: Vec<(String, SheetTable)>) -> Vec<OpenedSheet> {
+pub fn dedup_sheet_tables(sheets: Vec<(String, SheetTable)>) -> Vec<OpenedSheet> {
 	let mut seen = HashSet::default();
 	sheets
 		.into_iter()
@@ -254,7 +254,7 @@ fn dedup_sheet_tables(sheets: Vec<(String, SheetTable)>) -> Vec<OpenedSheet> {
 
 /// One decoded worksheet held as typed Arrow columns.
 #[derive(Debug)]
-struct SheetTable {
+pub struct SheetTable {
 	path:    PathBuf,
 	fields:  Fields,
 	columns: Vec<ArrayRef>,
@@ -265,7 +265,7 @@ struct SheetTable {
 
 /// A single parsed cell value before column type inference.
 #[derive(Clone, Debug, PartialEq)]
-enum CellValue {
+pub enum CellValue {
 	Null,
 	Bool(bool),
 	Int(i64),
@@ -274,7 +274,7 @@ enum CellValue {
 }
 
 impl CellValue {
-	const fn is_null(&self) -> bool {
+	pub(crate) const fn is_null(&self) -> bool {
 		matches!(self, Self::Null)
 	}
 }
@@ -312,12 +312,13 @@ impl ColKind {
 }
 
 impl SheetTable {
-	/// Builds a [`SheetTable`] from parsed non-empty rows.
-	fn from_rows(
+	/// Builds a [`SheetTable`] from parsed non-empty rows, returning an error
+	/// description if the materialized cell grid exceeds [`MAX_TOTAL_CELLS`].
+	pub(crate) fn from_rows_checked(
 		path: &Path,
 		rows: Vec<Vec<CellValue>>,
 		header: bool,
-	) -> Result<Self, SpreadsheetError> {
+	) -> Result<Self, &'static str> {
 		if rows.is_empty() {
 			let field = Arc::new(Field::new("col_1", DataType::Utf8, true));
 			let fields = Fields::from(vec![field]);
@@ -343,7 +344,7 @@ impl SheetTable {
 
 		let num_rows = data_rows.len();
 		if num_rows.saturating_mul(width) > MAX_TOTAL_CELLS {
-			return Err(SpreadsheetError::TooLarge("sheet exceeds cell count limit"));
+			return Err("sheet exceeds cell count limit");
 		}
 
 		let mut chunks = Vec::new();
@@ -381,6 +382,15 @@ impl SheetTable {
 			stats,
 			sizes,
 		})
+	}
+
+	/// Builds a [`SheetTable`] from parsed non-empty rows.
+	fn from_rows(
+		path: &Path,
+		rows: Vec<Vec<CellValue>>,
+		header: bool,
+	) -> Result<Self, SpreadsheetError> {
+		Self::from_rows_checked(path, rows, header).map_err(SpreadsheetError::TooLarge)
 	}
 }
 
@@ -776,7 +786,7 @@ fn normalize_iso_datetime(raw: &str) -> String {
 
 /// Whether an Excel number format describes a date, a time, or both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DateKind {
+pub enum DateKind {
 	None,
 	Date,
 	Time,
@@ -784,7 +794,7 @@ enum DateKind {
 }
 
 /// Classifies an OOXML built-in number format ID (`ECMA-376` §18.8.30).
-const fn builtin_date_kind(num_fmt_id: u32) -> DateKind {
+pub const fn builtin_date_kind(num_fmt_id: u32) -> DateKind {
 	match num_fmt_id {
 		14..=17 | 27..=36 | 50..=58 => DateKind::Date,
 		18..=21 | 45..=47 => DateKind::Time,
@@ -796,7 +806,7 @@ const fn builtin_date_kind(num_fmt_id: u32) -> DateKind {
 /// Classifies a custom Excel number format string by inspecting its first
 /// section outside quoted literals, backslash/padding escapes, and color or
 /// locale brackets (`[Red]`, `[$-409]`, `[$USD]`).
-fn classify_custom_format(code: &str) -> DateKind {
+pub fn classify_custom_format(code: &str) -> DateKind {
 	let trimmed = code.trim();
 	if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("general") {
 		return DateKind::None;
@@ -890,7 +900,7 @@ fn is_elapsed_time_token(inner: &str) -> bool {
 /// `YYYY-MM-DD HH:MM:SS`, or `HH:MM:SS`).
 ///
 /// Returns `None` if `serial` is non-finite or outside a sane calendar range.
-fn excel_serial_to_iso(serial: f64, date1904: bool, kind: DateKind) -> Option<String> {
+pub fn excel_serial_to_iso(serial: f64, date1904: bool, kind: DateKind) -> Option<String> {
 	if !serial.is_finite() || !(-693_594.0..=2_958_465.0).contains(&serial) {
 		return None;
 	}

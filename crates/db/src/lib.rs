@@ -30,7 +30,13 @@ mod json_table;
 #[cfg(native)]
 mod parquet;
 #[cfg(native)]
+mod pcap;
+#[cfg(native)]
 pub(crate) mod spreadsheet;
 pub mod sqlite;
 #[cfg(native)]
+mod subtitle;
+#[cfg(native)]
 mod table;
+#[cfg(native)]
+mod xls;

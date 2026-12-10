@@ -172,7 +172,7 @@ const MODEL_GZ: &[&str] = &[
 ];
 /// Audio formats the native audio player reads.
 const AUDIO: &[&str] =
-	&["mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "caf"];
+	&["mp3", "m4a", "m4b", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "aifc", "caf"];
 /// Video formats the native video player reads.
 const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi"];
 /// Formats the platform web view reads or plays.
@@ -204,22 +204,48 @@ const UNSUPPORTED: &[&str] = &[
 	"pfx",
 	"pub",
 	"mobileprovision",
+	"wma",
+	"lnk",
+	"torrent",
+	"gpg",
+	"pgp",
+	"mid",
+	"midi",
+	"safetensors",
+	"npy",
+	"npz",
+	"onnx",
+	"gguf",
+	"pt",
+	"pth",
+	"pkl",
+	"pickle",
+	"cubin",
+	"com",
+	"rsa",
+	"dsa",
+	"ec",
+	"xls",
+	"pcap",
+	"pcapng",
+	"cap",
 ];
 
 /// Word-processing documents the document view reads (Office Open XML).
 const DOCUMENT: &[&str] = &["docx", "rtf", "eml", "mbox", "odt", "epub"];
 /// Markup documents converted to Markdown for read-only rendering with an
 /// editable source view (Phase 1 slots add extensions here).
-const MARKUP: &[&str] = &["org", "rst", "rest", "adoc", "asciidoc"];
+const MARKUP: &[&str] = &["org", "rst", "rest", "adoc", "asciidoc", "mediawiki", "wiki"];
 /// Unix manual pages (`.1`–`.9`, `.1p`, `.3p`, `.3pm`, `.man`, `.mdoc`), plain
 /// or gzip-compressed.
 const MAN_PAGES: &[&str] =
 	&["1", "2", "3", "4", "5", "6", "7", "8", "9", "1p", "3p", "3pm", "man", "mdoc"];
 /// Archive and compressed container formats shown in the archive explorer.
 const ARCHIVE: &[&str] = &[
-	"zip", "jar", "war", "ear", "whl", "apk", "ipa", "crate", "nupkg", "vsix", "xpi", "cbz", "tar",
-	"tgz", "tbz2", "tbz", "txz", "tzst", "rar", "cbr", "7z", "asar", "iso", "cab", "cpio", "rpm",
-	"ar", "a", "lib", "deb", "lzh", "lha", "arj", "gz", "bz2", "xz", "zst", "z", "lzma",
+	"zip", "jar", "war", "ear", "whl", "apk", "ipa", "crate", "nupkg", "vsix", "xpi", "cbz", "crx",
+	"aar", "egg", "kmz", "tar", "tgz", "tbz2", "tbz", "txz", "tzst", "rar", "cbr", "7z", "asar",
+	"iso", "cab", "cpio", "rpm", "ar", "a", "lib", "deb", "lzh", "lha", "arj", "xar", "pkg", "car",
+	"gz", "bz2", "xz", "zst", "z", "lzma",
 ];
 /// Diagram source formats (Mermaid and Graphviz DOT).
 const DIAGRAM: &[&str] = &["mmd", "mermaid", "dot", "gv"];

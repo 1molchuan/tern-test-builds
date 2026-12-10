@@ -787,12 +787,16 @@ impl FileView {
 			return;
 		}
 		self.facts.source = FactsSource::Text(doc.version);
-		let bytes: Arc<[u8]> = Arc::from(doc.text.text(0..doc.text.len()).as_bytes());
-		self.facts.handle = Some(crate::facts::spawn_bytes(
-			std::path::PathBuf::from(self.shown_path()),
-			bytes,
-			self.waker.clone(),
-		));
+		let path = std::path::PathBuf::from(self.shown_path());
+		#[cfg(not(target_arch = "wasm32"))]
+		if doc.meta.lossy && path.is_file() {
+			self.facts.handle = Some(crate::facts::spawn_local(path, self.waker.clone()));
+			return;
+		}
+		let raw: Vec<u8> = stencil_textbuf::encoding::encode(&doc.text, &doc.meta.stored)
+			.flat_map(|chunk| chunk.into_owned())
+			.collect();
+		self.facts.handle = Some(crate::facts::spawn_bytes(path, Arc::from(raw), self.waker.clone()));
 	}
 
 	/// Starts background facts extraction from a local file path (for External

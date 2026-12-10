@@ -1,6 +1,7 @@
 //! Metadata-card fact provider and content sniffer for certificates, keys,
-//! binary Apple property lists (`bplist00`..`bplist17`) and `.mobileprovision`
-//! provisioning profiles.
+//! PKCS#7 / CMS signatures (`.p7b`, `.p7s`, JAR `.rsa`/`.dsa`/`.ec`), binary
+//! Apple property lists (`bplist00`..`bplist17`), `.entitlements` plists and
+//! `.mobileprovision` provisioning profiles.
 //!
 //! All parsers operate strictly on untrusted byte slices with explicit bounds
 //! and recursion caps and never panic on truncated or malformed inputs.
@@ -48,11 +49,13 @@ const MAX_INLINE_SANS: usize = 16;
 /// Maximum number of entitlement keys listed inline before summarizing.
 const MAX_INLINE_ENTITLEMENTS: usize = 12;
 
-/// Sniffs binary Apple plists (`bplist00`..`bplist17`) and PEM-armored
-/// certificates, CSRs and OpenSSH private keys so they open on a metadata card
-/// regardless of filename (e.g. `Info.plist`, `id_ed25519`, `id_rsa`).
+/// Sniffs binary Apple plists (`bplist00`..`bplist17`), DER/BER PKCS#7
+/// `SignedData` containers (e.g. `.p7b`, `.p7s`, JAR `META-INF/*.RSA`/`.DSA`/
+/// `.EC`), and PEM-armored certificates, CSRs and OpenSSH private keys so they
+/// open on a metadata card regardless of filename (e.g. `Info.plist`,
+/// `id_ed25519`, `id_rsa`).
 pub fn sniff_magic(_path: &Path, head: &[u8]) -> Option<Kind> {
-	if is_binary_plist(head) {
+	if is_binary_plist(head) || is_der_pkcs7_signed_data_prefix(head) {
 		return Some(Kind::Unsupported);
 	}
 	let text = head
@@ -73,20 +76,29 @@ pub fn sniff_magic(_path: &Path, head: &[u8]) -> Option<Kind> {
 	None
 }
 
-/// Extracts a [`FactSheet`] for certificates, CSRs, PKCS#12 archives, OpenSSH
-/// keys, binary Apple plists and `.mobileprovision` profiles.
+/// Extracts a [`FactSheet`] for certificates, CSRs, PKCS#12 archives, PKCS#7 /
+/// CMS signatures, OpenSSH keys, binary Apple plists, `.entitlements` plists
+/// and `.mobileprovision` profiles.
 pub fn extract(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
 	if bytes.is_empty() {
 		return None;
-	}
-	// 1. Binary Apple property list (`bplist00`..`bplist17`).
-	if is_binary_plist(bytes) {
-		return extract_binary_plist(bytes);
 	}
 	let ext = path
 		.extension()
 		.and_then(|e| e.to_str())
 		.map(str::to_ascii_lowercase);
+	// 1. Binary Apple property list (`bplist00`..`bplist17`), including binary
+	//    `.entitlements`.
+	if is_binary_plist(bytes) {
+		return extract_binary_plist(bytes, ext.as_deref() == Some("entitlements"));
+	}
+	// 1b. XML `.entitlements` property list (keep XML `.plist` untouched so it
+	//     remains in Code mode).
+	if ext.as_deref() == Some("entitlements")
+		&& let Some(sheet) = extract_xml_entitlements(bytes)
+	{
+		return Some(sheet);
+	}
 	// 2. Apple provisioning profiles (`.mobileprovision` / `.provisionprofile`).
 	if matches!(ext.as_deref(), Some("mobileprovision" | "provisionprofile")) {
 		return extract_mobileprovision(bytes, false);
@@ -117,11 +129,37 @@ pub fn extract(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
 		if let Some(sheet) = extract_der_csr(bytes) {
 			return Some(sheet);
 		}
-		if let Some(sheet) = extract_pkcs7(bytes) {
+		if let Some(sheet) = extract_pkcs7(bytes, ext.as_deref()) {
 			return Some(sheet);
 		}
 	}
 	None
+}
+
+/// Returns whether `head` begins with an ASN.1 DER/BER PKCS#7 `SignedData`
+/// `ContentInfo` prefix (`SEQUENCE { OID 1.2.840.113549.1.7.2, ... }`),
+/// matching `.p7b`/`.p7s` bundles and JAR `META-INF/*.RSA`/`.DSA`/`.EC`
+/// signature files even when the full file exceeds the sniff window.
+fn is_der_pkcs7_signed_data_prefix(head: &[u8]) -> bool {
+	if head.first() != Some(&0x30) || head.len() < 13 {
+		return false;
+	}
+	let len_byte = head[1];
+	let content_start = if len_byte <= 0x80 {
+		2
+	} else {
+		let count = usize::from(len_byte & 0x7f);
+		if count == 0 || count > 4 {
+			return false;
+		}
+		2 + count
+	};
+	// OID 1.2.840.113549.1.7.2 (`pkcs7-signedData`).
+	const SIGNED_DATA_OID_TLV: &[u8] =
+		&[0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+	head
+		.get(content_start..)
+		.is_some_and(|rest| rest.starts_with(SIGNED_DATA_OID_TLV))
 }
 
 /// Returns whether `bytes` starts with an Apple binary plist header
@@ -239,8 +277,28 @@ const fn plist_value_kind(value: &PlistValue) -> &'static str {
 	}
 }
 
-/// Decodes a binary Apple plist into summary facts plus XML `text_preview`.
-fn extract_binary_plist(bytes: &[u8]) -> Option<FactSheet> {
+/// Formats up to [`MAX_INLINE_ENTITLEMENTS`] entitlement dictionary keys as a
+/// comma-separated summary string.
+fn format_entitlement_keys(dict: &plist::Dictionary) -> Option<String> {
+	if dict.is_empty() {
+		return None;
+	}
+	let keys: Vec<&str> = dict
+		.keys()
+		.take(MAX_INLINE_ENTITLEMENTS)
+		.map(String::as_str)
+		.collect();
+	let mut summary = keys.join(", ");
+	if dict.len() > MAX_INLINE_ENTITLEMENTS {
+		let extra = dict.len() - MAX_INLINE_ENTITLEMENTS;
+		let _ = write!(summary, " (+{extra} more)");
+	}
+	Some(summary)
+}
+
+/// Decodes a binary Apple plist (or binary `.entitlements` file) into summary
+/// facts plus XML `text_preview`.
+fn extract_binary_plist(bytes: &[u8], is_entitlements: bool) -> Option<FactSheet> {
 	let value = PlistValue::from_reader(Cursor::new(bytes)).ok()?;
 	let version = std::str::from_utf8(&bytes[..8]).unwrap_or("bplist");
 	let mut rows = Vec::new();
@@ -249,6 +307,18 @@ fn extract_binary_plist(bytes: &[u8]) -> Option<FactSheet> {
 	match &value {
 		PlistValue::Dictionary(dict) => {
 			push_row(&mut rows, "Keys", dict.len().to_string());
+			if is_entitlements {
+				if let Some(app_id) = dict
+					.get("application-identifier")
+					.or_else(|| dict.get("com.apple.application-identifier"))
+					.and_then(PlistValue::as_string)
+				{
+					push_row(&mut rows, "App ID", app_id);
+				}
+				if let Some(summary) = format_entitlement_keys(dict) {
+					push_row(&mut rows, "Entitlements", summary);
+				}
+			}
 			if let Some(bundle_id) = dict
 				.get("CFBundleIdentifier")
 				.and_then(PlistValue::as_string)
@@ -271,9 +341,62 @@ fn extract_binary_plist(bytes: &[u8]) -> Option<FactSheet> {
 		_ => {},
 	}
 	let text_preview = plist_to_xml_preview(&value);
+	let (kind, note) = if is_entitlements {
+		(
+			format!("Apple Entitlements ({version})"),
+			String::from("Decoded from binary entitlements property list."),
+		)
+	} else {
+		(
+			format!("Binary Property List ({version})"),
+			String::from("Decoded from binary property list."),
+		)
+	};
 	Some(FactSheet {
-		kind: Some(format!("Binary Property List ({version})")),
-		note: Some(String::from("Decoded from binary property list.")),
+		kind: Some(kind),
+		note: Some(note),
+		rows,
+		cover: None,
+		text_preview,
+		executable: false,
+	})
+}
+
+/// Decodes an XML `.entitlements` Apple property list into a key summary plus
+/// XML `text_preview`.
+fn extract_xml_entitlements(bytes: &[u8]) -> Option<FactSheet> {
+	let trimmed = bytes
+		.strip_prefix(b"\xef\xbb\xbf")
+		.unwrap_or(bytes)
+		.trim_ascii_start();
+	find_subslice(trimmed, b"<plist")?;
+	let value = PlistValue::from_reader_xml(Cursor::new(trimmed)).ok()?;
+	let mut rows = Vec::new();
+	push_row(&mut rows, "Format", "XML");
+	push_row(&mut rows, "Root Type", plist_value_kind(&value));
+	match &value {
+		PlistValue::Dictionary(dict) => {
+			push_row(&mut rows, "Keys", dict.len().to_string());
+			if let Some(app_id) = dict
+				.get("application-identifier")
+				.or_else(|| dict.get("com.apple.application-identifier"))
+				.and_then(PlistValue::as_string)
+			{
+				push_row(&mut rows, "App ID", app_id);
+			}
+			if let Some(summary) = format_entitlement_keys(dict) {
+				push_row(&mut rows, "Entitlements", summary);
+			}
+		},
+		PlistValue::Array(items) => {
+			push_row(&mut rows, "Items", items.len().to_string());
+		},
+		_ => {},
+	}
+	let text_preview = plist_to_xml_preview(&value);
+	Some(FactSheet {
+		kind: Some(String::from("Apple Entitlements")),
+		note: Some(String::from("Decoded entitlements property list.")),
 		rows,
 		cover: None,
 		text_preview,
@@ -373,18 +496,8 @@ fn extract_mobileprovision(bytes: &[u8], require_profile_keys: bool) -> Option<F
 		}
 	}
 	if let Some(ent) = ent_dict
-		&& !ent.is_empty()
+		&& let Some(summary) = format_entitlement_keys(ent)
 	{
-		let keys: Vec<&str> = ent
-			.keys()
-			.take(MAX_INLINE_ENTITLEMENTS)
-			.map(String::as_str)
-			.collect();
-		let mut summary = keys.join(", ");
-		if ent.len() > MAX_INLINE_ENTITLEMENTS {
-			let extra = ent.len() - MAX_INLINE_ENTITLEMENTS;
-			let _ = write!(summary, " (+{extra} more)");
-		}
 		push_row(&mut rows, "Entitlements", summary);
 	}
 
@@ -512,7 +625,7 @@ fn extract_pem(bytes: &[u8]) -> Option<FactSheet> {
 		.iter()
 		.find(|b| matches!(b.label.as_str(), "PKCS7" | "CMS"))
 	{
-		return extract_pkcs7(&p7.der);
+		return extract_pkcs7(&p7.der, None);
 	}
 	// Public key PEM blocks.
 	if let Some(pub_block) = blocks.iter().find(|b| b.label == "PUBLIC KEY") {
@@ -1868,9 +1981,9 @@ fn parse_sec1_ec_curve(bytes: &[u8]) -> Option<String> {
 	None
 }
 
-/// Extracts facts from a PKCS#7 / CMS `SignedData` bundle (`.p7b` / PEM
-/// `PKCS7`).
-fn extract_pkcs7(bytes: &[u8]) -> Option<FactSheet> {
+/// Extracts facts from a PKCS#7 / CMS `SignedData` bundle or detached
+/// signature (`.p7b`, `.p7s`, JAR `.rsa`/`.dsa`/`.ec`, or PEM `PKCS7`/`CMS`).
+fn extract_pkcs7(bytes: &[u8], ext: Option<&str>) -> Option<FactSheet> {
 	let outer = parse_ber_tlv(bytes, 0)?;
 	if outer.tag != 0x30 || !outer.rest.is_empty() {
 		return None;
@@ -1887,19 +2000,61 @@ fn extract_pkcs7(bytes: &[u8]) -> Option<FactSheet> {
 	if signed_data.tag != 0x30 {
 		return None;
 	}
-	// Walk SignedData fields: version, digestAlgorithms, encapContentInfo,
-	// optional [0] certificates.
+	// Walk SignedData fields: version, digestAlgorithms (SET),
+	// encapContentInfo (SEQUENCE), optional [0] certificates, optional [1] crls,
+	// signerInfos (SET).
 	let mut cursor = signed_data.value;
+	let mut seen_encap_content = false;
+	let mut digest_algs: Vec<String> = Vec::new();
 	let mut certs_slice: Option<&[u8]> = None;
+	let mut signer_count = 0usize;
 	for _ in 0..8 {
 		if cursor.is_empty() {
 			break;
 		}
 		let tlv = parse_ber_tlv(cursor, 3)?;
 		cursor = tlv.rest;
-		if tlv.tag == 0xa0 {
-			certs_slice = Some(tlv.value);
-			break;
+		match tlv.tag {
+			0x30 => {
+				seen_encap_content = true;
+			},
+			0x31 if !seen_encap_content => {
+				let mut alg_cur = tlv.value;
+				let mut n = 0usize;
+				while !alg_cur.is_empty() && n < 16 {
+					let Some(alg_seq) = parse_ber_tlv(alg_cur, 4) else {
+						break;
+					};
+					alg_cur = alg_seq.rest;
+					n += 1;
+					if alg_seq.tag == 0x30
+						&& let Some(oid_tlv) = parse_ber_tlv(alg_seq.value, 5)
+						&& oid_tlv.tag == 0x06
+						&& let Some(oid) = decode_oid(oid_tlv.value)
+					{
+						let label = friendly_oid_str(&oid);
+						if !digest_algs.contains(&label) {
+							digest_algs.push(label);
+						}
+					}
+				}
+			},
+			0xa0 => {
+				certs_slice = Some(tlv.value);
+			},
+			0x31 if seen_encap_content => {
+				let mut s_cur = tlv.value;
+				while !s_cur.is_empty() && signer_count < MAX_PEM_BLOCKS {
+					let Some(si_tlv) = parse_ber_tlv(s_cur, 4) else {
+						break;
+					};
+					s_cur = si_tlv.rest;
+					if si_tlv.tag == 0x30 {
+						signer_count += 1;
+					}
+				}
+			},
+			_ => {},
 		}
 	}
 	let mut cert_count = 0usize;
@@ -1920,15 +2075,37 @@ fn extract_pkcs7(bytes: &[u8]) -> Option<FactSheet> {
 			}
 		}
 	}
+	let is_signature = signer_count > 0 || matches!(ext, Some("rsa" | "dsa" | "ec" | "p7s"));
 	if let Some(mut sheet) = first_sheet {
-		sheet.kind = Some(String::from("PKCS#7 Certificate Bundle"));
+		sheet.kind = Some(String::from(if is_signature {
+			"PKCS#7 Signature"
+		} else {
+			"PKCS#7 Certificate Bundle"
+		}));
 		push_row(&mut sheet.rows, "Certificates", cert_count.to_string());
+		if signer_count > 0 {
+			push_row(&mut sheet.rows, "Signers", signer_count.to_string());
+		}
+		if !digest_algs.is_empty() {
+			push_row(&mut sheet.rows, "Digest Algorithm", digest_algs.join(", "));
+		}
 		return Some(sheet);
 	}
 	let mut rows = Vec::new();
 	push_row(&mut rows, "Content Type", "SignedData");
+	if signer_count > 0 {
+		push_row(&mut rows, "Signers", signer_count.to_string());
+	}
+	if !digest_algs.is_empty() {
+		push_row(&mut rows, "Digest Algorithm", digest_algs.join(", "));
+	}
+	push_row(&mut rows, "SHA-256", format_colon_hex(&sha256(bytes)));
 	Some(FactSheet {
-		kind: Some(String::from("PKCS#7 / CMS Container")),
+		kind: Some(String::from(if is_signature {
+			"PKCS#7 Signature"
+		} else {
+			"PKCS#7 / CMS Container"
+		})),
 		note: None,
 		rows,
 		cover: None,
@@ -2547,6 +2724,118 @@ mod tests {
 	}
 
 	#[test]
+	fn pkcs7_jar_rsa_dsa_ec_signature_extracts_cert_signers_and_digest() {
+		let cert_der = build_test_cert_der("JAR Signer", "Test Root CA", false);
+		// SHA-256 AlgorithmIdentifier: OID 2.16.840.1.101.3.4.2.1 + NULL.
+		let sha256_alg =
+			der_seq(&[der_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]), der_null()]);
+		// encapContentInfo: pkcs7-data (1.2.840.113549.1.7.1) detached.
+		let encap = der_seq(&[der_oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01])]);
+		// SignerInfo with 128-byte dummy RSA signature so outer DER uses 0x30
+		// 0x82.
+		let signer_info = der_seq(&[
+			der_int(&[0x01]),
+			der_seq(&[der_cn_name("Test Root CA"), der_int(&[0x01, 0x23, 0x45, 0x67])]),
+			sha256_alg.clone(),
+			der_seq(&[der_oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]), der_null()]),
+			der_octet(&[0xab; 128]),
+		]);
+		let signed_data = der_seq(&[
+			der_int(&[0x01]),
+			der_set(std::slice::from_ref(&sha256_alg)),
+			encap.clone(),
+			der_ctx_constructed(0, &cert_der),
+			der_set(&[signer_info]),
+		]);
+		let pkcs7_der = der_seq(&[
+			der_oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02]),
+			der_ctx_constructed(0, &signed_data),
+		]);
+		assert_eq!(&pkcs7_der[..2], &[0x30, 0x82]);
+
+		for name in ["META-INF/CERT.RSA", "META-INF/SIGN.DSA", "META-INF/APP.EC"] {
+			assert_eq!(sniff_magic(Path::new(name), &pkcs7_der), Some(Kind::Unsupported), "{name}");
+			let sheet = extract(Path::new(name), &pkcs7_der).expect("PKCS#7 signature facts");
+			assert_eq!(sheet.kind.as_deref(), Some("PKCS#7 Signature"), "{name}");
+			assert_eq!(row_value(&sheet, "Subject"), Some("CN=JAR Signer"));
+			assert_eq!(row_value(&sheet, "Issuer"), Some("CN=Test Root CA"));
+			assert_eq!(row_value(&sheet, "Certificates"), Some("1"));
+			assert_eq!(row_value(&sheet, "Signers"), Some("1"));
+			assert_eq!(row_value(&sheet, "Digest Algorithm"), Some("SHA-256"));
+		}
+
+		// Cert-only PKCS#7 bundle (`.p7b`, no signers) reports Certificate
+		// Bundle.
+		let bundle_sd = der_seq(&[
+			der_int(&[0x01]),
+			der_set(&[]),
+			encap,
+			der_ctx_constructed(0, &cert_der),
+			der_set(&[]),
+		]);
+		let p7b = der_seq(&[
+			der_oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02]),
+			der_ctx_constructed(0, &bundle_sd),
+		]);
+		let bundle_sheet = extract(Path::new("chain.p7b"), &p7b).expect("P7B bundle");
+		assert_eq!(bundle_sheet.kind.as_deref(), Some("PKCS#7 Certificate Bundle"));
+		assert_eq!(row_value(&bundle_sheet, "Certificates"), Some("1"));
+		assert_eq!(row_value(&bundle_sheet, "Signers"), None);
+	}
+
+	#[test]
+	fn entitlements_binary_and_xml_extract_keys_and_preview() {
+		let mut dict = PlistDictionary::new();
+		dict.insert(
+			String::from("application-identifier"),
+			PlistValue::String(String::from("TEAM123456.so.stencil.tern")),
+		);
+		dict.insert(String::from("com.apple.security.app-sandbox"), PlistValue::Boolean(true));
+		dict.insert(String::from("com.apple.security.network.client"), PlistValue::Boolean(true));
+		let value = PlistValue::Dictionary(dict);
+
+		// Binary `.entitlements` (`bplist00`).
+		let mut bin = Vec::new();
+		value.to_writer_binary(&mut bin).expect("encode bplist");
+		assert_eq!(sniff_magic(Path::new("Tern.entitlements"), &bin), Some(Kind::Unsupported));
+		let bin_sheet =
+			extract(Path::new("Tern.entitlements"), &bin).expect("binary entitlements facts");
+		assert_eq!(bin_sheet.kind.as_deref(), Some("Apple Entitlements (bplist00)"));
+		assert_eq!(row_value(&bin_sheet, "Format"), Some("bplist00"));
+		assert_eq!(row_value(&bin_sheet, "Keys"), Some("3"));
+		assert_eq!(row_value(&bin_sheet, "App ID"), Some("TEAM123456.so.stencil.tern"));
+		let bin_ent = row_value(&bin_sheet, "Entitlements").expect("Entitlements row");
+		assert!(bin_ent.contains("com.apple.security.app-sandbox"));
+		assert!(bin_ent.contains("com.apple.security.network.client"));
+		let bin_preview = bin_sheet.text_preview.as_deref().expect("XML preview");
+		assert!(bin_preview.contains("<plist"));
+		assert!(bin_preview.contains("com.apple.security.app-sandbox"));
+
+		// XML `.entitlements` also extracts key summary + XML preview when opened
+		// as a card, while plain XML `.plist` remains untouched.
+		let mut xml = Vec::new();
+		value.to_writer_xml(&mut xml).expect("encode xml plist");
+		let xml_sheet =
+			extract(Path::new("Tern.entitlements"), &xml).expect("XML entitlements facts");
+		assert_eq!(xml_sheet.kind.as_deref(), Some("Apple Entitlements"));
+		assert_eq!(row_value(&xml_sheet, "Format"), Some("XML"));
+		assert_eq!(row_value(&xml_sheet, "Keys"), Some("3"));
+		assert_eq!(row_value(&xml_sheet, "App ID"), Some("TEAM123456.so.stencil.tern"));
+		let xml_ent = row_value(&xml_sheet, "Entitlements").expect("Entitlements row");
+		assert!(xml_ent.contains("com.apple.security.app-sandbox"));
+		assert!(
+			xml_sheet
+				.text_preview
+				.as_deref()
+				.unwrap()
+				.contains("<plist")
+		);
+
+		assert_eq!(sniff_magic(Path::new("Info.plist"), &xml), None);
+		assert!(extract(Path::new("Info.plist"), &xml).is_none());
+	}
+
+	#[test]
 	fn corrupt_truncated_and_wrong_extension_inputs_never_panic() {
 		let cert_der = build_test_cert_der("example.com", "Test Root CA", false);
 		let csr_der = build_test_csr_der("example.com");
@@ -2573,6 +2862,8 @@ mod tests {
 			("short.plist", b"bplist00"),
 			("corrupt.plist", b"bplist00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF"),
 			("bad.mobileprovision", b"\x30\x82\x00\x10<plist>broken"),
+			("trunc.rsa", b"\x30\x82\x01\x00\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02"),
+			("bad.entitlements", b"<?xml version=\"1.0\"?><plist><broken"),
 			("wrong.txt", b"hello world\n"),
 			("wrong.der", b"not der at all"),
 			("wrong.pfx", b"not a pfx file"),

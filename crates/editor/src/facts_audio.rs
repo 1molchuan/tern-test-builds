@@ -1,5 +1,6 @@
 //! Audio tag and cover-art fact extraction (`ID3v1`, `ID3v2`, `FLAC`, `Ogg`
-//! Vorbis/Opus, `MP4`/`M4A` `ilst`, and `WAV`) for [`crate::facts`].
+//! Vorbis/Opus, `MP4`/`M4A`/`M4B` `ilst`, `WAV`, `AIFF`/`AIFC`, and
+//! `WMA`/`ASF`) for [`crate::facts`].
 //!
 //! All parsers operate synchronously over untrusted byte slices,
 //! bounds-checking every read so truncated or corrupt inputs never panic.
@@ -19,6 +20,39 @@ const OGG_MAX_PACKET: usize = 16 * 1024 * 1024;
 const OGG_MAX_HEADER_PAGES: usize = 2048;
 /// Maximum comment entries parsed from a Vorbis comment block.
 const VORBIS_MAX_COMMENTS: u32 = 4096;
+/// Maximum ASF header child objects walked.
+const ASF_MAX_OBJECTS: usize = 1024;
+/// Maximum ASF Extended Content Description descriptors parsed.
+const ASF_MAX_DESCRIPTORS: usize = 1024;
+/// Maximum ASF Header Extension recursion depth.
+const ASF_MAX_DEPTH: usize = 4;
+
+/// ASF Header Object GUID (`75B22630-668E-11CF-A6D9-00AA0062CE6C`).
+const ASF_HEADER_GUID: [u8; 16] =
+	[0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
+/// ASF File Properties Object GUID (`8CABDCA1-A947-11CF-8EE4-00C00C205365`).
+const ASF_FILE_PROPS_GUID: [u8; 16] =
+	[0xa1, 0xdc, 0xab, 0x8c, 0x47, 0xa9, 0xcf, 0x11, 0x8e, 0xe4, 0x00, 0xc0, 0x0c, 0x20, 0x53, 0x65];
+/// ASF Stream Properties Object GUID (`B7DC0791-A9B7-11CF-8EE6-00C00C205365`).
+const ASF_STREAM_PROPS_GUID: [u8; 16] =
+	[0x91, 0x07, 0xdc, 0xb7, 0xb7, 0xa9, 0xcf, 0x11, 0x8e, 0xe6, 0x00, 0xc0, 0x0c, 0x20, 0x53, 0x65];
+/// ASF Header Extension Object GUID (`5FBF03B5-A92E-11CF-8EE3-00C00C205365`).
+const ASF_HEADER_EXT_GUID: [u8; 16] =
+	[0xb5, 0x03, 0xbf, 0x5f, 0x2e, 0xa9, 0xcf, 0x11, 0x8e, 0xe3, 0x00, 0xc0, 0x0c, 0x20, 0x53, 0x65];
+/// ASF Content Description Object GUID
+/// (`75B22633-668E-11CF-A6D9-00AA0062CE6C`).
+const ASF_CONTENT_DESC_GUID: [u8; 16] =
+	[0x33, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
+/// ASF Extended Content Description Object GUID
+/// (`D2D0A440-E307-11D2-97F0-00A0C95EA850`).
+const ASF_EXT_CONTENT_DESC_GUID: [u8; 16] =
+	[0x40, 0xa4, 0xd0, 0xd2, 0x07, 0xe3, 0xd2, 0x11, 0x97, 0xf0, 0x00, 0xa0, 0xc9, 0x5e, 0xa8, 0x50];
+/// ASF Video Media Stream Type GUID (`BC19EFC0-5B4D-11CF-A8FD-00805F5C442B`).
+const ASF_VIDEO_MEDIA_GUID: [u8; 16] =
+	[0xc0, 0xef, 0x19, 0xbc, 0x4d, 0x5b, 0xcf, 0x11, 0xa8, 0xfd, 0x00, 0x80, 0x5f, 0x5c, 0x44, 0x2b];
+/// ASF Audio Media Stream Type GUID (`F8699E40-5B4D-11CF-A8FD-00805F5C442B`).
+const ASF_AUDIO_MEDIA_GUID: [u8; 16] =
+	[0x40, 0x9e, 0x69, 0xf8, 0x4d, 0x5b, 0xcf, 0x11, 0xa8, 0xfd, 0x00, 0x80, 0x5f, 0x5c, 0x44, 0x2b];
 
 /// Standard `ID3v1` + Winamp 1.91 genre table (indices `0..=125`).
 const ID3V1_GENRES: &[&str] = &[
@@ -200,6 +234,7 @@ struct AudioMeta {
 	track:           Option<String>,
 	genre:           Option<String>,
 	comment:         Option<String>,
+	copyright:       Option<String>,
 	duration_secs:   Option<f64>,
 	bitrate_kbps:    Option<u32>,
 	sample_rate_hz:  Option<u32>,
@@ -234,6 +269,9 @@ impl AudioMeta {
 		}
 		if self.comment.is_none() {
 			self.comment = fallback.comment;
+		}
+		if self.copyright.is_none() {
+			self.copyright = fallback.copyright;
 		}
 		if self.cover.is_none() {
 			self.cover = fallback.cover;
@@ -297,6 +335,9 @@ impl AudioMeta {
 		if let Some(comment) = self.comment {
 			rows.push(FactRow { label: String::from("Comment"), value: comment });
 		}
+		if let Some(copyright) = self.copyright {
+			rows.push(FactRow { label: String::from("Copyright"), value: copyright });
+		}
 		if rows.is_empty() && self.cover.is_none() && self.format.is_none() {
 			return None;
 		}
@@ -322,6 +363,12 @@ pub fn extract(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
 	}
 	if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
 		return parse_wav(bytes);
+	}
+	if bytes.len() >= 12 && &bytes[..4] == b"FORM" && matches!(&bytes[8..12], b"AIFF" | b"AIFC") {
+		return parse_aiff(bytes);
+	}
+	if bytes.len() >= 30 && bytes[..16] == ASF_HEADER_GUID {
+		return parse_asf_audio(path, bytes);
 	}
 	if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
 		return parse_mp4_audio(path, bytes);
@@ -467,12 +514,30 @@ fn read_be_u32(data: &[u8], pos: &mut usize) -> Option<u32> {
 	Some(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
+/// Reads a little-endian `u16` from `data` at `*pos` and advances `*pos` by 2.
+fn read_le_u16(data: &[u8], pos: &mut usize) -> Option<u16> {
+	let end = pos.checked_add(2)?;
+	let slice = data.get(*pos..end)?;
+	*pos = end;
+	Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
 /// Reads a little-endian `u32` from `data` at `*pos` and advances `*pos` by 4.
 fn read_le_u32(data: &[u8], pos: &mut usize) -> Option<u32> {
 	let end = pos.checked_add(4)?;
 	let slice = data.get(*pos..end)?;
 	*pos = end;
 	Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Reads a little-endian `u64` from `data` at `*pos` and advances `*pos` by 8.
+fn read_le_u64(data: &[u8], pos: &mut usize) -> Option<u64> {
+	let end = pos.checked_add(8)?;
+	let slice = data.get(*pos..end)?;
+	*pos = end;
+	Some(u64::from_le_bytes([
+		slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
+	]))
 }
 
 /// Reads `len` bytes from `data` at `*pos` and advances `*pos` by `len`.
@@ -2073,7 +2138,9 @@ fn parse_mp4_audio(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
 	if meta.duration_secs.is_none() {
 		meta.duration_secs = mdhd_duration;
 	}
-	meta.format = Some(if is_audio_ext || audio_brand {
+	meta.format = Some(if ext.as_deref() == Some("m4b") || major_brand == *b"M4B " {
+		"M4B audiobook"
+	} else if is_audio_ext || audio_brand {
 		"M4A audio"
 	} else {
 		"MP4 audio"
@@ -2287,6 +2354,636 @@ fn parse_wav(bytes: &[u8]) -> Option<FactSheet> {
 		}
 	}
 	meta.into_fact_sheet()
+}
+
+// ---------------------------------------------------------------------------
+// AIFF / AIFC (`FORM....AIFF` / `FORM....AIFC`)
+// ---------------------------------------------------------------------------
+
+/// Decodes an 80-bit big-endian IEEE 754 extended-precision float (used for
+/// `AIFF` `COMM` sample rates) into a positive finite `f64`.
+fn decode_ieee_extended(b: [u8; 10]) -> Option<f64> {
+	if (b[0] & 0x80) != 0 {
+		return None;
+	}
+	let exp_raw = (u16::from(b[0] & 0x7f) << 8) | u16::from(b[1]);
+	let mantissa = u64::from_be_bytes([b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9]]);
+	if exp_raw == 0 || exp_raw == 0x7fff || mantissa == 0 {
+		return None;
+	}
+	let exp = i32::from(exp_raw) - 16_383 - 63;
+	let value = (mantissa as f64) * 2.0_f64.powi(exp);
+	(value.is_finite() && value > 0.0 && value <= f64::from(u32::MAX)).then_some(value)
+}
+
+/// Maps an `AIFC` compression `FourCC` (and optional Pascal compression name)
+/// to `(codec_label, is_uncompressed_pcm)`.
+fn aifc_codec_name(comp: [u8; 4], pascal_name: &[u8]) -> (Option<String>, bool) {
+	match &comp {
+		b"NONE" | b"twos" => (Some(String::from("PCM")), true),
+		b"sowt" => (Some(String::from("PCM (little-endian)")), true),
+		b"raw " => (Some(String::from("PCM (unsigned)")), true),
+		b"fl32" | b"FL32" | b"fl64" | b"FL64" => (Some(String::from("IEEE Float")), true),
+		b"alaw" | b"ALAW" => (Some(String::from("A-law")), false),
+		b"ulaw" | b"ULAW" => (Some(String::from("mu-law")), false),
+		b"ima4" => (Some(String::from("IMA ADPCM")), false),
+		b"MAC3" => (Some(String::from("MACE 3:1")), false),
+		b"MAC6" => (Some(String::from("MACE 6:1")), false),
+		b"Qclp" => (Some(String::from("QCELP")), false),
+		b"alac" => (Some(String::from("ALAC")), false),
+		_ => {
+			if let Some(&name_len) = pascal_name.first() {
+				let end = 1usize.saturating_add(usize::from(name_len));
+				if let Some(raw_name) = pascal_name.get(1..end)
+					&& let Some(label) = clean_text(&decode_utf8_or_latin1(raw_name))
+				{
+					return (Some(label), false);
+				}
+			}
+			let label = if comp.iter().all(|&b| (0x20..=0x7e).contains(&b)) {
+				clean_text(&decode_latin1(&comp))
+			} else {
+				None
+			};
+			(label, false)
+		},
+	}
+}
+
+/// Parses an `AIFF` or `AIFF-C` (`FORM....AIFF` / `FORM....AIFC`) file
+/// (`COMM`, `SSND`, `NAME`, `AUTH`, `ANNO`, `(c) `, and embedded `ID3 `
+/// chunks).
+fn parse_aiff(bytes: &[u8]) -> Option<FactSheet> {
+	if bytes.len() < 12 || &bytes[..4] != b"FORM" || !matches!(&bytes[8..12], b"AIFF" | b"AIFC") {
+		return None;
+	}
+	let is_aifc = &bytes[8..12] == b"AIFC";
+	let mut meta = AudioMeta {
+		format: Some(if is_aifc {
+			"AIFF-C audio"
+		} else {
+			"AIFF audio"
+		}),
+		..AudioMeta::default()
+	};
+	let mut comm_channels = 0u16;
+	let mut comm_bits = 0u16;
+	let mut comm_sample_rate: Option<f64> = None;
+	let mut uncompressed = !is_aifc;
+	let mut ssnd_audio_bytes: Option<u64> = None;
+	let mut id3_meta: Option<AudioMeta> = None;
+	let mut cover_is_front = false;
+	let mut truncated_chunk = false;
+
+	let mut pos = 12usize;
+	while pos + 8 <= bytes.len() {
+		let id = [bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]];
+		let size =
+			u32::from_be_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
+				as usize;
+		let data_start = pos + 8;
+		let avail_end = data_start.saturating_add(size).min(bytes.len());
+		let chunk = &bytes[data_start..avail_end];
+
+		match &id {
+			b"COMM" if chunk.len() >= 18 => {
+				let channels = u16::from_be_bytes([chunk[0], chunk[1]]);
+				let num_frames = u32::from_be_bytes([chunk[2], chunk[3], chunk[4], chunk[5]]);
+				let sample_size = u16::from_be_bytes([chunk[6], chunk[7]]);
+				let sr_bytes = [
+					chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14],
+					chunk[15], chunk[16], chunk[17],
+				];
+				let sample_rate = decode_ieee_extended(sr_bytes);
+				comm_channels = channels;
+				comm_bits = sample_size;
+				comm_sample_rate = sample_rate;
+				if channels > 0 {
+					meta.channels = Some(format_channels(channels));
+				}
+				if sample_size > 0 {
+					meta.bits_per_sample = Some(sample_size);
+				}
+				if let Some(sr) = sample_rate {
+					meta.sample_rate_hz = Some(sr.round() as u32);
+					if num_frames > 0 {
+						meta.duration_secs = Some(f64::from(num_frames) / sr);
+					}
+				}
+				if is_aifc && chunk.len() >= 22 {
+					let comp = [chunk[18], chunk[19], chunk[20], chunk[21]];
+					let (codec, is_pcm) = aifc_codec_name(comp, &chunk[22..]);
+					meta.codec = codec;
+					uncompressed = is_pcm;
+					if meta.bits_per_sample.is_none() {
+						if matches!(&comp, b"fl32" | b"FL32") {
+							meta.bits_per_sample = Some(32);
+							comm_bits = 32;
+						} else if matches!(&comp, b"fl64" | b"FL64") {
+							meta.bits_per_sample = Some(64);
+							comm_bits = 64;
+						}
+					}
+				} else if !is_aifc {
+					meta.codec = Some(String::from("PCM"));
+					uncompressed = true;
+				}
+			},
+			b"SSND" => {
+				ssnd_audio_bytes = Some((size as u64).saturating_sub(8));
+			},
+			b"NAME" => {
+				if meta.title.is_none() {
+					meta.title = clean_text(&decode_utf8_or_latin1(chunk));
+				}
+			},
+			b"AUTH" => {
+				if meta.artist.is_none() {
+					meta.artist = clean_text(&decode_utf8_or_latin1(chunk));
+				}
+			},
+			b"ANNO" => {
+				if meta.comment.is_none() {
+					meta.comment = clean_text(&decode_utf8_or_latin1(chunk));
+				}
+			},
+			b"(c) " => {
+				if meta.copyright.is_none() {
+					meta.copyright = clean_text(&decode_utf8_or_latin1(chunk));
+				}
+			},
+			b"ID3 " | b"id3 " => {
+				let mut parsed = AudioMeta::default();
+				if parse_id3v2(chunk, &mut parsed, &mut cover_is_front).is_some() {
+					id3_meta = Some(parsed);
+				}
+			},
+			_ => {},
+		}
+
+		let padded = size.saturating_add(size & 1);
+		let Some(next) = data_start.checked_add(padded) else {
+			truncated_chunk = true;
+			break;
+		};
+		if next > bytes.len() {
+			truncated_chunk = true;
+			break;
+		}
+		pos = next;
+	}
+
+	// If a huge `SSND` chunk was truncated by head+tail sampling, check the tail
+	// for a trailing embedded `ID3 ` chunk.
+	if truncated_chunk && id3_meta.is_none() && bytes.len() >= 18 {
+		let scan_start = bytes.len().saturating_sub(256 * 1024);
+		let mut i = scan_start;
+		while i + 18 <= bytes.len() {
+			if &bytes[i..i + 4] == b"ID3 " || &bytes[i..i + 4] == b"id3 " {
+				let sz = u32::from_be_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]])
+					as usize;
+				if sz >= 10
+					&& let Some(end) = (i + 8).checked_add(sz)
+					&& end <= bytes.len()
+					&& is_id3v2_header(&bytes[i + 8..end])
+				{
+					let mut parsed = AudioMeta::default();
+					if parse_id3v2(&bytes[i + 8..end], &mut parsed, &mut cover_is_front).is_some() {
+						id3_meta = Some(parsed);
+						break;
+					}
+				}
+			}
+			i += 1;
+		}
+	}
+
+	if let Some(id3) = id3_meta {
+		meta.merge_fallback(id3);
+	}
+	if uncompressed
+		&& let Some(sr) = comm_sample_rate
+		&& comm_channels > 0
+		&& comm_bits > 0
+	{
+		let bps = sr * f64::from(comm_channels) * f64::from(comm_bits);
+		if bps.is_finite() && bps > 0.0 {
+			meta.bitrate_kbps = Some((bps / 1000.0).round() as u32);
+		}
+	} else if let Some(audio_bytes) = ssnd_audio_bytes
+		&& audio_bytes > 0
+		&& let Some(dur) = meta.duration_secs
+		&& dur > 0.0
+	{
+		let kbps = (audio_bytes as f64 * 8.0 / dur) / 1000.0;
+		if kbps.is_finite() && kbps > 0.0 {
+			meta.bitrate_kbps = Some(kbps.round() as u32);
+		}
+	}
+	meta.into_fact_sheet()
+}
+
+// ---------------------------------------------------------------------------
+// WMA / ASF audio (GUID Header Object)
+// ---------------------------------------------------------------------------
+
+/// Accumulated state while walking an ASF Header Object for audio facts.
+#[derive(Default)]
+struct AsfAudioState {
+	meta:              AudioMeta,
+	cover_is_front:    bool,
+	has_audio:         bool,
+	has_video:         bool,
+	file_bitrate_kbps: Option<u32>,
+}
+
+/// Maps a `WAVEFORMATEX` `wFormatTag` to a human-readable audio codec label.
+fn asf_audio_codec_name(tag: u16) -> Option<String> {
+	Some(match tag {
+		0x0000 => return None,
+		0x0001 => String::from("PCM"),
+		0x0003 => String::from("IEEE Float"),
+		0x0006 => String::from("A-law"),
+		0x0007 => String::from("mu-law"),
+		0x000a => String::from("WMA Voice"),
+		0x0050 => String::from("MP2"),
+		0x0055 => String::from("MP3"),
+		0x00ff | 0x1600 | 0x1601 | 0x1602 | 0x1610 | 0x706d => String::from("AAC"),
+		0x0160 => String::from("WMA v1"),
+		0x0161 => String::from("WMA v2"),
+		0x0162 => String::from("WMA Pro"),
+		0x0163 => String::from("WMA Lossless"),
+		0x2000 => String::from("AC-3"),
+		0x2001 => String::from("DTS"),
+		0xf1ac => String::from("FLAC"),
+		other => format!("0x{other:04X}"),
+	})
+}
+
+/// Parses an ASF / WMA container for audio metadata, returning `None` for
+/// video-bearing ASF/WMV files so `facts_video` handles them.
+fn parse_asf_audio(path: &Path, bytes: &[u8]) -> Option<FactSheet> {
+	if bytes.len() < 30 || bytes[..16] != ASF_HEADER_GUID {
+		return None;
+	}
+	let mut pos = 16usize;
+	let header_size = read_le_u64(bytes, &mut pos)?;
+	if header_size < 30 {
+		return None;
+	}
+	let num_objects = read_le_u32(bytes, &mut pos)? as usize;
+	let header_end = usize::try_from(header_size)
+		.unwrap_or(bytes.len())
+		.min(bytes.len());
+
+	let mut state = AsfAudioState::default();
+	parse_asf_objects(&bytes[30..header_end], num_objects.min(ASF_MAX_OBJECTS), &mut state, 0);
+
+	let ext = extension(path);
+	let is_wma_ext = ext.as_deref() == Some("wma");
+	if ext.as_deref() == Some("wmv") || (state.has_video && !is_wma_ext) {
+		return None;
+	}
+	if !state.has_audio && !is_wma_ext {
+		return None;
+	}
+	if state.meta.bitrate_kbps.is_none() {
+		state.meta.bitrate_kbps = state.file_bitrate_kbps;
+	}
+	state.meta.format = Some(if ext.as_deref() == Some("asf") {
+		"ASF audio"
+	} else {
+		"WMA audio"
+	});
+	state.meta.into_fact_sheet()
+}
+
+/// Walks a contiguous sequence of ASF GUID objects bounded by `max_count` and
+/// [`ASF_MAX_DEPTH`].
+fn parse_asf_objects(data: &[u8], max_count: usize, state: &mut AsfAudioState, depth: usize) {
+	if depth >= ASF_MAX_DEPTH {
+		return;
+	}
+	let mut pos = 0usize;
+	for _ in 0..max_count.min(ASF_MAX_OBJECTS) {
+		let Some(hdr_end) = pos.checked_add(24) else {
+			break;
+		};
+		if hdr_end > data.len() {
+			break;
+		}
+		let guid = &data[pos..pos + 16];
+		let mut sz_pos = pos + 16;
+		let Some(obj_size) = read_le_u64(data, &mut sz_pos) else {
+			break;
+		};
+		if obj_size < 24 {
+			break;
+		}
+		let obj_end = usize::try_from(obj_size)
+			.ok()
+			.and_then(|s| pos.checked_add(s))
+			.unwrap_or(data.len())
+			.min(data.len());
+		if obj_end < hdr_end {
+			break;
+		}
+		let payload = &data[hdr_end..obj_end];
+
+		if guid == ASF_FILE_PROPS_GUID {
+			parse_asf_file_props(payload, state);
+		} else if guid == ASF_STREAM_PROPS_GUID {
+			parse_asf_stream_props(payload, state);
+		} else if guid == ASF_CONTENT_DESC_GUID {
+			parse_asf_content_desc(payload, &mut state.meta);
+		} else if guid == ASF_EXT_CONTENT_DESC_GUID {
+			parse_asf_ext_content_desc(payload, state);
+		} else if guid == ASF_HEADER_EXT_GUID {
+			parse_asf_header_ext(payload, state, depth + 1);
+		}
+
+		if obj_end <= pos {
+			break;
+		}
+		pos = obj_end;
+	}
+}
+
+/// Parses an ASF Header Extension Object for nested metadata/stream objects.
+fn parse_asf_header_ext(payload: &[u8], state: &mut AsfAudioState, depth: usize) {
+	if payload.len() < 22 {
+		return;
+	}
+	let mut pos = 18usize;
+	let Some(ext_size) = read_le_u32(payload, &mut pos) else {
+		return;
+	};
+	let ext_end = 22usize
+		.checked_add(ext_size as usize)
+		.unwrap_or(payload.len())
+		.min(payload.len());
+	parse_asf_objects(&payload[22..ext_end], ASF_MAX_OBJECTS, state, depth);
+}
+
+/// Parses an ASF File Properties Object for net play duration and fallback
+/// maximum bitrate.
+fn parse_asf_file_props(payload: &[u8], state: &mut AsfAudioState) {
+	if payload.len() < 64 {
+		return;
+	}
+	let mut p = 40usize;
+	let Some(play_100ns) = read_le_u64(payload, &mut p) else {
+		return;
+	};
+	let mut pr_pos = 56usize;
+	let Some(preroll_ms) = read_le_u64(payload, &mut pr_pos) else {
+		return;
+	};
+	let net_100ns = play_100ns.saturating_sub(preroll_ms.saturating_mul(10_000));
+	if net_100ns > 0 {
+		state.meta.duration_secs = Some(net_100ns as f64 / 10_000_000.0);
+	}
+	if payload.len() >= 80 {
+		let mut br_pos = 76usize;
+		if let Some(max_bps) = read_le_u32(payload, &mut br_pos)
+			&& max_bps > 0
+		{
+			state.file_bitrate_kbps = Some((max_bps.saturating_add(500)) / 1000);
+		}
+	}
+}
+
+/// Parses an ASF Stream Properties Object (`ASF_Video_Media` or
+/// `ASF_Audio_Media` with `WAVEFORMATEX`).
+fn parse_asf_stream_props(payload: &[u8], state: &mut AsfAudioState) {
+	if payload.len() < 54 {
+		return;
+	}
+	let stream_type = &payload[..16];
+	if stream_type == ASF_VIDEO_MEDIA_GUID {
+		state.has_video = true;
+		return;
+	}
+	if stream_type != ASF_AUDIO_MEDIA_GUID {
+		return;
+	}
+	state.has_audio = true;
+	let mut len_pos = 40usize;
+	let Some(ts_len) = read_le_u32(payload, &mut len_pos) else {
+		return;
+	};
+	let ts_end = 54usize
+		.checked_add(ts_len as usize)
+		.unwrap_or(payload.len())
+		.min(payload.len());
+	let fmt = &payload[54..ts_end];
+	if fmt.len() < 8 {
+		return;
+	}
+	let raw_tag = u16::from_le_bytes([fmt[0], fmt[1]]);
+	let channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+	let sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
+	let avg_bytes_per_sec = if fmt.len() >= 12 {
+		u32::from_le_bytes([fmt[8], fmt[9], fmt[10], fmt[11]])
+	} else {
+		0
+	};
+	let bits = if fmt.len() >= 16 {
+		u16::from_le_bytes([fmt[14], fmt[15]])
+	} else {
+		0
+	};
+	let tag = if raw_tag == 0xfffe && fmt.len() >= 26 {
+		u16::from_le_bytes([fmt[24], fmt[25]])
+	} else {
+		raw_tag
+	};
+	if state.meta.codec.is_none() {
+		state.meta.codec = asf_audio_codec_name(tag);
+	}
+	if channels > 0 && state.meta.channels.is_none() {
+		state.meta.channels = Some(format_channels(channels));
+	}
+	if sample_rate > 0 && state.meta.sample_rate_hz.is_none() {
+		state.meta.sample_rate_hz = Some(sample_rate);
+	}
+	if avg_bytes_per_sec > 0 && state.meta.bitrate_kbps.is_none() {
+		state.meta.bitrate_kbps = Some(((u64::from(avg_bytes_per_sec) * 8 + 500) / 1000) as u32);
+	}
+	if bits > 0 && state.meta.bits_per_sample.is_none() {
+		state.meta.bits_per_sample = Some(bits);
+	}
+}
+
+/// Parses an ASF Content Description Object (`Title`, `Author`, `Copyright`,
+/// `Description`, `Rating`, each encoded as `UTF-16LE`).
+fn parse_asf_content_desc(payload: &[u8], meta: &mut AudioMeta) {
+	let mut pos = 0usize;
+	let Some(title_len) = read_le_u16(payload, &mut pos) else {
+		return;
+	};
+	let Some(author_len) = read_le_u16(payload, &mut pos) else {
+		return;
+	};
+	let Some(copyright_len) = read_le_u16(payload, &mut pos) else {
+		return;
+	};
+	let Some(desc_len) = read_le_u16(payload, &mut pos) else {
+		return;
+	};
+	let Some(_rating_len) = read_le_u16(payload, &mut pos) else {
+		return;
+	};
+	let Some(title_raw) = read_slice(payload, &mut pos, usize::from(title_len)) else {
+		return;
+	};
+	if meta.title.is_none() {
+		meta.title = clean_text(&decode_utf16(title_raw, false));
+	}
+	let Some(author_raw) = read_slice(payload, &mut pos, usize::from(author_len)) else {
+		return;
+	};
+	if meta.artist.is_none() {
+		meta.artist = clean_text(&decode_utf16(author_raw, false));
+	}
+	let Some(copyright_raw) = read_slice(payload, &mut pos, usize::from(copyright_len)) else {
+		return;
+	};
+	if meta.copyright.is_none() {
+		meta.copyright = clean_text(&decode_utf16(copyright_raw, false));
+	}
+	let Some(desc_raw) = read_slice(payload, &mut pos, usize::from(desc_len)) else {
+		return;
+	};
+	if meta.comment.is_none() {
+		meta.comment = clean_text(&decode_utf16(desc_raw, false));
+	}
+}
+
+/// Decodes a scalar ASF Extended Content Description value (Unicode string or
+/// integer `DWORD`/`QWORD`/`WORD`) into a clean display string.
+fn decode_asf_scalar(val_type: u16, val_bytes: &[u8]) -> Option<String> {
+	match val_type {
+		0 => clean_text(&decode_utf16(val_bytes, false)),
+		3 if val_bytes.len() >= 4 => {
+			let n = u32::from_le_bytes([val_bytes[0], val_bytes[1], val_bytes[2], val_bytes[3]]);
+			Some(n.to_string())
+		},
+		4 if val_bytes.len() >= 8 => {
+			let n = u64::from_le_bytes([
+				val_bytes[0],
+				val_bytes[1],
+				val_bytes[2],
+				val_bytes[3],
+				val_bytes[4],
+				val_bytes[5],
+				val_bytes[6],
+				val_bytes[7],
+			]);
+			Some(n.to_string())
+		},
+		5 if val_bytes.len() >= 2 => {
+			let n = u16::from_le_bytes([val_bytes[0], val_bytes[1]]);
+			Some(n.to_string())
+		},
+		_ => None,
+	}
+}
+
+/// Parses an ASF Extended Content Description Object (`WM/AlbumTitle`,
+/// `WM/Year`, `WM/Genre`, `WM/TrackNumber`, `WM/AlbumArtist`, `WM/Picture`, …).
+fn parse_asf_ext_content_desc(payload: &[u8], state: &mut AsfAudioState) {
+	let mut pos = 0usize;
+	let Some(count) = read_le_u16(payload, &mut pos) else {
+		return;
+	};
+	for _ in 0..usize::from(count).min(ASF_MAX_DESCRIPTORS) {
+		let Some(name_len) = read_le_u16(payload, &mut pos) else {
+			break;
+		};
+		let Some(name_raw) = read_slice(payload, &mut pos, usize::from(name_len)) else {
+			break;
+		};
+		let Some(val_type) = read_le_u16(payload, &mut pos) else {
+			break;
+		};
+		let Some(val_len) = read_le_u16(payload, &mut pos) else {
+			break;
+		};
+		let Some(val_bytes) = read_slice(payload, &mut pos, usize::from(val_len)) else {
+			break;
+		};
+		let Some(name) = clean_text(&decode_utf16(name_raw, false)) else {
+			continue;
+		};
+		if name.eq_ignore_ascii_case("WM/Picture") && val_type == 1 {
+			parse_asf_wm_picture(val_bytes, &mut state.meta, &mut state.cover_is_front);
+			continue;
+		}
+		let Some(val) = decode_asf_scalar(val_type, val_bytes) else {
+			continue;
+		};
+		if name.eq_ignore_ascii_case("WM/AlbumTitle") {
+			if state.meta.album.is_none() {
+				state.meta.album = Some(val);
+			}
+		} else if name.eq_ignore_ascii_case("WM/AlbumArtist") {
+			if state.meta.album_artist.is_none() {
+				state.meta.album_artist = Some(val);
+			}
+		} else if name.eq_ignore_ascii_case("WM/Year") {
+			if state.meta.date.is_none() {
+				state.meta.date = Some(val);
+			}
+		} else if name.eq_ignore_ascii_case("WM/Genre") {
+			if state.meta.genre.is_none() {
+				state.meta.genre = decode_id3_genre(&val);
+			}
+		} else if name.eq_ignore_ascii_case("WM/TrackNumber") {
+			if state.meta.track.is_none() {
+				state.meta.track = Some(val);
+			}
+		} else if name.eq_ignore_ascii_case("Title") {
+			if state.meta.title.is_none() {
+				state.meta.title = Some(val);
+			}
+		} else if name.eq_ignore_ascii_case("Author") {
+			if state.meta.artist.is_none() {
+				state.meta.artist = Some(val);
+			}
+		} else if name.eq_ignore_ascii_case("Copyright") {
+			if state.meta.copyright.is_none() {
+				state.meta.copyright = Some(val);
+			}
+		} else if name.eq_ignore_ascii_case("Description") && state.meta.comment.is_none() {
+			state.meta.comment = Some(val);
+		}
+	}
+}
+
+/// Parses an ASF `WM/Picture` binary descriptor payload.
+fn parse_asf_wm_picture(data: &[u8], meta: &mut AudioMeta, cover_is_front: &mut bool) {
+	if data.len() < 5 {
+		return;
+	}
+	let pic_type = data[0];
+	let pic_len = u32::from_le_bytes([data[1], data[2], data[3], data[4]]) as usize;
+	let Some((mime_bytes, after_mime)) = split_id3_nul(1, &data[5..]) else {
+		return;
+	};
+	if decode_utf16(mime_bytes, false).trim() == "-->" {
+		return;
+	}
+	let Some((_, after_desc)) = split_id3_nul(1, after_mime) else {
+		return;
+	};
+	if pic_len == 0 {
+		return;
+	}
+	let Some(img) = after_desc.get(..pic_len) else {
+		return;
+	};
+	store_cover(meta, cover_is_front, pic_type == 3, img);
 }
 
 // ---------------------------------------------------------------------------
@@ -3006,6 +3703,305 @@ mod tests {
 		assert_eq!(sheet.cover.as_deref(), Some(&cover_bytes[..]));
 	}
 
+	/// Encodes a UTF-8 string as NUL-terminated `UTF-16LE` bytes.
+	fn utf16le_nul(s: &str) -> Vec<u8> {
+		let mut out = Vec::with_capacity((s.len() + 1) * 2);
+		for u in s.encode_utf16() {
+			out.extend_from_slice(&u.to_le_bytes());
+		}
+		out.extend_from_slice(&0u16.to_le_bytes());
+		out
+	}
+
+	/// Wraps `payload` in an ASF GUID object (`guid` + `u64` total size).
+	fn asf_object(guid: [u8; 16], payload: &[u8]) -> Vec<u8> {
+		let total = (24 + payload.len()) as u64;
+		let mut out = Vec::with_capacity(total as usize);
+		out.extend_from_slice(&guid);
+		out.extend_from_slice(&total.to_le_bytes());
+		out.extend_from_slice(payload);
+		out
+	}
+
+	/// Wraps `children` inside an ASF Header Object.
+	fn asf_header(children: &[Vec<u8>]) -> Vec<u8> {
+		let body_len: usize = children.iter().map(Vec::len).sum();
+		let total = (30 + body_len) as u64;
+		let mut out = Vec::with_capacity(total as usize);
+		out.extend_from_slice(&ASF_HEADER_GUID);
+		out.extend_from_slice(&total.to_le_bytes());
+		out.extend_from_slice(&(children.len() as u32).to_le_bytes());
+		out.push(0x01);
+		out.push(0x02);
+		for child in children {
+			out.extend_from_slice(child);
+		}
+		out
+	}
+
+	/// Builds an ASF File Properties Object (`play_secs` + `preroll_ms` +
+	/// `max_bps`).
+	fn asf_file_props(play_100ns: u64, preroll_ms: u64, max_bps: u32) -> Vec<u8> {
+		let mut p = vec![0u8; 80];
+		p[40..48].copy_from_slice(&play_100ns.to_le_bytes());
+		p[56..64].copy_from_slice(&preroll_ms.to_le_bytes());
+		p[76..80].copy_from_slice(&max_bps.to_le_bytes());
+		asf_object(ASF_FILE_PROPS_GUID, &p)
+	}
+
+	/// Builds an ASF Audio Stream Properties Object with `WAVEFORMATEX`.
+	fn asf_audio_stream(
+		format_tag: u16,
+		channels: u16,
+		sample_rate: u32,
+		avg_bytes_per_sec: u32,
+		bits: u16,
+	) -> Vec<u8> {
+		let mut wfx = vec![0u8; 18];
+		wfx[0..2].copy_from_slice(&format_tag.to_le_bytes());
+		wfx[2..4].copy_from_slice(&channels.to_le_bytes());
+		wfx[4..8].copy_from_slice(&sample_rate.to_le_bytes());
+		wfx[8..12].copy_from_slice(&avg_bytes_per_sec.to_le_bytes());
+		wfx[14..16].copy_from_slice(&bits.to_le_bytes());
+
+		let mut p = vec![0u8; 54 + wfx.len()];
+		p[0..16].copy_from_slice(&ASF_AUDIO_MEDIA_GUID);
+		p[40..44].copy_from_slice(&(wfx.len() as u32).to_le_bytes());
+		p[54..].copy_from_slice(&wfx);
+		asf_object(ASF_STREAM_PROPS_GUID, &p)
+	}
+
+	/// Builds an IFF big-endian chunk with word-alignment padding (for `AIFF`).
+	fn aiff_chunk(id: [u8; 4], payload: &[u8]) -> Vec<u8> {
+		let mut out = Vec::with_capacity(8 + payload.len() + 1);
+		out.extend_from_slice(&id);
+		out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+		out.extend_from_slice(payload);
+		if !payload.len().is_multiple_of(2) {
+			out.push(0);
+		}
+		out
+	}
+
+	#[test]
+	fn wma_asf_extracts_tags_cover_duration_and_stream_props() {
+		let cover_bytes = b"\xff\xd8\xff\xe0WMACOVERDATA\xff\xd9";
+
+		// Play duration = 205 s (in 100 ns) with 5000 ms preroll => 200 s =
+		// "3:20".
+		let file_props = asf_file_props(205 * 10_000_000, 5_000, 320_000);
+		// WMA v2 (0x0161), stereo, 44.1 kHz, 24_000 B/s (192 kbps), 16-bit.
+		let audio_stream = asf_audio_stream(0x0161, 2, 44_100, 24_000, 16);
+
+		// Content Description: Title, Author, Copyright, Description.
+		let title = utf16le_nul("Sunset Boulevard");
+		let author = utf16le_nul("Velvet Echo");
+		let copyright = utf16le_nul("2024 Velvet Records");
+		let desc = utf16le_nul("Remastered edition");
+		let mut cd = Vec::new();
+		cd.extend_from_slice(&(title.len() as u16).to_le_bytes());
+		cd.extend_from_slice(&(author.len() as u16).to_le_bytes());
+		cd.extend_from_slice(&(copyright.len() as u16).to_le_bytes());
+		cd.extend_from_slice(&(desc.len() as u16).to_le_bytes());
+		cd.extend_from_slice(&0u16.to_le_bytes());
+		cd.extend_from_slice(&title);
+		cd.extend_from_slice(&author);
+		cd.extend_from_slice(&copyright);
+		cd.extend_from_slice(&desc);
+		let content_desc = asf_object(ASF_CONTENT_DESC_GUID, &cd);
+
+		// Extended Content Description: Album, AlbumArtist, Year, Genre,
+		// TrackNumber (DWORD), and WM/Picture (front cover).
+		let mut wm_pic = vec![3u8]; // Cover (front)
+		wm_pic.extend_from_slice(&(cover_bytes.len() as u32).to_le_bytes());
+		wm_pic.extend_from_slice(&utf16le_nul("image/jpeg"));
+		wm_pic.extend_from_slice(&utf16le_nul("Front"));
+		wm_pic.extend_from_slice(cover_bytes);
+
+		let descriptors = [
+			("WM/AlbumTitle", 0u16, utf16le_nul("Dusk Sessions")),
+			("WM/AlbumArtist", 0, utf16le_nul("Velvet Collective")),
+			("WM/Year", 0, utf16le_nul("2024")),
+			("WM/Genre", 0, utf16le_nul("Synthwave")),
+			("WM/TrackNumber", 3, 4u32.to_le_bytes().to_vec()),
+			("WM/Picture", 1, wm_pic),
+		];
+		let mut ecd = Vec::new();
+		ecd.extend_from_slice(&(descriptors.len() as u16).to_le_bytes());
+		for (name, vtype, val) in descriptors {
+			let nb = utf16le_nul(name);
+			ecd.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+			ecd.extend_from_slice(&nb);
+			ecd.extend_from_slice(&vtype.to_le_bytes());
+			ecd.extend_from_slice(&(val.len() as u16).to_le_bytes());
+			ecd.extend_from_slice(&val);
+		}
+		let ext_content = asf_object(ASF_EXT_CONTENT_DESC_GUID, &ecd);
+
+		let file = asf_header(&[file_props, audio_stream, content_desc, ext_content]);
+
+		let sheet = extract(Path::new("sunset.wma"), &file).expect("WMA audio");
+		assert_eq!(sheet.kind.as_deref(), Some("WMA audio"));
+		assert_eq!(row(&sheet, "Title"), Some("Sunset Boulevard"));
+		assert_eq!(row(&sheet, "Artist"), Some("Velvet Echo"));
+		assert_eq!(row(&sheet, "Album artist"), Some("Velvet Collective"));
+		assert_eq!(row(&sheet, "Album"), Some("Dusk Sessions"));
+		assert_eq!(row(&sheet, "Date"), Some("2024"));
+		assert_eq!(row(&sheet, "Track"), Some("4"));
+		assert_eq!(row(&sheet, "Genre"), Some("Synthwave"));
+		assert_eq!(row(&sheet, "Duration"), Some("3:20"));
+		assert_eq!(row(&sheet, "Codec"), Some("WMA v2"));
+		assert_eq!(row(&sheet, "Bitrate"), Some("192 kbps"));
+		assert_eq!(row(&sheet, "Sample rate"), Some("44.1 kHz"));
+		assert_eq!(row(&sheet, "Bit depth"), Some("16-bit"));
+		assert_eq!(row(&sheet, "Channels"), Some("Stereo"));
+		assert_eq!(row(&sheet, "Comment"), Some("Remastered edition"));
+		assert_eq!(row(&sheet, "Copyright"), Some("2024 Velvet Records"));
+		assert_eq!(sheet.cover.as_deref(), Some(&cover_bytes[..]));
+
+		// Audio-only `.asf` also parses cleanly as ASF audio.
+		let asf_sheet = extract(Path::new("stream.asf"), &file).expect("audio-only ASF");
+		assert_eq!(asf_sheet.kind.as_deref(), Some("ASF audio"));
+		assert_eq!(row(&asf_sheet, "Codec"), Some("WMA v2"));
+
+		// `.wmv` or ASF carrying a video stream is left for `facts_video`.
+		assert!(extract(Path::new("clip.wmv"), &file).is_none());
+		let mut video_stream_payload = vec![0u8; 64];
+		video_stream_payload[0..16].copy_from_slice(&ASF_VIDEO_MEDIA_GUID);
+		let video_stream = asf_object(ASF_STREAM_PROPS_GUID, &video_stream_payload);
+		let video_asf = asf_header(&[
+			asf_file_props(10 * 10_000_000, 0, 1_000_000),
+			asf_audio_stream(0x0162, 2, 48_000, 32_000, 24),
+			video_stream,
+		]);
+		assert!(extract(Path::new("movie.asf"), &video_asf).is_none());
+	}
+
+	#[test]
+	fn aiff_and_aifc_extract_comm_text_chunks_and_embedded_id3v2() {
+		let cover_bytes = b"\x89PNG\r\n\x1a\nAIFFCOVER";
+
+		// COMM chunk: 2 ch, 441_000 frames (10 s), 16-bit, 44100 Hz in 80-bit
+		// IEEE extended (`0x400e 0xac44 0000 0000 0000`).
+		let mut comm = Vec::new();
+		comm.extend_from_slice(&2u16.to_be_bytes());
+		comm.extend_from_slice(&441_000u32.to_be_bytes());
+		comm.extend_from_slice(&16u16.to_be_bytes());
+		comm.extend_from_slice(&[0x40, 0x0e, 0xac, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+
+		// Embedded ID3v2.4 chunk supplies Album, Date, Track, Genre and Cover.
+		let mut id3_body = Vec::new();
+		id3_body.extend_from_slice(&id3v2_frame(4, *b"TIT2", 0, b"\x03Fallback Title"));
+		id3_body.extend_from_slice(&id3v2_frame(4, *b"TALB", 0, b"\x03Tape Vault"));
+		id3_body.extend_from_slice(&id3v2_frame(4, *b"TDRC", 0, b"\x032023"));
+		id3_body.extend_from_slice(&id3v2_frame(4, *b"TRCK", 0, b"\x032/8"));
+		id3_body.extend_from_slice(&id3v2_frame(4, *b"TCON", 0, b"\x03Ambient"));
+		let mut apic = vec![3u8];
+		apic.extend_from_slice(b"image/png\0");
+		apic.push(3);
+		apic.push(0);
+		apic.extend_from_slice(cover_bytes);
+		id3_body.extend_from_slice(&id3v2_frame(4, *b"APIC", 0, &apic));
+		let id3 = id3v2_tag(4, 0, &id3_body);
+
+		let mut body = Vec::new();
+		body.extend_from_slice(&aiff_chunk(*b"COMM", &comm));
+		body.extend_from_slice(&aiff_chunk(*b"NAME", b"Northern Lights"));
+		body.extend_from_slice(&aiff_chunk(*b"AUTH", b"Fjord Ensemble"));
+		body.extend_from_slice(&aiff_chunk(*b"ANNO", b"Recorded live in Oslo"));
+		body.extend_from_slice(&aiff_chunk(*b"(c) ", b"2023 Fjord Music"));
+		body.extend_from_slice(&aiff_chunk(*b"ID3 ", &id3));
+
+		let mut file = Vec::new();
+		file.extend_from_slice(b"FORM");
+		file.extend_from_slice(&((4 + body.len()) as u32).to_be_bytes());
+		file.extend_from_slice(b"AIFF");
+		file.extend_from_slice(&body);
+
+		assert_eq!(sniff_magic(Path::new("track.aif"), &file), Some(Kind::Audio));
+		let sheet = extract(Path::new("track.aiff"), &file).expect("AIFF");
+		assert_eq!(sheet.kind.as_deref(), Some("AIFF audio"));
+		assert_eq!(row(&sheet, "Title"), Some("Northern Lights"));
+		assert_eq!(row(&sheet, "Artist"), Some("Fjord Ensemble"));
+		assert_eq!(row(&sheet, "Album"), Some("Tape Vault"));
+		assert_eq!(row(&sheet, "Date"), Some("2023"));
+		assert_eq!(row(&sheet, "Track"), Some("2/8"));
+		assert_eq!(row(&sheet, "Genre"), Some("Ambient"));
+		assert_eq!(row(&sheet, "Duration"), Some("0:10"));
+		assert_eq!(row(&sheet, "Codec"), Some("PCM"));
+		assert_eq!(row(&sheet, "Bitrate"), Some("1411 kbps"));
+		assert_eq!(row(&sheet, "Sample rate"), Some("44.1 kHz"));
+		assert_eq!(row(&sheet, "Bit depth"), Some("16-bit"));
+		assert_eq!(row(&sheet, "Channels"), Some("Stereo"));
+		assert_eq!(row(&sheet, "Comment"), Some("Recorded live in Oslo"));
+		assert_eq!(row(&sheet, "Copyright"), Some("2023 Fjord Music"));
+		assert_eq!(sheet.cover.as_deref(), Some(&cover_bytes[..]));
+
+		// AIFC with `sowt` (little-endian PCM), 48 kHz (`0x400e 0xbb80 ...`),
+		// 24-bit mono, 120 s (2:00).
+		let mut aifc_comm = Vec::new();
+		aifc_comm.extend_from_slice(&1u16.to_be_bytes());
+		aifc_comm.extend_from_slice(&(48_000u32 * 120).to_be_bytes());
+		aifc_comm.extend_from_slice(&24u16.to_be_bytes());
+		aifc_comm.extend_from_slice(&[0x40, 0x0e, 0xbb, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+		aifc_comm.extend_from_slice(b"sowt");
+		aifc_comm.push(0);
+		let aifc_body = aiff_chunk(*b"COMM", &aifc_comm);
+		let mut aifc_file = Vec::new();
+		aifc_file.extend_from_slice(b"FORM");
+		aifc_file.extend_from_slice(&((4 + aifc_body.len()) as u32).to_be_bytes());
+		aifc_file.extend_from_slice(b"AIFC");
+		aifc_file.extend_from_slice(&aifc_body);
+
+		assert_eq!(sniff_magic(Path::new("voice.aifc"), &aifc_file), Some(Kind::Audio));
+		let aifc_sheet = extract(Path::new("voice.aifc"), &aifc_file).expect("AIFC");
+		assert_eq!(aifc_sheet.kind.as_deref(), Some("AIFF-C audio"));
+		assert_eq!(row(&aifc_sheet, "Codec"), Some("PCM (little-endian)"));
+		assert_eq!(row(&aifc_sheet, "Duration"), Some("2:00"));
+		assert_eq!(row(&aifc_sheet, "Sample rate"), Some("48 kHz"));
+		assert_eq!(row(&aifc_sheet, "Bit depth"), Some("24-bit"));
+		assert_eq!(row(&aifc_sheet, "Channels"), Some("Mono"));
+		assert_eq!(row(&aifc_sheet, "Bitrate"), Some("1152 kbps"));
+	}
+
+	#[test]
+	fn m4b_audiobook_is_recognized_cleanly() {
+		let ftyp = mp4_box(*b"ftyp", b"M4B \x00\x00\x00\x00M4B mp42isom");
+		let mut mvhd_payload = vec![0u8; 20];
+		mvhd_payload[12..16].copy_from_slice(&1000u32.to_be_bytes());
+		mvhd_payload[16..20].copy_from_slice(&3_661_000u32.to_be_bytes()); // 1:01:01
+		let mvhd = mp4_box(*b"mvhd", &mvhd_payload);
+
+		let data_box = |val: &[u8]| -> Vec<u8> {
+			let mut p = Vec::with_capacity(8 + val.len());
+			p.extend_from_slice(&1u32.to_be_bytes());
+			p.extend_from_slice(&0u32.to_be_bytes());
+			p.extend_from_slice(val);
+			mp4_box(*b"data", &p)
+		};
+		let mut ilst_body = Vec::new();
+		ilst_body.extend_from_slice(&mp4_box(*b"\xa9nam", &data_box(b"Dune")));
+		ilst_body.extend_from_slice(&mp4_box(*b"\xa9ART", &data_box(b"Frank Herbert")));
+		let ilst = mp4_box(*b"ilst", &ilst_body);
+		let mut meta_body = vec![0u8; 4];
+		meta_body.extend_from_slice(&ilst);
+		let udta = mp4_box(*b"udta", &mp4_box(*b"meta", &meta_body));
+		let mut moov_body = Vec::new();
+		moov_body.extend_from_slice(&mvhd);
+		moov_body.extend_from_slice(&udta);
+		let moov = mp4_box(*b"moov", &moov_body);
+
+		let mut file = Vec::new();
+		file.extend_from_slice(&ftyp);
+		file.extend_from_slice(&moov);
+
+		let sheet = extract(Path::new("dune.m4b"), &file).expect("M4B audiobook");
+		assert_eq!(sheet.kind.as_deref(), Some("M4B audiobook"));
+		assert_eq!(row(&sheet, "Title"), Some("Dune"));
+		assert_eq!(row(&sheet, "Artist"), Some("Frank Herbert"));
+		assert_eq!(row(&sheet, "Duration"), Some("1:01:01"));
+	}
+
 	#[test]
 	fn truncated_and_corrupt_inputs_never_panic() {
 		let cases: &[(&str, &[u8])] = &[
@@ -3040,6 +4036,29 @@ mod tests {
 				"zero_rate.wav",
 				b"RIFF\x30\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00data\x10\x00\x00\x00",
 			),
+			("short.aiff", b"FORM\x00\x00\x00\x10AIFF"),
+			("corrupt.aiff", b"FORM\xff\xff\xff\xffAIFFCOMM\xff\xff\xff\xff\x00\x02"),
+			(
+				"nan_rate.aifc",
+				b"FORM\x00\x00\x00\x26AIFCCOMM\x00\x00\x00\x16\x00\x02\x00\x00\x00\x10\x00\x10\x7f\xff\xff\xff\xff\xff\xff\xff\xff\xffNONE",
+			),
+			(
+				"short.wma",
+				&[
+					0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62,
+					0xce, 0x6c, 0x1e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,
+					0x01, 0x02,
+				],
+			),
+			(
+				"corrupt.wma",
+				&[
+					0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62,
+					0xce, 0x6c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+					0x01, 0x02, 0x40, 0xa4, 0xd0, 0xd2, 0x07, 0xe3, 0xd2, 0x11, 0x97, 0xf0, 0x00, 0xa0,
+					0xc9, 0x5e, 0xa8, 0x50, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+				],
+			),
 			("plain.txt", b"just plain text without audio signatures\n"),
 		];
 		for &(name, data) in cases {
@@ -3055,6 +4074,9 @@ mod tests {
 			crate::sniff(Path::new("blob.bin"), b"ID3\x03\x00\x00\x00\x00\x00\x10"),
 			Kind::Audio
 		);
+		assert_eq!(crate::sniff(Path::new("blob.bin"), b"FORM\x00\x00\x00\x10AIFF"), Kind::Audio);
+		assert_eq!(crate::sniff(Path::new("blob.bin"), b"FORM\x00\x00\x00\x10AIFC"), Kind::Audio);
+		assert_eq!(crate::sniff(Path::new("track.opus"), b"OggS\x00\x02\x00\x00"), Kind::Audio);
 		assert_eq!(
 			crate::sniff(Path::new("notes.txt"), b"ID3 is a metadata container.\n"),
 			Kind::Code

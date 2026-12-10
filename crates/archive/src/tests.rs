@@ -1064,6 +1064,11 @@ fn format_sniff_all_containers_and_wrappers() {
 	assert_eq!(Format::sniff(&pack_cpio_newc(&[("a.txt", b"hi")])), Some(Format::Cpio));
 	assert_eq!(Format::sniff(&pack_lzh_stored(&[("a.txt", b"hi")])), Some(Format::Lzh));
 	assert_eq!(Format::sniff(&pack_arj_stored(&[("a.txt", b"hi")])), Some(Format::Arj));
+	assert_eq!(Format::sniff(&pack_xar("<xar><toc/></xar>", b"")), Some(Format::Xar));
+	let mut bom_head = [0u8; 32];
+	bom_head[..8].copy_from_slice(b"BOMStore");
+	bom_head[8..12].copy_from_slice(&1u32.to_be_bytes());
+	assert_eq!(Format::sniff(&bom_head), Some(Format::Car));
 	assert_eq!(Format::sniff(b"plain text"), None);
 	assert_eq!(Format::sniff(b""), None);
 }
@@ -1099,15 +1104,26 @@ fn format_from_name_longest_suffix_wins() {
 	assert_eq!(Format::from_name("pkg.deb"), Some(Format::Deb));
 	assert_eq!(Format::from_name("old.lha"), Some(Format::Lzh));
 	assert_eq!(Format::from_name("old.arj"), Some(Format::Arj));
+	assert_eq!(Format::from_name("installer.pkg"), Some(Format::Xar));
+	assert_eq!(Format::from_name("bundle.xar"), Some(Format::Xar));
+	assert_eq!(Format::from_name("Assets.car"), Some(Format::Car));
+	assert_eq!(Format::from_name("android.aar"), Some(Format::Zip));
+	assert_eq!(Format::from_name("python.egg"), Some(Format::Zip));
+	assert_eq!(Format::from_name("earth.kmz"), Some(Format::Zip));
 	assert_eq!(Format::from_name("archive.tar"), Some(Format::Tar));
 	assert_eq!(Format::from_name("dir/a"), None);
 	assert_eq!(Format::from_name("readme.md"), None);
 	assert_eq!(Format::from_name(""), None);
 	assert_eq!(Format::from_name("."), None);
-	assert_eq!(Format::ALL.len(), 24);
+	assert_eq!(Format::ALL.len(), 26);
+	assert_eq!(Format::Xar.label(), "XAR");
+	assert_eq!(Format::Xar.mime(), "application/x-xar");
+	assert_eq!(Format::Car.label(), "CAR");
+	assert_eq!(Format::Car.mime(), "application/octet-stream");
 	for &fmt in Format::ALL {
 		assert!(!fmt.extensions().is_empty());
 		assert!(!fmt.label().is_empty());
+		assert!(!fmt.mime().is_empty());
 	}
 }
 
@@ -1571,4 +1587,541 @@ fn archive_lzh_and_arj() {
 	assert_eq!(ar.read("first.txt", Limits::DEFAULT).unwrap().as_ref(), b"hello arj");
 	assert_eq!(ar.read("dir/two.txt", Limits::DEFAULT).unwrap().as_ref(), b"arj2");
 	assert!(Archive::open(&arj[..10], Format::Arj, Limits::DEFAULT).is_err());
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// XAR (.xar / .pkg) and Apple CoreUI BOMStore (.car)
+// ──────────────────────────────────────────────────────────────────────────────
+
+/// Packs an XML TOC and heap bytes into a valid 28-byte-header XAR archive.
+fn pack_xar(toc_xml: &str, heap: &[u8]) -> Vec<u8> {
+	let toc_comp = miniz_oxide::deflate::compress_to_vec_zlib(toc_xml.as_bytes(), 6);
+	let mut out = Vec::with_capacity(28 + toc_comp.len() + heap.len());
+	out.extend_from_slice(b"xar!");
+	out.extend_from_slice(&28u16.to_be_bytes());
+	out.extend_from_slice(&1u16.to_be_bytes());
+	out.extend_from_slice(&(toc_comp.len() as u64).to_be_bytes());
+	out.extend_from_slice(&(toc_xml.len() as u64).to_be_bytes());
+	out.extend_from_slice(&1u32.to_be_bytes()); // SHA-1 checksum algorithm id
+	out.extend_from_slice(&toc_comp);
+	out.extend_from_slice(heap);
+	out
+}
+
+#[test]
+fn archive_xar_pkg_lists_decompresses_and_enforces_limits() {
+	let dist_bytes = b"<installer-gui-script minSpecVersion=\"1\"/>";
+	let pkg_info_plain = b"<pkg-info identifier=\"so.stencil.demo\" version=\"1.0\"/>";
+	let pkg_info_gz = gzip::tests::pack(pkg_info_plain, None);
+	let bom_plain = b"synthetic bom payload bytes for zlib gzip-tagged XAR entry";
+	let bom_zlib = miniz_oxide::deflate::compress_to_vec_zlib(bom_plain, 6);
+	let notes_plain = b"bzip2 release notes inside pkg";
+	let notes_bz2 = pack_bzip2(notes_plain);
+	let payload_plain = b"xz compressed installer payload content";
+	let payload_xz = pack_xz(payload_plain);
+	let bomb_plain = vec![b'A'; 16_384];
+	let bomb_gz = gzip::tests::pack(&bomb_plain, None);
+
+	let mut heap = Vec::new();
+	let off_dist = heap.len();
+	heap.extend_from_slice(dist_bytes);
+	let off_pkg_info = heap.len();
+	heap.extend_from_slice(&pkg_info_gz);
+	let off_bom = heap.len();
+	heap.extend_from_slice(&bom_zlib);
+	let off_notes = heap.len();
+	heap.extend_from_slice(&notes_bz2);
+	let off_payload = heap.len();
+	heap.extend_from_slice(&payload_xz);
+	let off_bomb = heap.len();
+	heap.extend_from_slice(&bomb_gz);
+
+	let toc = format!(
+		concat!(
+			"<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+			"<xar><toc>",
+			"<file id=\"1\">",
+			"<name>Distribution</name><type>file</type>",
+			"<mtime>2024-06-15T12:30:00Z</mtime>",
+			"<data><offset>{off_dist}</offset><length>{len_dist}</length><size>{len_dist}</size>",
+			"<encoding style=\"application/octet-stream\"/></data>",
+			"</file>",
+			"<file id=\"2\">",
+			"<name>App.pkg</name><type>directory</type>",
+			"<file id=\"3\">",
+			"<name>PackageInfo</name><type>file</type>",
+			"<data><offset>{off_pkg_info}</offset><length>{len_pkg_info}</\
+			 length><size>{sz_pkg_info}</size>",
+			"<encoding style=\"application/x-gzip\"/></data>",
+			"</file>",
+			"<file id=\"4\">",
+			"<name>Bom</name><type>file</type>",
+			"<data><offset>{off_bom}</offset><length>{len_bom}</length><size>{sz_bom}</size>",
+			"<encoding style=\"application/x-gzip\"/></data>",
+			"</file>",
+			"<file id=\"5\">",
+			"<name>Notes</name><type>file</type>",
+			"<data><offset>{off_notes}</offset><length>{len_notes}</length><size>{sz_notes}</size>",
+			"<encoding style=\"application/x-bzip2\"/></data>",
+			"</file>",
+			"<file id=\"6\">",
+			"<name>Payload</name><type>file</type>",
+			"<data><offset>{off_payload}</offset><length>{len_payload}</length><size>{sz_payload}</\
+			 size>",
+			"<encoding style=\"application/x-xz\"/></data>",
+			"</file>",
+			"<file id=\"7\">",
+			"<name>Current</name><type>symlink</type><link>Payload</link>",
+			"</file>",
+			"<file id=\"8\">",
+			"<name>Bomb.bin</name><type>file</type>",
+			"<data><offset>{off_bomb}</offset><length>{len_bomb}</length><size>{sz_bomb}</size>",
+			"<encoding style=\"application/x-gzip\"/></data>",
+			"</file>",
+			"</file>",
+			"</toc></xar>",
+		),
+		off_dist = off_dist,
+		len_dist = dist_bytes.len(),
+		off_pkg_info = off_pkg_info,
+		len_pkg_info = pkg_info_gz.len(),
+		sz_pkg_info = pkg_info_plain.len(),
+		off_bom = off_bom,
+		len_bom = bom_zlib.len(),
+		sz_bom = bom_plain.len(),
+		off_notes = off_notes,
+		len_notes = notes_bz2.len(),
+		sz_notes = notes_plain.len(),
+		off_payload = off_payload,
+		len_payload = payload_xz.len(),
+		sz_payload = payload_plain.len(),
+		off_bomb = off_bomb,
+		len_bomb = bomb_gz.len(),
+		sz_bomb = bomb_plain.len(),
+	);
+
+	let xar_bytes = pack_xar(&toc, &heap);
+	assert_eq!(Format::sniff(&xar_bytes), Some(Format::Xar));
+
+	let ar = Archive::open(&xar_bytes, Format::Xar, Limits::DEFAULT).unwrap();
+	assert_eq!(ar.entries().len(), 8);
+
+	let dist_entry = ar.find("Distribution").unwrap();
+	assert_eq!(dist_entry.kind, EntryKind::File);
+	assert_eq!(dist_entry.method, Method::Stored);
+	assert_eq!(dist_entry.modified, Some(1_718_454_600));
+	assert!(matches!(
+		ar.read("Distribution", Limits::DEFAULT).unwrap(),
+		Cow::Borrowed(slice) if slice == dist_bytes
+	));
+
+	let dir_entry = ar.find("App.pkg").unwrap();
+	assert_eq!(dir_entry.kind, EntryKind::Directory);
+	assert!(
+		ar.read_entry(dir_entry, Limits::DEFAULT)
+			.unwrap()
+			.is_empty()
+	);
+
+	assert_eq!(
+		ar.read("App.pkg/PackageInfo", Limits::DEFAULT)
+			.unwrap()
+			.as_ref(),
+		pkg_info_plain
+	);
+	assert_eq!(ar.read("App.pkg/Bom", Limits::DEFAULT).unwrap().as_ref(), bom_plain);
+	assert_eq!(ar.read("App.pkg/Notes", Limits::DEFAULT).unwrap().as_ref(), notes_plain);
+	assert_eq!(
+		ar.read("App.pkg/Payload", Limits::DEFAULT)
+			.unwrap()
+			.as_ref(),
+		payload_plain
+	);
+
+	let sym = ar.find("App.pkg/Current").unwrap();
+	assert_eq!(sym.kind, EntryKind::Symlink);
+	assert_eq!(sym.link_target.as_deref(), Some("Payload"));
+
+	// Limits enforcement.
+	assert!(matches!(
+		Archive::open(&xar_bytes, Format::Xar, Limits { max_entries: 2, ..Limits::DEFAULT }),
+		Err(Error::TooLarge(_))
+	));
+	assert!(matches!(
+		Archive::open(&xar_bytes, Format::Xar, Limits { max_total_size: 64, ..Limits::DEFAULT }),
+		Err(Error::TooLarge(_))
+	));
+	assert!(matches!(
+		ar.read("App.pkg/Bomb.bin", Limits { max_entry_size: 1024, ..Limits::DEFAULT }),
+		Err(Error::TooLarge(_))
+	));
+	assert!(matches!(
+		ar.read("App.pkg/Bomb.bin", Limits { max_ratio: 5, ..Limits::DEFAULT }),
+		Err(Error::TooLarge(_))
+	));
+
+	// Truncated and corrupt inputs.
+	assert!(matches!(
+		Archive::open(&xar_bytes[..16], Format::Xar, Limits::DEFAULT),
+		Err(Error::Malformed(_))
+	));
+	assert!(matches!(
+		Archive::open(&xar_bytes[..34], Format::Xar, Limits::DEFAULT),
+		Err(Error::Malformed(_))
+	));
+}
+
+/// Pure-Rust `BOMStore` container builder for `.car` tests.
+struct BomBuilder {
+	blocks: Vec<Vec<u8>>,
+	vars:   Vec<(String, u32)>,
+}
+
+impl BomBuilder {
+	fn new() -> Self {
+		// Block 0 is the reserved null block in Apple BOMStore tables.
+		Self { blocks: vec![Vec::new()], vars: Vec::new() }
+	}
+
+	fn add_block(&mut self, data: Vec<u8>) -> u32 {
+		let idx = self.blocks.len() as u32;
+		self.blocks.push(data);
+		idx
+	}
+
+	fn add_var(&mut self, name: &str, block_idx: u32) {
+		self.vars.push((name.to_owned(), block_idx));
+	}
+
+	fn add_leaf_node(&mut self, pairs: &[(&[u8], &[u8])]) -> (u32, u32) {
+		let mut first_key_idx = 0u32;
+		let mut node = Vec::with_capacity(12 + pairs.len() * 8);
+		node.extend_from_slice(&1u16.to_be_bytes()); // is_leaf = 1
+		node.extend_from_slice(&(pairs.len() as u16).to_be_bytes());
+		node.extend_from_slice(&0u32.to_be_bytes()); // forward
+		node.extend_from_slice(&0u32.to_be_bytes()); // backward
+		for (i, &(k, v)) in pairs.iter().enumerate() {
+			let key_idx = self.add_block(k.to_vec());
+			let val_idx = self.add_block(v.to_vec());
+			if i == 0 {
+				first_key_idx = key_idx;
+			}
+			node.extend_from_slice(&val_idx.to_be_bytes());
+			node.extend_from_slice(&key_idx.to_be_bytes());
+		}
+		(self.add_block(node), first_key_idx)
+	}
+
+	fn add_tree_header(&mut self, root: u32, path_count: u32) -> u32 {
+		let mut hdr = Vec::with_capacity(21);
+		hdr.extend_from_slice(b"tree");
+		hdr.extend_from_slice(&1u32.to_be_bytes());
+		hdr.extend_from_slice(&root.to_be_bytes());
+		hdr.extend_from_slice(&4096u32.to_be_bytes());
+		hdr.extend_from_slice(&path_count.to_be_bytes());
+		hdr.push(0);
+		self.add_block(hdr)
+	}
+
+	fn add_leaf_tree(&mut self, pairs: &[(&[u8], &[u8])]) -> u32 {
+		let (leaf, _) = self.add_leaf_node(pairs);
+		self.add_tree_header(leaf, pairs.len() as u32)
+	}
+
+	fn add_two_level_tree(&mut self, left: &[(&[u8], &[u8])], right: &[(&[u8], &[u8])]) -> u32 {
+		let (left_idx, left_key) = self.add_leaf_node(left);
+		let (right_idx, right_key) = self.add_leaf_node(right);
+		let mut root = Vec::with_capacity(12 + 16);
+		root.extend_from_slice(&0u16.to_be_bytes()); // is_leaf = 0 (internal)
+		root.extend_from_slice(&2u16.to_be_bytes()); // 2 child leaves
+		root.extend_from_slice(&0u32.to_be_bytes());
+		root.extend_from_slice(&0u32.to_be_bytes());
+		root.extend_from_slice(&left_idx.to_be_bytes());
+		root.extend_from_slice(&left_key.to_be_bytes());
+		root.extend_from_slice(&right_idx.to_be_bytes());
+		root.extend_from_slice(&right_key.to_be_bytes());
+		let root_idx = self.add_block(root);
+		self.add_tree_header(root_idx, (left.len() + right.len()) as u32)
+	}
+
+	fn finish(&self) -> Vec<u8> {
+		let mut out = vec![0u8; 32];
+		let mut table = Vec::with_capacity(4 + self.blocks.len() * 8);
+		table.extend_from_slice(&(self.blocks.len() as u32).to_be_bytes());
+
+		let mut non_null = 0u32;
+		for (i, block) in self.blocks.iter().enumerate() {
+			if i == 0 {
+				table.extend_from_slice(&0u32.to_be_bytes());
+				table.extend_from_slice(&0u32.to_be_bytes());
+			} else {
+				let addr = out.len() as u32;
+				out.extend_from_slice(block);
+				table.extend_from_slice(&addr.to_be_bytes());
+				table.extend_from_slice(&(block.len() as u32).to_be_bytes());
+				non_null += 1;
+			}
+		}
+
+		let index_offset = out.len() as u32;
+		let index_length = table.len() as u32;
+		out.extend_from_slice(&table);
+
+		let mut vars = Vec::new();
+		vars.extend_from_slice(&(self.vars.len() as u32).to_be_bytes());
+		for (name, block_idx) in &self.vars {
+			vars.extend_from_slice(&block_idx.to_be_bytes());
+			vars.push(name.len() as u8);
+			vars.extend_from_slice(name.as_bytes());
+		}
+		let vars_offset = out.len() as u32;
+		let vars_length = vars.len() as u32;
+		out.extend_from_slice(&vars);
+
+		out[0..8].copy_from_slice(b"BOMStore");
+		out[8..12].copy_from_slice(&1u32.to_be_bytes());
+		out[12..16].copy_from_slice(&non_null.to_be_bytes());
+		out[16..20].copy_from_slice(&index_offset.to_be_bytes());
+		out[20..24].copy_from_slice(&index_length.to_be_bytes());
+		out[24..28].copy_from_slice(&vars_offset.to_be_bytes());
+		out[28..32].copy_from_slice(&vars_length.to_be_bytes());
+		out
+	}
+}
+
+/// Builds a 184-byte `CTSI` (`ISTC`) rendition header followed by `chunk`.
+fn pack_csi_chunk(
+	name: &str,
+	width: u32,
+	height: u32,
+	scale_factor: u32,
+	pixel_format: [u8; 4],
+	chunk: &[u8],
+) -> Vec<u8> {
+	let mut out = vec![0u8; 184 + chunk.len()];
+	out[0..4].copy_from_slice(b"ISTC");
+	out[4..8].copy_from_slice(&1u32.to_le_bytes());
+	out[12..16].copy_from_slice(&width.to_le_bytes());
+	out[16..20].copy_from_slice(&height.to_le_bytes());
+	out[20..24].copy_from_slice(&scale_factor.to_le_bytes());
+	out[24..28].copy_from_slice(&pixel_format);
+	out[32..36].copy_from_slice(&1_700_000_000u32.to_le_bytes());
+	let name_bytes = name.as_bytes();
+	let copy_len = name_bytes.len().min(127);
+	out[40..40 + copy_len].copy_from_slice(&name_bytes[..copy_len]);
+	out[168..172].copy_from_slice(&0u32.to_le_bytes()); // info_list_length
+	out[172..176].copy_from_slice(&1u32.to_le_bytes()); // bitmap_count
+	out[176..180].copy_from_slice(&0u32.to_le_bytes()); // offsets[0]
+	out[180..184].copy_from_slice(&(chunk.len() as u32).to_le_bytes()); // offsets[1]
+	out[184..].copy_from_slice(chunk);
+	out
+}
+
+fn pack_rawd(raw: &[u8]) -> Vec<u8> {
+	let mut out = Vec::with_capacity(12 + raw.len());
+	out.extend_from_slice(b"DWAR");
+	out.extend_from_slice(&0u32.to_le_bytes());
+	out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+	out.extend_from_slice(raw);
+	out
+}
+
+fn pack_celm(flags: u32, data: &[u8]) -> Vec<u8> {
+	let mut out = Vec::with_capacity(12 + data.len());
+	out.extend_from_slice(b"MLEC");
+	out.extend_from_slice(&flags.to_le_bytes());
+	out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+	out.extend_from_slice(data);
+	out
+}
+
+/// Extracts and inflates the RGBA scanlines from a PNG emitted by `car.rs`.
+fn decode_test_png(png: &[u8]) -> (u32, u32, Vec<u8>) {
+	assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+	assert_eq!(u32::from_be_bytes(png[8..12].try_into().unwrap()), 13);
+	assert_eq!(&png[12..16], b"IHDR");
+	let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+	let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+	assert_eq!(png[24], 8); // 8-bit depth
+	assert_eq!(png[25], 6); // RGBA color type
+
+	let idat_len = u32::from_be_bytes(png[33..37].try_into().unwrap()) as usize;
+	assert_eq!(&png[37..41], b"IDAT");
+	let scanlines = miniz_oxide::inflate::decompress_to_vec_zlib(&png[41..41 + idat_len]).unwrap();
+	let iend = 41 + idat_len + 4;
+	assert_eq!(&png[iend..iend + 12], &[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]);
+	(w, h, scanlines)
+}
+
+#[test]
+fn archive_car_bomstore_renditions_png_lzvn_and_limits() {
+	let mut bom = BomBuilder::new();
+
+	// KEYFORMAT: [Identifier (17), Scale (12)].
+	let mut keyfmt = Vec::new();
+	keyfmt.extend_from_slice(b"tmfk");
+	keyfmt.extend_from_slice(&0u32.to_le_bytes());
+	keyfmt.extend_from_slice(&2u32.to_le_bytes());
+	keyfmt.extend_from_slice(&17u32.to_le_bytes());
+	keyfmt.extend_from_slice(&12u32.to_le_bytes());
+	let keyfmt_blk = bom.add_block(keyfmt);
+	bom.add_var("KEYFORMAT", keyfmt_blk);
+
+	let facet_val = |id: u16| -> Vec<u8> {
+		let mut v = Vec::new();
+		v.extend_from_slice(&0u16.to_le_bytes());
+		v.extend_from_slice(&0u16.to_le_bytes());
+		v.extend_from_slice(&1u16.to_le_bytes());
+		v.extend_from_slice(&17u16.to_le_bytes());
+		v.extend_from_slice(&id.to_le_bytes());
+		v
+	};
+	let fk_1 = facet_val(1);
+	let fk_2 = facet_val(2);
+	let fk_3 = facet_val(3);
+	let fk_4 = facet_val(4);
+	let fk_tree = bom.add_leaf_tree(&[
+		(b"Manual", fk_1.as_slice()),
+		(b"AppIcon", fk_2.as_slice()),
+		(b"Badge", fk_3.as_slice()),
+		(b"VectorLogo", fk_4.as_slice()),
+	]);
+	bom.add_var("FACETKEYS", fk_tree);
+
+	let rend_key = |id: u16, scale: u16| -> [u8; 4] {
+		let mut k = [0u8; 4];
+		k[0..2].copy_from_slice(&id.to_le_bytes());
+		k[2..4].copy_from_slice(&scale.to_le_bytes());
+		k
+	};
+
+	// 1. CTSI + RAWD PDF rendition.
+	let pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n";
+	let csi_pdf = pack_csi_chunk("Manual.pdf", 0, 0, 100, *b" FDP", &pack_rawd(pdf_bytes));
+
+	// 2. CTSI + CELM uncompressed 2x2 BGRA bitmap at @2x.
+	let bgra_2x2: [u8; 16] = [
+		10, 20, 30, 255, // pixel (0,0): R=30, G=20, B=10, A=255
+		40, 50, 60, 200, // pixel (1,0): R=60, G=50, B=40, A=200
+		70, 80, 90, 128, // pixel (0,1): R=90, G=80, B=70, A=128
+		100, 110, 120, 255, // pixel (1,1): R=120, G=110, B=100, A=255
+	];
+	let csi_png = pack_csi_chunk("AppIcon.png", 2, 2, 200, *b"ARGB", &pack_celm(0, &bgra_2x2));
+
+	// 3. CTSI + CELM LZVN-compressed 2x2 BGRA bitmap (4 identical pixels via
+	// bvxn frame: 4 literal bytes + sml_d(M=7, D=4) + sml_m(M=5) + eos).
+	let lzvn_body: [u8; 9] = [0xe4, 5, 15, 25, 255, 0x20, 0x04, 0xf5, 0x06];
+	let mut bvxn = Vec::new();
+	bvxn.extend_from_slice(b"bvxn");
+	bvxn.extend_from_slice(&16u32.to_le_bytes());
+	bvxn.extend_from_slice(&(lzvn_body.len() as u32).to_le_bytes());
+	bvxn.extend_from_slice(&lzvn_body);
+	let csi_lzvn = pack_csi_chunk("Badge.png", 2, 2, 100, *b"ARGB", &pack_celm(3, &bvxn));
+
+	// 4. Raw non-CTSI SVG rendition.
+	let svg_bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"/>";
+
+	let k1 = rend_key(1, 1);
+	let k2 = rend_key(2, 2);
+	let k3 = rend_key(3, 1);
+	let k4 = rend_key(4, 1);
+	let rend_tree =
+		bom.add_two_level_tree(&[(&k1[..], csi_pdf.as_slice()), (&k2[..], csi_png.as_slice())], &[
+			(&k3[..], csi_lzvn.as_slice()),
+			(&k4[..], &svg_bytes[..]),
+		]);
+	bom.add_var("RENDITIONS", rend_tree);
+
+	let car_bytes = bom.finish();
+	assert_eq!(Format::sniff(&car_bytes), Some(Format::Car));
+
+	let ar = Archive::open(&car_bytes, Format::Car, Limits::DEFAULT).unwrap();
+	assert_eq!(ar.entries().len(), 4);
+
+	// PDF RAWD unwrapped directly (zero-copy borrow).
+	assert!(matches!(
+		ar.read("renditions/Manual.pdf", Limits::DEFAULT).unwrap(),
+		Cow::Borrowed(slice) if slice == pdf_bytes
+	));
+
+	// Uncompressed BGRA bitmap wrapped as valid RGBA PNG.
+	let icon_entry = ar.find("renditions/AppIcon@2x.png").unwrap();
+	assert_eq!(icon_entry.method, Method::CoreUi);
+	assert_eq!(icon_entry.modified, Some(1_700_000_000));
+	let icon_png = ar.read_entry(icon_entry, Limits::DEFAULT).unwrap();
+	let (w, h, scanlines) = decode_test_png(&icon_png);
+	assert_eq!((w, h), (2, 2));
+	assert_eq!(scanlines, vec![
+		0, 30, 20, 10, 255, 60, 50, 40, 200, // row 0
+		0, 90, 80, 70, 128, 120, 110, 100, 255, // row 1
+	]);
+
+	// LZVN BGRA bitmap decoded and wrapped as valid RGBA PNG.
+	let badge_entry = ar.find("renditions/Badge.png").unwrap();
+	assert_eq!(badge_entry.method, Method::Lzvn);
+	let badge_png = ar.read_entry(badge_entry, Limits::DEFAULT).unwrap();
+	let (bw, bh, bscan) = decode_test_png(&badge_png);
+	assert_eq!((bw, bh), (2, 2));
+	assert_eq!(bscan, vec![
+		0, 25, 15, 5, 255, 25, 15, 5, 255, // row 0
+		0, 25, 15, 5, 255, 25, 15, 5, 255, // row 1
+	]);
+
+	// Raw SVG rendition.
+	let svg_entry = ar.find("renditions/VectorLogo.svg").unwrap();
+	assert_eq!(svg_entry.method, Method::Bom);
+	assert_eq!(ar.read_entry(svg_entry, Limits::DEFAULT).unwrap().as_ref(), svg_bytes);
+
+	// Limits enforcement.
+	assert!(matches!(
+		Archive::open(&car_bytes, Format::Car, Limits { max_entries: 1, ..Limits::DEFAULT }),
+		Err(Error::TooLarge(_))
+	));
+	assert!(matches!(
+		Archive::open(&car_bytes, Format::Car, Limits { max_total_size: 16, ..Limits::DEFAULT }),
+		Err(Error::TooLarge(_))
+	));
+	assert!(matches!(
+		ar.read("renditions/Manual.pdf", Limits { max_entry_size: 8, ..Limits::DEFAULT }),
+		Err(Error::TooLarge(_))
+	));
+
+	// Fallback BOMStore without RENDITIONS exposes variable blocks under
+	// metadata/.
+	let mut raw_bom = BomBuilder::new();
+	let hdr_blk = raw_bom.add_block(b"CARHEADER_BYTES".to_vec());
+	raw_bom.add_var("CARHEADER", hdr_blk);
+	let raw_bom_bytes = raw_bom.finish();
+	let raw_ar = Archive::open(&raw_bom_bytes, Format::Car, Limits::DEFAULT).unwrap();
+	assert_eq!(raw_ar.entries().len(), 1);
+	assert_eq!(
+		raw_ar
+			.read("metadata/CARHEADER", Limits::DEFAULT)
+			.unwrap()
+			.as_ref(),
+		b"CARHEADER_BYTES"
+	);
+
+	// Corrupt/hostile BOMStore: truncated header and cyclic B-tree.
+	assert!(matches!(
+		Archive::open(&car_bytes[..16], Format::Car, Limits::DEFAULT),
+		Err(Error::Malformed(_))
+	));
+	let mut cyclic = BomBuilder::new();
+	// Internal node at block 1 pointing back to itself (block 1).
+	let mut self_node = Vec::new();
+	self_node.extend_from_slice(&0u16.to_be_bytes()); // internal
+	self_node.extend_from_slice(&1u16.to_be_bytes()); // 1 child
+	self_node.extend_from_slice(&0u32.to_be_bytes());
+	self_node.extend_from_slice(&0u32.to_be_bytes());
+	self_node.extend_from_slice(&1u32.to_be_bytes()); // child = self (block 1)
+	self_node.extend_from_slice(&1u32.to_be_bytes());
+	let node_idx = cyclic.add_block(self_node);
+	let tree_idx = cyclic.add_tree_header(node_idx, 1);
+	cyclic.add_var("RENDITIONS", tree_idx);
+	let cyclic_bytes = cyclic.finish();
+	assert!(matches!(
+		Archive::open(&cyclic_bytes, Format::Car, Limits::DEFAULT),
+		Err(Error::Malformed(_))
+	));
 }

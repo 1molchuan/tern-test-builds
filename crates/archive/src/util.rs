@@ -335,3 +335,8 @@ pub fn u16_be(bytes: &[u8], at: usize) -> Option<u16> {
 pub fn u32_be(bytes: &[u8], at: usize) -> Option<u32> {
 	Some(u32::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
 }
+
+/// Reads a big-endian `u64` at `at`.
+pub fn u64_be(bytes: &[u8], at: usize) -> Option<u64> {
+	Some(u64::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
+}

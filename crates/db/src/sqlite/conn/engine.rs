@@ -446,10 +446,11 @@ impl Conn {
 				if let Some(format) = format::detect(&path).and_then(Format::table) =>
 			{
 				let opened = match format.module {
-					"xlsx" | "ods" => {
+					"xlsx" | "ods" | "xls" => {
 						let sheets = table::vtab::guarded(|| match format.module {
 							"xlsx" => crate::spreadsheet::open_xlsx_sheets(&path),
 							"ods" => crate::spreadsheet::open_ods_sheets(&path),
+							"xls" => crate::xls::open_xls_sheets(&path),
 							_ => unreachable!(),
 						})?;
 						let tables = sheets

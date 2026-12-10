@@ -82,6 +82,27 @@ pub fn decompress_gzip(bytes: &[u8], limits: Limits) -> Result<Vec<u8>, Error> {
 	gzip::inflate_with_limits(bytes, limits).map(std::borrow::Cow::into_owned)
 }
 
+/// Decompresses a zlib (RFC 1950) stream under `limits`.
+pub fn decompress_zlib(bytes: &[u8], limits: Limits) -> Result<Vec<u8>, Error> {
+	let size_cap = limits.max_entry_size.min(limits.max_total_size);
+	let cap = max_output_for(bytes.len() as u64, limits);
+	let limit = usize::try_from(cap).unwrap_or(usize::MAX);
+	match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, limit) {
+		Ok(out) => Ok(out),
+		Err(err) if err.status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput => {
+			if cap >= size_cap {
+				Err(Error::TooLarge(stencil_i18n::tr!("error.it_exceeds_the_size_limit").into_owned()))
+			} else {
+				Err(Error::TooLarge(stencil_i18n::tr!(
+					"error.entry_exceeds_ratio_limit",
+					name = "zlib"
+				)))
+			}
+		},
+		Err(err) => Err(Error::Malformed(format!("zlib: {err:?}"))),
+	}
+}
+
 /// Decompresses a bzip2 stream under `limits`.
 pub fn decompress_bzip2(bytes: &[u8], limits: Limits) -> Result<Vec<u8>, Error> {
 	if !is_bzip2(bytes) {

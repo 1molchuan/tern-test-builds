@@ -258,11 +258,16 @@ pub fn associations() -> stencil_window::Associations {
 				&["mmd", "mermaid", "dot", "gv"],
 				&["text/vnd.mermaid", "text/vnd.graphviz"],
 			),
-			kind(stencil_code::Kind::Pdf.label(), FileRole::Viewer, &["pdf"], &["application/pdf"]),
+			kind(stencil_code::Kind::Pdf.label(), FileRole::Viewer, &["pdf", "ai"], &[
+				"application/pdf"
+			]),
 			kind(
 				stencil_code::Kind::Audio.label(),
 				FileRole::Viewer,
-				&["mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "caf"],
+				&[
+					"mp3", "m4a", "m4b", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif",
+					"aifc", "caf", "wma",
+				],
 				&[
 					"audio/mpeg",
 					"audio/mp4",
@@ -272,6 +277,7 @@ pub fn associations() -> stencil_window::Associations {
 					"audio/ogg",
 					"audio/opus",
 					"audio/aiff",
+					"audio/x-ms-wma",
 				],
 			),
 			kind(
@@ -305,34 +311,53 @@ pub fn associations() -> stencil_window::Associations {
 			kind(
 				"Certificate or Key",
 				FileRole::Viewer,
-				&["pem", "crt", "cer", "der", "csr", "p12", "pfx", "pub"],
+				&["pem", "crt", "cer", "der", "csr", "p12", "pfx", "pub", "gpg", "pgp", "rsa"],
 				&[
 					"application/x-pem-file",
 					"application/pkix-cert",
 					"application/pkcs10",
 					"application/x-pkcs12",
+					"application/pgp-keys",
+					"application/pgp-encrypted",
 				],
 			),
-			kind("Property List", FileRole::Editor, &["plist"], &["application/x-plist"]),
+			kind("Property List", FileRole::Editor, &["plist", "entitlements"], &[
+				"application/x-plist"
+			]),
 			kind("Provisioning Profile", FileRole::Viewer, &["mobileprovision"], &[
 				"application/x-apple-aspen-config",
 			]),
+			kind("BitTorrent", FileRole::Viewer, &["torrent"], &["application/x-bittorrent"]),
+			kind("MIDI Audio", FileRole::Viewer, &["mid", "midi"], &["audio/midi"]),
+			kind("Windows Shortcut", FileRole::Viewer, &["lnk"], &["application/x-ms-shortcut"]),
+			kind(
+				"ML Model or Tensor Data",
+				FileRole::Viewer,
+				&["safetensors", "npy", "npz", "onnx", "gguf", "pt", "pth", "pkl", "pickle"],
+				&["application/octet-stream"],
+			),
 			kind(
 				stencil_code::Kind::Archive.label(),
 				FileRole::Viewer,
-				&["zip", "tar", "tgz", "gz", "bz2", "xz", "zst", "7z", "rar", "iso"],
+				&[
+					"zip", "tar", "tgz", "gz", "bz2", "xz", "zst", "7z", "rar", "iso", "pkg", "xar",
+					"car", "crx", "aar", "egg", "kmz", "cab", "cpio", "rpm", "deb", "asar", "lzh",
+					"arj",
+				],
 				&[
 					"application/zip",
 					"application/x-tar",
 					"application/gzip",
 					"application/x-7z-compressed",
+					"application/x-xar",
 				],
 			),
-			kind(stencil_code::Kind::Markup.label(), FileRole::Editor, &["org", "rst", "rest"], &[
-				"text/org",
-				"text/x-org",
-				"text/x-rst",
-			]),
+			kind(
+				stencil_code::Kind::Markup.label(),
+				FileRole::Editor,
+				&["org", "rst", "rest", "mediawiki", "wiki"],
+				&["text/org", "text/x-org", "text/x-rst"],
+			),
 			kind(stencil_code::Kind::Markup.label(), FileRole::Editor, &["adoc", "asciidoc"], &[
 				"text/asciidoc",
 			]),

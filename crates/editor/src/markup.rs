@@ -45,6 +45,7 @@ pub const CONVERTERS: &[MarkupConverter] = &[
 	crate::markup_org_rst::RST_CONVERTER,
 	crate::markup_adoc::ASCIIDOC_CONVERTER,
 	crate::markup_man::MAN_CONVERTER,
+	crate::markup_mediawiki::MEDIAWIKI_CONVERTER,
 ];
 
 /// Whether any registered markup converter accepts `head` at `path`.

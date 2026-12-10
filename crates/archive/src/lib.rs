@@ -1,16 +1,18 @@
 //! UI-free archive and compression container reader.
 //!
-//! Provides a format-agnostic [`Archive`] interface over 24 archive and
+//! Provides a format-agnostic [`Archive`] interface over 26 archive and
 //! compression formats (ZIP, TAR and compressed tar variants, 7z, RAR4/RAR5,
-//! CAB, ASAR, ISO 9660, CPIO, RPM, Unix `ar`, DEB, LZH/LHA, ARJ, and
-//! single-stream gzip, bzip2, XZ, Zstd, Unix compress `.Z`, and LZMA) with
-//! password decryption (`ZipCrypto`, `WinZip` AES-128/192/256, 7z AES-256,
-//! RAR5 AES-256-CBC) and zip-bomb resource [`Limits`] checked before
-//! allocating output buffers. Pure Rust and `wasm32`-clean.
+//! CAB, ASAR, ISO 9660, CPIO, RPM, Unix `ar`, DEB, LZH/LHA, ARJ, XAR/PKG,
+//! Apple `CoreUI` `.car`, and single-stream gzip, bzip2, XZ, Zstd, Unix
+//! compress `.Z`, and LZMA) with password decryption (`ZipCrypto`, `WinZip`
+//! AES-128/192/256, 7z AES-256, RAR5 AES-256-CBC) and zip-bomb resource
+//! [`Limits`] checked before allocating output buffers. Pure Rust and
+//! `wasm32`-clean.
 
 mod arj;
 mod asar;
 mod cab;
+mod car;
 pub mod codecs;
 mod cpio;
 pub mod gzip;
@@ -25,6 +27,7 @@ mod tar;
 mod tests;
 mod unix_ar;
 mod util;
+mod xar;
 pub mod zip;
 
 use std::borrow::Cow;
@@ -33,6 +36,7 @@ use crate::{
 	arj::ArjArchive,
 	asar::AsarArchive,
 	cab::CabArchive,
+	car::CarArchive,
 	cpio::CpioArchive,
 	iso::IsoArchive,
 	lzh::LzhArchive,
@@ -41,6 +45,7 @@ use crate::{
 	tar::TarArchive,
 	unix_ar::{DebArchive, UnixArArchive},
 	util::{check_entry_count, check_ratio_and_size, check_total_size},
+	xar::XarArchive,
 };
 
 /// A supported archive or compression container format.
@@ -83,6 +88,10 @@ pub enum Format {
 	Lzh,
 	/// ARJ archive (`.arj`).
 	Arj,
+	/// XAR / macOS installer package (`.xar`, `.pkg`).
+	Xar,
+	/// Apple `CoreUI` Asset Catalog (`.car`).
+	Car,
 	/// RFC 1952 gzip compressed stream (`.gz`; auto-lists as tar if inner bytes
 	/// sniff as tar).
 	Gzip,
@@ -124,6 +133,8 @@ impl Format {
 		Self::Deb,
 		Self::Lzh,
 		Self::Arj,
+		Self::Xar,
+		Self::Car,
 		Self::Gzip,
 		Self::Bzip2,
 		Self::Xz,
@@ -137,8 +148,9 @@ impl Format {
 	pub const fn extensions(self) -> &'static [&'static str] {
 		match self {
 			Self::Zip => &[
-				"zip", "jar", "war", "ear", "apk", "whl", "ipa", "xpi", "vsix", "nupkg", "cbz", "crx",
-				"docx", "xlsx", "xlsm", "pptx", "odt", "ods", "odp", "epub", "3mf", "usdz", "kmz",
+				"zip", "jar", "war", "ear", "apk", "aar", "egg", "whl", "ipa", "xpi", "vsix", "nupkg",
+				"cbz", "crx", "docx", "xlsx", "xlsm", "pptx", "odt", "ods", "odp", "epub", "3mf",
+				"usdz", "kmz",
 			],
 			Self::Tar => &["tar"],
 			Self::TarGz => &["tar.gz", "tgz", "crate"],
@@ -157,6 +169,8 @@ impl Format {
 			Self::Deb => &["deb"],
 			Self::Lzh => &["lzh", "lha"],
 			Self::Arj => &["arj"],
+			Self::Xar => &["xar", "pkg"],
+			Self::Car => &["car"],
 			Self::Gzip => &["gz", "gzip", "svgz", "wrz", "x3dvz"],
 			Self::Bzip2 => &["bz2"],
 			Self::Xz => &["xz"],
@@ -208,6 +222,12 @@ impl Format {
 		}
 		if asar::sniff(bytes) {
 			return Some(Self::Asar);
+		}
+		if xar::sniff(bytes) {
+			return Some(Self::Xar);
+		}
+		if car::sniff(bytes) {
+			return Some(Self::Car);
 		}
 
 		// 2. Single-stream compression wrappers (auto-unwrap tar on open).
@@ -290,12 +310,41 @@ impl Format {
 			Self::Deb => "DEB",
 			Self::Lzh => "LZH",
 			Self::Arj => "ARJ",
+			Self::Xar => "XAR",
+			Self::Car => "CAR",
 			Self::Gzip => "gzip",
 			Self::Bzip2 => "bzip2",
 			Self::Xz => "XZ",
 			Self::Zstd => "Zstd",
 			Self::CompressZ => "compress (.Z)",
 			Self::Lzma => "LZMA",
+		}
+	}
+
+	/// Canonical MIME media type for this format.
+	pub const fn mime(self) -> &'static str {
+		match self {
+			Self::Zip => "application/zip",
+			Self::Tar => "application/x-tar",
+			Self::TarGz | Self::Gzip => "application/gzip",
+			Self::TarBz2 | Self::Bzip2 => "application/x-bzip2",
+			Self::TarXz | Self::Xz => "application/x-xz",
+			Self::TarZst | Self::Zstd => "application/zstd",
+			Self::TarZ | Self::CompressZ => "application/x-compress",
+			Self::Asar => "application/x-asar",
+			Self::Rar => "application/vnd.rar",
+			Self::SevenZ => "application/x-7z-compressed",
+			Self::Iso => "application/x-iso9660-image",
+			Self::Cab => "application/vnd.ms-cab-compressed",
+			Self::Cpio => "application/x-cpio",
+			Self::Rpm => "application/x-rpm",
+			Self::UnixAr => "application/x-archive",
+			Self::Deb => "application/vnd.debian.binary-package",
+			Self::Lzh => "application/x-lzh-compressed",
+			Self::Arj => "application/x-arj",
+			Self::Xar => "application/x-xar",
+			Self::Car => "application/octet-stream",
+			Self::Lzma => "application/x-lzma",
 		}
 	}
 }
@@ -367,6 +416,14 @@ pub enum Method {
 	Lzx,
 	/// LZSS / Huffman (RAR, LZH, ARJ).
 	Lzss,
+	/// Apple `CoreUI` rendition container (`.car`).
+	CoreUi,
+	/// Apple `BOMStore` raw block (`.car`).
+	Bom,
+	/// Apple `LZVN` compression (`.car`).
+	Lzvn,
+	/// Apple `LZFSE` compression (`.car`).
+	Lzfse,
 	/// Another format-specific compression method identifier.
 	Other(u16),
 }
@@ -385,6 +442,10 @@ impl Method {
 			Self::Lzw => Cow::Borrowed("LZW"),
 			Self::Lzx => Cow::Borrowed("LZX"),
 			Self::Lzss => Cow::Borrowed("LZSS"),
+			Self::CoreUi => Cow::Borrowed("CoreUI"),
+			Self::Bom => Cow::Borrowed("BOM"),
+			Self::Lzvn => Cow::Borrowed("LZVN"),
+			Self::Lzfse => Cow::Borrowed("LZFSE"),
 			Self::Other(code) => Cow::Owned(format!("Method {code}")),
 		}
 	}
@@ -524,6 +585,8 @@ enum Inner<'a> {
 	Deb(DebArchive<'a>),
 	Lzh(LzhArchive<'a>),
 	Arj(ArjArchive<'a>),
+	Xar(XarArchive<'a>),
+	Car(CarArchive<'a>),
 	Single { data: Vec<u8>, compressed_len: u64 },
 }
 
@@ -657,6 +720,14 @@ impl<'a> Archive<'a> {
 				let (arj_archive, entries) = ArjArchive::open(bytes, limits)?;
 				Ok(Self { format, entries, inner: Inner::Arj(arj_archive), password: saved_pw })
 			},
+			Format::Xar => {
+				let (xar_archive, entries) = XarArchive::open(bytes, limits)?;
+				Ok(Self { format, entries, inner: Inner::Xar(xar_archive), password: saved_pw })
+			},
+			Format::Car => {
+				let (car_archive, entries) = CarArchive::open(bytes, limits)?;
+				Ok(Self { format, entries, inner: Inner::Car(car_archive), password: saved_pw })
+			},
 		}
 	}
 
@@ -782,6 +853,8 @@ impl<'a> Archive<'a> {
 			Inner::Deb(archive) => archive.read_entry(entry.index, limits),
 			Inner::Lzh(archive) => archive.read_entry(entry.index, limits),
 			Inner::Arj(archive) => archive.read_entry(entry.index, limits),
+			Inner::Xar(archive) => archive.read_entry(entry.index, limits),
+			Inner::Car(archive) => archive.read_entry(entry.index, limits),
 			Inner::Single { data, compressed_len } => {
 				check_ratio_and_size(*compressed_len, data.len() as u64, limits, &entry.path)?;
 				Ok(Cow::Owned(data.clone()))

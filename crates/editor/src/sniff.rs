@@ -52,6 +52,11 @@ pub const MAGIC_RULES: &[MagicRule] = &[
 	MagicRule { name: "doc-import", probe: crate::doc_import::sniff_magic },
 	MagicRule { name: "archive-magic", probe: probe_archive_unambiguous },
 	MagicRule { name: "executable", probe: crate::facts_exec::sniff_magic },
+	MagicRule { name: "ml-data", probe: probe_ml },
+	MagicRule { name: "lnk", probe: probe_lnk },
+	MagicRule { name: "midi", probe: probe_midi },
+	MagicRule { name: "openpgp", probe: probe_openpgp },
+	MagicRule { name: "torrent", probe: probe_torrent },
 	MagicRule { name: "video-container", probe: crate::facts_video::sniff_magic },
 	MagicRule { name: "crypto-plist", probe: crate::facts_crypto_plist::sniff_magic },
 	MagicRule { name: "audio", probe: crate::facts_audio::sniff_magic },
@@ -263,12 +268,39 @@ fn probe_archive_unambiguous(_path: &Path, head: &[u8]) -> Option<Kind> {
 		|| head.starts_with(b"\xed\xab\xee\xdb")
 		|| head.starts_with(b"MSCF\0\0\0\0")
 		|| head.starts_with(b"!<arch>\n")
+		|| head.starts_with(b"xar!")
+		|| head.starts_with(b"BOMStore")
 		|| (head.len() >= 10
 			&& head.starts_with(b"BZh")
 			&& head[3].is_ascii_digit()
 			&& head[3] != b'0'
 			&& &head[4..10] == b"\x31\x41\x59\x26\x53\x59");
 	is_archive.then_some(Kind::Archive)
+}
+
+/// Machine-learning & scientific binary/tensor containers.
+fn probe_ml(path: &Path, head: &[u8]) -> Option<Kind> {
+	crate::facts_ml::sniff_magic(path, head).then_some(Kind::Unsupported)
+}
+
+/// Windows Shell Link (`.lnk`) signature.
+fn probe_lnk(_path: &Path, head: &[u8]) -> Option<Kind> {
+	crate::facts_lnk::sniff_magic(head).then_some(Kind::Unsupported)
+}
+
+/// Standard MIDI File (`MThd`) signature.
+fn probe_midi(_path: &Path, head: &[u8]) -> Option<Kind> {
+	crate::facts_midi::sniff_magic(head).then_some(Kind::Unsupported)
+}
+
+/// `OpenPGP` ASCII-armored blocks and binary packets (`.gpg`, `.pgp`).
+fn probe_openpgp(path: &Path, head: &[u8]) -> Option<Kind> {
+	crate::facts_openpgp::sniff_magic(path, head).then_some(Kind::Unsupported)
+}
+
+/// `BitTorrent` metainfo (`.torrent`).
+fn probe_torrent(path: &Path, head: &[u8]) -> Option<Kind> {
+	crate::facts_torrent::sniff_magic(path, head).then_some(Kind::Unsupported)
 }
 
 /// Verifies content for paths whose extension guessed [`Kind::Archive`].
@@ -288,6 +320,8 @@ fn archive_content(path: &Path, head: &[u8], binary: bool) -> bool {
 		|| head.starts_with(b"MSCF")
 		|| head.starts_with(b"\xed\xab\xee\xdb")
 		|| head.starts_with(b"!<arch>\n")
+		|| head.starts_with(b"xar!")
+		|| head.starts_with(b"BOMStore")
 		|| head.starts_with(b"070701")
 		|| head.starts_with(b"070702")
 		|| head.starts_with(b"070707")
