@@ -99,7 +99,12 @@ pub(super) fn reread(app: &mut Tern, doc: u64, stat: &Result<wire::Stat, wire::E
 			},
 		}
 	}
-	let (bytes, copy, external) = (d.bytes.is_some(), d.local.is_some(), d.kind == Kind::External);
+	let (bytes, copy, external, media) = (
+		d.bytes.is_some(),
+		d.local.is_some(),
+		d.kind == Kind::External,
+		matches!(d.kind, Kind::Audio | Kind::Video),
+	);
 	if bytes {
 		fetch_whole(app, &file, stat.size);
 	}
@@ -112,6 +117,15 @@ pub(super) fn reread(app: &mut Tern, doc: u64, stat: &Result<wire::Stat, wire::E
 		for shown in files.blocks.iter().filter(|s| s.doc == doc) {
 			if let Some(page) = stage.file_mut(shown.id).and_then(FileView::external_mut) {
 				page.reload(ui);
+			}
+		}
+	} else if media && local {
+		// Reset the view so the next sync reopens the updated media file from
+		// disk.
+		let Tern { ui, stage, files, .. } = app;
+		for shown in files.blocks.iter().filter(|s| s.doc == doc) {
+			if let Some(view) = stage.file_mut(shown.id) {
+				view.reset(ui);
 			}
 		}
 	}

@@ -322,6 +322,16 @@ impl EditorHost for Tern {
 		Some(stencil_editor::ImageMut { ui, view: view.image_mut()? })
 	}
 
+	fn audio(&mut self, id: u64) -> Option<stencil_editor::AudioMut<'_, Self>> {
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(stencil_editor::AudioMut { ui, view: view.audio_mut()? })
+	}
+
+	fn video(&mut self, id: u64) -> Option<stencil_editor::VideoMut<'_, Self>> {
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(stencil_editor::VideoMut { ui, view: view.video_mut()? })
+	}
+
 	fn copy_image(&mut self, _id: u64, data: stencil_window::ClipboardData) {
 		self.system.set_clipboard(data);
 	}

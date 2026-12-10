@@ -3,6 +3,7 @@
 //! editorial Markdown editor, the Word document view, the compare view and
 //! the phone's CSV table.
 
+pub mod av;
 pub mod compare;
 pub mod docx;
 pub mod file;
@@ -17,15 +18,16 @@ mod sniff;
 pub mod table;
 mod touch_git;
 
+pub use av::{AudioView, VideoView};
 pub use docx::DocxView;
 pub use file::{
 	Bar, Failure, FailureKind, FileView, Load, Position, Prefs, SaveFailed, Status, human_size,
 };
 pub use hex::{ByteSource, DiskBytes, HexView};
 pub use host::{
-	ContextCommand, Crumb, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MediaMut, MenuEntry,
-	PdfMut, SaveRequest, apply_edit, context_command, encoding_entries, file_code,
-	line_ending_entries,
+	AudioMut, ContextCommand, Crumb, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MediaMut,
+	MenuEntry, PdfMut, SaveRequest, VideoMut, apply_edit, context_command, encoding_entries,
+	file_code, line_ending_entries,
 };
 pub use media::{
 	ImageFacts, ImageView, Media, MediaFacts, MediaView, ModelDetails, ModelFacts, ModelMaterial,
@@ -42,5 +44,6 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("media.css", "../styles/media.css"),
 	sheet!("mdedit.css", "../styles/mdedit.css"),
 	sheet!("pdf.css", "../styles/pdf.css"),
+	sheet!("av.css", "../styles/av.css"),
 	stencil_code::SHEET,
 ];

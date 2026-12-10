@@ -240,6 +240,27 @@ pub fn associations() -> stencil_window::Associations {
 			),
 			kind(stencil_code::Kind::Pdf.label(), FileRole::Viewer, &["pdf"], &["application/pdf"]),
 			kind(
+				stencil_code::Kind::Audio.label(),
+				FileRole::Viewer,
+				&["mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "caf"],
+				&[
+					"audio/mpeg",
+					"audio/mp4",
+					"audio/wav",
+					"audio/aac",
+					"audio/flac",
+					"audio/ogg",
+					"audio/opus",
+					"audio/aiff",
+				],
+			),
+			kind(
+				stencil_code::Kind::Video.label(),
+				FileRole::Viewer,
+				&["mp4", "m4v", "mov", "webm", "mkv", "avi"],
+				&["video/mp4", "video/quicktime", "video/webm", "video/x-matroska", "video/x-msvideo"],
+			),
+			kind(
 				stencil_i18n::tr!("files_carly.file_opening.sqlite_project"),
 				FileRole::Editor,
 				&["sqbpro"],

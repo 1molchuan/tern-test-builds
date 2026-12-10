@@ -315,6 +315,7 @@ impl MediaView {
 					},
 					Kind::Hex => (kind.icon().any(), stencil_i18n::tr!("media_preview.binary")),
 					Kind::Document => (kind.icon().any(), stencil_i18n::tr!("media_preview.word")),
+					Kind::Audio | Kind::Video => (kind.icon().any(), kind.label()),
 					_ => (kind.icon().any(), stencil_i18n::tr!("media_preview.unsupported")),
 				};
 				self.show_card(ui, icon, &stencil_i18n::tr!("media_preview.title"), &detail);

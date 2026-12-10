@@ -31,7 +31,7 @@ fn model_name(path: &Path) -> bool {
 /// [`SNIFF_LEN`] are read): magic numbers first, then the extension for
 /// text, and hex for anything else binary.
 pub fn sniff(path: &Path, head: &[u8]) -> Kind {
-	if let Some(kind) = magic(head) {
+	if let Some(kind) = magic(path, head) {
 		return kind;
 	}
 	if model_content(path, head) {
@@ -76,12 +76,16 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		},
 		Kind::Pdf if binary => Kind::Hex,
 		Kind::Pdf => Kind::Code,
+		Kind::Audio if !binary => Kind::Code,
+		Kind::Audio => Kind::Audio,
+		Kind::Video if !binary => Kind::Code,
+		Kind::Video => Kind::Video,
 		Kind::External | Kind::Unsupported | Kind::Hex => guess,
 	}
 }
 
 /// The kind a content signature names, if any.
-fn magic(head: &[u8]) -> Option<Kind> {
+fn magic(path: &Path, head: &[u8]) -> Option<Kind> {
 	const SIGS: &[(&[u8], Kind)] = &[
 		(b"\x89PNG\r\n\x1a\n", Kind::Image),
 		(b"\xff\xd8\xff", Kind::Image),
@@ -101,16 +105,72 @@ fn magic(head: &[u8]) -> Option<Kind> {
 	if head.len() >= 12 && &head[..4] == b"RIFF" {
 		return match &head[8..12] {
 			b"WEBP" => Some(Kind::Image),
-			b"WAVE" => Some(Kind::External),
+			b"WAVE" => Some(Kind::Audio),
+			b"AVI " => Some(Kind::Video),
 			_ => None,
 		};
 	}
 	if head.len() >= 12 && &head[4..8] == b"ftyp" {
-		// ISO media: HEIC/AVIF stills vs MP4/MOV/M4A.
-		return match &head[8..12] {
-			b"heic" | b"heix" | b"mif1" | b"msf1" | b"avif" | b"avis" => Some(Kind::Unsupported),
-			_ => Some(Kind::External),
-		};
+		// ISO media: HEIC/AVIF stills vs M4A/M4B audio vs MP4/MOV/M4V video.
+		let brand = &head[8..12];
+		if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"avif" | b"avis") {
+			return Some(Kind::Unsupported);
+		}
+		if matches!(brand, b"M4A " | b"M4B " | b"M4P ") {
+			return Some(Kind::Audio);
+		}
+		if brand.starts_with(b"mp4")
+			|| brand.starts_with(b"3gp")
+			|| brand.starts_with(b"3g2")
+			|| matches!(
+				brand,
+				b"isom"
+					| b"iso2"
+					| b"iso3"
+					| b"iso4"
+					| b"iso5"
+					| b"iso6"
+					| b"qt  "
+					| b"M4V "
+					| b"M4VH"
+					| b"M4VP"
+					| b"av01"
+					| b"avc1"
+					| b"dash"
+					| b"f4v "
+			) {
+			if matches!(extension(path).as_deref(), Some("m4a" | "m4b" | "aac")) {
+				return Some(Kind::Audio);
+			}
+			return Some(Kind::Video);
+		}
+		return Some(Kind::External);
+	}
+	if head.starts_with(b"\x1a\x45\xdf\xa3") {
+		return Some(Kind::Video);
+	}
+	if head.starts_with(b"fLaC") || head.starts_with(b"OggS") {
+		return Some(Kind::Audio);
+	}
+	if head.starts_with(b"ID3")
+		&& head.get(3).is_some_and(|&v| matches!(v, 2..=4))
+		&& head.get(4).is_some_and(|&r| r != 0xff)
+	{
+		return Some(Kind::Audio);
+	}
+	if head.len() >= 12 && &head[..4] == b"FORM" && matches!(&head[8..12], b"AIFF" | b"AIFC") {
+		return Some(Kind::Audio);
+	}
+	if head.len() >= 8 && &head[..4] == b"caff" && head[4] == 0 && head[5] == 1 {
+		return Some(Kind::Audio);
+	}
+	if head.len() >= 4
+		&& head[0] == 0xff
+		&& matches!(head[1], 0xfb | 0xf3 | 0xf2 | 0xfa)
+		&& (head[2] & 0xf0) != 0xf0
+		&& (head[2] & 0x0c) != 0x0c
+	{
+		return Some(Kind::Audio);
 	}
 	None
 }
@@ -170,7 +230,7 @@ mod tests {
 		assert_eq!(sniff(Path::new("README"), b"# Title\n"), Kind::Code);
 		assert_eq!(sniff(Path::new("README.md"), b"# Title\n"), Kind::Markdown);
 		assert_eq!(sniff(Path::new("x.svg"), b"<svg/>"), Kind::Vector);
-		assert_eq!(sniff(Path::new("clip"), b"\0\0\0\x18ftypmp42"), Kind::External);
+		assert_eq!(sniff(Path::new("clip"), b"\0\0\0\x18ftypmp42"), Kind::Video);
 		assert_eq!(sniff(Path::new("p.heic"), b"\0\0\0\x18ftypheic"), Kind::Unsupported);
 		assert_eq!(sniff(Path::new("doc.pdf"), b"%PDF-1.7\n"), Kind::Pdf);
 		assert_eq!(sniff(Path::new("notes.txt"), b"%PDF-1.4\n"), Kind::Pdf);
@@ -307,5 +367,43 @@ mod tests {
 		let mut text = vec![b'a'; SNIFF_LEN];
 		text.push(0);
 		assert_eq!(sniff(Path::new("log.txt"), &text), Kind::Code);
+	}
+
+	#[test]
+	fn audio_and_video_formats_sniff_by_magic() {
+		let sniff = |name: &str, head: &[u8]| super::sniff(Path::new(name), head);
+
+		// Audio magic headers -> Kind::Audio.
+		assert_eq!(sniff("blob.bin", b"RIFF\x24\0\0\0WAVEfmt "), Kind::Audio);
+		assert_eq!(sniff("blob.bin", b"fLaC\0\0\0\x22"), Kind::Audio);
+		assert_eq!(sniff("blob.bin", b"OggS\0\x02\0\0"), Kind::Audio);
+		assert_eq!(sniff("blob.bin", b"ID3\x03\0\0\0\0\0\x10"), Kind::Audio);
+		assert_eq!(sniff("blob.bin", &[0xff, 0xfb, 0x90, 0x00]), Kind::Audio);
+		assert_eq!(sniff("blob.bin", &[0xff, 0xf3, 0x48, 0x00]), Kind::Audio);
+		assert_eq!(sniff("blob.bin", &[0xff, 0xf2, 0x48, 0x00]), Kind::Audio);
+		assert_eq!(sniff("blob.bin", &[0xff, 0xfa, 0x90, 0x00]), Kind::Audio);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypM4A \0\0\0\0"), Kind::Audio);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypM4B \0\0\0\0"), Kind::Audio);
+		assert_eq!(sniff("song.m4a", b"\0\0\0\x18ftypisom\0\0\0\0"), Kind::Audio);
+		assert_eq!(sniff("blob.bin", b"FORM\0\0\0\x20AIFFCOMM"), Kind::Audio);
+		assert_eq!(sniff("blob.bin", b"caff\0\x01\0\0desc"), Kind::Audio);
+
+		// Video magic headers -> Kind::Video.
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypmp42\0\0\0\0"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypisom\0\0\0\0"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypiso2\0\0\0\0"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypqt  \0\0\0\0"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypM4V \0\0\0\0"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftypav01\0\0\0\0"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\0\0\0\x18ftyp3gp5\0\0\0\0"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\x1a\x45\xdf\xa3\x93\x42\x82\x84webm"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"\x1a\x45\xdf\xa3\x9f\x42\x82\x88matroska"), Kind::Video);
+		assert_eq!(sniff("blob.bin", b"RIFF\x24\0\0\0AVI LIST"), Kind::Video);
+
+		// Plain text must not false-positive as audio or video.
+		assert_eq!(sniff("notes.txt", b"caffeine log\n"), Kind::Code);
+		assert_eq!(sniff("notes.txt", b"ID3 is a tag format.\n"), Kind::Code);
+		assert_eq!(sniff("fake.mp3", b"not an mp3\n"), Kind::Code);
+		assert_eq!(sniff("fake.mp4", b"not an mp4\n"), Kind::Code);
 	}
 }

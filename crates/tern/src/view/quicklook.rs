@@ -538,9 +538,11 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 /// Mounts the peek's file view, for a file of `kind`, into `body`.
 fn mount_view(app: &mut Tern, body: NodeId, kind: Kind) {
 	let rendered = app.session.settings.files.markdown_rendered;
+	let headless = app.session.ephemeral();
 	let waker = stencil_editor::EditorHost::waker(app);
-	let view =
+	let mut view =
 		FileView::mount(&mut app.ui, body, BLOCK, kind, kind.default_mode(rendered), rendered, waker);
+	view.set_headless(headless);
 	if let Some(pop) = app.quicklook.pop.as_mut() {
 		pop.view = Some(view);
 	}
@@ -697,13 +699,15 @@ fn show_row(
 	);
 	app.ui.style(frame.notch).set(P::Top, notch);
 	// Its file view: the kept one starts over as one mounted for this file.
-	let view = if let Some(mut view) = old_view {
+	let headless = app.session.ephemeral();
+	let mut view = if let Some(mut view) = old_view {
 		view.restart(&mut app.ui, kind, mode, rendered);
 		view
 	} else {
 		let waker = stencil_editor::EditorHost::waker(app);
 		FileView::mount(&mut app.ui, frame.body, BLOCK, kind, mode, rendered, waker)
 	};
+	view.set_headless(headless);
 	app.quicklook.pop = Some(Pop {
 		n,
 		root: frame.root,
@@ -941,7 +945,23 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 			}
 			status(app, Load::Ready, None);
 		},
-		Kind::Image | Kind::Model | Kind::Unsupported | Kind::Document | Kind::Pdf => {
+		Kind::Audio | Kind::Video if local => {
+			let path = file.path.clone();
+			let headless = app.session.ephemeral();
+			let Tern { ui, quicklook, .. } = app;
+			if let Some(view) = quicklook.pop.as_mut().and_then(|p| p.view.as_mut()) {
+				view.set_headless(headless);
+				view.show_media_path(ui, &path);
+			}
+			status(app, Load::Ready, None);
+		},
+		Kind::Audio
+		| Kind::Video
+		| Kind::Image
+		| Kind::Model
+		| Kind::Unsupported
+		| Kind::Document
+		| Kind::Pdf => {
 			file::fetch_peek(app, n, file, 0..MEDIA_BYTES);
 		},
 		Kind::Hex => file::fetch_peek(app, n, file, 0..HEX_BYTES),
@@ -961,13 +981,32 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 	let Target::File(file, ..) = &pop.target else {
 		return;
 	};
+	let local = crate::session::hosts::on_this_machine(file.host);
 	let path = file.path.clone();
 	let kind = stencil_editor::sniff(&path, &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)]);
 	set_kind(app, kind);
+	if local && matches!(kind, Kind::Audio | Kind::Video) {
+		let headless = app.session.ephemeral();
+		let Tern { ui, quicklook, .. } = app;
+		if let Some(view) = quicklook.pop.as_mut().and_then(|p| p.view.as_mut()) {
+			view.set_headless(headless);
+			view.show_media_path(ui, &path);
+		}
+		status(app, Load::Ready, None);
+		return;
+	}
 	let cut = (bytes.len() as u64) < size;
 	if cut
-		&& matches!(kind, Kind::Image | Kind::Model | Kind::Unsupported | Kind::Document | Kind::Pdf)
-	{
+		&& matches!(
+			kind,
+			Kind::Audio
+				| Kind::Video
+				| Kind::Image
+				| Kind::Model
+				| Kind::Unsupported
+				| Kind::Document
+				| Kind::Pdf
+		) {
 		let reason = tr!("stage.quicklook.is_too_large_to_peek_at", human_size = human(size));
 		status(app, Load::Ready, Some(reason));
 		return;

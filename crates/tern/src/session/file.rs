@@ -560,6 +560,8 @@ impl FileBlock {
 			Kind::Hex => FileGlyph::Binary,
 			Kind::Document => FileGlyph::Document,
 			Kind::Pdf => FileGlyph::Pdf,
+			Kind::Audio => FileGlyph::Audio,
+			Kind::Video => FileGlyph::Video,
 			Kind::External => match ext {
 				"mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "oga" | "opus" => FileGlyph::Audio,
 				_ => FileGlyph::Video,

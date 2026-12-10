@@ -288,6 +288,22 @@ impl FileView {
 		if let Some(pdf) = self.views.pdf.as_mut().filter(|_| self.mode == Mode::Pdf) {
 			more |= pdf.tick(ui, now);
 		}
+		if let Some(audio) = self
+			.views
+			.audio
+			.as_mut()
+			.filter(|_| self.mode == Mode::Audio)
+		{
+			more |= audio.tick(ui, now);
+		}
+		if let Some(video) = self
+			.views
+			.video
+			.as_mut()
+			.filter(|_| self.mode == Mode::Video)
+		{
+			more |= video.tick(ui, now);
+		}
 		self.sync_external(ui);
 		if let Some(compare) = self.views.compare.as_mut() {
 			more |= compare.tick(ui);

@@ -23,6 +23,7 @@ use stencil_ui::{KeyPress, Ui};
 
 use crate::{
 	FileView,
+	av::{AudioView, VideoView},
 	hex::HexView,
 	media::{ImageView, MediaView},
 	pdf::PdfView,
@@ -193,6 +194,18 @@ pub trait EditorHost: CodeHost {
 		let EditorMut { ui, view, .. } = self.editor(id)?;
 		Some(PdfMut { ui, view: view.pdf_mut()? })
 	}
+
+	/// The Audio view of block `id`, if mounted.
+	fn audio(&mut self, id: u64) -> Option<AudioMut<'_, Self>> {
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(AudioMut { ui, view: view.audio_mut()? })
+	}
+
+	/// The Video view of block `id`, if mounted.
+	fn video(&mut self, id: u64) -> Option<VideoMut<'_, Self>> {
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(VideoMut { ui, view: view.video_mut()? })
+	}
 }
 
 /// The code view of file block `id` with its document: what a host's
@@ -240,6 +253,22 @@ pub struct PdfMut<'a, A: 'static> {
 	pub ui:   &'a mut Ui<A>,
 	/// The PDF view.
 	pub view: &'a mut PdfView,
+}
+
+/// An Audio view borrowed from its [`EditorHost`] ([`EditorHost::audio`]).
+pub struct AudioMut<'a, A: 'static> {
+	/// The document's UI.
+	pub ui:   &'a mut Ui<A>,
+	/// The Audio view.
+	pub view: &'a mut AudioView,
+}
+
+/// A Video view borrowed from its [`EditorHost`] ([`EditorHost::video`]).
+pub struct VideoMut<'a, A: 'static> {
+	/// The document's UI.
+	pub ui:   &'a mut Ui<A>,
+	/// The Video view.
+	pub view: &'a mut VideoView,
 }
 
 /// A file block borrowed from its [`EditorHost`]: the UI, the view and its
@@ -424,6 +453,10 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			drop(doc);
 			crate::markdown::menu_diagram(app, id, what == ContextCommand::CopySource);
 		},
+		(Mode::Video, ContextCommand::CopyImage) => {
+			drop(doc);
+			crate::av::copy_video_frame(app, id);
+		},
 		(_, ContextCommand::CopyImage) => {
 			drop(doc);
 			crate::media::copy_image(app, id);
@@ -464,6 +497,7 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			}
 		},
 		(Mode::Pdf, _) => {},
+		(Mode::Audio | Mode::Video, _) => {},
 		(Mode::Rendered, ContextCommand::FindSelection) => {
 			drop(doc);
 			crate::markdown::find::use_selection(app, id);

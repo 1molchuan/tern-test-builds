@@ -270,6 +270,14 @@ impl FileView {
 				let waker = self.waker.clone();
 				self.ensure_pdf(ui).show(ui, bytes, &waker);
 			},
+			Mode::Audio => {
+				let name = self.shown_path();
+				self.ensure_audio(ui).show_bytes(ui, bytes, &name);
+			},
+			Mode::Video => {
+				let name = self.shown_path();
+				self.ensure_video(ui).show_bytes(ui, bytes, &name);
+			},
 			Mode::Hex if !same(&self.fed.hex_bytes) => {
 				self.fed.hex_bytes = Some(Arc::clone(bytes));
 				self.fed.hex_source = None;
@@ -280,6 +288,27 @@ impl FileView {
 					hex.set_font(ui, font);
 				}
 				hex.set_bytes(ui, Arc::clone(bytes), waker);
+			},
+			_ => {},
+		}
+	}
+
+	/// Streams a local audio or video file straight from disk without loading
+	/// its bytes into RAM. Cheap no-op when `path` is unchanged.
+	pub fn show_media_path<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &std::path::Path) {
+		if !self.fed.binary {
+			self.fed.binary = true;
+			self.head.chrome = None;
+		}
+		self.apply_chrome(ui);
+		self.sync_views(ui);
+		match self.mode {
+			Mode::Audio => {
+				let name = self.shown_path();
+				self.ensure_audio(ui).show_path(ui, path, &name);
+			},
+			Mode::Video => {
+				self.ensure_video(ui).show_path(ui, path);
 			},
 			_ => {},
 		}
@@ -349,6 +378,12 @@ impl FileView {
 			ui.toggle_class(pdf.root(), "ed-off", off);
 			ui.toggle_class(pdf.tools(), "ed-off", off);
 		}
+		if let Some(audio) = &self.views.audio {
+			ui.toggle_class(audio.root(), "ed-off", self.mode != Mode::Audio);
+		}
+		if let Some(video) = &self.views.video {
+			ui.toggle_class(video.root(), "ed-off", self.mode != Mode::Video);
+		}
 		if let Some(table) = &self.views.csv {
 			table.reveal(ui, self.mode == Mode::Table && self.touch.on);
 		}
@@ -370,7 +405,9 @@ impl FileView {
 			| Mode::Card
 			| Mode::Table
 			| Mode::Document
-			| Mode::Pdf => Shown::None,
+			| Mode::Pdf
+			| Mode::Audio
+			| Mode::Video => Shown::None,
 		}
 	}
 
@@ -480,6 +517,14 @@ impl FileView {
 			ui.remove(pdf.tools());
 			ui.remove(pdf.root());
 		}
+		if let Some(mut audio) = self.views.audio.take() {
+			audio.release(ui);
+			ui.remove(audio.root());
+		}
+		if let Some(mut video) = self.views.video.take() {
+			video.release(ui);
+			ui.remove(video.root());
+		}
 		if let Some(table) = self.views.csv.take() {
 			table.unmount(ui);
 		}
@@ -526,6 +571,19 @@ impl FileView {
 		self.prefs = None;
 		self.table = false;
 		self.kind = kind;
+		// Pause active audio/video when switching away (e.g. to Hex).
+		if self.mode == Mode::Audio
+			&& mode != Mode::Audio
+			&& let Some(audio) = self.views.audio.as_ref()
+		{
+			audio.pause();
+		}
+		if self.mode == Mode::Video
+			&& mode != Mode::Video
+			&& let Some(video) = self.views.video.as_ref()
+		{
+			video.pause();
+		}
 		self.mode = mode;
 		self.rendered = rendered;
 		self.apply_chrome(ui);
@@ -600,6 +658,8 @@ impl FileView {
 			Mode::Hex => self.views.hex.as_ref().map(HexView::root),
 			Mode::Document => self.views.docx.as_ref().map(DocxView::root),
 			Mode::Pdf => self.views.pdf.as_ref().map(PdfView::root),
+			Mode::Audio => self.views.audio.as_ref().map(AudioView::root),
+			Mode::Video => self.views.video.as_ref().map(VideoView::root),
 			Mode::External | Mode::Card | Mode::Table => Some(self.root),
 		};
 		shown.is_some_and(within)
@@ -646,6 +706,16 @@ impl FileView {
 			Mode::Pdf => {
 				if let Some(pdf) = self.views.pdf.as_ref() {
 					pdf.focus(ui);
+				}
+			},
+			Mode::Audio => {
+				if let Some(audio) = self.views.audio.as_ref() {
+					audio.focus(ui);
+				}
+			},
+			Mode::Video => {
+				if let Some(video) = self.views.video.as_ref() {
+					video.focus(ui);
 				}
 			},
 			Mode::External | Mode::Card | Mode::Table => ui.focus(self.root),
@@ -710,6 +780,19 @@ impl FileView {
 		}
 		tracing::debug!(?kind, ?mode, "file kind changed");
 		self.kind = kind;
+		// Pause active audio/video when switching away (e.g. to Hex).
+		if self.mode == Mode::Audio
+			&& mode != Mode::Audio
+			&& let Some(audio) = self.views.audio.as_ref()
+		{
+			audio.pause();
+		}
+		if self.mode == Mode::Video
+			&& mode != Mode::Video
+			&& let Some(video) = self.views.video.as_ref()
+		{
+			video.pause();
+		}
 		self.mode = mode;
 		self.apply_chrome(ui);
 	}
@@ -740,6 +823,19 @@ impl FileView {
 		// A finger's keyboard is the user's to raise: the new view takes it
 		// only if the old one had it.
 		let takes_keys = !self.touch.on || self.editing(ui);
+		// Pause active audio/video when switching away (e.g. to Hex).
+		if self.mode == Mode::Audio
+			&& mode != Mode::Audio
+			&& let Some(audio) = self.views.audio.as_ref()
+		{
+			audio.pause();
+		}
+		if self.mode == Mode::Video
+			&& mode != Mode::Video
+			&& let Some(video) = self.views.video.as_ref()
+		{
+			video.pause();
+		}
 		self.mode = mode;
 		self.apply_chrome(ui);
 		self.sync_views(ui);

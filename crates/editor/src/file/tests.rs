@@ -14,6 +14,12 @@ fn mode_control_follows_kind_and_mode() {
 	assert!(chrome(Kind::Code, Mode::Text, true).modes.is_empty());
 	assert!(chrome(Kind::Pdf, Mode::Pdf, true).modes.is_empty());
 	assert!(chrome(Kind::Pdf, Mode::Pdf, true).tools);
+	assert!(chrome(Kind::Audio, Mode::Audio, true).modes.is_empty());
+	assert!(!chrome(Kind::Audio, Mode::Audio, true).tools);
+	assert!(chrome(Kind::Audio, Mode::Hex, true).modes.is_empty());
+	assert!(chrome(Kind::Video, Mode::Video, true).modes.is_empty());
+	assert!(!chrome(Kind::Video, Mode::Video, true).tools);
+	assert!(chrome(Kind::Video, Mode::Hex, true).modes.is_empty());
 }
 
 #[test]

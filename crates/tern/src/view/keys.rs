@@ -304,7 +304,26 @@ fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
 	let mods = press.mods;
 	let chord = mods.secondary || mods.primary;
 	let typed = option_types(app, mods) && !chord && matches!(press.key, Key::Char(_));
-	if typed || (!chord && app.ui.focused().is_some_and(|n| is_field(app, n))) {
+	let media_key = !chord
+		&& !mods.alt
+		&& matches!(
+			press.key,
+			Key::Space
+				| Key::Left
+				| Key::Right
+				| Key::Up
+				| Key::Down
+				| Key::Home
+				| Key::End
+				| Key::Char(_)
+		)
+		&& super::file::focused(app).is_some_and(|id| {
+			app.session
+				.pane(id)
+				.and_then(crate::session::Pane::file)
+				.is_some_and(|b| matches!(b.mode, Mode::Audio | Mode::Video))
+		});
+	if typed || media_key || (!chord && app.ui.focused().is_some_and(|n| is_field(app, n))) {
 		return (None, Sequence::default());
 	}
 	first(&keymap, press, here)

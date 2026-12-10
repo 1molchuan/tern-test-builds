@@ -291,9 +291,12 @@ pub enum Generated {
 	/// A file without write permission.
 	#[op("readonly")]
 	ReadOnly,
-	/// A short silent WAV audio clip (External mode).
+	/// A short silent WAV audio clip (native Audio mode).
 	#[op("audio")]
 	Audio,
+	/// A short WMV file (External mode).
+	#[op("external")]
+	External,
 }
 
 /// The view modes `file mode` switches to.
@@ -323,6 +326,12 @@ pub enum ViewMode {
 	/// A PDF rendered natively on the GPU.
 	#[op("pdf")]
 	Pdf,
+	/// An audio file in the native waveform player.
+	#[op("audio")]
+	Audio,
+	/// A video file in the native GPU player.
+	#[op("video")]
+	Video,
 }
 
 impl ViewMode {
@@ -337,6 +346,8 @@ impl ViewMode {
 			Self::Text => Mode::Text,
 			Self::Table => Mode::Table,
 			Self::Pdf => Mode::Pdf,
+			Self::Audio => Mode::Audio,
+			Self::Video => Mode::Video,
 		}
 	}
 }
@@ -1151,6 +1162,19 @@ fn generate(fixture: Generated) -> std::io::Result<PathBuf> {
 			wav.extend_from_slice(&data_len.to_le_bytes());
 			wav.resize(44 + data_len as usize, 0);
 			std::fs::write(&path, wav)?;
+			std::fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH + FIXTURE_MTIME)?;
+			Ok(path)
+		},
+		Generated::External => {
+			let path = fresh("external")?.join("clip.wmv");
+			// Minimal ASF header GUID (16 bytes) + binary payload so the hub
+			// classifies it as binary and `Kind::guess` picks `Kind::External`.
+			let mut wmv = vec![
+				0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62,
+				0xce, 0x6c,
+			];
+			wmv.resize(1_644, 0);
+			std::fs::write(&path, wmv)?;
 			std::fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH + FIXTURE_MTIME)?;
 			Ok(path)
 		},

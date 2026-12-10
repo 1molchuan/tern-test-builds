@@ -15,6 +15,7 @@ memchr.workspace = true
 # `stencil-mesh` shares).
 quick-xml.workspace = true
 smallvec.workspace = true
+stencil-av.workspace = true
 stencil-cache.workspace = true
 stencil-code.workspace = true
 stencil-color.workspace = true

@@ -1,0 +1,38 @@
+[package]
+name = "stencil-av"
+description = "Native audio and video decoding and playback: Symphonia + Opus audio, streaming OS audio sinks, hardware-accelerated OS video (AVFoundation / Media Foundation), pure-Rust AV1/MJPEG fallback, and optional FFmpeg fallback."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+flume.workspace = true
+parking_lot.workspace = true
+rav1d.workspace = true
+stencil-color.workspace = true
+stencil-gfx.workspace = true
+stencil-hash.workspace = true
+stencil-image.workspace = true
+stencil-math.workspace = true
+stencil-thread.workspace = true
+symphonia.workspace = true
+symphonia-opus.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zune-jpeg.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-media.workspace = true
+objc2-core-video.workspace = true
+objc2-foundation.workspace = true
+objc2-io-surface.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+libloading.workspace = true
+
+[lints]
+workspace = true

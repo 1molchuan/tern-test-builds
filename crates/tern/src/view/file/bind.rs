@@ -42,6 +42,7 @@ pub fn sync(app: &mut Tern) {
 		let Some(view) = stage.file_mut(shown.id) else {
 			continue;
 		};
+		view.set_headless(session.ephemeral());
 		if view.kind() != block.kind {
 			view.set_kind(ui, block.kind, block.mode);
 		} else if view.mode() != block.mode {
@@ -99,6 +100,15 @@ pub fn sync(app: &mut Tern) {
 		}
 		if doc.load == Load::Ready && doc.text.is_none() {
 			match block.mode {
+				Mode::Audio | Mode::Video => {
+					if let Some(bytes) = &doc.bytes {
+						view.show_bytes(ui, bytes);
+					} else if crate::session::hosts::on_this_machine(doc.file.host) {
+						view.show_media_path(ui, &doc.file.path);
+					} else if let Some(copy) = &doc.local {
+						view.show_media_path(ui, copy.path());
+					}
+				},
 				Mode::External => {
 					let local = if crate::session::hosts::on_this_machine(doc.file.host) {
 						Some(doc.file.path.as_path())

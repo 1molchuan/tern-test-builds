@@ -31,6 +31,11 @@ pub enum Kind {
 	Document,
 	/// A PDF document (`.pdf`): rendered natively on the GPU.
 	Pdf,
+	/// An audio track (MP3, WAV, FLAC, Ogg, Opus, AAC, M4A, AIFF): native
+	/// waveform and playback.
+	Audio,
+	/// A video file (MP4, MOV, `WebM`, MKV, AVI): native GPU playback.
+	Video,
 }
 
 /// How a file block shows its file.
@@ -61,6 +66,10 @@ pub enum Mode {
 	Document,
 	/// A PDF document rendered natively on the GPU.
 	Pdf,
+	/// An audio file in the native waveform player.
+	Audio,
+	/// A video file in the native GPU player.
+	Video,
 }
 
 impl Mode {
@@ -78,6 +87,8 @@ impl Mode {
 			Self::Table => "table",
 			Self::Document => "document",
 			Self::Pdf => "pdf",
+			Self::Audio => "audio",
+			Self::Video => "video",
 		}
 	}
 
@@ -95,6 +106,8 @@ impl Mode {
 			"table" => Self::Table,
 			"document" => Self::Document,
 			"pdf" => Self::Pdf,
+			"audio" => Self::Audio,
+			"video" => Self::Video,
 			_ => return None,
 		})
 	}
@@ -126,13 +139,16 @@ const MODEL: &[&str] = &[
 const MODEL_GZ: &[&str] = &[
 	"obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda", "usdc", "3ds",
 ];
+/// Audio formats the native audio player reads.
+const AUDIO: &[&str] =
+	&["mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "caf"];
+/// Video formats the native video player reads.
+const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi"];
 /// Formats the platform web view reads or plays.
-const EXTERNAL: &[&str] =
-	&["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus"];
+const EXTERNAL: &[&str] = &["wmv"];
 /// Known binary formats no view here reads.
 const UNSUPPORTED: &[&str] = &[
 	"heic", "heif", "avif", "tif", "tiff", "bmp", "ico", "icns", "psd", "raw", "cr2", "nef", "dng",
-	"mkv", "avi", "wmv",
 ];
 
 /// Word-processing documents the document view reads (Office Open XML).
@@ -173,6 +189,10 @@ impl Kind {
 			Self::Vector
 		} else if model_name(path) {
 			Self::Model
+		} else if AUDIO.contains(&ext) {
+			Self::Audio
+		} else if VIDEO.contains(&ext) {
+			Self::Video
 		} else if EXTERNAL.contains(&ext) {
 			Self::External
 		} else if UNSUPPORTED.contains(&ext) {
@@ -201,6 +221,8 @@ impl Kind {
 			Self::Unsupported => &[Mode::Card, Mode::Hex],
 			Self::Document => &[Mode::Document, Mode::Hex],
 			Self::Pdf => &[Mode::Pdf, Mode::Hex],
+			Self::Audio => &[Mode::Audio, Mode::Hex],
+			Self::Video => &[Mode::Video, Mode::Hex],
 		}
 	}
 
@@ -228,6 +250,8 @@ impl Kind {
 			Self::Unsupported => stencil_i18n::tr!("kind.unsupported"),
 			Self::Document => stencil_i18n::tr!("kind.document"),
 			Self::Pdf => stencil_i18n::tr!("kind.pdf"),
+			Self::Audio => stencil_i18n::tr!("kind.audio"),
+			Self::Video => stencil_i18n::tr!("kind.video"),
 		}
 	}
 
@@ -240,7 +264,7 @@ impl Kind {
 			Self::Image | Self::Vector => Icon::FileImage,
 			Self::Model => Icon::Cube,
 			Self::Document | Self::Pdf => Icon::Doc,
-			Self::Hex | Self::External | Self::Unsupported => Icon::File,
+			Self::Audio | Self::Video | Self::Hex | Self::External | Self::Unsupported => Icon::File,
 		}
 	}
 }

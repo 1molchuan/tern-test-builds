@@ -29,6 +29,7 @@ license = "MIT"
 stencil-acp = { path = "crates/acp" }
 stencil-acpchat = { path = "crates/acpchat" }
 stencil-ask = { path = "crates/ask" }
+stencil-av = { path = "crates/av" }
 stencil-board = { path = "crates/board" }
 stencil-cache = { path = "crates/cache" }
 stencil-hash = { path = "crates/hash" }
@@ -595,6 +596,11 @@ sha2 = "0.11.1"
 # stencil-net: SHAKE256, which derives a hybrid node key's parts from its
 # master seed (ml-dsa's version).
 shake = { version = "0.1.0", default-features = false }
+# stencil-av: pure-Rust audio/media container demuxing and audio decoding
+# (MP3, AAC, FLAC, Vorbis, ALAC, PCM, ADPCM, WAV, AIFF, Ogg, MP4, MKV/WebM).
+symphonia = { version = "0.6.1", default-features = false, features = ["opt-simd", "all-meta", "all-codecs", "all-formats", "exp-video-codecs"] }
+# stencil-av: pure-Rust Opus audio decoder plugin for Symphonia.
+symphonia-opus = "0.1.3"
 # stencil-highlight selects Oniguruma on native (faster and much smaller
 # compiled regexes) and fancy-regex on wasm. Native and the grammar compiler
 # share features so they use the same syntect build.

@@ -70,6 +70,7 @@ use stencil_webview::WebDocument as _;
 
 use crate::{
 	FileAction,
+	av::{AudioView, VideoView},
 	compare::CompareView,
 	docx::DocxView,
 	hex::HexView,
@@ -311,6 +312,8 @@ pub struct FileView {
 	touch:    Touch,
 	/// Load and disk state.
 	disk:     Disk,
+	/// Whether media players run silently against a deterministic headless sink.
+	headless: bool,
 }
 
 /// The toolbar: its nodes, the crumbs, the mode control and how it fits.
@@ -396,6 +399,10 @@ struct Views {
 	docx:     Option<DocxView>,
 	/// The native GPU PDF viewer (PDF mode), mounted on first need.
 	pdf:      Option<PdfView>,
+	/// The native GPU audio player (Audio mode), mounted on first need.
+	audio:    Option<AudioView>,
+	/// The native GPU video player (Video mode), mounted on first need.
+	video:    Option<VideoView>,
 	/// The phone's table (CSV in Table mode under a finger), mounted on
 	/// first need.
 	csv:      Option<crate::table::TableView>,
@@ -619,6 +626,8 @@ impl FileView {
 				hex:      None,
 				docx:     None,
 				pdf:      None,
+				audio:    None,
+				video:    None,
 				csv:      None,
 				compare:  None,
 			},
@@ -646,6 +655,7 @@ impl FileView {
 				merge_head:    None,
 				raw_conflicts: false,
 			},
+			headless: false,
 		};
 		view.apply_chrome(ui);
 		// Views mounted on first need show as the mode says.
@@ -948,8 +958,12 @@ impl FileView {
 		let docx =
 			self.mode != Mode::Document || self.views.docx.as_ref().is_some_and(DocxView::settled);
 		let pdf = self.mode != Mode::Pdf || self.views.pdf.as_ref().is_some_and(PdfView::settled);
+		let audio =
+			self.mode != Mode::Audio || self.views.audio.as_ref().is_some_and(AudioView::settled);
+		let video =
+			self.mode != Mode::Video || self.views.video.as_ref().is_some_and(VideoView::settled);
 		let compare = self.views.compare.as_ref().is_none_or(CompareView::settled);
-		image && hex && model && docx && pdf && compare
+		image && hex && model && docx && pdf && audio && video && compare
 	}
 
 	/// Whether the shown code view knows every wrapped line's rows
@@ -1082,6 +1096,58 @@ impl FileView {
 		(self.mode == Mode::Pdf)
 			.then(|| self.views.pdf.as_ref().and_then(PdfView::facts))
 			.flatten()
+	}
+
+	/// Sets whether audio and video players run silently against a deterministic
+	/// headless sink (`false` by default on desktop).
+	pub const fn set_headless(&mut self, headless: bool) {
+		self.headless = headless;
+		if let Some(audio) = self.views.audio.as_mut() {
+			audio.set_headless(headless);
+		}
+		if let Some(video) = self.views.video.as_mut() {
+			video.set_headless(headless);
+		}
+	}
+
+	/// The native audio player, when mounted.
+	pub const fn audio(&self) -> Option<&AudioView> {
+		self.views.audio.as_ref()
+	}
+
+	/// The native audio player, when mounted.
+	pub const fn audio_mut(&mut self) -> Option<&mut AudioView> {
+		self.views.audio.as_mut()
+	}
+
+	/// Mounts the native audio player into the body unless it is there.
+	pub fn ensure_audio<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut AudioView {
+		let (body, id, waker, headless) = (self.frame.body, self.id, &self.waker, self.headless);
+		self.views.audio.get_or_insert_with(|| {
+			let mut v = AudioView::mount(ui, body, id, waker);
+			v.set_headless(headless);
+			v
+		})
+	}
+
+	/// The native video player, when mounted.
+	pub const fn video(&self) -> Option<&VideoView> {
+		self.views.video.as_ref()
+	}
+
+	/// The native video player, when mounted.
+	pub const fn video_mut(&mut self) -> Option<&mut VideoView> {
+		self.views.video.as_mut()
+	}
+
+	/// Mounts the native video player into the body unless it is there.
+	pub fn ensure_video<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut VideoView {
+		let (body, id, waker, headless) = (self.frame.body, self.id, &self.waker, self.headless);
+		self.views.video.get_or_insert_with(|| {
+			let mut v = VideoView::mount(ui, body, id, waker);
+			v.set_headless(headless);
+			v
+		})
 	}
 
 	/// Mounts the hex view into the body unless it is there.
@@ -1272,6 +1338,8 @@ impl FileView {
 			Mode::Model => self.views.media.model().map(ModelView::summary),
 			Mode::Hex => self.views.hex.as_ref().map(HexView::summary),
 			Mode::Pdf => self.views.pdf.as_ref().map(PdfView::summary),
+			Mode::Audio => self.views.audio.as_ref().map(AudioView::summary),
+			Mode::Video => self.views.video.as_ref().map(VideoView::summary),
 			Mode::External | Mode::Card | Mode::Table | Mode::Document => None,
 		}
 		.unwrap_or_default()
@@ -1303,11 +1371,13 @@ impl FileView {
 			.flatten()
 	}
 
-	/// The image's size at 100% in CSS px (images and SVG drawings), so a
-	/// picture-in-picture keeps its aspect; `None` for other kinds.
+	/// The image's or video's size at 100% in CSS px, so a picture-in-picture
+	/// keeps its aspect; `None` for other kinds.
 	pub fn intrinsic(&self) -> Option<Size> {
 		if self.mode == Mode::Image || self.kind == Kind::Image {
 			self.views.media.image().and_then(ImageView::intrinsic)
+		} else if self.mode == Mode::Video || self.kind == Kind::Video {
+			self.views.video.as_ref().and_then(VideoView::intrinsic)
 		} else {
 			None
 		}
@@ -1564,6 +1634,8 @@ const fn kind_name(kind: Kind) -> &'static str {
 		Kind::Unsupported => "unsupported",
 		Kind::Document => "document",
 		Kind::Pdf => "pdf",
+		Kind::Audio => "audio",
+		Kind::Video => "video",
 	}
 }
 
@@ -1576,6 +1648,8 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 		Mode::Table => stencil_icons::Icon::Table,
 		Mode::Document => stencil_icons::Icon::Doc,
 		Mode::Pdf => stencil_icons::Icon::FilePdf,
+		Mode::Audio => stencil_icons::Icon::Wave,
+		Mode::Video => stencil_icons::Icon::Video,
 		_ => stencil_icons::Icon::Code,
 	}
 }
@@ -1700,6 +1774,8 @@ fn mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Table => tr!("file_mode.table"),
 		Mode::Document => tr!("file_mode.document"),
 		Mode::Pdf => Cow::Borrowed("PDF"),
+		Mode::Audio => Cow::Borrowed("Audio"),
+		Mode::Video => Cow::Borrowed("Video"),
 	}
 }
 
@@ -1717,6 +1793,8 @@ fn show_mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Table => tr!("file_mode.show_table"),
 		Mode::Document => tr!("file_mode.show_document"),
 		Mode::Pdf => Cow::Borrowed("Show PDF"),
+		Mode::Audio => Cow::Borrowed("Show audio"),
+		Mode::Video => Cow::Borrowed("Show video"),
 	}
 }
 
@@ -1942,6 +2020,12 @@ impl FileView {
 		}
 		if self.kind == Kind::Pdf && self.mode == Mode::Hex {
 			rows.push(MenuEntry::new("Show PDF", FileAction::Show(Mode::Pdf)));
+		}
+		if self.kind == Kind::Audio && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new("Show audio", FileAction::Show(Mode::Audio)));
+		}
+		if self.kind == Kind::Video && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new("Show video", FileAction::Show(Mode::Video)));
 		}
 		rows.push(if self.mode == Mode::Hex {
 			MenuEntry::new(tr!("file_actions.open_as_text_anyway"), FileAction::ViewAsText)

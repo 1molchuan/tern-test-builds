@@ -651,7 +651,8 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {
 					// A binary on this machine pages from disk into the hex
 					// view; only images, models, Word documents and PDFs are
-					// read whole (to decode).
+					// read whole (to decode). Audio and video stream from disk
+					// while keeping `pages` for hex mode.
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
 					match open_pages(&file) {
@@ -664,8 +665,9 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {
 								d.kind = if kind.is_text() { Kind::Hex } else { kind };
-								if d.kind == Kind::Unsupported {
-									// The card's Modified row, as for External.
+								if matches!(d.kind, Kind::Unsupported | Kind::Audio | Kind::Video) {
+									// The card's / player's Modified row, as for
+									// External.
 									d.mtime = local_mtime(&file.path);
 								}
 								d.pages = Some(pages);
@@ -681,16 +683,23 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					}
 				},
 				wire::Error::TooLarge(size) if crate::session::hosts::on_this_machine(d.file.host) => {
-					// Text past the text limit: hex, paged from disk.
+					// Text past the text limit: hex, paged from disk; local audio
+					// and video past the text limit still stream natively from disk.
 					d.size = size;
 					let file = d.file.clone();
 					match open_pages(&file) {
-						Ok((pages, _)) => {
-							d.kind = Kind::Hex;
+						Ok((pages, head)) => {
+							let kind = stencil_editor::sniff(&file.path, &head);
+							if matches!(kind, Kind::Audio | Kind::Video) {
+								d.kind = kind;
+								d.mtime = local_mtime(&file.path);
+							} else {
+								d.kind = Kind::Hex;
+								d.read_only = stencil_code::limits::Tier::of(size)
+									.reason()
+									.map(Cow::into_owned);
+							}
 							d.pages = Some(pages);
-							d.read_only = stencil_code::limits::Tier::of(size)
-								.reason()
-								.map(Cow::into_owned);
 							d.load = Load::Ready;
 						},
 						Err(error) => {
