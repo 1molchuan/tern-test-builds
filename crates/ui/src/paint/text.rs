@@ -1135,7 +1135,7 @@ fn paragraph(
 	}
 	baked.prepare(inline);
 	if !info.decorations.is_empty() {
-		decorate_inline(e, info, bx, by, view);
+		decorate_inline(e, info, para.writing_mode.is_vertical(), bx, by, view);
 	}
 	let doc = e.doc;
 	let atoms = FieldAtoms::of(doc, root);
@@ -2611,6 +2611,7 @@ fn inline_elements(
 fn decorate_inline(
 	e: &mut Emitter<'_>,
 	info: &ParagraphInfo,
+	vertical: bool,
 	bx: f32,
 	by: f32,
 	view: Option<gfx::Rect>,
@@ -2624,16 +2625,44 @@ fn decorate_inline(
 		}) {
 			continue;
 		}
-		for r in &info.rects[decoration.rects.clone()] {
+		let style = &*doc.node(decoration.node).style.computed;
+		let rects = &info.rects[decoration.rects.clone()];
+		for (i, r) in rects.iter().enumerate() {
 			let border = r.translate(bx, by);
 			if view.is_some_and(|v| emit::outside(&border.outset(decoration.spill), &v)) {
 				e.mark_culled();
 				continue;
 			}
-			let style = &*doc.node(decoration.node).style.computed;
-			let geo =
+			let mut geo =
 				inline_geom(style, border, decoration.widths, decoration.padding, e.snap, e.doc.scale);
+			slice(&mut geo, vertical, i > 0, i + 1 < rects.len());
 			emit::paint_decorations(e, decoration.node, style, &geo, true);
+		}
+	}
+}
+
+/// Cuts line fragment `geo` of an inline element at the sides where lines
+/// broke it, as `box-decoration-break: slice` (the initial value) does: no
+/// border, padding or rounded corner there. `start` and `end` say whether
+/// the line-start and line-end sides were cut: left and right in horizontal
+/// text, top and bottom in vertical. Fragments come one per line, so all
+/// but the first are cut at the start and all but the last at the end.
+fn slice(geo: &mut BoxGeom, vertical: bool, start: bool, end: bool) {
+	let BoxGeom { widths, padding, radii, .. } = geo;
+	let z = Vec2::ZERO;
+	if vertical {
+		if start {
+			(widths.top, padding.top, radii.tl, radii.tr) = (0.0, 0.0, z, z);
+		}
+		if end {
+			(widths.bottom, padding.bottom, radii.bl, radii.br) = (0.0, 0.0, z, z);
+		}
+	} else {
+		if start {
+			(widths.left, padding.left, radii.tl, radii.bl) = (0.0, 0.0, z, z);
+		}
+		if end {
+			(widths.right, padding.right, radii.tr, radii.br) = (0.0, 0.0, z, z);
 		}
 	}
 }
@@ -3238,5 +3267,55 @@ mod tests {
 		doc.update(32.0);
 		let restyled = render(&mut doc, &mut renderer);
 		assert!(restyled != scrolled, "span restyle invalidated cached replay scene");
+	}
+
+	/// An inline element broken across lines draws its start border on the
+	/// first line only and its end border on the last, as Chrome slices it.
+	#[test]
+	fn wrapped_inline_box_is_sliced_at_the_line_break() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(120.0, 80.0, 1.0);
+		let errors = doc.add_sheet(
+			"slice.css",
+			"
+			body { margin: 0; background: white; }
+			.p { width: 100px; font: 20px/40px sans-serif; }
+			.s { background: blue; border: solid red; border-width: 0 8px; border-radius: 10px; }
+			.b { display: inline-block; width: 80px; height: 20px; }
+		",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let p = doc.create(Tag::Div);
+		doc.add_class(p, "p");
+		doc.append(doc.body(), p);
+		let s = doc.create(Tag::Span);
+		doc.add_class(s, "s");
+		doc.append(p, s);
+		for _ in 0..2 {
+			let b = doc.create(Tag::Span);
+			doc.add_class(b, "b");
+			doc.append(s, b);
+		}
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let (scene, glyphs) = doc.last_frame();
+		let image = renderer.render_to_image(&gpu, scene, glyphs, 120, 80, 1.0, Rgba::WHITE);
+		let rows = image.pixels.as_chunks::<120>().0;
+		let red = |lines: Range<usize>, x: Range<usize>| {
+			rows[lines].iter().any(|line| {
+				line[x.clone()].iter().any(|pixel| {
+					let [r, g, b, _] = pixel.0;
+					r > 200 && g < 80 && b < 80
+				})
+			})
+		};
+		// Line one holds the start edge (0..8) and the first box (8..88);
+		// line two the second box (0..80) and the end edge (80..88).
+		assert!(red(0..40, 2..6), "start border on the first line");
+		assert!(!red(0..40, 82..86), "no end border where the first line breaks");
+		assert!(!red(40..80, 2..6), "no start border where the second line resumes");
+		assert!(red(40..80, 82..86), "end border on the last line");
 	}
 }
