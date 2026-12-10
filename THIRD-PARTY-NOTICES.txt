@@ -17272,7 +17272,7 @@ about.toml takes for it.
 - objc2 0.6.5 (MIT, https://github.com/madsmtm/objc2): standard text
 - objc2-app-kit 0.3.2 (Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2): standard text
 - objc2-av-foundation 0.3.2 (Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2): standard text
-- objc2-avf-audio 0.3.2 (Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2): standard text
+- objc2-core-audio-types 0.3.2 (Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2): standard text
 - objc2-cloud-kit 0.3.2 (Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2): standard text
 - objc2-core-data 0.3.2 (Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2): standard text
 - objc2-core-foundation 0.3.2 (Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2): standard text
