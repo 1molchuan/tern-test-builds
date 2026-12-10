@@ -22,6 +22,7 @@ stencil-image.workspace = true
 stencil-diagram-view.workspace = true
 stencil-encoding.workspace = true
 stencil-highlight.workspace = true
+stencil-icons.workspace = true
 stencil-i18n.workspace = true
 stencil-input.workspace = true
 stencil-kit.workspace = true

@@ -945,22 +945,54 @@ pub enum Output {
 	/// without a soft keyboard focus the composer.
 	Compose,
 	/// Read file `path` (absolute, a `file://` URL, or relative to the
-	/// program's working directory, on the machine the program runs on)
-	/// whole as text and hand it back under `id` ([`View::file_read`]). A
-	/// kind asks with [`State::read_file`] and takes the answer with
-	/// [`State::take_read`] on a later sync.
+	/// program's working directory, on the machine the program runs on) as
+	/// text and hand it back under `id` ([`View::file_read`]): whole, or
+	/// with `limit` at most that many bytes from its start, cut back to its
+	/// last whole line. A kind asks with [`State::read_file`] and takes the
+	/// answer with [`State::take_read`] on a later sync.
 	ReadFile {
 		/// The request.
-		id:   ReadId,
+		id:    ReadId,
 		/// The file.
+		path:  String,
+		/// Most bytes to read; `None`: the whole file.
+		limit: Option<u64>,
+	},
+	/// Tell what `path` (as [`Output::ReadFile`] names files) is, under `id`
+	/// ([`View::file_stat`]): a link to it wears its icon
+	/// ([`crate::files`]).
+	StatFile {
+		/// The request.
+		id:   ReadId,
+		/// The path.
 		path: String,
 	},
 }
 
-/// A file read asked of the host ([`Output::ReadFile`]). Unique in the
-/// process, so readers in several views never take each other's text.
+/// A file request asked of the host ([`Output::ReadFile`],
+/// [`Output::StatFile`]). Unique in the process, so readers in several
+/// views never take each other's answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ReadId(u64);
+
+impl ReadId {
+	/// A request id no other request has.
+	pub(crate) fn next() -> Self {
+		static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+		Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+	}
+}
+
+/// What a path is, as the host answers an [`Output::StatFile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+	/// A file (or anything not a folder).
+	File,
+	/// A folder.
+	Dir,
+	/// Nothing there, or nothing the host can tell.
+	Missing,
+}
 
 /// One image of an [`Output::Zoom`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1893,6 +1925,9 @@ pub(crate) struct Resources {
 	/// File texts the host read ([`View::file_read`]), or why not, waiting
 	/// for the kind that asked ([`State::take_read`]).
 	reads:             HashMap<ReadId, Result<String, String>>,
+	/// What the paths links name are, and the texts their previews read
+	/// ([`crate::files`]).
+	pub(crate) files:  crate::files::Files,
 }
 
 /// What advances on the document clock ([`View::tick`]): `elapsed` timers,

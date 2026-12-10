@@ -96,6 +96,7 @@ mod bar;
 pub mod clock;
 mod dino;
 mod drag;
+pub mod files;
 pub mod find;
 pub mod fleet;
 mod flow;
@@ -132,8 +133,8 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Hosts, Intro,
-		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
+		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, FileKind,
+		Hosts, Intro, MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
 	},
 };
 

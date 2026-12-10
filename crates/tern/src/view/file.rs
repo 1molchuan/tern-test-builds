@@ -118,7 +118,7 @@ pub(crate) use fetch::fetch_download;
 use fetch::*;
 pub(crate) use fetch::{cancel_fetches, fetch_asset, fetch_media, stream_copy};
 pub(super) use fetch::{end_search, fetch_peek, read_profile, search};
-pub use fetch::{fetch_bytes, fetched_bytes, fetched_bytes_under, stat};
+pub use fetch::{fetch_bytes, fetch_range, fetched_bytes, fetched_bytes_under, stat};
 pub(super) use gitfiles::{parse_runs, set_synthetic_runs};
 use handles::*;
 pub use handles::{

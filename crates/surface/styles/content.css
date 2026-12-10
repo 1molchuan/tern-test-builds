@@ -167,6 +167,21 @@
 	color: var(--t3);
 	font-weight: 400;
 }
+/* a link to a file or folder the host found (files.rs): the Files pane's icon before its text, in
+   the quiet ink, on the text's middle */
+.sf-file-ic {
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	margin-right: 0.3em;
+	vertical-align: middle;
+	color: var(--t3);
+	> svg {
+		display: block;
+		width: 100%;
+		height: 100%;
+	}
+}
 .sf-md .md ul,
 .sf-md .md ol {
 	margin: 0 0 calc(0.5 * var(--sf-lh));

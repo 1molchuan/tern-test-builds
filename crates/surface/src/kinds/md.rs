@@ -852,6 +852,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			for (host, part) in chunk.hosts.borrow().iter() {
 				cx.st.chrome.hover.host_part(*host, id, part);
 			}
+			crate::files::note_links(cx.ui, view.root);
 		}
 		cx.ui.toggle_class(view.root, "streaming", live);
 		order.push(view.root);

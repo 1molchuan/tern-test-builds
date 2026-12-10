@@ -482,6 +482,7 @@ impl View {
 		kinds::chrome::prune(cx.ui, cx.st, doc);
 		kinds::run::prune(cx.st, doc);
 		kinds::md::prune(cx.st, doc);
+		changed |= crate::files::sweep(&mut cx);
 		let ui = &*cx.ui;
 		cx.st.fit.tracked.retain(|&c| ui.contains(c));
 		Drawn::record(&mut cx.st.sync.drawn, surface, env);
@@ -664,6 +665,7 @@ impl View {
 		changed |= fit_expand(&mut cx);
 		sweep_orphans(&mut cx);
 		clip_fades(&mut cx);
+		changed |= crate::files::sweep(&mut cx);
 		changed |= crate::hovercard::fit(&mut cx);
 		changed |= kinds::chrome::lift(&mut cx);
 		scroll(&mut cx);
@@ -812,6 +814,14 @@ impl View {
 	pub fn file_read(&mut self, id: ReadId, text: Result<String, String>) {
 		let mut st = self.st.borrow_mut();
 		st.resources.reads.insert(id, text);
+		st.dirty = true;
+	}
+
+	/// Hands the view what stat `id` found ([`Output::StatFile`]): the next
+	/// sync gives the links waiting for it their icon ([`crate::files`]).
+	pub fn file_stat(&mut self, id: ReadId, kind: FileKind) {
+		let mut st = self.st.borrow_mut();
+		st.resources.files.answer(id, kind);
 		st.dirty = true;
 	}
 

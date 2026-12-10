@@ -419,6 +419,9 @@ pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) 
 			ui.add_class(el, "sf-link");
 			ui.set_attr(el, "data-href", href.clone());
 			ui.set_attr(el, "title", link_title(href));
+			if crate::files::names_path(href) {
+				crate::files::note(ui, el);
+			}
 		}
 		if let Some(color) = &theme {
 			ui.style(el).text(P::Color, color);

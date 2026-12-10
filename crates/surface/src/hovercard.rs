@@ -16,6 +16,11 @@
 //! host's [`crate::Env::images`] as an `md` image is (`div.sf-hovercard
 //! .sf-picture > div.md > span.md-img`), in place of the tooltip naming its
 //! target; it draws in place once the host's decode lands ([`arrived`]).
+//! A link to any other file the host found (`.sf-file`, [`crate::files`])
+//! previews its lines under a head naming it (its icon, path and line):
+//! `div.sf-hovercard.sf-peek > div.sf-peek-head + div.sf-peek-code >
+//! div.sf-peek-ln[.on] > span.no + span.tx`, highlighted for the file's
+//! language once the host read them.
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element
 //! ([`InputState::hovered`]) and times it like a tooltip, a little quicker:
@@ -47,9 +52,10 @@
 //! [`InputState::tooltip_warm`]: stencil_ui::input::InputState::tooltip_warm
 //! [`InputState::dismissals`]: stencil_ui::input::InputState::dismissals
 
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc};
 
 use stencil_hash::HashMap;
+use stencil_highlight::Grammar;
 use stencil_markdown_view::{Hooks, Images, OnImage};
 use stencil_math::Size;
 use stencil_term::Kind;
@@ -62,7 +68,11 @@ use stencil_ui::{
 };
 
 use crate::{
-	kinds::overlay::{GAP, MARGIN},
+	files::Head,
+	kinds::{
+		chips,
+		overlay::{GAP, MARGIN},
+	},
 	props::Props,
 	view::{Cx, State, place},
 };
@@ -91,6 +101,13 @@ enum Source {
 	Work,
 	/// The picture a link leads to: its target.
 	Picture(String),
+	/// The lines of the file a link leads to ([`crate::files::target`]).
+	File {
+		/// The path asked of the host.
+		path: String,
+		/// The line linked to.
+		line: Option<u32>,
+	},
 }
 
 /// A drawn card.
@@ -103,6 +120,8 @@ struct Card {
 	title:      Option<AttrValue>,
 	/// A link's picture while the host loads it ([`arrived`]).
 	images:     Images,
+	/// A file card's code area while the host reads its lines.
+	code:       Option<NodeId>,
 	/// `div.sf-hovercard`.
 	el:         NodeId,
 	/// The card root drawn in it.
@@ -197,8 +216,8 @@ impl Hover {
 	}
 
 	/// The host whose card the pointer is over: the nearest host (or link to
-	/// a picture) at or above the hovered element, or the drawn card's when
-	/// it is over that.
+	/// a picture or a file) at or above the hovered element, or the drawn
+	/// card's when it is over that.
 	fn over<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
 		let hovered = ui
 			.input()
@@ -207,8 +226,10 @@ impl Hover {
 		ui.inclusive_ancestors(hovered)
 			.find_map(|a| match &self.card {
 				Some(card) if card.el == a => Some(card.host_el),
-				_ => (self.hosts.contains_key(&a) || (self.pictures && picture_link(ui, a).is_some()))
-					.then_some(a),
+				_ => (self.hosts.contains_key(&a)
+					|| (self.pictures && picture_link(ui, a).is_some())
+					|| ui.has_class(a, "sf-file"))
+				.then_some(a),
 			})
 	}
 }
@@ -229,14 +250,64 @@ fn names_picture(href: &str) -> bool {
 /// The target of `el` when it is an inline link (`a[href]`, an `href` span)
 /// to a picture file ([`names_picture`]).
 fn picture_link<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Cow<'_, str>> {
-	let attr = if ui.node(el).tag() == Some(Tag::A) {
-		"href"
-	} else if ui.has_class(el, "sf-link") {
-		"data-href"
-	} else {
-		return None;
+	crate::files::href(ui, el).filter(|href| names_picture(href))
+}
+
+/// Creates a `tag` element with `class` under `parent`.
+fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let el = ui.create(tag);
+	ui.add_class(el, class);
+	ui.append(parent, el);
+	el
+}
+
+/// Draws file card `card`'s head (the file's icon, then `path` with its
+/// `line`) over the area its lines fill once read ([`fill_code`]); returns
+/// that area.
+fn file_card<A: 'static>(ui: &mut Ui<A>, card: NodeId, path: &str, line: Option<u32>) -> NodeId {
+	ui.add_class(card, "sf-peek");
+	let head = el(ui, card, Tag::Div, "sf-peek-head");
+	let ic = el(ui, head, Tag::I, "sf-file-ic");
+	if let Some(icon) = crate::files::icon(path, crate::FileKind::File) {
+		chips::append_icon(ui, ic, icon);
+	}
+	let shown = crate::files::readable(path);
+	let at = el(ui, head, Tag::Span, "sf-peek-path");
+	let cut = shown.rfind(['/', '\\']).map_or(0, |i| i + 1);
+	if cut > 0 {
+		let dir = el(ui, at, Tag::Span, "dir");
+		ui.append_text(dir, &shown[..cut]);
+	}
+	let name = el(ui, at, Tag::Span, "name");
+	ui.append_text(name, &shown[cut..]);
+	if let Some(line) = line {
+		let ln = el(ui, at, Tag::Span, "ln");
+		ui.append_text(ln, &format!(":{line}"));
+	}
+	el(ui, card, Tag::Div, "sf-peek-code")
+}
+
+/// Fills file card area `code` with the lines of `text` around `line`
+/// ([`crate::files::excerpt`]), numbered, the linked one marked `.on` and
+/// highlighted for `path`'s language; without any (unreadable, binary,
+/// past its end) the card keeps its head alone.
+fn fill_code<A: HasUi>(ui: &mut Ui<A>, code: NodeId, path: &str, line: Option<u32>, text: &str) {
+	let Some((first, lines)) = crate::files::excerpt(text, line) else {
+		ui.remove(code);
+		return;
 	};
-	ui.attr(el, attr)?.text().filter(|href| names_picture(href))
+	let mut fill = Vec::with_capacity(lines.len());
+	for (no, text) in (first..).zip(lines) {
+		let row = el(ui, code, Tag::Div, "sf-peek-ln");
+		ui.toggle_class(row, "on", line == Some(no));
+		let n = el(ui, row, Tag::Span, "no");
+		ui.append_text(n, &no.to_string());
+		let tx = el(ui, row, Tag::Span, "tx");
+		ui.append_text(tx, &text);
+		fill.push((tx, text));
+	}
+	let path = crate::files::readable(path).into_owned();
+	stencil_highlight::fill(ui, Grammar::Path(path), fill);
 }
 
 /// Markdown hooks resolving images through the host's `images` alone.
@@ -317,16 +388,26 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
 	cx.st.chrome.hover.pictures = cx.env.images.is_some();
 	let want = cx.st.chrome.hover.watch.shown().copied().and_then(|el| {
-		let host = match cx.st.chrome.hover.hosts.get(&el) {
-			Some(host) => host.clone(),
-			None => {
-				let ui = &*cx.ui;
-				let src = ui.contains(el).then(|| picture_link(ui, el)).flatten()?;
-				Host { id: String::new(), source: Source::Picture(src.into_owned()) }
-			},
+		let host = if let Some(host) = cx.st.chrome.hover.hosts.get(&el) {
+			host.clone()
+		} else {
+			let ui = &*cx.ui;
+			if !ui.contains(el) {
+				return None;
+			}
+			let href = crate::files::href(ui, el)?;
+			let source = if cx.env.images.is_some() && names_picture(&href) {
+				Source::Picture(href.into_owned())
+			} else if ui.has_class(el, "sf-file") {
+				let (path, line) = crate::files::target(&href)?;
+				Source::File { path, line }
+			} else {
+				return None;
+			};
+			Host { id: String::new(), source }
 		};
 		let root = match &host.source {
-			Source::Picture(_) => None,
+			Source::Picture(_) | Source::File { .. } => None,
 			Source::Work | Source::Cite(_) => {
 				doc.get(&host.id)?;
 				None
@@ -369,12 +450,14 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let title = ui.attr(host_el, "title").cloned();
 		ui.set_attr(host_el, "title", String::new());
 		let mut images = Images::default();
+		let mut code = None;
 		match &host.source {
 			Source::Cite(cites) => crate::text::cite_card(ui, el, cites),
 			Source::Work => ui.add_class(el, "sf-work-preview"),
 			Source::Picture(src) => {
 				images = picture(ui, el, host_el, src, cx.env.images.as_ref());
 			},
+			Source::File { path, line } => code = Some(file_card(ui, el, path, *line)),
 			Source::Node | Source::Part(_) => {},
 		}
 		cx.st.chrome.hover.card = Some(Card {
@@ -382,12 +465,32 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			host_el,
 			title,
 			images,
+			code,
 			el,
 			root: None,
 			work_stamp: None,
 			style: InlineStyle::new(),
 		});
 		changed = true;
+	}
+	// A file card's lines, once the host read them.
+	if let Some(card) = cx.st.chrome.hover.card.as_ref()
+		&& let Some(code) = card.code
+		&& let Source::File { path, line } = &card.host.source
+	{
+		let (path, line) = (path.clone(), *line);
+		let text = match crate::files::head(cx.st, &path) {
+			Head::Reading(_) => None,
+			Head::Text(text) => Some(text),
+			Head::Unreadable => Some(Rc::from("")),
+		};
+		if let Some(text) = text {
+			fill_code(cx.ui, code, &path, line, &text);
+			if let Some(card) = cx.st.chrome.hover.card.as_mut() {
+				card.code = None;
+			}
+			changed = true;
+		}
 	}
 	let Some(root) = root else {
 		let card = cx.st.chrome.hover.card.as_mut().expect("drawn above");

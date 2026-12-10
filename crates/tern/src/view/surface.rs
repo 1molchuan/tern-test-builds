@@ -460,16 +460,30 @@ pub enum Ask {
 		/// The pane.
 		pane: u64,
 	},
-	/// Read file `path` for read `id` of surface `key` of pane `pane`
-	/// ([`super::surface_read`]).
+	/// Read file `path` (at most `limit` bytes of it) for read `id` of
+	/// surface `key` of pane `pane` ([`super::surface_read`]).
 	ReadFile {
+		/// The pane.
+		pane:  u64,
+		/// The surface.
+		key:   SurfaceId,
+		/// The read.
+		id:    stencil_surface::ReadId,
+		/// The file, as the program named it.
+		path:  String,
+		/// Most bytes to read; `None`: all of it.
+		limit: Option<u64>,
+	},
+	/// Tell surface `key` of pane `pane` what `path` is, for stat `id`
+	/// ([`super::surface_read::stat`]).
+	StatFile {
 		/// The pane.
 		pane: u64,
 		/// The surface.
 		key:  SurfaceId,
-		/// The read.
+		/// The stat.
 		id:   stencil_surface::ReadId,
-		/// The file, as the program named it.
+		/// The path, as a link names it.
 		path: String,
 	},
 	/// Show this file in the phone's Files page, from pane `pane`.
@@ -1128,8 +1142,11 @@ impl Views {
 					Output::Compose => asks.push(Ask::Compose { pane }),
 					Output::Attach { anchor } => asks.push(Ask::Attach { pane, anchor }),
 					Output::EditDraft => asks.push(Ask::EditDraft { pane }),
-					Output::ReadFile { id, path } => {
-						asks.push(Ask::ReadFile { pane, key: m.key, id, path });
+					Output::ReadFile { id, path, limit } => {
+						asks.push(Ask::ReadFile { pane, key: m.key, id, path, limit });
+					},
+					Output::StatFile { id, path } => {
+						asks.push(Ask::StatFile { pane, key: m.key, id, path });
 					},
 					Output::Diagram(source) => asks.push(Ask::Diagram(source)),
 					Output::Figure { svg, source } => asks.push(Ask::Figure { svg, source }),
@@ -1639,6 +1656,21 @@ impl Views {
 			return false;
 		};
 		m.view.file_read(id, text);
+		true
+	}
+
+	/// Hands surface `key`'s view what stat `id` found
+	/// ([`View::file_stat`]); false when the surface has no view.
+	pub fn file_stat(
+		&mut self,
+		key: SurfaceId,
+		id: stencil_surface::ReadId,
+		kind: stencil_surface::FileKind,
+	) -> bool {
+		let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
+			return false;
+		};
+		m.view.file_stat(id, kind);
 		true
 	}
 
@@ -2700,8 +2732,11 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::stage::focus_grid(app);
 				app.render();
 			},
-			Ask::ReadFile { pane, key, id, path } => {
-				super::surface_read::ask(app, pane, key, id, &path);
+			Ask::ReadFile { pane, key, id, path, limit } => {
+				super::surface_read::ask(app, pane, key, id, &path, limit);
+			},
+			Ask::StatFile { pane, key, id, path } => {
+				super::surface_read::stat(app, pane, key, id, &path);
 			},
 			Ask::ShowInFiles { pane, path } => {
 				let path = path.strip_prefix("file://").unwrap_or(&path);

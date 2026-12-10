@@ -8365,10 +8365,16 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 	pane.click_with(label.expect("label"), cmd);
 	pane.click_with(y, cmd);
 	pane.sync();
-	assert_eq!(pane.view.take(), [
-		Output::Open { target: "file:///a.rs".into(), mods: cmd },
-		Output::Open { target: "https://b.example".into(), mods: cmd },
-	]);
+	let opened: Vec<Output> = pane
+		.view
+		.take()
+		.into_iter()
+		.filter(|out| matches!(out, Output::Open { .. }))
+		.collect();
+	assert_eq!(opened, [Output::Open { target: "file:///a.rs".into(), mods: cmd }, Output::Open {
+		target: "https://b.example".into(),
+		mods:   cmd,
+	},]);
 	// Without ⌘ the click runs the action.
 	pane.click(y);
 	pane.sync();
@@ -12335,6 +12341,156 @@ fn a_link_to_a_picture_shows_the_picture_in_place_of_its_address() {
 	assert_eq!(attr(&pane, link, "title").as_deref(), Some(chart), "the picture link's title back");
 	wait(&mut pane, 200.0);
 	assert_eq!(pane.app.ui.input().tooltip().map(|t| t.text.as_str()), Some(guide));
+}
+
+/// The stats the view asked of the host since the last take: id and path.
+fn stats(pane: &mut Pane) -> Vec<(stencil_surface::ReadId, String)> {
+	pane
+		.view
+		.take()
+		.into_iter()
+		.filter_map(|out| match out {
+			Output::StatFile { id, path } => Some((id, path)),
+			_ => None,
+		})
+		.collect()
+}
+
+/// The link elements (`a`, `.sf-link`) whose text is `text`.
+fn link_text(pane: &Pane, text: &str) -> NodeId {
+	let ui = &pane.app.ui;
+	ui.nodes
+		.iter()
+		.find_map(|(id, node)| {
+			(ui.is_attached(id)
+				&& (node.tag() == Some(Tag::A) || ui.has_class(id, "sf-link"))
+				&& ui.text_content(id) == text)
+				.then_some(id)
+		})
+		.expect("link drawn")
+}
+
+/// The class of link `el`'s icon's holder when it wears one.
+fn icon_of(pane: &Pane, el: NodeId) -> Option<&'static str> {
+	let ui = &pane.app.ui;
+	let first = *ui.children(el).first()?;
+	if !ui.has_class(first, "sf-file-ic") {
+		return None;
+	}
+	Some(if ui.has_class(el, "sf-dir") {
+		"dir"
+	} else {
+		"file"
+	})
+}
+
+#[test]
+fn links_to_files_and_folders_the_host_finds_wear_their_icon() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "a", "k": "md", "p": {"text":
+		"[lib](src/lib.rs#L3), `src/gone.rs`, [the docs](docs/), [site](https://x.dev/a.rs) and [chart](file:///tmp/a%20b.png)"}})]);
+	let mut asked = stats(&mut pane);
+	asked.sort_by(|a, b| a.1.cmp(&b.1));
+	let paths: Vec<&str> = asked.iter().map(|(_, p)| p.as_str()).collect();
+	assert_eq!(
+		paths,
+		["docs/", "file:///tmp/a%20b.png", "src/gone.rs", "src/lib.rs"],
+		"a path each, its position aside; no address"
+	);
+	for (id, path) in &asked {
+		let kind = match path.as_str() {
+			"docs/" => stencil_surface::FileKind::Dir,
+			"src/gone.rs" => stencil_surface::FileKind::Missing,
+			_ => stencil_surface::FileKind::File,
+		};
+		pane.view.file_stat(*id, kind);
+	}
+	pane.sync();
+	assert_eq!(icon_of(&pane, link_text(&pane, "lib")), Some("file"));
+	assert_eq!(icon_of(&pane, link_text(&pane, "chart")), Some("file"));
+	assert_eq!(icon_of(&pane, link_text(&pane, "the docs")), Some("dir"));
+	assert_eq!(icon_of(&pane, link_text(&pane, "src/gone.rs")), None, "nothing there");
+	assert_eq!(icon_of(&pane, link_text(&pane, "site")), None, "an address");
+
+	// Drawn again, a link takes its icon at once: each path is asked once.
+	pane.frame(json!([["set", "a", {"text": "[lib](src/lib.rs) again, and [main](src/main.rs)"}]]));
+	pane.sync();
+	let asked = stats(&mut pane);
+	assert_eq!(asked.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>(), ["src/main.rs"]);
+	assert_eq!(icon_of(&pane, link_text(&pane, "lib")), Some("file"));
+	assert_eq!(icon_of(&pane, link_text(&pane, "main")), None, "until the host answers");
+}
+
+#[test]
+fn a_link_to_a_file_previews_its_lines_around_the_linked_one() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "far", "k": "text", "p": {"text": "elsewhere"}}),
+		json!({"id": "a", "k": "md", "p": {"text": "See [the parser](src/parse.rs#L20)."}}),
+	]);
+	for (id, _) in stats(&mut pane) {
+		pane.view.file_stat(id, stencil_surface::FileKind::File);
+	}
+	pane.sync();
+	let link = link_text(&pane, "the parser");
+	point_at_el(&mut pane, link);
+	wait(&mut pane, 400.0);
+	let cards = with_class(&pane, "sf-hovercard");
+	assert_eq!(cards.len(), 1, "open after resting");
+	assert!(pane.app.ui.has_class(cards[0], "sf-peek"));
+	assert_eq!(attr(&pane, link, "title").as_deref(), Some(""), "no tooltip under it");
+	let reads: Vec<(stencil_surface::ReadId, String, Option<u64>)> = pane
+		.view
+		.take()
+		.into_iter()
+		.filter_map(|out| match out {
+			Output::ReadFile { id, path, limit } => Some((id, path, limit)),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(reads.len(), 1);
+	assert_eq!(reads[0].1, "src/parse.rs");
+	assert_eq!(reads[0].2, Some(stencil_surface::files::HEAD_BYTES), "its head alone");
+	assert!(with_class(&pane, "sf-peek-ln").is_empty(), "the head alone while it reads");
+
+	let text = (1..=40).fold(String::new(), |mut text, n| {
+		let _ = writeln!(text, "fn f{n}() {{}}");
+		text
+	});
+	pane.view.file_read(reads[0].0, Ok(text));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let lines = with_class(&pane, "sf-peek-ln");
+	assert_eq!(lines.len(), stencil_surface::files::LINES);
+	let numbers: Vec<String> = lines
+		.iter()
+		.map(|&l| ui.text_content(ui.children(l)[0]))
+		.collect();
+	assert_eq!(numbers.first().map(String::as_str), Some("17"), "from a few lines before");
+	let on: Vec<String> = lines
+		.iter()
+		.filter(|&&l| ui.has_class(l, "on"))
+		.map(|&l| ui.text_content(l))
+		.collect();
+	assert_eq!(on, ["20fn f20() {}"], "the linked line marked");
+	let head = with_class(&pane, "sf-peek-head");
+	assert_eq!(pane.app.ui.text_content(head[0]), "src/parse.rs:20");
+
+	// Back on it later: the text read stays, nothing is asked again.
+	point_at(&mut pane, "far");
+	wait(&mut pane, 400.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty());
+	point_at_el(&mut pane, link);
+	wait(&mut pane, 400.0);
+	assert_eq!(with_class(&pane, "sf-peek-ln").len(), stencil_surface::files::LINES);
+	assert!(
+		!pane
+			.view
+			.take()
+			.iter()
+			.any(|out| matches!(out, Output::ReadFile { .. })),
+		"read once"
+	);
 }
 
 #[test]

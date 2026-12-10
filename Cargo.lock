@@ -9094,6 +9094,7 @@ dependencies = [
  "stencil-hash",
  "stencil-highlight",
  "stencil-i18n",
+ "stencil-icons",
  "stencil-image",
  "stencil-input",
  "stencil-kit",

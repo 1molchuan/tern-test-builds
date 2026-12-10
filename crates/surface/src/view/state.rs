@@ -378,14 +378,24 @@ impl State {
 }
 
 impl State {
-	/// Asks the host to read file `path` whole ([`Output::ReadFile`]); the
-	/// text comes back under the id this returns ([`Self::take_read`]).
-	pub fn read_file(&mut self, path: &str) -> ReadId {
-		static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-		let id = ReadId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+	/// Asks the host to read file `path`, whole or its first `limit` bytes
+	/// ([`Output::ReadFile`]); the text comes back under the id this
+	/// returns ([`Self::take_read`]).
+	pub fn read_file(&mut self, path: &str, limit: Option<u64>) -> ReadId {
+		let id = ReadId::next();
 		self
 			.out
-			.push(Output::ReadFile { id, path: path.to_owned() });
+			.push(Output::ReadFile { id, path: path.to_owned(), limit });
+		id
+	}
+
+	/// Asks the host what `path` is ([`Output::StatFile`]); the answer comes
+	/// back under the id this returns ([`View::file_stat`]).
+	pub(crate) fn stat_file(&mut self, path: &str) -> ReadId {
+		let id = ReadId::next();
+		self
+			.out
+			.push(Output::StatFile { id, path: path.to_owned() });
 		id
 	}
 

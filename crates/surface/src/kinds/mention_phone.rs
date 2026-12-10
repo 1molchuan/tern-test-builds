@@ -154,7 +154,7 @@ impl Parts {
 			let Some(path) = path else { return };
 			ev.stop();
 			ev.prevent();
-			let id = st.read_file(&path);
+			let id = st.read_file(&path, None);
 			s.borrow_mut().read = Some(id);
 			peek.lift(ui, &path);
 			st.out.push(Output::Haptic(Haptic::Medium));

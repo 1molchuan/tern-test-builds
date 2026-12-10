@@ -262,7 +262,18 @@ pub(in crate::view) fn end_search(app: &mut Tern, ticket: u64) {
 /// Reads `file` whole through its host's hub for block `block`: the bytes,
 /// or why not, come from [`fetched_bytes`] under `key`.
 pub fn fetch_bytes(app: &mut Tern, block: u64, file: &FileRef, key: String) {
-	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	fetch_range(app, block, file, 0..u64::MAX, key);
+}
+
+/// [`fetch_bytes`] for `range` of `file`'s bytes alone.
+pub fn fetch_range(
+	app: &mut Tern,
+	block: u64,
+	file: &FileRef,
+	range: std::ops::Range<u64>,
+	key: String,
+) {
+	let ticket = app.files.client.bytes(file, range);
 	app.files.fetches.push(Fetch {
 		ticket,
 		what: Fetching::Block(block, key),

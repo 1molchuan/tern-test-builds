@@ -409,7 +409,7 @@ fn gap_handlers<A: HasUi>(rc: &Weak<RefCell<State>>, parts: &Rc<RefCell<Parts>>,
 			let Ok(mut st) = rc.try_borrow_mut() else {
 				return;
 			};
-			let id = st.read_file(&file);
+			let id = st.read_file(&file, None);
 			if let Some(page) = st.chrome.page.as_mut() {
 				page.read = Some(id);
 			}
