@@ -172,11 +172,9 @@ fn mount_modal(ui: &mut Ui<Tern>, view: &DisasmView, block: &DisasmBlock, id: u6
 			| ActiveModal::Search { .. }
 			| ActiveModal::SetType { is_local_type: true, .. }
 	);
-	let card_cls = if wide { "da-modal wide" } else { "da-modal" };
-
 	let shell = ui!(ui, view.modal_host =>
 		<div ref=scrim class="da-modal-scrim">
-			<div ref=card class={card_cls} data-modal={key.to_owned()} role="dialog"/>
+			<div ref=card class="da-modal" class:wide={wide} data-modal={key.to_owned()} role="dialog"/>
 		</div>
 	);
 
@@ -252,8 +250,10 @@ fn patch_modal(ui: &mut Ui<Tern>, view: &DisasmView, block: &DisasmBlock, id: u6
 		ActiveModal::PatchBytes { hex_input, .. } => {
 			if let Some(status) = find_slot(ui, card, "status") {
 				let (msg, is_err) = patch_preview_text(hex_input);
+				let is_ok = !is_err && !hex_input.trim().is_empty();
 				ui.set_text(status, &msg);
 				ui.toggle_class(status, "is-err", is_err);
+				ui.toggle_class(status, "is-ok", is_ok);
 			}
 		},
 		ActiveModal::None | ActiveModal::Rename { .. } | ActiveModal::SetType { .. } => {},
@@ -320,14 +320,10 @@ fn fill_jump_list(
 	}
 	let sel = selected.min(items.len().saturating_sub(1));
 	for (idx, item) in items.into_iter().enumerate() {
-		let row_cls = if idx == sel {
-			"da-modal-row on"
-		} else {
-			"da-modal-row"
-		};
+		let is_sel = idx == sel;
 		let ea_str = view.fmt_ea(item.ea);
 		let row = ui!(ui, list =>
-			<div class={row_cls}>
+			<div class="da-modal-row" class:on={is_sel}>
 				<span class="da-modal-tag">{item.kind}</span>
 				<span class="da-modal-row-lbl">{item.label}</span>
 				if !item.detail.is_empty() {
@@ -546,11 +542,7 @@ fn fill_xref_list(
 	}
 	let sel = selected.min(entries.len().saturating_sub(1));
 	for (idx, entry) in entries.into_iter().enumerate() {
-		let row_cls = if idx == sel {
-			"da-modal-row da-xref-row on"
-		} else {
-			"da-modal-row da-xref-row"
-		};
+		let is_sel = idx == sel;
 		let ea_str = view.fmt_ea(entry.ea);
 		let func = entry.func.unwrap_or_else(|| String::from("—"));
 		let kind = if entry.kind.is_empty() {
@@ -560,7 +552,7 @@ fn fill_xref_list(
 		};
 		let preview = entry.preview;
 		let row = ui!(ui, list =>
-			<div class={row_cls}>
+			<div class="da-modal-row da-xref-row" class:on={is_sel}>
 				<span class="da-modal-row-ea mono">{ea_str}</span>
 				<span class="da-xref-func">{func}</span>
 				<span class="da-modal-tag">{kind}</span>
@@ -760,16 +752,11 @@ fn mount_comment(
 	value: &str,
 ) {
 	let title = format!("Comment · {}", view.fmt_ea(ea));
-	let tog_cls = if repeatable {
-		"btn sm da-modal-toggle on"
-	} else {
-		"btn sm da-modal-toggle"
-	};
 	let r = ui!(ui, card =>
 		<div class="da-modal-body">
 			<div class="da-modal-head">
 				<span class="da-modal-title">{title}</span>
-				<button ref=toggle class={tog_cls} data-slot="toggle">{"Repeatable"}</button>
+				<button ref=toggle class="btn sm da-modal-toggle" class:on={repeatable} data-slot="toggle">{"Repeatable"}</button>
 			</div>
 			<div class="da-modal-field">
 				<input ref=input class="da-modal-in" placeholder="Comment text (leave empty to clear)…" autocomplete="off"/>
@@ -941,16 +928,12 @@ fn fill_search_list(
 	}
 	let sel = selected.min(hits.len().saturating_sub(1));
 	for (idx, hit) in hits.iter().enumerate() {
-		let row_cls = if idx == sel {
-			"da-modal-row da-hit-row on"
-		} else {
-			"da-modal-row da-hit-row"
-		};
+		let is_sel = idx == sel;
 		let ea_str = view.fmt_ea(hit.ea);
 		let ctx = hit.context.clone();
 		let prev = hit.preview.clone();
 		let row = ui!(ui, list =>
-			<div class={row_cls}>
+			<div class="da-modal-row da-hit-row" class:on={is_sel}>
 				<span class="da-modal-row-ea mono">{ea_str}</span>
 				if !ctx.is_empty() {
 					<span class="da-xref-func">{ctx}</span>
@@ -1010,11 +993,7 @@ fn mount_patch_bytes(
 ) {
 	let title = format!("Patch bytes · {}", view.fmt_ea(ea));
 	let (preview, is_err) = patch_preview_text(hex_input);
-	let status_cls = if is_err {
-		"da-modal-status is-err"
-	} else {
-		"da-modal-status"
-	};
+	let is_ok = !is_err && !hex_input.trim().is_empty();
 
 	let r = ui!(ui, card =>
 		<div class="da-modal-body">
@@ -1024,7 +1003,7 @@ fn mount_patch_bytes(
 			<div class="da-modal-field">
 				<input ref=input class="da-modal-in mono" placeholder="90 90 90 (hex bytes)" autocomplete="off" spellcheck="false"/>
 			</div>
-			<div ref=status class={status_cls} data-slot="status">{preview}</div>
+			<div ref=status class="da-modal-status da-patch-status" class:is-err={is_err} class:is-ok={is_ok} data-slot="status">{preview}</div>
 			<div class="da-modal-foot">
 				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
 				<button ref=apply class="btn sm accent">{"Patch"}</button>

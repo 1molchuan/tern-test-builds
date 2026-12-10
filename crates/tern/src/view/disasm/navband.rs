@@ -240,6 +240,14 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> (NodeId, NodeId, Nod
 
 	let st_down = Rc::clone(&state);
 	ui.on(r.canvas, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		if ev.button == PointerButton::Secondary {
+			ev.prevent();
+			ev.stop();
+			let ea = update_hover(app, id, r.root, r.canvas, r.tip, ev.x)
+				.unwrap_or_else(|| app.stage.disasm(id).map_or(0, |v| v.cursor_ea));
+			super::menus::navband(app, id, ev.x, ev.y, ea);
+			return;
+		}
 		if ev.button != PointerButton::Primary {
 			return;
 		}

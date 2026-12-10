@@ -647,59 +647,97 @@ def _mark_cfunc_dirty_if_needed(ea):
 # Color-tag parser & semantic tokenizer (Disassembly + Hex-Rays Pseudocode)
 # ---------------------------------------------------------------------------
 
-_C_ON = ida_lines.COLOR_ON
-_C_OFF = ida_lines.COLOR_OFF
-_C_ESC = ida_lines.COLOR_ESC
-_C_INV = ida_lines.COLOR_INV
-_C_ADDR = ida_lines.COLOR_ADDR
-_C_ADDR_SIZE = getattr(ida_lines, "COLOR_ADDR_SIZE", 16)
 
-_COLOR_TAG_BY_NAME = {
-    name: getattr(ida_lines, name)
-    for name in (
-        "COLOR_DEFAULT",
-        "COLOR_REGCMT",
-        "COLOR_RPTCMT",
-        "COLOR_AUTOCMT",
-        "COLOR_INSN",
-        "COLOR_DATNAME",
-        "COLOR_DNAME",
-        "COLOR_DEMNAME",
-        "COLOR_SYMBOL",
-        "COLOR_CHAR",
-        "COLOR_STRING",
-        "COLOR_NUMBER",
-        "COLOR_VOIDOP",
-        "COLOR_CREF",
-        "COLOR_DREF",
-        "COLOR_CREFTAIL",
-        "COLOR_DREFTAIL",
-        "COLOR_ERROR",
-        "COLOR_PREFIX",
-        "COLOR_BINPREF",
-        "COLOR_EXTRA",
-        "COLOR_ALTOP",
-        "COLOR_HIDNAME",
-        "COLOR_LIBNAME",
-        "COLOR_LOCNAME",
-        "COLOR_CODNAME",
-        "COLOR_ASMDIR",
-        "COLOR_MACRO",
-        "COLOR_DSTR",
-        "COLOR_DCHAR",
-        "COLOR_DNUM",
-        "COLOR_KEYWORD",
-        "COLOR_REG",
-        "COLOR_IMPNAME",
-        "COLOR_SEGNAME",
-        "COLOR_UNKNAME",
-        "COLOR_CNAME",
-        "COLOR_UNAME",
-        "COLOR_COLLAPSED",
-        "COLOR_VAR",
-    )
-    if hasattr(ida_lines, name)
-}
+def _as_char(v):
+    """Convert an IDA COLOR_* int or SCOLOR_* 1-char str to a 1-char str."""
+    if v is None:
+        return None
+    if isinstance(v, int):
+        return chr(v)
+    return str(v)
+
+
+def _tag_char(name):
+    """Look up an IDA color tag constant as a 1-char str, preferring SCOLOR_*."""
+    val = getattr(ida_lines, "S" + name, None)
+    if val is None:
+        val = getattr(ida_lines, name, None)
+    return _as_char(val)
+
+
+def _strip_ctrl(text):
+    """Strip any stray ASCII control bytes (< 0x20 except tab) from emitted token text."""
+    if not text:
+        return ""
+    if all(ord(c) >= 0x20 or c == "\t" for c in text):
+        return text
+    return "".join(c for c in text if ord(c) >= 0x20 or c == "\t")
+
+
+_C_ON = _tag_char("COLOR_ON") or "\x01"
+_C_OFF = _tag_char("COLOR_OFF") or "\x02"
+_C_ESC = _tag_char("COLOR_ESC") or "\x03"
+_C_INV = _tag_char("COLOR_INV") or "\x04"
+_C_ADDR = _tag_char("COLOR_ADDR") or "("
+_C_ADDR_EXPR = _tag_char("COLOR_ADDR_EXPR")
+_C_SEMSPAN = _tag_char("COLOR_SEMSPAN") or _tag_char("COLOR_GROUP")
+_C_ADDR_SIZE = int(getattr(ida_lines, "COLOR_ADDR_SIZE", 16))
+_C_FG_MAX = int(getattr(ida_lines, "COLOR_FG_MAX", 40))
+
+_COLOR_TAG_BY_NAME = {}
+for _name in (
+    "COLOR_DEFAULT",
+    "COLOR_REGCMT",
+    "COLOR_RPTCMT",
+    "COLOR_AUTOCMT",
+    "COLOR_INSN",
+    "COLOR_DATNAME",
+    "COLOR_DNAME",
+    "COLOR_DEMNAME",
+    "COLOR_SYMBOL",
+    "COLOR_CHAR",
+    "COLOR_STRING",
+    "COLOR_NUMBER",
+    "COLOR_VOIDOP",
+    "COLOR_CREF",
+    "COLOR_DREF",
+    "COLOR_CREFTAIL",
+    "COLOR_DREFTAIL",
+    "COLOR_ERROR",
+    "COLOR_PREFIX",
+    "COLOR_BINPREF",
+    "COLOR_EXTRA",
+    "COLOR_ALTOP",
+    "COLOR_HIDNAME",
+    "COLOR_LIBNAME",
+    "COLOR_LOCNAME",
+    "COLOR_CODNAME",
+    "COLOR_ASMDIR",
+    "COLOR_MACRO",
+    "COLOR_DSTR",
+    "COLOR_DCHAR",
+    "COLOR_DNUM",
+    "COLOR_KEYWORD",
+    "COLOR_REG",
+    "COLOR_IMPNAME",
+    "COLOR_SEGNAME",
+    "COLOR_UNKNAME",
+    "COLOR_CNAME",
+    "COLOR_UNAME",
+    "COLOR_COLLAPSED",
+    "COLOR_VAR",
+    "COLOR_TYPE",
+    "COLOR_NAME",
+    "COLOR_ATTR",
+    "COLOR_TNUM",
+    "COLOR_CMT",
+    "COLOR_ARGLOC",
+    "COLOR_ARGNAME",
+    "COLOR_PRAGMA",
+):
+    _ch = _tag_char(_name)
+    if _ch is not None:
+        _COLOR_TAG_BY_NAME[_name] = _ch
 
 _COMMENT_COLORS = {
     _COLOR_TAG_BY_NAME[k]
@@ -726,6 +764,26 @@ _SYMBOL_REF_COLORS = {
     )
     if k in _COLOR_TAG_BY_NAME
 }
+# In Hex-Rays pseudocode, COLOR_HIDNAME == COLOR_TYPE (23) and COLOR_LIBNAME (24) is used
+# for local variables and `// reg` comments, so exclude them from generic symbol refs.
+_PSEUDO_SYMBOL_COLORS = {
+    _COLOR_TAG_BY_NAME[k]
+    for k in (
+        "COLOR_DATNAME",
+        "COLOR_DNAME",
+        "COLOR_DEMNAME",
+        "COLOR_CREF",
+        "COLOR_DREF",
+        "COLOR_CREFTAIL",
+        "COLOR_DREFTAIL",
+        "COLOR_LOCNAME",
+        "COLOR_CODNAME",
+        "COLOR_CNAME",
+        "COLOR_UNAME",
+        "COLOR_UNKNAME",
+    )
+    if k in _COLOR_TAG_BY_NAME
+}
 _STRING_COLORS = {
     _COLOR_TAG_BY_NAME[k]
     for k in ("COLOR_CHAR", "COLOR_STRING", "COLOR_DSTR", "COLOR_DCHAR")
@@ -738,9 +796,83 @@ _NUMBER_COLORS = {
 }
 _DIRECTIVE_COLORS = {
     _COLOR_TAG_BY_NAME[k]
-    for k in ("COLOR_ASMDIR", "COLOR_KEYWORD", "COLOR_MACRO", "COLOR_SEGNAME", "COLOR_PREFIX")
+    for k in ("COLOR_ASMDIR", "COLOR_MACRO", "COLOR_SEGNAME", "COLOR_PREFIX")
     if k in _COLOR_TAG_BY_NAME
 }
+
+_ASM_BRANCH_MNEMONICS = frozenset(
+    {
+        "jmp", "je", "jne", "jz", "jnz", "ja", "jae", "jb", "jbe", "jg", "jge", "jl", "jle",
+        "jo", "jno", "js", "jns", "jp", "jnp", "jpe", "jpo", "jc", "jnc", "jcxz", "jecxz", "jrcxz",
+        "loop", "loope", "loopne", "loopz", "loopnz",
+        "call", "ret", "retn", "retf", "iret", "iretd", "iretq", "syscall", "sysret", "sysenter",
+        "sysexit", "int", "int3", "into", "ud2", "hlt",
+        "b", "bl", "blr", "br", "bx", "blx", "cbz", "cbnz", "tbz", "tbnz", "svc", "hvc", "smc",
+        "eret", "retaa", "retab", "blraa", "blrab", "braa", "brab",
+        "beq", "bne", "blt", "bge", "bltu", "bgeu", "bgt", "ble", "bgtz", "blez", "bltz", "bgez",
+        "jal", "jalr", "jr", "j", "ecall", "ebreak", "bal", "bctr", "bctrl", "blr", "sc",
+    }
+)
+_ASM_MNEMONICS = frozenset(
+    {
+        "mov", "movzx", "movsx", "movsxd", "movabs", "movsb", "movsw", "movsd", "movsq", "movss",
+        "movaps", "movups", "movdqa", "movdqu", "movq", "movd", "cmove", "cmovne", "cmovz", "cmovnz",
+        "cmova", "cmovae", "cmovb", "cmovbe", "cmovg", "cmovge", "cmovl", "cmovle", "cmovs", "cmovns",
+        "lea", "push", "pop", "pusha", "popa", "pushad", "popad", "pushf", "popf", "pushfq", "popfq",
+        "add", "adc", "sub", "sbb", "inc", "dec", "neg", "mul", "imul", "div", "idiv",
+        "and", "or", "xor", "not", "shl", "shr", "sal", "sar", "rol", "ror", "rcl", "rcr", "shld", "shrd",
+        "cmp", "test", "bt", "bts", "btr", "btc", "bsf", "bsr", "bswap", "xchg", "cmpxchg", "xadd",
+        "nop", "leave", "enter", "cdq", "cqo", "cdqe", "cwde", "cbw", "cwd",
+        "sete", "setne", "setz", "setnz", "seta", "setae", "setb", "setbe", "setg", "setge", "setl", "setle",
+        "stosb", "stosw", "stosd", "stosq", "lodsb", "lodsw", "lodsd", "lodsq", "scasb", "scasw", "scasd", "scasq",
+        "cmpsb", "cmpsw", "cmpsd", "cmpsq", "rep", "repe", "repz", "repne", "repnz", "lock", "endbr64", "endbr32",
+        "xorps", "xorpd", "pxor", "por", "pand", "pandn", "addss", "addsd", "subss", "subsd", "mulss", "mulsd",
+        "divss", "divsd", "ucomiss", "ucomisd", "comiss", "comisd", "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si",
+        "ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldp", "ldur", "ldxr", "ldar",
+        "str", "strb", "strh", "stp", "stur", "stxr", "stlr",
+        "adr", "adrp", "movz", "movk", "movn", "mvn", "madd", "msub", "udiv", "sdiv", "lsl", "lsr", "asr",
+        "and", "ands", "orr", "orn", "eor", "eon", "bic", "bics", "tst", "cmn", "csel", "csinc", "csinv", "csneg",
+        "cset", "csetm", "sxtw", "sxtb", "sxth", "uxtb", "uxth", "ubfm", "sbfm", "bfm", "extr", "pacibsp", "autibsp",
+        "li", "la", "lw", "ld", "sw", "sd", "lb", "lbu", "lh", "lhu", "sb", "sh", "addi", "addiw", "auipc", "lui",
+    }
+) | _ASM_BRANCH_MNEMONICS
+_ASM_DIRECTIVES = frozenset(
+    {
+        "db", "dw", "dd", "dq", "dt", "do", "dy", "dz", "unicode",
+        "public", "extrn", "extern", "proc", "endp", "ends", "end",
+        "align", "segment", "assume", "struc", "enum", "equ", "dup", "org", "include", "model",
+    }
+)
+_ASM_KEYWORDS = frozenset(
+    {
+        "ptr", "byte", "word", "dword", "qword", "oword", "tbyte", "fword",
+        "xmmword", "ymmword", "zmmword", "short", "near", "far", "offset",
+        "large", "small", "flat", "rel", "abs",
+    }
+)
+_ASM_REGISTERS = frozenset(
+    {
+        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "rip",
+        "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eip",
+        "ax", "bx", "cx", "dx", "si", "di", "bp", "sp", "ip",
+        "al", "bl", "cl", "dl", "ah", "bh", "ch", "dh", "sil", "dil", "bpl", "spl",
+        "cs", "ds", "es", "fs", "gs", "ss", "eflags", "rflags",
+        "lr", "pc", "xzr", "wzr", "fp", "cpsr", "spsr", "nzcv", "sp_el0",
+        "zero", "ra", "gp", "tp", "s0", "s1",
+    }
+    | {f"r{i}{suf}" for i in range(8, 16) for suf in ("", "d", "w", "b")}
+    | {f"{p}{i}" for p in ("xmm", "ymm", "zmm") for i in range(32)}
+    | {f"mm{i}" for i in range(8)}
+    | {f"st{i}" for i in range(8)}
+    | {f"k{i}" for i in range(8)}
+    | {f"{p}{i}" for p in ("x", "w", "v", "q", "d", "s", "h", "b") for i in range(32)}
+    | {f"r{i}" for i in range(16)}
+    | {f"cr{i}" for i in range(16)}
+    | {f"dr{i}" for i in range(8)}
+    | {f"a{i}" for i in range(8)}
+    | {f"t{i}" for i in range(7)}
+    | {f"s{i}" for i in range(12)}
+)
 
 _C_KEYWORDS = frozenset(
     {
@@ -829,10 +961,25 @@ _C_TYPE_WORDS = frozenset(
     }
 )
 
-_HEX_LIT_RE = re.compile(r"^(?:0x[0-9a-fA-F]+|[0-9][0-9a-fA-F]*h)$")
+_HEX_LIT_RE = re.compile(r"^(?:0x[0-9a-fA-F]+|[0-9][0-9a-fA-F]*[hH])$")
 _PSEUDO_CHUNK_RE = re.compile(
-    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|0x[0-9a-fA-F]+[uUlL]*|\b[0-9]+[uUlL]*\b|[A-Za-z_][A-Za-z0-9_]*|->|<<|>>|<=|>=|==|!=|&&|\|\||\s+|.)'
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|0x[0-9a-fA-F]+[uUlL]*|\b[0-9]+[uUlL]*\b|[A-Za-z_][A-Za-z0-9_]*|::|->|<<|>>|<=|>=|==|!=|&&|\|\||\s+|.)'
 )
+_ASM_CHUNK_RE = re.compile(
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|0x[0-9a-fA-F]+\b|\b[0-9][0-9a-fA-F]*[hH]\b|\b[0-9]+\b|[A-Za-z_.@?$][A-Za-z0-9_.@?$]*|\s+|.)'
+)
+_ASM_PUNCT_CHARS = frozenset("[](),+-*:{}#!=")
+
+
+def _skip_tag_header(tagged, i, default_skip=2):
+    """Step over an IDA color tag header starting at `tagged[i]` using tag_skipcode."""
+    try:
+        skip = int(ida_lines.tag_skipcode(tagged[i:]))
+        if skip >= 2:
+            return skip
+    except Exception:
+        pass
+    return default_skip
 
 
 def _iter_color_spans(tagged):
@@ -849,9 +996,10 @@ def _iter_color_spans(tagged):
 
     def _flush():
         if buf:
-            text = "".join(buf)
+            text = _strip_ctrl("".join(buf))
             buf.clear()
-            yield (text, cur_color, cur_anchor)
+            if text:
+                yield (text, cur_color, cur_anchor)
 
     while i < n:
         ch = tagged[i]
@@ -863,39 +1011,62 @@ def _iter_color_spans(tagged):
                 hex_end = hex_start + _C_ADDR_SIZE
                 raw_hex = tagged[hex_start:hex_end]
                 try:
-                    anchor = int(raw_hex, 16)
+                    anchor = int(raw_hex, 16) if len(raw_hex) == _C_ADDR_SIZE else None
                 except ValueError:
                     anchor = None
-                i = hex_end
+                i += _skip_tag_header(tagged, i, 2 + _C_ADDR_SIZE)
+                continue
+            if code == _C_SEMSPAN:
+                yield from _flush()
+                i += _skip_tag_header(tagged, i, 3)
+                continue
+            if code == _C_ADDR_EXPR or ord(code) >= _C_FG_MAX:
+                # Non-visual structural/operand markers (COLOR_OPND1..8, COLOR_ADDR_EXPR, etc.)
+                i += _skip_tag_header(tagged, i, 2)
                 continue
             yield from _flush()
             stack.append(code)
             i += 2
             continue
         if ch == _C_OFF and i + 1 < n:
-            yield from _flush()
             code = tagged[i + 1]
             if code == _C_ADDR:
+                yield from _flush()
                 anchor = None
-            elif stack and stack[-1] == code:
+                i += 2
+                continue
+            if code == _C_SEMSPAN:
+                yield from _flush()
+                i += 2
+                continue
+            if code == _C_ADDR_EXPR or ord(code) >= _C_FG_MAX:
+                i += 2
+                continue
+            yield from _flush()
+            if stack and stack[-1] == code:
                 stack.pop()
             elif code in stack:
                 stack.remove(code)
             i += 2
             continue
         if ch == _C_ESC and i + 1 < n:
-            active_color = stack[-1] if stack else None
-            if not buf:
-                cur_color = active_color
-                cur_anchor = anchor
-            elif active_color != cur_color or anchor != cur_anchor:
-                yield from _flush()
-                cur_color = active_color
-                cur_anchor = anchor
-            buf.append(tagged[i + 1])
+            lit = tagged[i + 1]
+            if ord(lit) >= 0x20 or lit == "\t":
+                active_color = stack[-1] if stack else None
+                if not buf:
+                    cur_color = active_color
+                    cur_anchor = anchor
+                elif active_color != cur_color or anchor != cur_anchor:
+                    yield from _flush()
+                    cur_color = active_color
+                    cur_anchor = anchor
+                buf.append(lit)
             i += 2
             continue
         if ch == _C_INV:
+            i += 1
+            continue
+        if ord(ch) < 0x20 and ch != "\t":
             i += 1
             continue
         active_color = stack[-1] if stack else None
@@ -934,28 +1105,96 @@ def _resolve_symbol_target(text):
     return None
 
 
+def _is_branch_mnemonic(text):
+    low = text.strip().lower()
+    return low in _ASM_BRANCH_MNEMONICS or low.startswith("b.")
+
+
+def _tokenize_disasm_plain(text, is_first_token=False, is_branch=False):
+    """Smart sub-tokenizer for untagged/default disassembly text."""
+    out = []
+    seen_head = not is_first_token
+    for m in _ASM_CHUNK_RE.finditer(text):
+        part = _strip_ctrl(m.group(0))
+        if not part:
+            continue
+        if part.isspace():
+            out.append({"text": part, "kind": "plain"})
+            continue
+        if part[0] in ('"', "'"):
+            out.append({"text": part, "kind": "string_lit"})
+            seen_head = True
+            continue
+        if part[0].isdigit():
+            target = _resolve_symbol_target(part)
+            if target is not None:
+                out.append({"text": part, "kind": "address", "target": target})
+            else:
+                out.append({"text": part, "kind": "immediate"})
+            seen_head = True
+            continue
+        if len(part) == 1 and part in _ASM_PUNCT_CHARS:
+            out.append({"text": part, "kind": "punctuation"})
+            continue
+        low = part.lower()
+        if low in _ASM_DIRECTIVES:
+            out.append({"text": part, "kind": "directive"})
+            seen_head = True
+            continue
+        if not seen_head and (_is_branch_mnemonic(part) or low in _ASM_MNEMONICS):
+            kind = "branch_mnemonic" if (is_branch or _is_branch_mnemonic(part)) else "mnemonic"
+            out.append({"text": part, "kind": kind})
+            seen_head = True
+            continue
+        if low in _ASM_KEYWORDS:
+            out.append({"text": part, "kind": "keyword"})
+            seen_head = True
+            continue
+        if low in _ASM_REGISTERS:
+            out.append({"text": part, "kind": "register", "ident": f"reg:{low}"})
+            seen_head = True
+            continue
+        target = _resolve_symbol_target(part)
+        if target is not None:
+            out.append({"text": part, "kind": "symbol", "target": target, "ident": f"sym:{part}"})
+            seen_head = True
+            continue
+        out.append({"text": part, "kind": "plain"})
+        seen_head = True
+    return out
+
+
 def _tokenize_disasm_tagged(tagged, is_branch=False):
     """Parse an IDA color-tagged disassembly line into (tokens, inline_comment)."""
     tokens = []
     comment_parts = []
+    in_comment = False
     c_insn = _COLOR_TAG_BY_NAME.get("COLOR_INSN")
     c_reg = _COLOR_TAG_BY_NAME.get("COLOR_REG")
     c_imp = _COLOR_TAG_BY_NAME.get("COLOR_IMPNAME")
     c_loc = _COLOR_TAG_BY_NAME.get("COLOR_LOCNAME")
     c_sym = _COLOR_TAG_BY_NAME.get("COLOR_SYMBOL")
+    c_kw = _COLOR_TAG_BY_NAME.get("COLOR_KEYWORD")
+    c_default = _COLOR_TAG_BY_NAME.get("COLOR_DEFAULT")
 
-    for text, color, _anchor in _iter_color_spans(tagged):
+    for text, color, anchor in _iter_color_spans(tagged):
         if not text:
             continue
-        if color in _COMMENT_COLORS:
+        if in_comment or color in _COMMENT_COLORS:
+            in_comment = True
             cleaned = text.lstrip()
             if cleaned.startswith(";"):
                 cleaned = cleaned[1:].strip()
+            else:
+                cleaned = cleaned.strip()
             if cleaned:
                 comment_parts.append(cleaned)
             continue
+
+        anchor_ea = int(anchor) if (anchor is not None and _in_range(anchor)) else None
+
         if color == c_insn:
-            kind = "branch_mnemonic" if is_branch else "mnemonic"
+            kind = "branch_mnemonic" if (is_branch or _is_branch_mnemonic(text)) else "mnemonic"
             tokens.append({"text": text, "kind": kind})
         elif color == c_reg:
             tok = {"text": text, "kind": "register"}
@@ -965,7 +1204,7 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             tokens.append(tok)
         elif color == c_imp:
             tok = {"text": text, "kind": "import"}
-            target = _resolve_symbol_target(text)
+            target = _resolve_symbol_target(text) or anchor_ea
             if target is not None:
                 tok["target"] = target
             key = text.strip()
@@ -974,7 +1213,7 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             tokens.append(tok)
         elif color == c_loc:
             tok = {"text": text, "kind": "label"}
-            target = _resolve_symbol_target(text)
+            target = _resolve_symbol_target(text) or anchor_ea
             if target is not None:
                 tok["target"] = target
             key = text.strip()
@@ -983,7 +1222,7 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             tokens.append(tok)
         elif color in _SYMBOL_REF_COLORS:
             tok = {"text": text, "kind": "symbol"}
-            target = _resolve_symbol_target(text)
+            target = _resolve_symbol_target(text) or anchor_ea
             if target is not None:
                 tok["target"] = target
             key = text.strip()
@@ -1001,20 +1240,37 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             tokens.append({"text": text, "kind": "string_lit"})
         elif color in _DIRECTIVE_COLORS:
             tokens.append({"text": text, "kind": "directive"})
+        elif color == c_kw:
+            tokens.append({"text": text, "kind": "keyword"})
         elif color == c_sym:
             tokens.append({"text": text, "kind": "punctuation"})
+        elif color is None or color == c_default:
+            if text.isspace():
+                tokens.append({"text": text, "kind": "plain"})
+            elif ";" in text:
+                before, _, after = text.partition(";")
+                if before:
+                    is_first = not any(not t["text"].isspace() for t in tokens)
+                    tokens.extend(_tokenize_disasm_plain(before, is_first_token=is_first, is_branch=is_branch))
+                in_comment = True
+                after_clean = after.strip()
+                if after_clean:
+                    comment_parts.append(after_clean)
+            else:
+                is_first = not any(not t["text"].isspace() for t in tokens)
+                tokens.extend(_tokenize_disasm_plain(text, is_first_token=is_first, is_branch=is_branch))
         else:
-            # Plain/default span (often whitespace or uncolored punctuation)
             if text.isspace():
                 tokens.append({"text": text, "kind": "plain"})
             else:
-                tokens.append({"text": text, "kind": "plain"})
+                is_first = not any(not t["text"].isspace() for t in tokens)
+                tokens.extend(_tokenize_disasm_plain(text, is_first_token=is_first, is_branch=is_branch))
 
     # Trim trailing whitespace tokens left behind after stripping inline comment
     while tokens and tokens[-1]["kind"] == "plain" and tokens[-1]["text"].isspace():
         tokens.pop()
 
-    inline_cmt = " ".join(comment_parts).strip() or None
+    inline_cmt = "; ".join(comment_parts).strip() or None
     return tokens, inline_cmt
 
 
@@ -1221,9 +1477,9 @@ def _format_item_line(row_idx, ea, seg_name, rkind, size, func_bounds=None):
     tagged = ida_lines.generate_disasm_line(ea, 0) or ""
     tokens, inline_cmt = _tokenize_disasm_tagged(tagged, is_branch=is_branch)
     if not tokens:
-        plain = ida_lines.tag_remove(tagged).strip()
+        plain = _strip_ctrl(ida_lines.tag_remove(tagged)).strip()
         if plain:
-            tokens = [{"text": plain, "kind": "plain"}]
+            tokens = _tokenize_disasm_plain(plain, is_first_token=True, is_branch=is_branch)
 
     cmt = ida_bytes.get_cmt(ea, False) or ida_bytes.get_cmt(ea, True) or inline_cmt
     lbl = ida_name.get_name(ea) or None
@@ -2070,11 +2326,40 @@ def _anchor_ea_and_lvar(anchor_val, treeitems, lvar_names):
     return None, None
 
 
-def _tokenize_pseudo_text(text, base_kind, lvar_set, prev_punct):
+def _tokenize_pseudo_text(text, base_kind, lvar_set, prev_punct, anchor_lvar=None):
     """Split an uncolored/default pseudocode span into refined C syntax tokens."""
     out = []
+    cleaned = _strip_ctrl(text)
+    if not cleaned:
+        return out
+    # Split off trailing // line comments if present outside strings.
+    cmt_idx = -1
+    in_q = None
+    esc = False
+    for idx, ch in enumerate(cleaned):
+        if esc:
+            esc = False
+            continue
+        if in_q is not None:
+            if ch == "\\":
+                esc = True
+            elif ch == in_q:
+                in_q = None
+            continue
+        if ch in ('"', "'"):
+            in_q = ch
+        elif ch == "/" and idx + 1 < len(cleaned) and cleaned[idx + 1] == "/":
+            cmt_idx = idx
+            break
+    if cmt_idx >= 0:
+        code_part = cleaned[:cmt_idx]
+        cmt_part = cleaned[cmt_idx:]
+    else:
+        code_part = cleaned
+        cmt_part = ""
+
     after_member_op = prev_punct in (".", "->")
-    for m in _PSEUDO_CHUNK_RE.finditer(text):
+    for m in _PSEUDO_CHUNK_RE.finditer(code_part):
         part = m.group(0)
         if part.isspace():
             out.append({"text": part, "kind": "plain"})
@@ -2088,7 +2373,11 @@ def _tokenize_pseudo_text(text, base_kind, lvar_set, prev_punct):
             after_member_op = False
             continue
         if part[0].isdigit():
-            out.append({"text": part, "kind": "immediate"})
+            tok = {"text": part, "kind": "immediate"}
+            target = _resolve_symbol_target(part)
+            if target is not None:
+                tok["target"] = target
+            out.append(tok)
             after_member_op = False
             continue
         if part[0].isalpha() or part[0] == "_":
@@ -2098,7 +2387,7 @@ def _tokenize_pseudo_text(text, base_kind, lvar_set, prev_punct):
                 out.append({"text": part, "kind": "keyword"})
             elif part in _C_TYPE_WORDS:
                 out.append({"text": part, "kind": "type_name"})
-            elif part in lvar_set:
+            elif part in lvar_set or (anchor_lvar is not None and part == anchor_lvar):
                 out.append({"text": part, "kind": "variable", "ident": f"lvar:{part}"})
             else:
                 tok = {"text": part, "kind": base_kind}
@@ -2112,14 +2401,20 @@ def _tokenize_pseudo_text(text, base_kind, lvar_set, prev_punct):
             continue
         out.append({"text": part, "kind": "punctuation"})
         after_member_op = False
+    if cmt_part:
+        out.append({"text": cmt_part, "kind": "comment"})
     return out
 
 
 def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
     """Decode one Hex-Rays pseudocode simpleline_t into (PseudoLine, [PseudoEaSpan])."""
     c_kw = _COLOR_TAG_BY_NAME.get("COLOR_KEYWORD")
+    c_type = _COLOR_TAG_BY_NAME.get("COLOR_TYPE")
+    c_reg = _COLOR_TAG_BY_NAME.get("COLOR_REG")
+    c_lib = _COLOR_TAG_BY_NAME.get("COLOR_LIBNAME")
     c_var = _COLOR_TAG_BY_NAME.get("COLOR_VAR")
     c_imp = _COLOR_TAG_BY_NAME.get("COLOR_IMPNAME")
+    c_loc = _COLOR_TAG_BY_NAME.get("COLOR_LOCNAME")
     c_sym = _COLOR_TAG_BY_NAME.get("COLOR_SYMBOL")
     c_macro = _COLOR_TAG_BY_NAME.get("COLOR_MACRO")
 
@@ -2128,6 +2423,13 @@ def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
     line_ea = None
     col = 0
     prev_punct = ""
+
+    def _update_prev_punct(tok_list):
+        nonlocal prev_punct
+        for rt in reversed(tok_list):
+            if rt["kind"] != "plain" or not rt["text"].isspace():
+                prev_punct = rt["text"].strip() if rt["kind"] == "punctuation" else ""
+                break
 
     for text, color, anchor_val in _iter_color_spans(tagged):
         if not text:
@@ -2144,7 +2446,8 @@ def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
                 ea_spans.append({"ea": ea, "line": line_idx, "col_start": col_start, "col_end": col_end})
         col += len(text)
 
-        if color in _COMMENT_COLORS:
+        lstrip = text.lstrip()
+        if color in _COMMENT_COLORS or lstrip.startswith("//") or lstrip.startswith("/*"):
             tokens.append({"text": text, "kind": "comment"})
             prev_punct = ""
         elif color in _STRING_COLORS:
@@ -2159,19 +2462,44 @@ def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
             prev_punct = ""
         elif color == c_kw:
             stripped = text.strip()
-            kind = "type_name" if stripped in _C_TYPE_WORDS else "keyword"
-            tokens.append({"text": text, "kind": kind})
-            prev_punct = ""
+            if stripped and (stripped[0].isdigit() or stripped.startswith("-0x") or stripped.startswith("0x")):
+                tok = {"text": text, "kind": "immediate"}
+                target = _resolve_symbol_target(stripped)
+                if target is not None:
+                    tok["target"] = target
+                tokens.append(tok)
+                prev_punct = ""
+            elif stripped in _C_TYPE_WORDS:
+                tokens.append({"text": text, "kind": "type_name"})
+                prev_punct = ""
+            elif stripped in _C_KEYWORDS:
+                tokens.append({"text": text, "kind": "keyword"})
+                prev_punct = ""
+            else:
+                refined = _tokenize_pseudo_text(text, "keyword", lvar_set, prev_punct, anchor_lvar)
+                tokens.extend(refined)
+                _update_prev_punct(refined)
+        elif color == c_type or color == c_reg:
+            # Hex-Rays wraps declarations (types + pointers + lvar/func names) in COLOR_TYPE or COLOR_REG.
+            refined = _tokenize_pseudo_text(text, "type_name", lvar_set, prev_punct, anchor_lvar)
+            tokens.extend(refined)
+            _update_prev_punct(refined)
+        elif color == c_var or color == c_lib:
+            # Hex-Rays uses COLOR_LIBNAME (24) for local variable references in expressions.
+            stripped = text.strip()
+            if stripped and (stripped[0].isalpha() or stripped[0] == "_") and all(c.isalnum() or c == "_" for c in stripped):
+                if prev_punct in (".", "->"):
+                    tokens.append({"text": text, "kind": "field", "ident": f"field:{stripped}"})
+                else:
+                    vname = anchor_lvar if (anchor_lvar and stripped == anchor_lvar) else stripped
+                    tokens.append({"text": text, "kind": "variable", "ident": f"lvar:{vname}"})
+                prev_punct = ""
+            else:
+                refined = _tokenize_pseudo_text(text, "variable", lvar_set, prev_punct, anchor_lvar)
+                tokens.extend(refined)
+                _update_prev_punct(refined)
         elif color == c_macro:
             tokens.append({"text": text, "kind": "type_name"})
-            prev_punct = ""
-        elif color == c_var or anchor_lvar is not None:
-            stripped = text.strip()
-            vname = anchor_lvar or stripped
-            tok = {"text": text, "kind": "variable"}
-            if vname:
-                tok["ident"] = f"lvar:{vname}"
-            tokens.append(tok)
             prev_punct = ""
         elif color == c_imp:
             tok = {"text": text, "kind": "import"}
@@ -2183,26 +2511,27 @@ def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
                 tok["ident"] = f"sym:{key}"
             tokens.append(tok)
             prev_punct = ""
-        elif color in _SYMBOL_REF_COLORS:
-            tok = {"text": text, "kind": "symbol"}
-            target = _resolve_symbol_target(text)
-            if target is not None:
-                tok["target"] = target
+        elif color in _PSEUDO_SYMBOL_COLORS:
             key = text.strip()
-            if key:
-                tok["ident"] = f"sym:{key}"
-            tokens.append(tok)
+            target = _resolve_symbol_target(text)
+            if prev_punct in (".", "->") and target is None and key:
+                tokens.append({"text": text, "kind": "field", "ident": f"field:{key}"})
+            else:
+                kind = "label" if (color == c_loc and key.startswith("LABEL_")) else "symbol"
+                tok = {"text": text, "kind": kind}
+                if target is not None:
+                    tok["target"] = target
+                if key:
+                    tok["ident"] = f"sym:{key}"
+                tokens.append(tok)
             prev_punct = ""
         elif color == c_sym:
             tokens.append({"text": text, "kind": "punctuation"})
             prev_punct = text.strip()
         else:
-            refined = _tokenize_pseudo_text(text, "plain", lvar_set, prev_punct)
+            refined = _tokenize_pseudo_text(text, "plain", lvar_set, prev_punct, anchor_lvar)
             tokens.extend(refined)
-            for rt in reversed(refined):
-                if rt["kind"] != "plain" or not rt["text"].isspace():
-                    prev_punct = rt["text"].strip() if rt["kind"] == "punctuation" else ""
-                    break
+            _update_prev_punct(refined)
 
     return {"line": line_idx, "ea": line_ea, "tokens": tokens}, ea_spans
 
@@ -2314,14 +2643,16 @@ def _decompile_microcode(f, func_name):
         line_idx += 1
         insn = blk.head
         while insn is not None:
-            text = ida_lines.tag_remove(insn.dstr() or "")
+            text = _strip_ctrl(ida_lines.tag_remove(insn.dstr() or ""))
             iea = int(insn.ea) if insn.ea != ida_idaapi.BADADDR else None
             parts = text.split(None, 1)
             toks = [{"text": "    ", "kind": "plain"}]
             if parts:
-                toks.append({"text": parts[0], "kind": "mnemonic"})
+                mnem_kind = "branch_mnemonic" if _is_branch_mnemonic(parts[0]) else "mnemonic"
+                toks.append({"text": parts[0], "kind": mnem_kind})
                 if len(parts) > 1:
-                    toks.append({"text": " " + parts[1], "kind": "plain"})
+                    toks.append({"text": " ", "kind": "plain"})
+                    toks.extend(_tokenize_disasm_plain(parts[1], is_first_token=False, is_branch=False))
             total_len = sum(len(t["text"]) for t in toks)
             lines.append({"line": line_idx, "ea": iea, "tokens": toks})
             if iea is not None:
@@ -2339,6 +2670,27 @@ def _decompile_microcode(f, func_name):
         "lvars": [],
         "notice": None,
     }
+
+
+def _format_hexrays_failure(hf):
+    """Format an ida_hexrays.hexrays_failure_t into a concise diagnostic string."""
+    if hf is None:
+        return ""
+    try:
+        desc = (hf.desc() or "").strip()
+    except Exception:
+        desc = ""
+    if not desc:
+        try:
+            desc = (getattr(hf, "str", "") or "").strip()
+        except Exception:
+            desc = ""
+    if not desc and getattr(hf, "code", 0) == 0:
+        return ""
+    errea = getattr(hf, "errea", ida_idaapi.BADADDR)
+    if errea is not None and errea != ida_idaapi.BADADDR:
+        return f"0x{int(errea):x}: {desc}" if desc else f"0x{int(errea):x}: error {hf.code}"
+    return desc or f"error {hf.code}"
 
 
 def _rpc_decompile(params):
@@ -2367,14 +2719,88 @@ def _rpc_decompile(params):
             _arm_sigint()
             return _decompile_fallback(f, func_name, "microcode", f"Microcode failed: {e}")
 
+    hf = ida_hexrays.hexrays_failure_t()
+    decomp_flags = getattr(ida_hexrays, "DECOMP_NO_WAIT", 0)
+    cfunc = None
+    last_err = None
+
     try:
-        cfunc = ida_hexrays.decompile(func_ea)
+        cfunc = ida_hexrays.decompile(func_ea, hf, decomp_flags)
     except Exception as e:
-        _arm_sigint()
-        return _decompile_fallback(f, func_name, "pseudocode", f"Decompilation failed: {e}")
+        last_err = str(e)
     _arm_sigint()
+
+    if cfunc is None and getattr(hf, "code", 0) == 0:
+        # Retry with decompile_function / decompile_func if no explicit failure code was set.
+        try:
+            if hasattr(ida_hexrays, "decompile_function"):
+                cfunc = ida_hexrays.decompile_function(func_ea, hf, decomp_flags)
+            if cfunc is None and hasattr(ida_hexrays, "decompile_func"):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    raw_f = ida_funcs.get_func(func_ea)
+                if raw_f is not None:
+                    cfunc = ida_hexrays.decompile_func(raw_f, hf, decomp_flags)
+        except Exception as e:
+            if not last_err:
+                last_err = str(e)
+        _arm_sigint()
+
+    domain_pf = None
     if cfunc is None:
-        return _decompile_fallback(f, func_name, "pseudocode", "Decompilation returned no result.")
+        try:
+            domain_pf = _db().pseudocode.decompile(func_ea)
+            for attr in ("raw_cfunc", "_raw", "cfunc", "_cfunc"):
+                raw_cf = getattr(domain_pf, attr, None)
+                if raw_cf is not None:
+                    cfunc = raw_cf
+                    break
+        except Exception as e:
+            if not last_err:
+                last_err = str(e)
+        _arm_sigint()
+
+    if cfunc is None and domain_pf is not None:
+        # ida_domain returned a PseudocodeFunction without exposing raw cfunc; tokenize its lines.
+        try:
+            raw_lines = domain_pf.to_text(remove_tags=False)
+            tagged_mode = True
+        except Exception:
+            raw_lines = domain_pf.to_text()
+            tagged_mode = False
+        lines = []
+        signature = ""
+        for line_idx, raw_line in enumerate(raw_lines):
+            if not signature:
+                plain = _strip_ctrl(ida_lines.tag_remove(raw_line) if tagged_mode else raw_line).strip()
+                if plain and not plain.startswith("//"):
+                    signature = plain
+            if tagged_mode:
+                pline, _ = _parse_pseudo_line(line_idx, raw_line, [], [], set())
+                lines.append(pline)
+            else:
+                lines.append(
+                    {
+                        "line": line_idx,
+                        "ea": func_ea if line_idx == 0 else None,
+                        "tokens": _tokenize_pseudo_text(raw_line, "plain", set(), ""),
+                    }
+                )
+        return {
+            "func_ea": func_ea,
+            "func_name": func_name,
+            "il_level": "pseudocode",
+            "signature": signature or func_name,
+            "lines": lines,
+            "ea_map": [],
+            "lvars": [],
+            "notice": None,
+        }
+
+    if cfunc is None:
+        hf_msg = _format_hexrays_failure(hf)
+        reason = hf_msg or last_err or "unknown Hex-Rays failure"
+        return _decompile_fallback(f, func_name, "pseudocode", f"Decompilation failed ({reason}); showing disassembly")
 
     sv = cfunc.get_pseudocode()
     treeitems = list(cfunc.treeitems)
@@ -2387,7 +2813,7 @@ def _rpc_decompile(params):
     for line_idx, sline in enumerate(sv):
         tagged = sline.line or ""
         if not signature:
-            plain = ida_lines.tag_remove(tagged).strip()
+            plain = _strip_ctrl(ida_lines.tag_remove(tagged)).strip()
             if plain and not plain.startswith("//"):
                 signature = plain
         pline, spans = _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set)

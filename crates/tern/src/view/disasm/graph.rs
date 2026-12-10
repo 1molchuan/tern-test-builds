@@ -14,8 +14,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_canvas::camera::Camera;
 use stencil_disasm::{
-	CfgBlock, CfgEdgeKind, CfgGraph, CfgLayout, DisasmLine, LayoutEdge, LayoutMetrics, LayoutNode,
-	ProximityGraph, ProximityNode, Token, TokenKind,
+	CfgBlock, CfgEdgeKind, CfgGraph, CfgLayout, DisasmLine, DisasmOp, LayoutEdge, LayoutMetrics,
+	LayoutNode, ProximityGraph, ProximityNode, Token, TokenKind,
 };
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, DVec2, Vec2};
@@ -31,7 +31,7 @@ use stencil_ui::{
 
 use super::{
 	Tern,
-	state::{BackendPhase, DisasmView, GraphState},
+	state::{BackendPhase, DisasmView, GraphState, PendingKind},
 };
 use crate::session::disasm::{DisasmBlock, PrimaryMode};
 
@@ -71,11 +71,12 @@ const CHAR_W: f64 = 7.5;
 /// Mounted HUD & empty-state DOM handles stored alongside [`GraphCanvas`].
 #[derive(Clone, Copy)]
 struct GraphHudNodes {
-	cfg_btn:      NodeId,
-	call_btn:     NodeId,
-	zoom_readout: NodeId,
-	empty_title:  NodeId,
-	empty_sub:    NodeId,
+	cfg_btn:          NodeId,
+	call_btn:         NodeId,
+	zoom_readout:     NodeId,
+	empty_title:      NodeId,
+	empty_sub:        NodeId,
+	empty_create_btn: NodeId,
 }
 
 /// Active camera glide animation evaluated on the document clock (`cx.now`).
@@ -554,6 +555,14 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut GraphState)
 			<div ref=empty class="da-graph-empty">
 				<div ref=empty_title class="da-graph-empty-title">{"No Control-Flow Graph"}</div>
 				<div ref=empty_sub class="da-graph-empty-sub">{"Navigate to a function to view its control-flow graph."}</div>
+				<div class="da-graph-empty-acts" style="pointer-events: auto">
+					<button
+						ref=empty_create_btn
+						class="btn sm tint da-graph-empty-btn hidden"
+						style="pointer-events: auto"
+						title="Define a function at the current address (P)"
+					>{"Create function (P)"}</button>
+				</div>
 			</div>
 			<div ref=minimap class="da-minimap">
 				<div ref=minimap_canvas class="da-minimap-canvas"/>
@@ -569,14 +578,24 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut GraphState)
 
 	let model = Rc::new(RefCell::new(GraphPaintModel::default()));
 	let hud_nodes = GraphHudNodes {
-		cfg_btn:      r.cfg_btn,
-		call_btn:     r.call_btn,
-		zoom_readout: r.zoom_readout,
-		empty_title:  r.empty_title,
-		empty_sub:    r.empty_sub,
+		cfg_btn:          r.cfg_btn,
+		call_btn:         r.call_btn,
+		zoom_readout:     r.zoom_readout,
+		empty_title:      r.empty_title,
+		empty_sub:        r.empty_sub,
+		empty_create_btn: r.empty_create_btn,
 	};
 	ui.set_painted(r.canvas, GraphCanvas { model: Rc::clone(&model), hud: hud_nodes });
 	ui.set_painted(r.minimap_canvas, MinimapCanvas { model });
+
+	ui.on(r.empty_create_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
+		if ea != 0 {
+			super::submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
+			super::request_cfg(app, id, ea);
+		}
+	});
 
 	// Floating glass HUD controls.
 	ui.on(r.cfg_btn, EventKind::Click, move |app: &mut Tern, ev| {
@@ -732,6 +751,19 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
 		let pct = (view.graph.camera.zoom * 100.0).round();
 		ui.set_text(hud.zoom_readout, &format!("{pct:.0}%"));
 
+		let can_create = is_empty
+			&& view.phase == BackendPhase::Ready
+			&& !view.graph.show_proximity
+			&& view.graph.cfg.is_none()
+			&& view.cursor_ea != 0;
+		ui.toggle_class(hud.empty_create_btn, "hidden", !can_create);
+		if can_create {
+			ui.set_text(
+				hud.empty_create_btn,
+				&format!("Create function at {} (P)", view.fmt_ea(view.cursor_ea)),
+			);
+		}
+
 		if is_empty {
 			let (title, sub) = match (&view.phase, view.graph.show_proximity) {
 				(BackendPhase::Starting | BackendPhase::Working(_), _) => (
@@ -749,7 +781,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
 				),
 				(BackendPhase::Ready, false) => (
 					"No Function at Current Address",
-					"Move cursor inside a function or pick one from the Functions navigator.",
+					"Create a function at the cursor address or pick one from the Functions navigator.",
 				),
 			};
 			ui.set_text(hud.empty_title, title);
@@ -1041,6 +1073,10 @@ fn canvas_local(app: &mut Tern, id: u64, ev: &Event) -> Option<(NodeId, DVec2)> 
 }
 
 fn canvas_pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
+	if ev.button == PointerButton::Secondary {
+		canvas_context_menu(app, id, ev);
+		return;
+	}
 	if ev.button != PointerButton::Primary {
 		return;
 	}
@@ -1146,6 +1182,164 @@ fn canvas_pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	}
 	handle_canvas_click(app, id, local);
+}
+
+fn canvas_context_menu(app: &mut Tern, id: u64, ev: &mut Event) {
+	ev.stop();
+	ev.prevent();
+
+	let Some((canvas, local)) = canvas_local(app, id, ev) else {
+		return;
+	};
+	app.ui.focus(canvas);
+
+	struct HitInfo {
+		block_id:   Option<u32>,
+		line_idx:   usize,
+		ea:         u64,
+		line_text:  String,
+		bytes_hex:  String,
+		tok_text:   Option<String>,
+		tok_target: Option<u64>,
+		tok_ident:  Option<String>,
+	}
+
+	let hit = if let Some(view) = app.stage.disasm(id) {
+		let cam = view.graph.camera;
+		let page = cam.to_page(local);
+		let layout = active_layout_of(&view.graph);
+		if let Some(nd) = hit_node(layout, page) {
+			if view.graph.show_proximity {
+				view
+					.graph
+					.proximity
+					.as_ref()
+					.and_then(|p| p.nodes.iter().find(|n| n.id == nd.id))
+					.map(|pn| HitInfo {
+						block_id:   Some(pn.id),
+						line_idx:   0,
+						ea:         pn.ea,
+						line_text:  pn.name.clone(),
+						bytes_hex:  String::new(),
+						tok_text:   Some(pn.name.clone()),
+						tok_target: (pn.ea != 0).then_some(pn.ea),
+						tok_ident:  None,
+					})
+			} else {
+				view
+					.graph
+					.cfg
+					.as_ref()
+					.and_then(|c| c.blocks.iter().find(|b| b.id == nd.id))
+					.map(|block| {
+						if let Some((li, line)) = hit_line(block, nd, page) {
+							let ea = if line.ea != 0 {
+								line.ea
+							} else {
+								block.start_ea
+							};
+							let hit_tok = hit_token(line, nd, page, view.meta.bitness);
+							HitInfo {
+								block_id: Some(block.id),
+								line_idx: li,
+								ea,
+								line_text: format_cfg_line_text(line),
+								bytes_hex: line.bytes.clone(),
+								tok_text: hit_tok.map(|t| t.text.clone()),
+								tok_target: hit_tok.and_then(|t| t.target).or(line.branch_to),
+								tok_ident: hit_tok.and_then(|t| t.ident.clone()),
+							}
+						} else {
+							let lbl = block
+								.label
+								.clone()
+								.unwrap_or_else(|| format!("loc_{:x}", block.start_ea));
+							HitInfo {
+								block_id:   Some(block.id),
+								line_idx:   0,
+								ea:         block.start_ea,
+								line_text:  lbl,
+								bytes_hex:  String::new(),
+								tok_text:   block.label.clone(),
+								tok_target: None,
+								tok_ident:  None,
+							}
+						}
+					})
+			}
+		} else {
+			Some(HitInfo {
+				block_id:   None,
+				line_idx:   0,
+				ea:         view.cursor_ea,
+				line_text:  String::new(),
+				bytes_hex:  String::new(),
+				tok_text:   None,
+				tok_target: None,
+				tok_ident:  None,
+			})
+		}
+	} else {
+		return;
+	};
+
+	let Some(hit) = hit else {
+		return;
+	};
+
+	if let Some(block_id) = hit.block_id
+		&& let Some(view) = app.stage.disasm_mut(id)
+	{
+		view.graph.selected_block = Some(block_id);
+		view.graph.selected_line = hit.line_idx;
+		if let Some(ident) = &hit.tok_ident {
+			view.linear.highlight = Some(ident.clone());
+			view.pseudo.highlight = Some(ident.clone());
+			view.pseudo.rev = view.pseudo.rev.wrapping_add(1);
+		}
+	}
+	if hit.ea != 0 {
+		super::sync_ea(app, id, hit.ea);
+	}
+
+	super::menus::disasm_row(
+		app,
+		id,
+		ev.x,
+		ev.y,
+		hit.ea,
+		&hit.line_text,
+		&hit.bytes_hex,
+		hit.tok_text.as_deref(),
+		hit.tok_target,
+		hit.tok_ident.as_deref(),
+	);
+}
+
+fn format_cfg_line_text(line: &DisasmLine) -> String {
+	let mut out = String::new();
+	for tok in &line.tokens {
+		out.push_str(&tok.text);
+	}
+	if out.is_empty()
+		&& let Some(lbl) = &line.label
+	{
+		out.push_str(lbl);
+	}
+	if let Some(comment) = &line.comment
+		&& !comment.is_empty()
+	{
+		if !out.is_empty() {
+			out.push(' ');
+		}
+		if comment.starts_with(';') {
+			out.push_str(comment);
+		} else {
+			out.push_str("; ");
+			out.push_str(comment);
+		}
+	}
+	out
 }
 
 fn canvas_pointer_leave(app: &mut Tern, id: u64) {

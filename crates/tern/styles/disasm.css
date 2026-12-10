@@ -48,33 +48,39 @@
 	--da-edge-switch: var(--warn);
 	--da-edge-indirect: var(--live);
 
-	/* Row selection & same-token highlight */
+	/* Row selection, hover wash & same-token highlight */
+	--da-row-hover: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 3.5%));
 	--da-row-cur: light-dark(
-		rgb(from var(--accent) r g b / 11%),
-		rgb(from var(--accent) r g b / 17%)
+		rgb(from var(--accent) r g b / 10%),
+		rgb(from var(--accent) r g b / 16%)
 	);
 	--da-hl-bg: light-dark(
 		rgb(from var(--warn) r g b / 22%),
 		rgb(from var(--warn) r g b / 24%)
 	);
 
-	/* Unified syntax palette for Linear, Graph, and Pseudocode */
+	/* Semantic address column colors (IDA-inspired) */
+	--da-addr-code: light-dark(#2563eb, #60a5fa);
+	--da-addr-data: light-dark(#a16207, #d4a72c);
+	--da-addr-label: light-dark(#0f766e, #34d399);
+
+	/* Vivid, high-contrast syntax palette for Linear, Graph, and Pseudocode */
 	--da-tok-plain: var(--t1);
-	--da-tok-mnemonic: light-dark(oklch(0.46 0.16 258), oklch(0.75 0.14 252));
-	--da-tok-branch: light-dark(oklch(0.48 0.18 308), oklch(0.76 0.15 308));
-	--da-tok-reg: light-dark(oklch(0.5 0.14 38), oklch(0.78 0.13 55));
-	--da-tok-imm: light-dark(oklch(0.48 0.14 152), oklch(0.76 0.13 152));
-	--da-tok-addr: light-dark(oklch(0.47 0.14 205), oklch(0.75 0.12 205));
-	--da-tok-sym: light-dark(oklch(0.46 0.15 245), oklch(0.78 0.13 235));
-	--da-tok-import: light-dark(oklch(0.5 0.17 335), oklch(0.76 0.15 335));
-	--da-tok-str: light-dark(oklch(0.47 0.15 145), oklch(0.75 0.14 145));
-	--da-tok-var: light-dark(oklch(0.32 0.05 250), oklch(0.86 0.05 240));
-	--da-tok-kw: light-dark(oklch(0.48 0.18 308), oklch(0.76 0.15 308));
-	--da-tok-type: light-dark(oklch(0.48 0.13 195), oklch(0.76 0.12 195));
-	--da-tok-field: light-dark(oklch(0.5 0.12 225), oklch(0.78 0.11 220));
-	--da-tok-comment: var(--t3);
-	--da-tok-label: light-dark(oklch(0.5 0.16 62), oklch(0.8 0.13 70));
-	--da-tok-dir: var(--t3);
+	--da-tok-mnemonic: light-dark(#1d4ed8, #7aa2f7);
+	--da-tok-branch: light-dark(#9333ea, #c084fc);
+	--da-tok-reg: light-dark(#b45309, #fbbf24);
+	--da-tok-imm: light-dark(#047857, #34d399);
+	--da-tok-addr: light-dark(#0369a1, #38bdf8);
+	--da-tok-sym: light-dark(#1e40af, #93c5fd);
+	--da-tok-import: light-dark(#be185d, #f472b6);
+	--da-tok-str: light-dark(#15803d, #86efac);
+	--da-tok-var: light-dark(#1e293b, #e2e8f0);
+	--da-tok-kw: light-dark(#7e22ce, #c084fc);
+	--da-tok-type: light-dark(#0f766e, #2dd4bf);
+	--da-tok-field: light-dark(#0284c7, #7dd3fc);
+	--da-tok-comment: light-dark(#64748b, #8b95a7);
+	--da-tok-label: light-dark(#c2410c, #fb923c);
+	--da-tok-dir: light-dark(#475569, #94a3b8);
 	--da-tok-punct: var(--t3);
 }
 
@@ -202,6 +208,13 @@
 	}
 }
 
+.da-head-center {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
 .da-mode-seg {
 	flex: none;
 	display: flex;
@@ -243,21 +256,32 @@
 }
 
 .da-head-acts {
-	flex: none;
+	flex: 1 1 auto;
 	display: flex;
 	align-items: center;
-	gap: 3px;
+	justify-content: flex-end;
+	gap: 2px;
+	min-width: 0;
 	.btn.is-dirty {
 		color: var(--warn-ink);
 		background: rgb(from var(--warn) r g b / 14%);
 	}
 }
 
-.da-btn-split {
-	color: var(--t2);
+.da-btn-split,
+.da-btn-swap {
+	min-width: 26px;
+	padding: 0 6px;
+	color: var(--t3);
+	&.on {
+		background: rgb(from var(--accent) r g b / 14%);
+		color: var(--accent-ink);
+	}
 }
 
-.da-root.has-split .da-btn-split {
+.da-root.has-split .da-btn-split,
+.da-root.has-inspector .da-btn-insp,
+.da-root.has-drawer .da-btn-repl {
 	background: rgb(from var(--accent) r g b / 14%);
 	color: var(--accent-ink);
 }
@@ -333,6 +357,9 @@
 	display: flex;
 	flex-direction: row;
 	overflow: hidden;
+	&.is-swapped {
+		flex-direction: row-reverse;
+	}
 }
 
 .da-primary-slot,
@@ -345,8 +372,56 @@
 	overflow: hidden;
 }
 
-.da-root.has-split .da-split-slot {
-	box-shadow: inset 1px 0 0 var(--l1);
+/* ---------- Draggable resize handles (.da-resizer) */
+
+.da-resizer {
+	flex: none;
+	position: relative;
+	z-index: 8;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: transparent;
+	user-select: none;
+	&::after {
+		content: "";
+		display: block;
+		background: var(--l1);
+		transition: background-color 0.14s var(--ease);
+	}
+	&:hover::after,
+	&.is-dragging::after {
+		background: var(--accent);
+		transition: none;
+	}
+}
+
+.da-resizer-v {
+	width: 5px;
+	margin: 0 -2px;
+	cursor: col-resize;
+	&::after {
+		width: 1px;
+		height: 100%;
+	}
+	&:hover::after,
+	&.is-dragging::after {
+		width: 2px;
+	}
+}
+
+.da-resizer-h {
+	height: 5px;
+	margin: -2px 0;
+	cursor: row-resize;
+	&::after {
+		height: 1px;
+		width: 100%;
+	}
+	&:hover::after,
+	&.is-dragging::after {
+		height: 2px;
+	}
 }
 
 /* ---------- Left docked Navigator sidebar (.da-side) */
@@ -417,25 +492,31 @@
 .da-side-tabs {
 	flex: none;
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	gap: 2px;
-	padding: 6px 6px 5px;
+	height: 30px;
+	padding: 0 6px;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
 
 .da-side-tab {
+	flex: none;
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
+	gap: 3px;
 	height: 22px;
 	padding: 0 6px;
 	border: 0;
 	border-radius: var(--ctl-r-sm);
 	background: transparent;
-	font-size: 11.5px;
+	font-size: 11px;
 	font-weight: 500;
 	color: var(--t3);
+	white-space: nowrap;
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease);
@@ -456,7 +537,7 @@
 }
 
 .da-side-tab-cnt {
-	font-size: 10.5px;
+	font-size: 10px;
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
@@ -771,6 +852,52 @@
 	box-shadow: inset 0 1px 0 var(--l1);
 }
 
+/* ---------- Unified Pane Sub-Headers (.da-pane-head) */
+
+.da-pane-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 10px;
+	background: var(--raise);
+	box-shadow: inset 0 -1px 0 var(--l1);
+	overflow: hidden;
+}
+
+.da-pane-title {
+	font-size: 11.5px;
+	font-weight: 550;
+	letter-spacing: -0.005em;
+	color: var(--t2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-box: trim-both cap alphabetic;
+}
+
+.da-pane-spacer {
+	flex: 1 1 0;
+	min-width: 4px;
+}
+
+.da-pane-act {
+	flex: none;
+	height: 20px;
+	padding: 0 6px;
+	font-size: 11px;
+	color: var(--t3);
+	&:hover {
+		color: var(--t1);
+	}
+	&.on,
+	&[aria-pressed="true"] {
+		background: rgb(from var(--accent) r g b / 14%);
+		color: var(--accent-ink);
+	}
+}
+
 /* ---------- Linear Disassembly (.da-linear) */
 
 .da-linear {
@@ -779,8 +906,18 @@
 	min-width: 0;
 	min-height: 0;
 	display: flex;
-	flex-direction: row;
+	flex-direction: column;
 	background: var(--tv-bg);
+	overflow: hidden;
+}
+
+.da-linear-body {
+	position: relative;
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: row;
 	overflow: hidden;
 }
 
@@ -792,7 +929,7 @@
 	overflow: hidden;
 	font-family: var(--mono);
 	font-size: 12px;
-	line-height: 19px;
+	line-height: 20px;
 	user-select: text;
 }
 
@@ -804,16 +941,22 @@
 }
 
 .da-linear-rows .da-row {
+	flex: none;
+	height: 20px;
 	display: flex;
+	flex-direction: row;
 	align-items: center;
-	height: 19px;
-	padding: 0 10px 0 8px;
-	gap: 8px;
+	padding: 0 12px 0 10px;
+	gap: 10px;
 	white-space: nowrap;
 	overflow: hidden;
+	&:hover {
+		background: var(--da-row-hover);
+	}
 	&.is-selected,
 	&.is-cur {
 		background: var(--da-row-cur);
+		box-shadow: inset 2px 0 0 var(--accent);
 	}
 	&.is-patched {
 		background: rgb(from var(--warn) r g b / 10%);
@@ -846,22 +989,37 @@
 
 .da-addr {
 	flex: none;
+	width: 176px;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
-	min-width: 112px;
+	&.da-addr-code {
+		color: var(--da-addr-code);
+	}
+	&.da-addr-data {
+		color: var(--da-addr-data);
+	}
+	&.da-addr-label {
+		color: var(--da-addr-label);
+	}
 }
 
 .da-bytes {
 	flex: none;
-	width: 136px;
-	color: var(--t4);
+	width: 148px;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	color: var(--t4);
+	font-size: 11px;
+	&.is-patched {
+		color: var(--warn-ink);
+	}
 }
 
 .da-flow {
 	flex: none;
-	width: 18px;
+	width: 16px;
 	text-align: center;
 	color: var(--t4);
 	user-select: none;
@@ -877,9 +1035,10 @@
 }
 
 .da-code {
-	flex: 1 1 auto;
+	flex: 1 1 0;
 	min-width: 0;
 	display: flex;
+	flex-direction: row;
 	align-items: center;
 	white-space: pre;
 	overflow: hidden;
@@ -1033,6 +1192,7 @@
 .da-tok-comment,
 .da-tk-cmt {
 	color: var(--da-tok-comment);
+	font-style: italic;
 }
 .da-tok-label,
 .da-tk-lbl {
@@ -1071,7 +1231,7 @@
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: 6px;
+	gap: 8px;
 	pointer-events: none;
 	text-align: center;
 	padding: 24px;
@@ -1080,13 +1240,40 @@
 .da-graph-empty-title {
 	font-size: 14px;
 	font-weight: 550;
-	color: var(--t2);
+	color: var(--t1);
 }
 
 .da-graph-empty-sub {
 	font-size: 12px;
 	color: var(--t3);
-	max-width: 40ch;
+	max-width: 42ch;
+	line-height: 1.45;
+}
+
+.da-graph-empty-acts,
+.da-pseudo-empty-acts {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 4px;
+	pointer-events: auto;
+}
+
+.da-empty-cta {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	max-width: 340px;
+	padding: 18px 22px;
+	border-radius: 12px;
+	background: var(--raise);
+	box-shadow: inset 0 0 0 1px var(--l1);
+	text-align: center;
+	pointer-events: auto;
 }
 
 .da-graph-hud {
@@ -1221,7 +1408,7 @@
 .da-pseudo-controls {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
 	flex: none;
 }
 
@@ -2247,6 +2434,9 @@
 	color: var(--t3);
 	&.is-err {
 		color: var(--bad-ink);
+	}
+	&.is-ok {
+		color: var(--ok-ink);
 	}
 }
 

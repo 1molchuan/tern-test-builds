@@ -1066,47 +1066,116 @@ _BRANCH_MNEMONICS = frozenset(
 )
 
 
+_C_KEYWORDS = frozenset(
+    {
+        "auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern",
+        "for", "goto", "if", "inline", "register", "restrict", "return", "sizeof", "static",
+        "struct", "switch", "typedef", "union", "volatile", "while", "true", "false", "NULL", "nullptr",
+    }
+)
+_C_TYPE_WORDS = frozenset(
+    {
+        "void", "bool", "_Bool", "char", "short", "int", "long", "signed", "unsigned", "float", "double",
+        "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t",
+        "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t", "__int8", "__int16", "__int32", "__int64",
+        "BYTE", "WORD", "DWORD", "QWORD", "BOOL", "HANDLE", "PVOID", "LPVOID",
+    }
+)
+_C_CHUNK_RE = re.compile(
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|0x[0-9a-fA-F]+[uUlL]*|\b[0-9]+[uUlL]*\b|[A-Za-z_][A-Za-z0-9_]*|::|->|<<|>>|<=|>=|==|!=|&&|\|\||\s+|.)'
+)
+
+
+def _strip_ctrl(text):
+    """Strip any stray ASCII control bytes (< 0x20 except tab) from emitted token text."""
+    s = str(text)
+    if not s or all(ord(c) >= 0x20 or c == "\t" for c in s):
+        return s
+    return "".join(c for c in s if ord(c) >= 0x20 or c == "\t")
+
+
+def _tokenize_c_text(text, default_ident_kind="plain"):
+    """Tokenize a C signature/fragment into semantic tokens."""
+    out = []
+    after_member = False
+    for m in _C_CHUNK_RE.finditer(_strip_ctrl(text)):
+        part = m.group(0)
+        if not part:
+            continue
+        if part.isspace():
+            out.append({"text": part, "kind": "plain"})
+            continue
+        if part in (".", "->"):
+            out.append({"text": part, "kind": "punctuation"})
+            after_member = True
+            continue
+        if part[0] in ('"', "'"):
+            out.append({"text": part, "kind": "string_lit"})
+            after_member = False
+            continue
+        if part[0].isdigit():
+            out.append({"text": part, "kind": "immediate"})
+            after_member = False
+            continue
+        if part[0].isalpha() or part[0] == "_":
+            if after_member:
+                out.append({"text": part, "kind": "field", "ident": f"field:{part}"})
+            elif part in _C_KEYWORDS:
+                out.append({"text": part, "kind": "keyword"})
+            elif part in _C_TYPE_WORDS:
+                out.append({"text": part, "kind": "type_name"})
+            elif default_ident_kind == "variable":
+                out.append({"text": part, "kind": "variable", "ident": f"lvar:{part}"})
+            else:
+                out.append({"text": part, "kind": default_ident_kind})
+            after_member = False
+            continue
+        out.append({"text": part, "kind": "punctuation"})
+        after_member = False
+    return out
+
+
 def _convert_bn_token(bv, tok, is_branch_instr=False):
     """Map one Binary Ninja InstructionTextToken to our Token dict."""
-    text = str(tok.text)
+    text = _strip_ctrl(tok.text)
     tname = getattr(tok.type, "name", "")
     val = getattr(tok, "value", None)
     kind = "plain"
     target = None
     ident = None
 
-    if tname == "InstructionToken":
+    if tname in ("InstructionToken", "OpcodeToken"):
         low = text.strip().lower()
         if is_branch_instr or low in _BRANCH_MNEMONICS or low.startswith("b."):
             kind = "branch_mnemonic"
         else:
             kind = "mnemonic"
-    elif tname == "RegisterToken":
+    elif tname in ("RegisterToken", "FlagToken", "FlagConditionToken", "FlagGroupToken"):
         kind = "register"
         reg = text.strip().lower()
         if reg:
             ident = f"reg:{reg}"
-    elif tname in ("IntegerToken", "FloatingPointToken"):
+    elif tname in ("IntegerToken", "FloatingPointToken", "EnumerationMemberToken"):
         kind = "immediate"
-    elif tname in ("PossibleAddressToken", "CodeRelativeAddressToken", "GotoLabelToken"):
+    elif tname == "GotoLabelToken":
+        kind = "label"
+        if isinstance(val, int) and val >= 0 and bv.is_valid_offset(val):
+            target = int(val)
+        lbl = text.strip()
+        if lbl:
+            ident = f"sym:{lbl}"
+    elif tname in ("PossibleAddressToken", "CodeRelativeAddressToken", "AddressDisplayToken"):
         kind = "address"
         if isinstance(val, int) and val >= 0 and bv.is_valid_offset(val):
             target = int(val)
-    elif tname == "ImportToken":
+    elif tname in ("ImportToken", "ExternalSymbolToken", "IndirectImportToken"):
         kind = "import"
         if isinstance(val, int) and val >= 0 and bv.is_valid_offset(val):
             target = int(val)
         sym = text.strip()
         if sym:
             ident = f"sym:{sym}"
-    elif tname in ("ExternalSymbolToken", "IndirectImportToken"):
-        kind = "import"
-        if isinstance(val, int) and val >= 0 and bv.is_valid_offset(val):
-            target = int(val)
-        sym = text.strip()
-        if sym:
-            ident = f"sym:{sym}"
-    elif tname in ("CodeSymbolToken", "DataSymbolToken"):
+    elif tname in ("CodeSymbolToken", "DataSymbolToken", "IndirectCallToken"):
         kind = "symbol"
         if isinstance(val, int) and val >= 0 and bv.is_valid_offset(val):
             target = int(val)
@@ -1116,7 +1185,7 @@ def _convert_bn_token(bv, tok, is_branch_instr=False):
         sym = text.strip()
         if sym:
             ident = f"sym:{sym}"
-    elif tname in ("StringToken", "CharacterConstantToken"):
+    elif tname in ("StringToken", "CharacterConstantToken", "StringReferenceToken"):
         kind = "string_lit"
     elif tname in ("CommentToken", "AnnotationToken"):
         kind = "comment"
@@ -1132,7 +1201,7 @@ def _convert_bn_token(bv, tok, is_branch_instr=False):
             ident = f"field:{fname}"
     elif tname == "KeywordToken":
         kind = "keyword"
-    elif tname == "TypeNameToken":
+    elif tname in ("TypeNameToken", "NameSpaceToken"):
         kind = "type_name"
     elif tname == "DirectiveToken":
         kind = "directive"
@@ -1143,10 +1212,21 @@ def _convert_bn_token(bv, tok, is_branch_instr=False):
         "OperandSeparatorToken",
         "BraceToken",
         "AddressSeparatorToken",
+        "NameSpaceSeparatorToken",
     ):
         kind = "punctuation"
     else:
-        kind = "plain"
+        stripped = text.strip()
+        if not stripped:
+            kind = "plain"
+        elif stripped in _C_KEYWORDS:
+            kind = "keyword"
+        elif stripped in _C_TYPE_WORDS:
+            kind = "type_name"
+        elif all(ch in "[](){};,+-*/%&|^!~=<>?:." for ch in stripped):
+            kind = "punctuation"
+        else:
+            kind = "plain"
 
     out = {"text": text, "kind": kind}
     if target is not None:
@@ -1166,10 +1246,23 @@ def _tokenize_prototype(f):
     after = f.type.get_string_after_name()
     tokens = []
     if before:
-        tokens.append({"text": before + " ", "kind": "type_name"})
+        tokens.extend(_tokenize_c_text(before + " ", default_ident_kind="type_name"))
     tokens.append({"text": f.name, "kind": "symbol", "target": int(f.start), "ident": f"sym:{f.name}"})
     if after:
-        tokens.append({"text": after, "kind": "plain"})
+        # Parameters in `after` alternate type names and parameter names; classify trailing idents before `,` or `)` as variables.
+        raw_toks = _tokenize_c_text(after, default_ident_kind="type_name")
+        for i, tok in enumerate(raw_toks):
+            if tok["kind"] == "type_name" and tok["text"] not in _C_TYPE_WORDS:
+                # Look ahead to next non-space token: if `,` or `)` or `[`, this ident is a parameter name.
+                nxt = None
+                for j in range(i + 1, len(raw_toks)):
+                    if raw_toks[j]["kind"] != "plain" or not raw_toks[j]["text"].isspace():
+                        nxt = raw_toks[j]["text"]
+                        break
+                if nxt in (",", ")", "["):
+                    tok["kind"] = "variable"
+                    tok["ident"] = f"lvar:{tok['text']}"
+        tokens.extend(raw_toks)
     return tokens
 
 
@@ -1581,7 +1674,10 @@ class _LinearIndex:
                         "bytes": "",
                         "size": 0,
                         "label": lbl,
-                        "tokens": [{"text": f"{lbl}:", "kind": "label", "target": int(s_ea)}],
+                        "tokens": [
+                            {"text": lbl, "kind": "label", "target": int(s_ea), "ident": f"sym:{lbl}"},
+                            {"text": ":", "kind": "punctuation"},
+                        ],
                         "xref_count": _xref_count(bv, s_ea),
                         "is_cond": False,
                         "is_call": False,
@@ -1672,7 +1768,16 @@ class _LinearIndex:
                 size = max(1, int(e_ea - s_ea))
                 sample = bv.read(s_ea, min(size, 8))
                 all_zero = bool(sample) and all(b == 0 for b in sample)
-                desc = f"db 0x{size:x} dup(0)" if all_zero else f"db 0x{size:x} dup(?)  ; unexplored"
+                folded_tokens = [
+                    {"text": "db", "kind": "directive"},
+                    {"text": " ", "kind": "plain"},
+                    {"text": f"0x{size:x}", "kind": "immediate"},
+                    {"text": " ", "kind": "plain"},
+                    {"text": "dup", "kind": "directive"},
+                    {"text": "(0)" if all_zero else "(?)", "kind": "punctuation"},
+                ]
+                if not all_zero:
+                    folded_tokens.append({"text": "  ; unexplored", "kind": "comment"})
                 rows.append(
                     {
                         "row_idx": int(e_row),
@@ -1681,7 +1786,7 @@ class _LinearIndex:
                         "kind": "folded",
                         "bytes": " ".join(f"{b:02x}" for b in sample),
                         "size": size,
-                        "tokens": [{"text": desc, "kind": "comment"}],
+                        "tokens": folded_tokens,
                         "xref_count": 0,
                         "is_cond": False,
                         "is_call": False,

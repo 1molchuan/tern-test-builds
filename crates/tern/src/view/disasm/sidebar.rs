@@ -10,7 +10,7 @@ use stencil_disasm::{
 	TypeKind, TypeSummary,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, Key, NodeId, Ui, ui};
+use stencil_ui::{EventKind, Key, NodeId, PointerButton, Ui, ui};
 
 use super::{ActiveModal, BackendPhase, DisasmView, PendingKind, SidebarState};
 use crate::{
@@ -369,8 +369,17 @@ fn render_functions(
 			}
 		}
 		let ea = f.ea;
+		let menu_name = f.name.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
+		});
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			super::menus::function_row(app, id, ev.x, ev.y, ea, menu_name.clone());
 		});
 	}
 
@@ -437,8 +446,17 @@ fn render_strings(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 			);
 		}
 		let ea = s.ea;
+		let menu_text = s.text.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
+		});
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			super::menus::string_row(app, id, ev.x, ev.y, ea, menu_text.clone());
 		});
 	}
 
@@ -514,8 +532,30 @@ fn render_types(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		)
 		.root;
 		let name = t.name.clone();
+		let menu_name = t.name.clone();
+		let menu_c_decl = view
+			.sidebar
+			.selected_type
+			.as_ref()
+			.filter(|d| d.name == t.name)
+			.map(|d| d.c_decl.clone());
 		ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 			super::request_type_detail(app, id, name.clone());
+		});
+		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			let c_decl = app
+				.stage
+				.disasm(id)
+				.and_then(|v| v.sidebar.selected_type.as_ref())
+				.filter(|d| d.name == menu_name)
+				.map(|d| d.c_decl.clone())
+				.or_else(|| menu_c_decl.clone());
+			super::menus::type_row(app, id, ev.x, ev.y, menu_name.clone(), c_decl);
 		});
 	}
 
@@ -665,8 +705,17 @@ fn render_imports(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 			);
 		}
 		let ea = imp.ea;
+		let menu_name = imp.name.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
+		});
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			super::menus::symbol_row(app, id, ev.x, ev.y, ea, menu_name.clone());
 		});
 	}
 
@@ -737,8 +786,17 @@ fn render_exports(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 			ui!(ui, r.extra => <span class="da-chip">{format!("→ {fwd}")}</span>);
 		}
 		let ea = exp.ea;
+		let menu_name = exp.name.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
+		});
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			super::menus::symbol_row(app, id, ev.x, ev.y, ea, menu_name.clone());
 		});
 	}
 
@@ -808,8 +866,17 @@ fn render_segments(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) 
 			ui!(ui, r.cls_slot => <span class="da-chip">{seg.class.clone()}</span>);
 		}
 		let start = seg.start_ea;
+		let menu_name = seg.name.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, start);
+		});
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			super::menus::symbol_row(app, id, ev.x, ev.y, start, menu_name.clone());
 		});
 	}
 
@@ -858,8 +925,17 @@ fn render_bookmarks(
 				</span>
 			</div>
 		);
+		let menu_note = bm.note.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
+		});
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			super::menus::bookmark_row(app, id, ev.x, ev.y, ea, menu_note.clone());
 		});
 		ui.on(r.del, EventKind::Click, move |app: &mut Tern, ev| {
 			ev.stop();

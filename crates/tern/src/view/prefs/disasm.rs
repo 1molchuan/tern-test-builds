@@ -71,20 +71,20 @@ fn general(app: &mut Tern) {
 			} else {
 				probe.detail.clone()
 			};
-			let (pill_text, pill_cls) = if probe.available {
+			let (pill_text, tone_cls) = if probe.available {
 				let label = match &probe.version {
 					Some(ver) if !ver.is_empty() => format!("Ready · {ver}"),
 					_ => String::from("Ready"),
 				};
-				(label, "da-probe-pill is-ok")
+				(label, "is-ok")
 			} else if probe.provisionable {
-				(String::from("Auto-provision"), "da-probe-pill is-warn")
+				(String::from("Auto-provision"), "is-warn")
 			} else {
-				(String::from("Not found"), "da-probe-pill is-off")
+				(String::from("Not found"), "is-off")
 			};
 			let ctl = row(app, sec, title, &hint);
 			let ui = &mut app.ui;
-			ui!(ui, ctl => <span class={pill_cls}>{pill_text}</span>);
+			ui!(ui, ctl => <span class="da-probe-pill" class={tone_cls}>{pill_text}</span>);
 		}
 	}
 }

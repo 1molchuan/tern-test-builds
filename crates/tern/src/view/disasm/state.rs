@@ -443,6 +443,31 @@ pub struct DrawerState {
 	pub rendered_rev: u64,
 }
 
+/// Which draggable resize handle is currently being dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeTarget {
+	/// Left navigator sidebar ↔ stage divider.
+	Side,
+	/// Primary ↔ companion split divider inside `.da-stage`.
+	Stage,
+	/// Stage ↔ right inspector sheet divider.
+	Inspector,
+	/// Main workspace row ↔ bottom drawer divider.
+	Drawer,
+}
+
+/// Active pointer-capture drag state for one `.da-resizer` handle.
+#[derive(Clone, Copy, Debug)]
+pub struct ResizeDrag {
+	/// Which divider is being dragged.
+	pub target:      ResizeTarget,
+	/// Pointer viewport coordinate (`x` for vertical dividers, `y` for
+	/// horizontal dividers) at drag start.
+	pub start_coord: f32,
+	/// Persisted panel size or split ratio at drag start.
+	pub start_value: f32,
+}
+
 /// Mounted per-pane state for one `DisasmBlock` in Tern's stage.
 pub struct DisasmView {
 	/// Owning pane id.
@@ -455,6 +480,10 @@ pub struct DisasmView {
 	pub status_pill:    NodeId,
 	/// Header mode segmented host.
 	pub mode_host:      NodeId,
+	/// Header split toggle button.
+	pub split_btn:      NodeId,
+	/// Header pane swap button (visible while split is open).
+	pub swap_btn:       NodeId,
 	/// Header slice selector host (visible for Fat Mach-O).
 	pub slice_host:     NodeId,
 	/// Header dirty dot & save button.
@@ -467,12 +496,22 @@ pub struct DisasmView {
 	pub navband_tip:    NodeId,
 	/// Main row `.da-main` (sidebar + stage + inspector).
 	pub main_row:       NodeId,
+	/// Sidebar ↔ stage draggable resizer.
+	pub side_resizer:   NodeId,
 	/// Stage `.da-stage` (primary + optional synced split).
 	pub stage:          NodeId,
 	/// Primary stage slot.
 	pub primary_slot:   NodeId,
+	/// Primary ↔ split companion draggable resizer.
+	pub stage_resizer:  NodeId,
 	/// Companion split slot.
 	pub split_slot:     NodeId,
+	/// Stage ↔ inspector draggable resizer.
+	pub insp_resizer:   NodeId,
+	/// Main row ↔ bottom drawer draggable resizer.
+	pub drawer_resizer: NodeId,
+	/// Active resizer pointer drag, if any.
+	pub resize_drag:    Option<ResizeDrag>,
 	/// Floating glass modal overlay host `.da-modal-host`.
 	pub modal_host:     NodeId,
 	/// Footer status bar `.da-foot` (current EA, segment, file offset, function,

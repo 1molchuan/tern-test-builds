@@ -14,10 +14,13 @@ use std::{
 
 use stencil_disasm::{BytesChunk, DisasmOp, PatchedByte, SegmentInfo};
 use stencil_hash::HashMap;
-use stencil_ui::{EventKind, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{EventKind, NodeId, PointerButton, ScrollBlock, Ui, ui};
 
 use super::{ActiveModal, BackendPhase, DisasmView, HexState, PendingKind};
-use crate::{session::disasm::DisasmBlock, view::Tern};
+use crate::{
+	session::disasm::{DisasmBlock, PrimaryMode},
+	view::Tern,
+};
 
 /// Bytes displayed per hex row.
 const BYTES_PER_ROW: usize = 16;
@@ -37,6 +40,9 @@ struct HexDom {
 	mode_btn:          NodeId,
 	readout:           NodeId,
 	addr_col_hdr:      NodeId,
+	only_btn:          NodeId,
+	swap_btn:          NodeId,
+	close_btn:         NodeId,
 	last_sig:          Option<HexRenderSig>,
 	last_cursor_ea:    u64,
 	last_requested_ea: Option<u64>,
@@ -76,6 +82,21 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 					class="btn sm da-hex-patch"
 					title="Patch bytes at the current address"
 				>{"Patch Bytes…"}</button>
+				<button
+					ref=only_btn
+					class="btn sm quiet da-pane-act hidden"
+					title="Maximize Hex view"
+				>{"Only Hex"}</button>
+				<button
+					ref=swap_btn
+					class="btn sm quiet da-pane-act hidden"
+					title="Swap split panes"
+				>{"Swap ⇄"}</button>
+				<button
+					ref=close_btn
+					class="btn sm quiet da-pane-act hidden"
+					title="Close split view"
+				>{"Close ×"}</button>
 			</div>
 			<div class="da-hex-cols" aria-hidden="true">
 				<span ref=addr_col_hdr class="da-hex-col-addr">{"Address"}</span>
@@ -93,6 +114,9 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 		mode_btn:          r.mode_btn,
 		readout:           r.readout,
 		addr_col_hdr:      r.addr_col_hdr,
+		only_btn:          r.only_btn,
+		swap_btn:          r.swap_btn,
+		close_btn:         r.close_btn,
 		last_sig:          None,
 		last_cursor_ea:    0,
 		last_requested_ea: None,
@@ -117,6 +141,20 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 		super::open_modal(app, id, ActiveModal::PatchBytes { ea, hex_input });
 	});
 
+	// Split arrangement controls.
+	ui.on(r.only_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::maximize_view(app, id, PrimaryMode::Hex);
+	});
+	ui.on(r.swap_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::swap_panes(app, id);
+	});
+	ui.on(r.close_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::close_split(app, id);
+	});
+
 	// Auto-fetch previous/next 2048-byte chunk when wheel scrolling reaches the
 	// edges.
 	ui.on(r.body, EventKind::Wheel, move |app: &mut Tern, ev| {
@@ -129,7 +167,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 
 /// Synchronizes the hex view header, byte rows, ASCII gutter, and selection
 /// state.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
+pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	let (Some(root), Some(body)) = (view.hex.root, view.hex.body) else {
 		return;
 	};
@@ -165,12 +203,36 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
 		patches_hash,
 	};
 
-	let Some((mode_btn, readout, addr_col_hdr, prev_sig, prev_cursor_ea)) = ui
-		.state::<HexDom>(root)
-		.map(|d| (d.mode_btn, d.readout, d.addr_col_hdr, d.last_sig.clone(), d.last_cursor_ea))
+	let Some((
+		mode_btn,
+		readout,
+		addr_col_hdr,
+		only_btn,
+		swap_btn,
+		close_btn,
+		prev_sig,
+		prev_cursor_ea,
+	)) = ui.state::<HexDom>(root).map(|d| {
+		(
+			d.mode_btn,
+			d.readout,
+			d.addr_col_hdr,
+			d.only_btn,
+			d.swap_btn,
+			d.close_btn,
+			d.last_sig.clone(),
+			d.last_cursor_ea,
+		)
+	})
 	else {
 		return;
 	};
+
+	// Keep split-pane header actions synced with block layout.
+	let in_split = block.split_open && block.mode != PrimaryMode::Hex;
+	ui.toggle_class(only_btn, "hidden", !in_split);
+	ui.toggle_class(swap_btn, "hidden", !in_split);
+	ui.toggle_class(close_btn, "hidden", !in_split);
 
 	if prev_sig.as_ref() == Some(&sig) && view.hex.rendered_rev == view.hex.rev {
 		return;
@@ -365,7 +427,7 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 		let addr_label = format_row_label(view, row_ea, file_offsets, bitness);
 
 		let r = ui!(ui, body =>
-			<div class={if row_has_cur { "da-hex-row is-cur-row" } else { "da-hex-row" }}>
+			<div class="da-hex-row" class:is-cur-row={row_has_cur}>
 				<span class="da-hex-addr">{addr_label}</span>
 				<span ref=hex_cells class="da-hex-bytes"/>
 				<span ref=ascii_cells class="da-hex-ascii">
@@ -391,23 +453,17 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 			};
 
 			let Some(b) = byte else {
-				ui!(ui, r.hex_cells => <span class="da-hex-b is-empty">{"  "}</span>);
+				ui!(ui, r.hex_cells => <span class="da-hex-b da-hex-byte is-empty">{"  "}</span>);
 				ui!(ui, r.ascii_cells => <span class="da-hex-ch is-empty">{" "}</span>);
 				continue;
 			};
 
 			let patch = patches.get(&byte_ea).copied();
 			let is_print = (0x20..=0x7e).contains(&b);
-			let flags = ByteCellFlags {
-				is_cur:       byte_ea == cursor_ea,
-				is_sel:       sel.is_some_and(|(s, e)| byte_ea >= s && byte_ea <= e),
-				is_patched:   patch.is_some(),
-				is_zero:      b == 0,
-				is_printable: is_print,
-			};
-
-			let hex_cls = byte_cell_class("da-hex-b", ByteCellFlags { is_printable: false, ..flags });
-			let asc_cls = byte_cell_class("da-hex-ch", flags);
+			let is_cur = byte_ea == cursor_ea;
+			let is_sel = sel.is_some_and(|(s, e)| byte_ea >= s && byte_ea <= e);
+			let is_patched = patch.is_some();
+			let is_zero = b == 0;
 
 			let hex_text = format!("{b:02x}");
 			let asc_text = if is_print {
@@ -416,9 +472,27 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 				String::from(".")
 			};
 
-			let h_node = ui!(ui, r.hex_cells => <span class={hex_cls.as_str()}>{hex_text}</span>).root;
-			let a_node =
-				ui!(ui, r.ascii_cells => <span class={asc_cls.as_str()}>{asc_text}</span>).root;
+			let h_node = ui!(ui, r.hex_cells =>
+				<span
+					class="da-hex-b da-hex-byte"
+					class:is-zero={is_zero}
+					class:is-cur={is_cur}
+					class:is-sel={is_sel}
+					class:is-patched={is_patched}
+				>{hex_text}</span>
+			)
+			.root;
+			let a_node = ui!(ui, r.ascii_cells =>
+				<span
+					class="da-hex-ch"
+					class:is-printable={is_print}
+					class:is-nonprint={!is_print}
+					class:is-cur={is_cur}
+					class:is-sel={is_sel}
+					class:is-patched={is_patched}
+				>{asc_text}</span>
+			)
+			.root;
 
 			if let Some(p) = patch {
 				let tip = format!(
@@ -470,42 +544,67 @@ fn bind_byte_click(ui: &mut Ui<Tern>, node: NodeId, id: u64, byte_ea: u64) {
 			super::sync_ea(app, id, byte_ea);
 		}
 	});
+
+	ui.on(node, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Secondary {
+			return;
+		}
+		ev.stop();
+		ev.prevent();
+		let mut moved_cursor = false;
+		if let Some(view) = app.stage.disasm_mut(id) {
+			let in_sel = view
+				.hex
+				.selection
+				.is_some_and(|(s, e)| byte_ea >= s && byte_ea <= e);
+			if !in_sel {
+				view.hex.selection = Some((byte_ea, byte_ea));
+				view.hex.rev = view.hex.rev.wrapping_add(1);
+				moved_cursor = true;
+			}
+			let root = view.root;
+			app.ui.focus(root);
+		}
+		if moved_cursor {
+			super::sync_ea(app, id, byte_ea);
+		}
+		let (hex_sel, ascii_sel) = app
+			.stage
+			.disasm(id)
+			.map_or_else(|| (String::new(), String::new()), |v| selection_strings(v, byte_ea));
+		super::menus::hex_byte(app, id, ev.x, ev.y, byte_ea, &hex_sel, &ascii_sel);
+	});
 }
 
 // ---------------------------------------------------------------------------
 // Formatting, offset mapping & patch prefill helpers
 // ---------------------------------------------------------------------------
 
-/// Visual state flags for one byte cell in the hex or ASCII column.
-#[derive(Clone, Copy)]
-struct ByteCellFlags {
-	is_cur:       bool,
-	is_sel:       bool,
-	is_patched:   bool,
-	is_zero:      bool,
-	is_printable: bool,
-}
-
-fn byte_cell_class(base: &str, flags: ByteCellFlags) -> String {
-	let mut cls = String::from(base);
-	if flags.is_zero {
-		cls.push_str(" is-zero");
+fn selection_strings(view: &DisasmView, fallback_ea: u64) -> (String, String) {
+	let (start, count) = match view.hex.selection {
+		Some((s, e)) if e >= s => {
+			let len = e.saturating_sub(s).saturating_add(1).min(256) as usize;
+			(s, len)
+		},
+		_ => (fallback_ea, 1),
+	};
+	let mut hex_out = String::new();
+	let mut asc_out = String::new();
+	for i in 0..count {
+		let Some(b) = byte_at(&view.hex.chunk, start.saturating_add(i as u64)) else {
+			break;
+		};
+		if !hex_out.is_empty() {
+			hex_out.push(' ');
+		}
+		let _ = write!(hex_out, "{b:02x}");
+		if (0x20..=0x7e).contains(&b) {
+			asc_out.push(b as char);
+		} else {
+			asc_out.push('.');
+		}
 	}
-	if flags.is_printable {
-		cls.push_str(" is-printable");
-	} else if base == "da-hex-ch" {
-		cls.push_str(" is-nonprint");
-	}
-	if flags.is_sel {
-		cls.push_str(" is-sel");
-	}
-	if flags.is_cur {
-		cls.push_str(" is-cur");
-	}
-	if flags.is_patched {
-		cls.push_str(" is-patched");
-	}
-	cls
+	(hex_out, asc_out)
 }
 
 fn format_row_label(view: &DisasmView, row_ea: u64, file_offsets: bool, bitness: u32) -> String {

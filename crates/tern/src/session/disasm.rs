@@ -144,6 +144,8 @@ pub struct Bookmark {
 
 /// Default left navigator sidebar width (px).
 pub const DEFAULT_SIDE_WIDTH: f32 = 264.0;
+/// Default primary/split ratio when the companion split is open.
+pub const DEFAULT_SPLIT_RATIO: f32 = 0.55;
 /// Default right inspector sheet width (px).
 pub const DEFAULT_INSPECTOR_WIDTH: f32 = 296.0;
 /// Default bottom drawer height (px).
@@ -170,6 +172,13 @@ pub struct DisasmBlock {
 	/// What the companion split shows.
 	#[serde(default)]
 	pub split_companion: SplitCompanion,
+	/// Primary pane width fraction (`0.2..=0.8`) when split is open.
+	#[serde(default = "default_split_ratio")]
+	pub split_ratio:     f32,
+	/// Whether primary and split companion panes are visually swapped
+	/// (`flex-direction: row-reverse` on `.da-stage`).
+	#[serde(default)]
+	pub split_swapped:   bool,
 	/// Active tab in the left navigator sidebar.
 	#[serde(default)]
 	pub side_tab:        SideTab,
@@ -216,6 +225,10 @@ const fn default_true() -> bool {
 	true
 }
 
+const fn default_split_ratio() -> f32 {
+	DEFAULT_SPLIT_RATIO
+}
+
 const fn default_side_width() -> f32 {
 	DEFAULT_SIDE_WIDTH
 }
@@ -247,6 +260,8 @@ impl DisasmBlock {
 			mode,
 			split_open: settings.split_pseudocode,
 			split_companion: SplitCompanion::Pseudo,
+			split_ratio: DEFAULT_SPLIT_RATIO,
+			split_swapped: false,
 			side_tab: SideTab::Functions,
 			side_collapsed: false,
 			side_width: DEFAULT_SIDE_WIDTH,
@@ -270,6 +285,40 @@ impl DisasmBlock {
 			.file_name()
 			.and_then(|n| n.to_str())
 			.unwrap_or("Binary")
+	}
+
+	/// Clamped primary pane fraction (`0.2..=0.8`) when split is open.
+	pub const fn clamped_split_ratio(&self) -> f32 {
+		self.split_ratio.clamp(0.2, 0.8)
+	}
+
+	/// Effective `(linear, graph, pseudo, hex)` visibility flags for the
+	/// current `(mode, split_open, split_companion)` layout.
+	///
+	/// When `split_open` is `false`, strictly one surface is visible and fills
+	/// 100% of `.da-stage`. When `split_open` is `true`, `primary_slot` always
+	/// displays `Linear` or `Graph` and `split_slot` always displays `Pseudo`
+	/// or `Hex` (preventing empty or duplicate slots).
+	pub const fn visible_surfaces(&self) -> (bool, bool, bool, bool) {
+		if !self.split_open {
+			return (
+				matches!(self.mode, PrimaryMode::Linear),
+				matches!(self.mode, PrimaryMode::Graph),
+				matches!(self.mode, PrimaryMode::Pseudo),
+				matches!(self.mode, PrimaryMode::Hex),
+			);
+		}
+		let graph = matches!(self.mode, PrimaryMode::Graph);
+		let linear = !graph;
+		let hex = match self.mode {
+			PrimaryMode::Hex => true,
+			PrimaryMode::Pseudo => false,
+			PrimaryMode::Linear | PrimaryMode::Graph => {
+				matches!(self.split_companion, SplitCompanion::Hex)
+			},
+		};
+		let pseudo = !hex;
+		(linear, graph, pseudo, hex)
 	}
 }
 

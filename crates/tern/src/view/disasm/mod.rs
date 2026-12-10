@@ -21,6 +21,7 @@ pub mod hex;
 pub mod inspector;
 pub mod keys;
 pub mod linear;
+pub mod menus;
 pub mod modals;
 pub mod navband;
 pub mod pseudo;
@@ -41,20 +42,23 @@ use stencil_disasm::{
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	AttrValue, EventKind, InlineStyle, NodeId, Ui,
-	css::{Length, Property},
+	AttrValue, EventKind, InlineStyle, NodeId, PointerButton, Ui,
+	css::{Length, Property, Value},
 	ui,
 };
 
 pub use self::state::{
 	ActiveModal, BackendPhase, DisasmManager, DisasmView, DrawerState, GraphState, HexState,
-	InspectorState, LINEAR_PAGE_ROWS, LinearState, PendingKind, PseudoState, ReplEntry,
-	SidebarState,
+	InspectorState, LINEAR_PAGE_ROWS, LinearState, PendingKind, PseudoState, ReplEntry, ResizeDrag,
+	ResizeTarget, SidebarState,
 };
 use super::Tern;
 use crate::session::{
 	Pane,
-	disasm::{Bookmark, DisasmBlock, DrawerTab, PrimaryMode, SideTab, SplitCompanion},
+	disasm::{
+		Bookmark, DEFAULT_DRAWER_HEIGHT, DEFAULT_INSPECTOR_WIDTH, DEFAULT_SIDE_WIDTH,
+		DEFAULT_SPLIT_RATIO, DisasmBlock, DrawerTab, PrimaryMode, SideTab, SplitCompanion,
+	},
 	file::{FileRef, Open, Where},
 	hosts,
 };
@@ -119,13 +123,16 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 					<span ref=slice_host class="da-slice-host"/>
 					<span ref=status_pill class="da-status-pill">{"Loading…"}</span>
 				</div>
-				<div ref=mode_host class="da-mode-seg"/>
+				<div class="da-head-center">
+					<div ref=mode_host class="da-mode-seg"/>
+					<button ref=split_btn class="btn sm quiet da-btn-split" title="Toggle split view">{"◫"}</button>
+					<button ref=swap_btn class="btn sm quiet da-btn-swap hidden" title="Swap left and right panes">{"⇄"}</button>
+				</div>
 				<div class="da-head-acts">
-					<button ref=split_btn class="btn sm da-btn-split" title="Toggle synced Pseudocode split">{"◫ Split"}</button>
-					<button ref=jump_btn class="btn sm quiet" title="Jump anywhere (G)">{"G"}</button>
-					<button ref=xref_btn class="btn sm quiet" title="Cross-references (X)">{"X"}</button>
-					<button ref=insp_btn class="btn sm quiet" title="Toggle Inspector (])">{"Info"}</button>
-					<button ref=repl_btn class="btn sm quiet" title="Toggle Python REPL & Log (⌘J)">{"REPL"}</button>
+					<button ref=jump_btn class="btn sm quiet" title="Jump anywhere (G)">{"Jump"}</button>
+					<button ref=xref_btn class="btn sm quiet" title="Cross-references (X)">{"Xrefs"}</button>
+					<button ref=insp_btn class="btn sm quiet da-btn-insp" title="Toggle Inspector (])">{"Info"}</button>
+					<button ref=repl_btn class="btn sm quiet da-btn-repl" title="Toggle Python REPL & Log (⌘J)">{"REPL"}</button>
 					<button ref=save_btn class="btn sm quiet" title="Save database (⌘S)">{"Save"}</button>
 					<button ref=raw_btn class="btn sm quiet" title="Open raw Hex / Metadata view">{"Raw"}</button>
 				</div>
@@ -133,12 +140,16 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 			<div ref=nav_host class="da-nav-slot"/>
 			<div ref=main_row class="da-main">
 				<div ref=side_host class="da-side-slot"/>
+				<div ref=side_resizer class="da-resizer da-resizer-v" role="separator" aria-orientation="vertical" title="Drag to resize sidebar (double-click to reset)"/>
 				<div ref=stage class="da-stage">
 					<div ref=primary_slot class="da-primary-slot"/>
+					<div ref=stage_resizer class="da-resizer da-resizer-v" role="separator" aria-orientation="vertical" title="Drag to resize split (double-click to reset)"/>
 					<div ref=split_slot class="da-split-slot"/>
 				</div>
+				<div ref=insp_resizer class="da-resizer da-resizer-v" role="separator" aria-orientation="vertical" title="Drag to resize inspector (double-click to reset)"/>
 				<div ref=insp_host class="da-insp-slot"/>
 			</div>
+			<div ref=drawer_resizer class="da-resizer da-resizer-h" role="separator" aria-orientation="horizontal" title="Drag to resize drawer (double-click to reset)"/>
 			<div ref=drawer_host class="da-drawer-slot"/>
 			<div ref=foot class="da-foot"/>
 			<div ref=modal_host class="da-modal-host"/>
@@ -147,6 +158,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 
 	// Wire header buttons
 	ui.on(r.split_btn, EventKind::Click, move |app: &mut Tern, _| toggle_split(app, id));
+	ui.on(r.swap_btn, EventKind::Click, move |app: &mut Tern, _| swap_panes(app, id));
 	ui.on(r.jump_btn, EventKind::Click, move |app: &mut Tern, _| {
 		open_modal(app, id, ActiveModal::Jump { query: String::new(), selected: 0 });
 	});
@@ -158,6 +170,12 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 	ui.on(r.repl_btn, EventKind::Click, move |app: &mut Tern, _| toggle_drawer(app, id, None));
 	ui.on(r.save_btn, EventKind::Click, move |app: &mut Tern, _| save_db(app, id));
 	ui.on(r.raw_btn, EventKind::Click, move |app: &mut Tern, _| open_raw_file(app, id));
+
+	// Wire draggable resize handles
+	wire_resizer(ui, r.side_resizer, id, ResizeTarget::Side);
+	wire_resizer(ui, r.stage_resizer, id, ResizeTarget::Stage);
+	wire_resizer(ui, r.insp_resizer, id, ResizeTarget::Inspector);
+	wire_resizer(ui, r.drawer_resizer, id, ResizeTarget::Drawer);
 
 	// Mode segmented buttons in header
 	for mode in [PrimaryMode::Linear, PrimaryMode::Graph, PrimaryMode::Pseudo, PrimaryMode::Hex] {
@@ -180,7 +198,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 
 	let (navband_root, navband_canvas, navband_tip) = navband::mount(ui, r.nav_host, id);
 
-	let mut linear_state = LinearState { row_height: 19.0, ..LinearState::default() };
+	let mut linear_state = LinearState { row_height: 20.0, ..LinearState::default() };
 	let mut graph_state = GraphState::default();
 	let mut pseudo_state = PseudoState::default();
 	let mut hex_state = HexState::default();
@@ -203,15 +221,22 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 		head: r.head,
 		status_pill: r.status_pill,
 		mode_host: r.mode_host,
+		split_btn: r.split_btn,
+		swap_btn: r.swap_btn,
 		slice_host: r.slice_host,
 		save_btn: r.save_btn,
 		navband_root,
 		navband_canvas,
 		navband_tip,
 		main_row: r.main_row,
+		side_resizer: r.side_resizer,
 		stage: r.stage,
 		primary_slot: r.primary_slot,
+		stage_resizer: r.stage_resizer,
 		split_slot: r.split_slot,
+		insp_resizer: r.insp_resizer,
+		drawer_resizer: r.drawer_resizer,
+		resize_drag: None,
 		modal_host: r.modal_host,
 		foot: r.foot,
 		path: block.path.clone(),
@@ -342,99 +367,140 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Synchronizes a single mounted [`DisasmView`] against its persisted
-/// [`DisasmBlock`].
-fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
-	// Status pill text & tone
-	let (status_text, status_cls) = match &view.phase {
-		BackendPhase::Starting => (String::from("Starting backend…"), "da-status-pill is-busy"),
-		BackendPhase::Working(p) => {
-			let pct = p.percent.map_or_else(String::new, |v| format!(" {v}%"));
-			(format!("{}{pct}", p.phase), "da-status-pill is-busy")
-		},
-		BackendPhase::Ready => {
-			let label = if view.meta.backend_label.is_empty() {
-				view
-					.active_backend
-					.map_or("Ready", BackendId::label)
-					.to_owned()
-			} else {
-				view.meta.backend_label.clone()
-			};
-			(label, "da-status-pill is-ready")
-		},
-		BackendPhase::Fallback(_) => (String::from("Static Only"), "da-status-pill is-warn"),
-	};
-	ui.set_text(view.status_pill, &status_text);
-	ui.set_attr(view.status_pill, "class", status_cls);
-
-	// Dirty indicator on Save button
-	ui.toggle_class(view.save_btn, "is-dirty", view.dirty);
-	ui.set_text(view.save_btn, if view.dirty { "Save ●" } else { "Save" });
-
-	// Active mode button highlight
-	for child in ui.children(view.mode_host).to_vec() {
-		let active = ui
-			.attr(child, "data-mode")
-			.and_then(AttrValue::text)
-			.as_deref()
-			== Some(block.mode.code());
-		ui.toggle_class(child, "on", active);
-	}
-
-	// Fat Mach-O slice selector pill
-	ui.clear_children(view.slice_host);
-	if let Some(fat) = &view.meta.fat {
-		for slice in &fat.slices {
-			let is_cur = slice.arch == fat.slice.arch;
-			let arch = slice.arch.clone();
-			let id = view.id;
-			let btn = ui!(ui, view.slice_host =>
-				<button class={if is_cur { "da-slice-pill on" } else { "da-slice-pill" }}>{slice.arch.clone()}</button>
-			)
-			.root;
-			ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
-				switch_slice(app, id, arch.clone());
-			});
+/// Wires pointer-captured drag resizing and double-click default reset onto a
+/// `.da-resizer` handle.
+fn wire_resizer(ui: &mut Ui<Tern>, node: NodeId, id: u64, target: ResizeTarget) {
+	ui.on(node, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
 		}
+		let Some(start_value) = app
+			.session
+			.pane(id)
+			.and_then(Pane::disasm)
+			.map(|b| match target {
+				ResizeTarget::Side => b.side_width.clamp(180.0, 460.0),
+				ResizeTarget::Stage => b.clamped_split_ratio(),
+				ResizeTarget::Inspector => b.inspector_width.clamp(220.0, 520.0),
+				ResizeTarget::Drawer => b.drawer_height.clamp(120.0, 480.0),
+			})
+		else {
+			return;
+		};
+		let start_coord = match target {
+			ResizeTarget::Drawer => ev.y,
+			ResizeTarget::Side | ResizeTarget::Stage | ResizeTarget::Inspector => ev.x,
+		};
+		if let Some(view) = app.stage.disasm_mut(id) {
+			view.resize_drag = Some(ResizeDrag { target, start_coord, start_value });
+		}
+		app.ui.set_pointer_capture(node);
+		app.ui.add_class(node, "is-dragging");
+		ev.prevent();
+		ev.stop();
+	});
+
+	ui.on(node, EventKind::PointerMove, move |app: &mut Tern, ev| {
+		let Some((drag, stage_node)) = app.stage.disasm(id).and_then(|v| {
+			v.resize_drag
+				.filter(|d| d.target == target)
+				.map(|d| (d, v.stage))
+		}) else {
+			return;
+		};
+		let z = app.ui.zoom_of(node).at_least(0.01);
+		let stage_w = app.ui.rect(stage_node).w;
+		let updated = if let Some(pane) = app.session.pane_mut(id)
+			&& let Some(b) = pane.disasm_mut()
+		{
+			match target {
+				ResizeTarget::Side => {
+					b.side_width = (drag.start_value + z.local(ev.x - drag.start_coord))
+						.clamp(180.0, 460.0)
+						.round();
+				},
+				ResizeTarget::Stage => {
+					if stage_w > 1.0 {
+						let sign = if b.split_swapped { -1.0 } else { 1.0 };
+						let delta = sign * (ev.x - drag.start_coord) / stage_w;
+						b.split_ratio = (drag.start_value + delta).clamp(0.2, 0.8);
+					}
+				},
+				ResizeTarget::Inspector => {
+					b.inspector_width = (drag.start_value + z.local(drag.start_coord - ev.x))
+						.clamp(220.0, 520.0)
+						.round();
+				},
+				ResizeTarget::Drawer => {
+					b.drawer_height = (drag.start_value + z.local(drag.start_coord - ev.y))
+						.clamp(120.0, 480.0)
+						.round();
+				},
+			}
+			Some(b.clone())
+		} else {
+			None
+		};
+		if let Some(block) = updated
+			&& let Some(view) = app.stage.disasm(id)
+		{
+			apply_panel_sizes(&mut app.ui, view, &block);
+		}
+	});
+
+	for end_kind in [EventKind::PointerUp, EventKind::PointerCancel, EventKind::LostPointerCapture] {
+		ui.on(node, end_kind, move |app: &mut Tern, _| {
+			let ended = app
+				.stage
+				.disasm_mut(id)
+				.and_then(|v| v.resize_drag.take_if(|d| d.target == target))
+				.is_some();
+			if ended {
+				app.ui.remove_class(node, "is-dragging");
+				app.ui.release_pointer_capture();
+				app.render();
+			}
+		});
 	}
 
-	// Layout classes & panel visibility
-	let show_split =
-		block.split_open && matches!(block.mode, PrimaryMode::Linear | PrimaryMode::Graph);
-	ui.toggle_class(view.root, "side-collapsed", block.side_collapsed);
-	ui.toggle_class(view.root, "has-split", show_split);
-	ui.toggle_class(view.root, "has-inspector", block.inspector_open);
-	ui.toggle_class(view.root, "has-drawer", block.drawer_open);
+	ui.on(node, EventKind::DblClick, move |app: &mut Tern, ev| {
+		ev.stop();
+		if let Some(pane) = app.session.pane_mut(id)
+			&& let Some(b) = pane.disasm_mut()
+		{
+			match target {
+				ResizeTarget::Side => b.side_width = DEFAULT_SIDE_WIDTH,
+				ResizeTarget::Stage => b.split_ratio = DEFAULT_SPLIT_RATIO,
+				ResizeTarget::Inspector => b.inspector_width = DEFAULT_INSPECTOR_WIDTH,
+				ResizeTarget::Drawer => b.drawer_height = DEFAULT_DRAWER_HEIGHT,
+			}
+		}
+		app.render();
+	});
+}
 
-	// Position primary & companion views cleanly in their slots
-	if let Some(n) = view.linear.root {
-		ui.toggle_class(n, "hidden", block.mode != PrimaryMode::Linear);
-	}
-	if let Some(n) = view.graph.root {
-		let show_graph = block.mode == PrimaryMode::Graph
-			|| (show_split && block.split_companion == SplitCompanion::CallGraph);
-		ui.toggle_class(n, "hidden", !show_graph);
-	}
-	if let Some(n) = view.pseudo.root {
-		let show_pseudo = block.mode == PrimaryMode::Pseudo
-			|| (show_split && block.split_companion == SplitCompanion::Pseudo);
-		ui.toggle_class(n, "hidden", !show_pseudo);
-	}
-	if let Some(n) = view.hex.root {
-		let show_hex = block.mode == PrimaryMode::Hex
-			|| (show_split && block.split_companion == SplitCompanion::Hex);
-		ui.toggle_class(n, "hidden", !show_hex);
-	}
-	ui.toggle_class(
-		view.split_slot,
-		"hidden",
-		!show_split && matches!(block.mode, PrimaryMode::Linear | PrimaryMode::Graph),
-	);
-	ui.toggle_class(
+/// Applies flex ratios and explicit widths/heights to the resizable workspace
+/// panels (`sidebar`, `primary_slot`/`split_slot`, `inspector`, `drawer`).
+fn apply_panel_sizes(ui: &mut Ui<Tern>, view: &DisasmView, block: &DisasmBlock) {
+	let (primary_grow, split_grow) = if block.split_open {
+		let r = block.clamped_split_ratio();
+		(r, 1.0 - r)
+	} else {
+		(1.0, 1.0)
+	};
+	ui.set_style(
 		view.primary_slot,
-		"hidden",
-		matches!(block.mode, PrimaryMode::Pseudo | PrimaryMode::Hex),
+		InlineStyle::new()
+			.with(Property::FlexGrow, Value::Number(primary_grow))
+			.with(Property::FlexShrink, Value::Number(1.0))
+			.with(Property::FlexBasis, Length::Px(0.0)),
+	);
+	ui.set_style(
+		view.split_slot,
+		InlineStyle::new()
+			.with(Property::FlexGrow, Value::Number(split_grow))
+			.with(Property::FlexShrink, Value::Number(1.0))
+			.with(Property::FlexBasis, Length::Px(0.0)),
 	);
 
 	if let Some(side_root) = view.sidebar.root {
@@ -461,6 +527,105 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 				.with(Property::Height, Length::Px(block.drawer_height.clamp(120.0, 480.0))),
 		);
 	}
+}
+
+/// Synchronizes a single mounted [`DisasmView`] against its persisted
+/// [`DisasmBlock`].
+fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
+	// Status pill text & tone
+	let (status_text, is_busy, is_ready, is_warn) = match &view.phase {
+		BackendPhase::Starting => (String::from("Starting…"), true, false, false),
+		BackendPhase::Working(p) => {
+			let pct = p.percent.map_or_else(String::new, |v| format!(" {v}%"));
+			(format!("{}{pct}", p.phase), true, false, false)
+		},
+		BackendPhase::Ready => {
+			let label = if view.meta.backend_label.is_empty() {
+				view
+					.active_backend
+					.map_or("Ready", BackendId::label)
+					.to_owned()
+			} else {
+				view.meta.backend_label.clone()
+			};
+			(label, false, true, false)
+		},
+		BackendPhase::Fallback(_) => (String::from("Static"), false, false, true),
+	};
+	ui.set_text(view.status_pill, &status_text);
+	ui.toggle_class(view.status_pill, "is-busy", is_busy);
+	ui.toggle_class(view.status_pill, "is-ready", is_ready);
+	ui.toggle_class(view.status_pill, "is-warn", is_warn);
+
+	// Dirty indicator on Save button
+	ui.toggle_class(view.save_btn, "is-dirty", view.dirty);
+	ui.set_text(view.save_btn, if view.dirty { "Save ●" } else { "Save" });
+
+	// Active mode button highlight
+	for child in ui.children(view.mode_host).to_vec() {
+		let active = ui
+			.attr(child, "data-mode")
+			.and_then(AttrValue::text)
+			.as_deref()
+			== Some(block.mode.code());
+		ui.toggle_class(child, "on", active);
+	}
+
+	// Fat Mach-O slice selector pill
+	ui.clear_children(view.slice_host);
+	if let Some(fat) = &view.meta.fat {
+		for slice in &fat.slices {
+			let is_cur = slice.arch == fat.slice.arch;
+			let arch = slice.arch.clone();
+			let id = view.id;
+			let btn = ui!(ui, view.slice_host =>
+				<button class="da-slice-pill" class:on={is_cur}>{slice.arch.clone()}</button>
+			)
+			.root;
+			ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
+				switch_slice(app, id, arch.clone());
+			});
+		}
+	}
+
+	// Layout classes & panel visibility (clean 1-pane or 2-pane split)
+	let (show_linear, show_graph, show_pseudo, show_hex) = block.visible_surfaces();
+	let show_split = block.split_open;
+	let show_primary_slot = show_linear || show_graph;
+	let show_split_slot = show_pseudo || show_hex;
+
+	ui.toggle_class(view.root, "side-collapsed", block.side_collapsed);
+	ui.toggle_class(view.root, "has-split", show_split);
+	ui.toggle_class(view.root, "has-inspector", block.inspector_open);
+	ui.toggle_class(view.root, "has-drawer", block.drawer_open);
+	ui.toggle_class(view.stage, "is-swapped", show_split && block.split_swapped);
+	ui.toggle_class(view.split_btn, "on", show_split);
+	ui.toggle_class(view.swap_btn, "hidden", !show_split);
+	ui.toggle_class(view.swap_btn, "on", show_split && block.split_swapped);
+
+	// Position primary & companion views cleanly in their slots
+	if let Some(n) = view.linear.root {
+		ui.toggle_class(n, "hidden", !show_linear);
+	}
+	if let Some(n) = view.graph.root {
+		ui.toggle_class(n, "hidden", !show_graph);
+	}
+	if let Some(n) = view.pseudo.root {
+		ui.toggle_class(n, "hidden", !show_pseudo);
+	}
+	if let Some(n) = view.hex.root {
+		ui.toggle_class(n, "hidden", !show_hex);
+	}
+	ui.toggle_class(view.primary_slot, "hidden", !show_primary_slot);
+	ui.toggle_class(view.split_slot, "hidden", !show_split_slot);
+
+	// Resizer visibility
+	ui.toggle_class(view.side_resizer, "hidden", block.side_collapsed);
+	ui.toggle_class(view.stage_resizer, "hidden", !show_split);
+	ui.toggle_class(view.insp_resizer, "hidden", !block.inspector_open);
+	ui.toggle_class(view.drawer_resizer, "hidden", !block.drawer_open);
+
+	apply_panel_sizes(ui, view, block);
 
 	// Footer status bar
 	let seg_name = view
@@ -995,12 +1160,13 @@ fn sync_to_ea(app: &mut Tern, id: u64, ea: u64, center_linear: bool) {
 		b.cursor_ea = ea;
 	}
 
-	let (mode, split_open, split_comp, il_level) = app
+	let (_show_linear, show_graph, show_pseudo, show_hex, il_level) = app
 		.session
 		.pane(id)
 		.and_then(Pane::disasm)
-		.map_or((PrimaryMode::Linear, false, SplitCompanion::Pseudo, None), |b| {
-			(b.mode, b.split_open, b.split_companion, b.il_level.clone())
+		.map_or((true, false, false, false, None), |b| {
+			let (l, g, p, h) = b.visible_surfaces();
+			(l, g, p, h, b.il_level.clone())
 		});
 
 	let (is_ready, func_ea, need_cfg, need_pseudo) = if let Some(view) = app.stage.disasm_mut(id) {
@@ -1008,16 +1174,14 @@ fn sync_to_ea(app: &mut Tern, id: u64, ea: u64, center_linear: bool) {
 		view.current_func_ea = fea;
 		pseudo::update_synced_lines(&mut view.pseudo, ea);
 		view.pseudo.rev = view.pseudo.rev.wrapping_add(1);
-		let need_cfg = mode == PrimaryMode::Graph
-			&& fea.is_some_and(|f| view.graph.cfg.as_ref().is_none_or(|c| c.func_ea != f));
-		let show_pseudo =
-			mode == PrimaryMode::Pseudo || (split_open && split_comp == SplitCompanion::Pseudo);
+		let need_cfg =
+			show_graph && fea.is_some_and(|f| view.graph.cfg.as_ref().is_none_or(|c| c.func_ea != f));
 		let need_pseudo = show_pseudo
 			&& fea.is_some_and(|f| {
 				view.pseudo.func.as_ref().is_none_or(|p| p.func_ea != f)
 					&& view.pseudo.loading_ea != Some(f)
 			});
-		if mode == PrimaryMode::Graph && !need_cfg {
+		if show_graph && !need_cfg {
 			graph::focus_ea(view, ea);
 		}
 		(view.phase == BackendPhase::Ready, fea, need_cfg, need_pseudo)
@@ -1038,7 +1202,6 @@ fn sync_to_ea(app: &mut Tern, id: u64, ea: u64, center_linear: bool) {
 		if need_pseudo && let Some(fea) = func_ea {
 			request_decompile(app, id, fea, il_level);
 		}
-		let show_hex = mode == PrimaryMode::Hex || (split_open && split_comp == SplitCompanion::Hex);
 		if show_hex {
 			let aligned = ea & !0xff;
 			submit_op(
@@ -1146,6 +1309,13 @@ pub fn set_mode(app: &mut Tern, id: u64, mode: PrimaryMode) {
 		&& let Some(b) = pane.disasm_mut()
 	{
 		b.mode = mode;
+		if b.split_open {
+			match mode {
+				PrimaryMode::Pseudo => b.split_companion = SplitCompanion::Pseudo,
+				PrimaryMode::Hex => b.split_companion = SplitCompanion::Hex,
+				PrimaryMode::Linear | PrimaryMode::Graph => {},
+			}
+		}
 	}
 	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
 	sync_to_ea(app, id, ea, true);
@@ -1172,21 +1342,180 @@ pub fn toggle_split(app: &mut Tern, id: u64) {
 		&& let Some(b) = pane.disasm_mut()
 	{
 		b.split_open = !b.split_open;
+		if b.split_open {
+			match b.mode {
+				PrimaryMode::Pseudo => b.split_companion = SplitCompanion::Pseudo,
+				PrimaryMode::Hex => b.split_companion = SplitCompanion::Hex,
+				PrimaryMode::Linear | PrimaryMode::Graph => {},
+			}
+		}
 	}
 	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
 	sync_to_ea(app, id, ea, false);
 }
 
-/// Sets the companion split view kind.
-pub fn set_split_companion(app: &mut Tern, id: u64, companion: SplitCompanion) {
+/// Swaps the left/right order of the primary and split companion panes.
+pub fn swap_panes(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.split_swapped = !b.split_swapped;
+	}
+	app.render();
+}
+
+/// Closes the companion split, leaving the single primary surface at 100%
+/// width.
+pub fn close_split(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.split_open = false;
+		if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
+			b.mode = PrimaryMode::Linear;
+		}
+	}
+	app.render();
+}
+
+/// Switches to `mode` and closes the split so that single view fills 100% of
+/// `.da-stage`.
+pub fn maximize_view(app: &mut Tern, id: u64, mode: PrimaryMode) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.mode = mode;
+		b.split_open = false;
+	}
+	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
+	sync_to_ea(app, id, ea, true);
+}
+
+/// Target surface accepted by [`set_secondary_mode`] (accepts either a
+/// [`SplitCompanion`] or a [`PrimaryMode`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecondaryTarget {
+	/// Companion view (`Pseudo`, `Hex`, `CallGraph`).
+	Companion(SplitCompanion),
+	/// Primary view mode to show alongside the active view in split mode.
+	Mode(PrimaryMode),
+}
+
+impl From<SplitCompanion> for SecondaryTarget {
+	fn from(value: SplitCompanion) -> Self {
+		Self::Companion(value)
+	}
+}
+
+impl From<PrimaryMode> for SecondaryTarget {
+	fn from(value: PrimaryMode) -> Self {
+		Self::Mode(value)
+	}
+}
+
+/// Opens the companion split with `target` (`SplitCompanion` or `PrimaryMode`).
+pub fn set_secondary_mode(app: &mut Tern, id: u64, target: impl Into<SecondaryTarget>) {
+	let target = target.into();
 	if let Some(pane) = app.session.pane_mut(id)
 		&& let Some(b) = pane.disasm_mut()
 	{
 		b.split_open = true;
-		b.split_companion = companion;
+		match target {
+			SecondaryTarget::Companion(SplitCompanion::CallGraph) => {
+				b.mode = PrimaryMode::Graph;
+				if matches!(b.split_companion, SplitCompanion::CallGraph) {
+					b.split_companion = SplitCompanion::Pseudo;
+				}
+			},
+			SecondaryTarget::Companion(companion) => {
+				b.split_companion = companion;
+				if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
+					b.mode = PrimaryMode::Linear;
+				}
+			},
+			SecondaryTarget::Mode(PrimaryMode::Pseudo) => {
+				b.split_companion = SplitCompanion::Pseudo;
+				if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
+					b.mode = PrimaryMode::Linear;
+				}
+			},
+			SecondaryTarget::Mode(PrimaryMode::Hex) => {
+				b.split_companion = SplitCompanion::Hex;
+				if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
+					b.mode = PrimaryMode::Linear;
+				}
+			},
+			SecondaryTarget::Mode(mode @ (PrimaryMode::Linear | PrimaryMode::Graph)) => {
+				match b.mode {
+					PrimaryMode::Pseudo => b.split_companion = SplitCompanion::Pseudo,
+					PrimaryMode::Hex => b.split_companion = SplitCompanion::Hex,
+					PrimaryMode::Linear | PrimaryMode::Graph => {},
+				}
+				b.mode = mode;
+			},
+		}
 	}
 	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
 	sync_to_ea(app, id, ea, false);
+}
+
+/// Sets the companion split view kind (alias for [`set_secondary_mode`]).
+pub fn set_split_companion(app: &mut Tern, id: u64, companion: SplitCompanion) {
+	set_secondary_mode(app, id, companion);
+}
+
+/// Toggles display of raw opcode bytes in Linear Disassembly.
+pub fn toggle_show_bytes(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.show_bytes = !b.show_bytes;
+	}
+	app.render();
+}
+
+/// Toggles demangled symbol names across sidebar, inspector, and views.
+pub fn toggle_demangle(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.demangle = !b.demangle;
+	}
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
+		view.inspector.rev = view.inspector.rev.wrapping_add(1);
+	}
+	app.render();
+}
+
+/// Toggles an IDA-style locked token highlight for `ident`.
+pub fn toggle_lock_highlight(app: &mut Tern, id: u64, ident: String) {
+	if let Some(view) = app.stage.disasm_mut(id) {
+		if let Some(idx) = view
+			.linear
+			.locked_highlights
+			.iter()
+			.position(|h| h == &ident)
+		{
+			view.linear.locked_highlights.remove(idx);
+		} else {
+			view.linear.locked_highlights.push(ident);
+		}
+		view.pseudo.rev = view.pseudo.rev.wrapping_add(1);
+	}
+	app.render();
+}
+
+/// Clears active and locked token highlights across Linear, Graph, and
+/// Pseudocode.
+pub fn clear_all_highlights(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.linear.highlight = None;
+		view.linear.locked_highlights.clear();
+		view.pseudo.highlight = None;
+		view.pseudo.rev = view.pseudo.rev.wrapping_add(1);
+	}
+	app.render();
 }
 
 /// Switches left sidebar navigator tab.

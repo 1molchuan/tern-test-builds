@@ -6,13 +6,16 @@
 //! double-click jump to callees/globals, and quick local variable rename (`N`)
 //! / retype (`Y`).
 
-use stencil_disasm::{DecompiledFunc, TokenKind};
+use stencil_disasm::{DecompiledFunc, DisasmOp, TokenKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, Key, NodeId, PointerButton, ScrollBlock, Ui, ui};
 
-use super::{ActiveModal, BackendPhase, DisasmView, PseudoState};
+use super::{ActiveModal, BackendPhase, DisasmView, PendingKind, PseudoState};
 use crate::{
-	session::{Pane, disasm::DisasmBlock},
+	session::{
+		Pane,
+		disasm::{DisasmBlock, PrimaryMode},
+	},
 	view::Tern,
 };
 
@@ -88,8 +91,11 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		view.pseudo.rev,
 		view.pseudo.loading_ea,
 		view.current_func_ea,
+		view.pseudo.func.is_none().then_some(view.cursor_ea),
 		&block.il_level,
 		&view.meta.capabilities.il_levels,
+		block.mode as u8,
+		block.split_open,
 		matches!(view.phase, BackendPhase::Ready),
 	));
 	if sig == view.pseudo.rendered_rev {
@@ -139,14 +145,46 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 			<span class="da-pseudo-title" title={title_tip}>{title_text}</span>
 		</div>
 	);
+	let in_split = block.split_open && block.mode != PrimaryMode::Pseudo;
 	let r = ui!(ui, head =>
 		<div class="da-pseudo-controls">
 			<div ref=pills class="da-il-pills"/>
 			<button ref=refresh_btn class="btn sm quiet da-pseudo-refresh" title="Refresh decompilation" aria-label="Refresh decompilation">
 				<i:refresh/>
 			</button>
+			<button
+				ref=only_btn
+				class="btn sm quiet da-pane-act"
+				class:hidden={!in_split}
+				title="Maximize Pseudocode view"
+			>{"Only Pseudo"}</button>
+			<button
+				ref=swap_btn
+				class="btn sm quiet da-pane-act"
+				class:hidden={!in_split}
+				title="Swap split panes"
+			>{"Swap ⇄"}</button>
+			<button
+				ref=close_btn
+				class="btn sm quiet da-pane-act"
+				class:hidden={!in_split}
+				title="Close split view"
+			>{"Close ×"}</button>
 		</div>
 	);
+
+	ui.on(r.only_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::maximize_view(app, id, PrimaryMode::Pseudo);
+	});
+	ui.on(r.swap_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::swap_panes(app, id);
+	});
+	ui.on(r.close_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::close_split(app, id);
+	});
 
 	// IL level switcher pills (e.g. Pseudocode/Microcode, HLIL/MLIL/LLIL,
 	// Decompiler)
@@ -257,12 +295,12 @@ fn render_body(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, block: &Disas
 
 	let code = ui!(ui, body => <div class="da-pseudo-code"/>).root;
 	let func_ea = func.func_ea;
-	let func_sig = func.signature.clone();
 	let mut first_synced: Option<NodeId> = None;
 
 	for line in &func.lines {
 		let line_no = line.line;
 		let line_ea = resolve_line_ea(func, line_no, line.ea);
+		let ea_for_menu = line_ea.unwrap_or(func_ea);
 		let is_sync = view.pseudo.synced_lines.contains(&line_no);
 		let is_active = view.pseudo.active_line == Some(line_no);
 
@@ -296,52 +334,47 @@ fn render_body(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, block: &Disas
 			let kind = tok.kind;
 			let tok_text = tok.text.clone();
 
-			if ident.is_some() || target.is_some() || kind == TokenKind::Variable {
-				if let Some(ident_key) = ident {
-					ui.on(span, EventKind::Click, move |app: &mut Tern, _| {
-						let next = app
-							.stage
-							.disasm(id)
-							.and_then(|v| v.pseudo.highlight.as_deref())
-							.is_none_or(|cur| cur != ident_key)
-							.then(|| ident_key.clone());
-						super::set_highlight(app, id, next);
-					});
-				}
-				if let Some(target_ea) = target {
-					ui.on(span, EventKind::DblClick, move |app: &mut Tern, ev| {
-						ev.stop();
-						super::jump_to(app, id, target_ea);
-					});
-				}
-				let sig_clone = func_sig.clone();
+			if let Some(ident_key) = ident {
+				ui.on(span, EventKind::Click, move |app: &mut Tern, _| {
+					let next = app
+						.stage
+						.disasm(id)
+						.and_then(|v| v.pseudo.highlight.as_deref())
+						.is_none_or(|cur| cur != ident_key)
+						.then(|| ident_key.clone());
+					super::set_highlight(app, id, next);
+				});
+			}
+			if let Some(target_ea) = target {
+				ui.on(span, EventKind::DblClick, move |app: &mut Tern, ev| {
+					ev.stop();
+					super::jump_to(app, id, target_ea);
+				});
+			}
+			if !tok_text.trim().is_empty() {
 				ui.on(span, EventKind::PointerDown, move |app: &mut Tern, ev| {
 					if ev.button != PointerButton::Secondary {
 						return;
 					}
 					ev.stop();
 					ev.prevent();
-					if kind == TokenKind::Variable {
-						super::open_modal(app, id, ActiveModal::Rename {
-							target:    tok_text.clone(),
-							lvar_func: Some(func_ea),
-							old_name:  tok_text.clone(),
-							value:     tok_text.clone(),
-						});
-					} else if let Some(target_ea) = target {
-						super::open_modal(app, id, ActiveModal::Rename {
-							target:    format!("0x{target_ea:x}"),
-							lvar_func: None,
-							old_name:  tok_text.clone(),
-							value:     tok_text.clone(),
-						});
-					} else if kind == TokenKind::TypeName {
-						super::open_modal(app, id, ActiveModal::SetType {
-							target:        format!("0x{func_ea:x}"),
-							is_local_type: false,
-							value:         sig_clone.clone(),
-						});
+					if let Some(v) = app.stage.disasm_mut(id) {
+						v.pseudo.active_line = Some(line_no);
+						v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
 					}
+					if let Some(ea) = line_ea {
+						super::sync_ea(app, id, ea);
+					}
+					super::menus::pseudo_line(
+						app,
+						id,
+						ev.x,
+						ev.y,
+						ea_for_menu,
+						Some(tok_text.as_str()),
+						Some(kind),
+						target,
+					);
 				});
 			}
 		}
@@ -358,21 +391,21 @@ fn render_body(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, block: &Disas
 			}
 		});
 
-		if let Some(ea) = line_ea {
-			ui.on(row.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
-				if ev.button != PointerButton::Secondary {
-					return;
-				}
-				ev.stop();
-				ev.prevent();
-				super::open_modal(app, id, ActiveModal::Comment {
-					ea,
-					repeatable: false,
-					kind: Some(String::from("pseudo")),
-					value: String::new(),
-				});
-			});
-		}
+		ui.on(row.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			if let Some(v) = app.stage.disasm_mut(id) {
+				v.pseudo.active_line = Some(line_no);
+				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
+			}
+			if let Some(ea) = line_ea {
+				super::sync_ea(app, id, ea);
+			}
+			super::menus::pseudo_line(app, id, ev.x, ev.y, ea_for_menu, None, None, None);
+		});
 	}
 
 	if let Some(sync_node) = first_synced {
@@ -412,6 +445,41 @@ fn render_empty(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, block: &Disa
 				);
 				ui.on(r.btn, EventKind::Click, move |app: &mut Tern, _| {
 					super::request_decompile(app, id, fea, il.clone());
+					app.render();
+				});
+			} else if view.cursor_ea != 0 {
+				let ea = view.cursor_ea;
+				let ea_label = view.fmt_ea(ea);
+				let il_create = block.il_level.clone();
+				let il_decomp = block.il_level.clone();
+				let r = ui!(ui, body =>
+					<div class="da-pseudo-empty">
+						<span class="da-pseudo-empty-msg">
+							{format!("No function defined at {ea_label}.")}
+						</span>
+						<div class="da-pseudo-empty-acts">
+							<button
+								ref=create_btn
+								class="btn sm tint"
+								title="Create a function at the current address and decompile it (P)"
+							>{format!("Create function at {ea_label} (P)")}</button>
+							<button
+								ref=decomp_btn
+								class="btn sm quiet"
+								title="Attempt decompilation at the current address"
+							>{"Decompile at cursor"}</button>
+						</div>
+					</div>
+				);
+				ui.on(r.create_btn, EventKind::Click, move |app: &mut Tern, ev| {
+					ev.stop();
+					super::submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
+					super::request_decompile(app, id, ea, il_create.clone());
+					app.render();
+				});
+				ui.on(r.decomp_btn, EventKind::Click, move |app: &mut Tern, ev| {
+					ev.stop();
+					super::request_decompile(app, id, ea, il_decomp.clone());
 					app.render();
 				});
 			} else {

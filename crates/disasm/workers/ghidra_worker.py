@@ -107,13 +107,39 @@ _ROW_FOLDED = 6
 _ROW_POSTERIOR = 7
 
 _C_KEYWORDS = frozenset({
-    "auto", "break", "case", "char", "const", "continue", "default", "do",
-    "double", "else", "enum", "extern", "float", "for", "goto", "if",
-    "inline", "int", "long", "register", "restrict", "return", "short",
-    "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
-    "unsigned", "void", "volatile", "while", "bool", "true", "false",
-    "NULL", "nullptr", "_Bool",
+    "auto", "break", "case", "const", "continue", "default", "do",
+    "else", "enum", "extern", "for", "goto", "if",
+    "inline", "register", "restrict", "return",
+    "sizeof", "static", "struct", "switch", "typedef", "union",
+    "volatile", "while", "true", "false",
+    "NULL", "nullptr",
 })
+_C_TYPE_WORDS = frozenset({
+    "void", "bool", "_Bool", "char", "short", "int", "long", "signed", "unsigned",
+    "float", "double", "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t",
+    "int64_t", "uint64_t", "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t",
+    "byte", "word", "dword", "qword", "uint", "ulong", "ushort", "uchar",
+    "undefined", "undefined1", "undefined2", "undefined4", "undefined8", "undefined16",
+    "code", "pointer", "BOOL", "BYTE", "WORD", "DWORD", "QWORD", "HANDLE", "PVOID", "LPVOID",
+})
+_ASM_KEYWORDS = frozenset({
+    "ptr", "byte", "word", "dword", "qword", "oword", "tbyte", "fword",
+    "xmmword", "ymmword", "zmmword", "short", "near", "far", "offset",
+})
+_ASM_CHUNK_RE = re.compile(
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|-?0x[0-9a-fA-F]+\b|\b[0-9][0-9a-fA-F]*[hH]\b|\b[0-9]+\b|[A-Za-z_.@?$][A-Za-z0-9_.@?$]*|\s+|.)'
+)
+_C_CHUNK_RE = re.compile(
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|0x[0-9a-fA-F]+[uUlL]*|\b[0-9]+[uUlL]*\b|[A-Za-z_][A-Za-z0-9_]*|::|->|<<|>>|<=|>=|==|!=|&&|\|\||\s+|.)'
+)
+
+
+def _strip_ctrl(text):
+    """Strip any stray ASCII control bytes (< 0x20 except tab) from emitted token text."""
+    s = str(text)
+    if not s or all(ord(c) >= 0x20 or c == "\t" for c in s):
+        return s
+    return "".join(c for c in s if ord(c) >= 0x20 or c == "\t")
 
 
 def _jclass_opt(name):
@@ -731,7 +757,7 @@ _HELPERS = (
 
 
 def _tok(text, kind="plain", target=None, ident=None):
-    t = {"text": str(text), "kind": kind}
+    t = {"text": _strip_ctrl(text), "kind": kind}
     if target is not None:
         t["target"] = int(target)
     if ident is not None:
@@ -789,6 +815,55 @@ def _symbol_token_for_addr(addr, fallback_text=None):
     return _tok(text, "import" if is_imp else "address", target=ea)
 
 
+def _tokenize_asm_text(text, op_refs, tokens):
+    """Sub-tokenize a plain/compound operand string into semantic disassembly tokens."""
+    program = _program()
+    symtab = program.getSymbolTable()
+    for m in _ASM_CHUNK_RE.finditer(_strip_ctrl(text)):
+        part = m.group(0)
+        if not part:
+            continue
+        if part.isspace():
+            tokens.append(_tok(part, "plain"))
+            continue
+        if part[0] in ('"', "'"):
+            tokens.append(_tok(part, "string_lit"))
+            continue
+        if part[0].isdigit() or (part.startswith("-0x") and len(part) > 3):
+            target_ea = None
+            kind = "immediate"
+            for ref in op_refs:
+                to_addr = ref.getToAddress()
+                if to_addr is not None and to_addr.getAddressSpace().isMemorySpace():
+                    target_ea = _addr_ea(to_addr)
+                    kind = "import" if _is_import_address(to_addr) else "address"
+                    break
+            tokens.append(_tok(part, kind, target=target_ea))
+            continue
+        if all(ch in "[](),+-*:#$@=>!~^&|<>." for ch in part):
+            tokens.append(_tok(part, "punctuation"))
+            continue
+        low = part.lower()
+        if low in _ASM_KEYWORDS:
+            tokens.append(_tok(part, "keyword"))
+            continue
+        if program.getRegister(part) is not None or program.getRegister(part.upper()) is not None:
+            tokens.append(_tok(part, "register", ident=f"reg:{low}"))
+            continue
+        target_ea = None
+        is_imp = False
+        for sym in symtab.getGlobalSymbols(part):
+            a = sym.getAddress()
+            if a is not None and a.getAddressSpace().isMemorySpace():
+                target_ea = _addr_ea(a)
+                is_imp = _is_import_address(a)
+                break
+        if target_ea is not None:
+            tokens.append(_tok(part, "import" if is_imp else "symbol", target=target_ea, ident=f"sym:{part}"))
+        else:
+            tokens.append(_tok(part, "symbol"))
+
+
 def _tokenize_operand_item(item, op_refs, tokens):
     """Recursively convert one element of Ghidra's operand representation list into Tokens."""
     if item is None:
@@ -823,7 +898,7 @@ def _tokenize_operand_item(item, op_refs, tokens):
         return
     # Character or String or LabelString / VariableOffset
     cls_name = type(item).__name__
-    text = str(item)
+    text = _strip_ctrl(item)
     if not text:
         return
     if "LabelString" in cls_name:
@@ -847,14 +922,7 @@ def _tokenize_operand_item(item, op_refs, tokens):
     if all(ch in "[](),+-*:#$@=>!~^&|<>. " for ch in text):
         tokens.append(_tok(text, "punctuation"))
         return
-    # Fallback text: check if it matches a register or hex literal
-    if _program().getRegister(text) is not None:
-        tokens.append(_tok(text, "register", ident=f"reg:{text.lower()}"))
-        return
-    if text.startswith("0x") or text.startswith("-0x") or text.isdigit():
-        tokens.append(_tok(text, "immediate"))
-        return
-    tokens.append(_tok(text, "symbol"))
+    _tokenize_asm_text(text, op_refs, tokens)
 
 
 def _string_preview_from_refs(ins):
@@ -910,7 +978,7 @@ def _format_instruction_line(ins, row_idx, seg_name):
                     _tokenize_operand_item(item, op_refs, tokens)
             else:
                 op_str = str(ins.getDefaultOperandRepresentation(i))
-                tokens.append(_tok(op_str, "plain"))
+                _tokenize_asm_text(op_str, op_refs, tokens)
 
     # Determine intra-function or direct jump branch target
     branch_to = None
@@ -972,6 +1040,10 @@ def _format_data_line(data, row_idx, seg_name):
             if isinstance(val, Address) and val.getAddressSpace().isMemorySpace():
                 tokens.append(_symbol_token_for_addr(val, rep))
             elif isinstance(val, Scalar):
+                tokens.append(_tok(rep, "immediate"))
+            elif (rep.startswith('"') and rep.endswith('"')) or (rep.startswith("'") and rep.endswith("'")):
+                tokens.append(_tok(rep, "string_lit"))
+            elif rep.startswith("0x") or rep.startswith("-0x") or rep.rstrip("hH").isdigit():
                 tokens.append(_tok(rep, "immediate"))
             else:
                 tokens.append(_tok(rep, "plain"))
@@ -1289,7 +1361,11 @@ def _materialize_linear_row(cache, row_idx):
         "label": None,
         "tokens": [
             _tok("db", "directive"),
-            _tok(f" {size} dup(?)", "plain"),
+            _tok(" ", "plain"),
+            _tok(str(size), "immediate"),
+            _tok(" ", "plain"),
+            _tok("dup", "directive"),
+            _tok("(?)", "punctuation"),
             _tok(f"  ; 0x{ea:x}..0x{ea + size:x} ({size} unexplored bytes)", "comment"),
         ],
         "comment": None,
@@ -2073,6 +2149,8 @@ def _classify_clang_token(tok, text):
         return "plain", None, None
     if stripped in _C_KEYWORDS:
         return "keyword", None, None
+    if stripped in _C_TYPE_WORDS:
+        return "type_name", None, f"type:{stripped}"
     if stripped.startswith('"') or stripped.startswith("'"):
         return "string_lit", None, None
     if stripped.startswith("0x") or stripped.startswith("-0x") or stripped.isdigit():
@@ -2080,6 +2158,70 @@ def _classify_clang_token(tok, text):
     if all(ch in "[](){};,+-*/%&|^!~=<>?:." for ch in stripped):
         return "punctuation", None, None
     return "plain", None, None
+
+
+def _tokenize_c_line(raw):
+    """Fallback C syntax tokenizer when Ghidra ClangToken markup is unavailable."""
+    cleaned = _strip_ctrl(raw)
+    if not cleaned:
+        return []
+    out = []
+    # Split off trailing // comment outside quotes
+    cmt_idx = -1
+    in_q = None
+    esc = False
+    for idx, ch in enumerate(cleaned):
+        if esc:
+            esc = False
+            continue
+        if in_q is not None:
+            if ch == "\\":
+                esc = True
+            elif ch == in_q:
+                in_q = None
+            continue
+        if ch in ('"', "'"):
+            in_q = ch
+        elif ch == "/" and idx + 1 < len(cleaned) and cleaned[idx + 1] == "/":
+            cmt_idx = idx
+            break
+    code_part = cleaned[:cmt_idx] if cmt_idx >= 0 else cleaned
+    cmt_part = cleaned[cmt_idx:] if cmt_idx >= 0 else ""
+
+    after_member = False
+    for m in _C_CHUNK_RE.finditer(code_part):
+        part = m.group(0)
+        if part.isspace():
+            out.append(_tok(part, "plain"))
+            continue
+        if part in (".", "->"):
+            out.append(_tok(part, "punctuation"))
+            after_member = True
+            continue
+        if part[0] in ('"', "'"):
+            out.append(_tok(part, "string_lit"))
+            after_member = False
+            continue
+        if part[0].isdigit():
+            out.append(_tok(part, "immediate"))
+            after_member = False
+            continue
+        if part[0].isalpha() or part[0] == "_":
+            if after_member:
+                out.append(_tok(part, "field", ident=f"field:{part}"))
+            elif part in _C_KEYWORDS:
+                out.append(_tok(part, "keyword"))
+            elif part in _C_TYPE_WORDS:
+                out.append(_tok(part, "type_name", ident=f"type:{part}"))
+            else:
+                out.append(_tok(part, "plain"))
+            after_member = False
+            continue
+        out.append(_tok(part, "punctuation"))
+        after_member = False
+    if cmt_part:
+        out.append(_tok(cmt_part, "comment"))
+    return out
 
 
 def _walk_clang_lines_fallback(markup):
@@ -2261,7 +2403,7 @@ def _rpc_decompile(params):
             lines_out.append({
                 "line": line_idx,
                 "ea": func_ea if line_idx == 0 else None,
-                "tokens": [_tok(raw, "plain")],
+                "tokens": _tokenize_c_line(raw),
             })
 
     return {
