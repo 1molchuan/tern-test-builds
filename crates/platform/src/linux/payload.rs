@@ -63,7 +63,7 @@ impl Payload {
 				.flavors
 				.push((Cow::Borrowed(HTML), Arc::from(html.as_bytes())));
 		}
-		if let Some(png) = data.image.as_ref().and_then(encode_png) {
+		if let Some(png) = data.image.as_ref().and_then(crate::clipboard_png::encode) {
 			payload.flavors.push((Cow::Borrowed(PNG), Arc::from(png)));
 		}
 		if !data.files.is_empty() {
@@ -258,19 +258,6 @@ fn parse_uris(list: &str) -> (Vec<PathBuf>, Vec<String>) {
 		}
 	}
 	(files, urls)
-}
-
-/// `image` as an RGBA PNG.
-fn encode_png(image: &Image) -> Option<Vec<u8>> {
-	let len = image.width as usize * image.height as usize;
-	let mut png = Vec::new();
-	if let Err(err) =
-		stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png)
-	{
-		tracing::warn!(error = %err, "cannot encode the clipboard image");
-		return None;
-	}
-	Some(png)
 }
 
 /// A PNG as an image at scale 1.

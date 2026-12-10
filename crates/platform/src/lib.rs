@@ -264,6 +264,8 @@ mod associations;
 pub mod audio;
 #[cfg(feature = "camera")]
 pub mod camera;
+#[cfg(not(target_os = "android"))]
+mod clipboard_png;
 #[cfg_attr(
 	target_os = "macos",
 	allow(

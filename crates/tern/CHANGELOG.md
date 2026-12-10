@@ -78,6 +78,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Copying an SVG from the image viewer keeps the vector for apps that accept it and gives other apps a sharper image when zoomed in
+- High-density images copied from the viewer keep their original size in apps that read image density
 - A busy DevTools window no longer holds up drawing or input in the window it inspects
 - Large `ls` listings return to the prompt faster and show filenames in a scrollable table; Raw still shows every entry
 - Views with many copies of the same icon take less work to draw, including the first time they appear
@@ -86,6 +87,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Pasting a large screenshot into a chat keeps its pixels instead of switching to JPEG
 - Moving the caret through a word in a chat draft no longer pushes the last word onto an extra line
 - The answers in an agent chat's question and sign-in sheets no longer draw their radio or icon over their label
 - A choice's menu in omp's settings sheet or window no longer opens under the settings below it: it draws as glass over them and takes clicks and scrolling

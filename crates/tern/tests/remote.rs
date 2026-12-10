@@ -1106,9 +1106,13 @@ fn a_pasted_image_reaches_a_program_there_that_reads_no_pastes_as_a_file_on_the_
 	});
 	view::stage::focus_grid(&mut app);
 	let pixels: Arc<[Rgba8]> = Arc::from(vec![Rgba8::new(255, 0, 0, 255); 4]);
-	let mut png = Vec::new();
-	stencil_image::encode_png(2, 2, &pixels, &mut png).expect("a PNG");
-	let image = Image { width: 2, height: 2, scale: 1.0, pixels, template: false };
+	let image = Image {
+		width:    2,
+		height:   2,
+		scale:    2.0,
+		pixels:   Arc::clone(&pixels),
+		template: false,
+	};
 	let data = ClipboardData { image: Some(image), ..ClipboardData::default() };
 	assert!(Doc::paste(&mut app, &data), "the pane takes the paste");
 
@@ -1121,7 +1125,19 @@ fn a_pasted_image_reaches_a_program_there_that_reads_no_pastes_as_a_file_on_the_
 	let path = typed
 		.strip_suffix(' ')
 		.unwrap_or_else(|| panic!("a path and a space, as a drop types: {typed:?}"));
-	assert_eq!(std::fs::read(path).expect("the saved image"), png, "{path}");
+	let bytes = std::fs::read(path).expect("the saved image");
+	let saved =
+		stencil_image::decode(stencil_image::Format::Png, &bytes, stencil_image::Limits::NONE)
+			.expect("a PNG");
+	assert_eq!((saved.width, saved.height), (2, 2));
+	assert_eq!(saved.pixels.as_slice(), pixels.as_ref());
+	assert_eq!(
+		stencil_image::info(&bytes)
+			.expect("PNG metadata")
+			.density
+			.map(f32::round),
+		Some(144.0)
+	);
 }
 
 #[test]

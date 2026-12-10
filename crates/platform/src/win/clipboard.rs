@@ -328,7 +328,7 @@ fn offer(data: &ClipboardData, mut put: impl FnMut(u32, &[u8])) {
 		put(register(stencil_input::SVG_FLAVOR), svg);
 	}
 	if let Some(image) = &data.image {
-		if let Some(png) = encode_png(image) {
+		if let Some(png) = crate::clipboard_png::encode(image) {
 			put(FORMATS.png, &png);
 		}
 		for (format, v5) in [(CF_DIBV5, true), (CF_DIB, false)] {
@@ -493,16 +493,6 @@ fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
 	Some((image.width, image.height, image.pixels))
 }
 
-/// `image` as an RGBA PNG; `None` when it has too few pixels.
-fn encode_png(image: &Image) -> Option<Vec<u8>> {
-	let len = image.width as usize * image.height as usize;
-	let mut png = Vec::new();
-	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png)
-		.inspect_err(|e| tracing::warn!(error = %e, "cannot encode the clipboard PNG"))
-		.ok()?;
-	Some(png)
-}
-
 /// A packed DIB's size and straight-alpha pixels: 24-bit (`BI_RGB`) and
 /// 32-bit (`BI_RGB` or `BI_BITFIELDS`) bitmaps, bottom-up or top-down,
 /// after any color table. 32-bit alpha is taken as straight; a bitmap
@@ -595,9 +585,10 @@ fn encode_dib(image: &Image, v5: bool) -> Option<Vec<u8>> {
 	field(1 | (32 << 16));
 	field(if v5 { BI_BITFIELDS } else { BI_RGB });
 	field((pixels.len() * 4) as u32);
-	// Resolution, colors used and important.
-	for _ in 0..4 {
-		field(0);
+	// Signed X/Y pixels per metre, then colors used and important.
+	let ppm = stencil_image::pixels_per_meter(image.scale).min(i32::MAX as u32);
+	for value in [ppm, ppm, 0, 0] {
+		field(value);
 	}
 	if v5 {
 		// Red, green, blue and alpha masks, then `LCS_sRGB`.
@@ -735,11 +726,11 @@ mod tests {
 	}
 
 	#[test]
-	fn dib_encoding_round_trips_straight_alpha() {
+	fn dib_encoding_preserves_density_and_straight_alpha() {
 		let image = Image {
 			width:    2,
 			height:   2,
-			scale:    1.0,
+			scale:    2.0,
 			pixels:   Arc::from(
 				&[
 					Rgba8::from_u32(0xff00_0080),
@@ -752,6 +743,8 @@ mod tests {
 		};
 		for v5 in [true, false] {
 			let dib = encode_dib(&image, v5).unwrap();
+			assert_eq!(&dib[24..28], &5669_i32.to_le_bytes());
+			assert_eq!(&dib[28..32], &5669_i32.to_le_bytes());
 			assert_eq!(decode_dib(&dib), Some((2, 2, image.pixels.to_vec())));
 		}
 	}

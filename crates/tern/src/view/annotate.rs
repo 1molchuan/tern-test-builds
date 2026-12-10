@@ -59,7 +59,7 @@
 //! Done (⌘⏎) renders the picture as cropped with what was drawn over it, at
 //! its own pixels and transparency, and sends the program a `change` for
 //! the image node whose `value` is the new picture: `{mime, data, w, h}`,
-//! `data` base64, a PNG or a JPEG for a big photo
+//! `data` base64, a lossless PNG
 //! ([`super::window::encoded`]). Cancel drops it. An Escape nothing else
 //! takes (an op, the canvas's gesture or selection) closes an annotator
 //! with nothing drawn; after a drawing it arms Cancel as Discard, and a
@@ -1299,7 +1299,7 @@ fn change(size: [u32; 2], pixels: Option<PremulBitmap>) -> Result<Value, String>
 	let bitmap = pixels
 		.ok_or_else(|| export::ExportError::Raster { width, height }.to_string())?
 		.unpremultiply();
-	let (mime, bytes) = super::window::encoded(bitmap.width, bitmap.height, &bitmap.pixels, true)
+	let (mime, bytes) = super::window::encoded(bitmap.width, bitmap.height, &bitmap.pixels, None)
 		.ok_or_else(|| tr!("stage.annotate.the_picture_did_not_encode").into_owned())?;
 	Ok(json!({"mime": mime, "data": STANDARD.encode(bytes), "w": bitmap.width, "h": bitmap.height}))
 }
@@ -1412,9 +1412,10 @@ mod tests {
 		let bytes = STANDARD
 			.decode(value["data"].as_str().expect("base64 data"))
 			.expect("base64");
-		let format = stencil_image::Format::sniff(&bytes).expect("a picture");
+		assert_eq!(value["mime"], "image/png");
 		let back =
-			stencil_image::decode(format, &bytes, stencil_image::Limits::NONE).expect("it decodes");
+			stencil_image::decode(stencil_image::Format::Png, &bytes, stencil_image::Limits::NONE)
+				.expect("a PNG");
 		assert_eq!(
 			(value["w"].as_u64(), value["h"].as_u64()),
 			(Some(u64::from(back.width)), Some(u64::from(back.height)))

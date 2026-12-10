@@ -2,24 +2,19 @@
 //! (`public.utf8-plain-text`), HTML (`public.html`), a bitmap (PNG or TIFF
 //! read, PNG written), file URLs and raw flavors of any UTI.
 
-use objc2::{
-	AnyThread,
-	rc::Retained,
-	runtime::{AnyObject, ProtocolObject},
-};
+use objc2::{AnyThread, rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{
-	NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSPasteboard,
-	NSPasteboardItem, NSPasteboardType, NSPasteboardTypeHTML, NSPasteboardTypePNG,
-	NSPasteboardTypeString, NSPasteboardTypeTIFF, NSPasteboardWriting,
+	NSBitmapImageRep, NSPasteboard, NSPasteboardItem, NSPasteboardType, NSPasteboardTypeHTML,
+	NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSPasteboardWriting,
 };
 use objc2_core_graphics::{
 	CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo,
 	kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize, NSString, NSURL};
 use stencil_color::PremulRgba8;
 
-use super::{drag, menu};
+use super::drag;
 use crate::{ClipboardData, Image};
 
 /// Every flavor on the general pasteboard, the image (PNG, else TIFF)
@@ -119,16 +114,8 @@ pub fn write(data: &ClipboardData) {
 	};
 	set(data.text.as_deref(), string);
 	set(data.html.as_deref(), html);
-	if let Some(image) = &data.image {
-		if let Some(encoded) = encode(image) {
-			filled |= item.setData_forType(&encoded, png);
-		} else {
-			tracing::warn!(
-				width = image.width,
-				height = image.height,
-				"cannot encode the clipboard image"
-			);
-		}
+	if let Some(bytes) = data.image.as_ref().and_then(crate::clipboard_png::encode) {
+		filled |= item.setData_forType(&NSData::from_vec(bytes), png);
 	}
 	for (index, (kind, bytes)) in data.custom.iter().enumerate() {
 		if !data.custom[..index].iter().any(|(k, _)| k == kind) {
@@ -175,18 +162,6 @@ pub fn set_text(text: &str) {
 	// SAFETY: immutable AppKit pasteboard-type constant.
 	let kind = unsafe { NSPasteboardTypeString };
 	pasteboard.setString_forType(&NSString::from_str(text), kind);
-}
-
-/// `image` as PNG data, through the `NSBitmapImageRep` of its `NSImage`.
-fn encode(image: &Image) -> Option<Retained<NSData>> {
-	let rep = menu::image(image)?
-		.representations()
-		.firstObject()?
-		.downcast::<NSBitmapImageRep>()
-		.ok()?;
-	let properties = NSDictionary::<NSBitmapImageRepPropertyKey, AnyObject>::new();
-	// SAFETY: an empty properties dictionary is valid for every file type.
-	unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties) }
 }
 
 /// Decodes PNG or TIFF `data` (its first image) to straight-alpha sRGB RGBA8

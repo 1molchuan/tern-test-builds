@@ -251,9 +251,7 @@ impl Picture {
 		// Screenshots state their density: 144 dpi is a 2× Retina capture.
 		// Cameras' 300 dpi says nothing about how big to show the photo.
 		let per_point = match format {
-			Format::Png | Format::Tiff => info
-				.density
-				.map_or(1.0, |dpi| (f64::from(dpi) / 72.0).round().clamp(1.0, 3.0)),
+			Format::Png | Format::Tiff => f64::from(info.screen_scale()),
 			_ => 1.0,
 		};
 		let size = DVec2::new(f64::from(info.width), f64::from(info.height)) / per_point;
@@ -932,44 +930,20 @@ mod tests {
 		assert_eq!(ed.doc().records().shapes().len(), 0, "one step");
 	}
 
-	/// A PNG of `w`×`h` stating `dpi`.
-	fn png_at(w: u32, h: u32, dpi: f64) -> Vec<u8> {
-		fn crc(bytes: &[u8]) -> u32 {
-			let mut c = !0u32;
-			for &b in bytes {
-				c ^= u32::from(b);
-				for _ in 0..8 {
-					c = if c & 1 == 1 {
-						0xedb8_8320 ^ (c >> 1)
-					} else {
-						c >> 1
-					};
-				}
-			}
-			!c
-		}
+	/// A clipboard PNG with the image viewer's pixels per point.
+	fn png_at(w: u32, h: u32, scale: f64) -> Vec<u8> {
 		let mut png = Vec::new();
 		let pixels = vec![Rgba8::new(1, 2, 3, 255); (w * h) as usize];
-		stencil_image::encode_png(w, h, &pixels, &mut png).expect("encodes");
-		let ppm = (dpi / 0.0254).round() as u32;
-		let mut chunk = b"pHYs".to_vec();
-		chunk.extend(ppm.to_be_bytes());
-		chunk.extend(ppm.to_be_bytes());
-		chunk.push(1);
-		let mut insert = 9u32.to_be_bytes().to_vec();
-		insert.extend(&chunk);
-		insert.extend(crc(&chunk).to_be_bytes());
-		// After the signature (8) and IHDR (25).
-		png.splice(33..33, insert);
+		stencil_image::encode_png_at_scale(w, h, &pixels, scale, &mut png).expect("encodes");
 		png
 	}
 
 	#[test]
 	fn a_retina_screenshot_shows_at_its_point_size() {
-		let shot = decode(png_at(400, 200, 144.0));
+		let shot = decode(png_at(400, 200, 2.0));
 		assert_eq!((shot.width, shot.height, shot.size), (400, 200, DVec2::new(200.0, 100.0)));
-		let plain = decode(png_at(400, 200, 72.0));
-		assert_eq!(plain.size, DVec2::new(400.0, 200.0));
+		assert_eq!(decode(png_at(400, 200, 1.0)).size, DVec2::new(400.0, 200.0));
+		assert_eq!(decode(png_at(400, 200, 4.0)).size, DVec2::new(100.0, 50.0));
 		let mut ed = editor(Vec::new());
 		assert!(ed.paste(Paste::Pictures(vec![shot]), None, &mut Mono));
 		let Kind::Image(image) = &only(&ed).kind else {

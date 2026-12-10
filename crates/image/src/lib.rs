@@ -104,7 +104,9 @@ mod xpm;
 #[cfg(target_vendor = "apple")]
 pub use apple::decode_system;
 pub use decode::{decode, decode_page};
-pub use encode::{encode_bmp, encode_jpeg, encode_png, write_png};
+pub use encode::{
+	encode_bmp, encode_jpeg, encode_png, encode_png_at_scale, pixels_per_meter, write_png,
+};
 pub use frames::{Blend, Dispose, Frame, Frames, decode_frames};
 pub use info::{ColorType, Info, components, info, info_page, page_count, read as read_info};
 pub use jpeg::{Reduced, decode_reduced, thumbnail};
@@ -832,6 +834,19 @@ mod tests {
 		for limits in [Limits { side: 1, pixels: 2 }, Limits { side: 2, pixels: 1 }] {
 			assert_eq!(limits.probe(&png), None);
 			assert!(limits.decode_premul(&png).is_none());
+		}
+	}
+
+	#[test]
+	fn png_at_scale_keeps_the_point_size_and_exact_pixels() {
+		let pixels = [Rgba8([41, 90, 135, 47]), Rgba8([7, 0, 199, 255])];
+		for scale in [1.0, 2.0, 3.0] {
+			let mut bytes = Vec::new();
+			encode_png_at_scale(2, 1, &pixels, scale, &mut bytes).unwrap();
+			let header = info(&bytes).unwrap();
+			assert_eq!((header.width, header.height), (2, 1));
+			assert!((f64::from(header.density.unwrap()) - scale * 72.0).abs() <= 0.013);
+			assert_eq!(decode(Format::Png, &bytes, Limits::NONE).unwrap().pixels, pixels);
 		}
 	}
 

@@ -11,7 +11,7 @@
 //! pane of a restored session would otherwise delay the first frame). The
 //! first frame never waits for a shell's output or its scrollback.
 
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 #[cfg(native)]
 use stencil_math::DSize;
@@ -617,14 +617,6 @@ const PANE_FLAVORS: [&str; 9] = [
 	"image/webp",
 ];
 
-/// A copied PNG over this many bytes gives way to the JPEG beside it: a
-/// photo an app copied as a bitmap, which the system offers both ways.
-const BIG_PNG: usize = 4 << 20;
-
-/// The quality of the JPEG a photo copied in no type programs read is
-/// encoded as.
-const JPEG_QUALITY: u8 = 90;
-
 /// The clipboard's standard flavors, with [`PANE_FLAVORS`] as `custom`:
 /// what a pane's paste hands on ([`paste_pane`]). Read undecoded
 /// ([`stencil_window::Clipboard::data_undecoded`]): the image is decoded
@@ -665,7 +657,7 @@ pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathB
 /// paste even over the composer's selection, which goes first: omp can
 /// recognize protected content before it goes into the draft. It gets the
 /// picture as it was copied where that is a type
-/// programs read, not decoded and written out again ([`picture_copied`]);
+/// programs read, not decoded and written out again ([`paste_picture`]);
 /// the rare encode happens off the UI thread ([`hand_on`]). Without
 /// text or files, a program here that reads no pastes gets an empty paste
 /// it can answer by reading the clipboard; another machine's can't read
@@ -674,7 +666,7 @@ pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathB
 /// ([`Request::Paste`](crate::daemon::wire::Request::Paste)). Files pasted
 /// into another machine's pane are copied there first and pasted as their
 /// copies' paths ([`super::upload`]).
-pub(super) fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
+pub(super) fn paste_pane(app: &mut Tern, pane: u64, mut data: stencil_window::ClipboardData) {
 	#[cfg(native)]
 	if !data.files.is_empty() && !hosts::on_this_machine(hosts::host_of(pane)) {
 		let target = super::upload::Target::Pane { pane, paste: true };
@@ -682,7 +674,7 @@ pub(super) fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::Clipbo
 		return;
 	}
 	let text = if data.files.is_empty() {
-		data.text.clone().filter(|t| !t.is_empty())
+		data.text.take().filter(|t| !t.is_empty())
 	} else {
 		super::files::drag::paths_text(app, pane, &data.files)
 	};
@@ -722,7 +714,7 @@ pub(super) fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::Clipbo
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PictureAs {
 	/// As it was copied where that is a type programs read, else encoded
-	/// anew ([`picture_copied`]): for a program that reads pastes.
+	/// anew ([`paste_picture`]): for a program that reads pastes.
 	Copied,
 	/// As a PNG: what the host of a program that reads none saves for it
 	/// (`daemon::server::paste`).
@@ -747,18 +739,8 @@ enum Picture {
 /// spend hundreds of milliseconds encoding a screenshot
 /// ([`Encode::Pixels`]) or decoding a photo ([`Encode::Decode`]).
 enum Encode {
-	/// `width`×`height` straight-alpha pixels encoded as a PNG, or compactly
-	/// as a photo ([`encoded`]).
-	Pixels {
-		/// Width in pixels.
-		width:   u32,
-		/// Height in pixels.
-		height:  u32,
-		/// Straight-alpha sRGB pixels, row-major (`width * height`).
-		pixels:  Arc<[stencil_color::Rgba8]>,
-		/// A big opaque one gives way to a JPEG, as one copied does.
-		compact: bool,
-	},
+	/// Decoded clipboard pixels encoded as a PNG at their original density.
+	Pixels(stencil_window::Image),
 	/// The bytes of a copied picture in a type programs read (JPEG, GIF,
 	/// WebP), decoded with [`stencil_image`] and written out as a PNG.
 	Decode(Vec<u8>),
@@ -815,10 +797,7 @@ fn flavors(
 	}
 	// A copied file's icon is not a pasted image.
 	let picture = if data.files.is_empty() {
-		match picture {
-			PictureAs::Copied => picture_copied(data.custom, data.image.as_ref()),
-			PictureAs::Png => picture_png(&data.custom, data.image.as_ref()),
-		}
+		paste_picture(data.custom, data.image, picture)
 	} else {
 		Picture::None
 	};
@@ -837,88 +816,53 @@ fn flavors(
 	(rest, picture)
 }
 
-/// The clipboard's picture as a program reading pastes takes it
-/// ([`PictureAs::Copied`]): as it was copied when `copied` (the clipboard's
-/// picture flavors of [`PANE_FLAVORS`], in order) holds it in a type programs
-/// read, told by its bytes: the first of them, or the JPEG beside a PNG over
-/// [`BIG_PNG`]. Else `decoded` encoded anew by a worker ([`Encode::Pixels`]),
-/// a big one compactly. A photo decoded and written out as a PNG is ten
-/// times its JPEG, minutes of a phone's uplink.
-fn picture_copied(
+/// A program reading pastes gets the first recognized picture as copied,
+/// except that a PNG wins over a JPEG. A remote host saving a file always
+/// needs PNG: the copied PNG, else decoded pixels, else a worker decoding
+/// the first recognized picture.
+fn paste_picture(
 	copied: Vec<(String, Vec<u8>)>,
-	decoded: Option<&stencil_window::Image>,
+	decoded: Option<stencil_window::Image>,
+	target: PictureAs,
 ) -> Picture {
-	let mut copied: Vec<(&str, Vec<u8>)> = copied
-		.into_iter()
-		.filter_map(|(_, bytes)| Some((super::attach::mime_of(&bytes)?, bytes)))
-		.collect();
-	let Some((first, bytes)) = copied.first() else {
-		let Some(decoded) = decoded else {
-			return Picture::None;
+	let mut first = None;
+	for (_, bytes) in copied {
+		let Some(mime) = super::attach::mime_of(&bytes) else {
+			continue;
 		};
-		return Picture::Encode(Encode::Pixels {
-			width:   decoded.width,
-			height:  decoded.height,
-			pixels:  Arc::clone(&decoded.pixels),
-			compact: true,
-		});
-	};
-	let jpeg = (*first == "image/png" && bytes.len() > BIG_PNG)
-		.then(|| copied.iter().position(|(mime, _)| *mime == "image/jpeg"))
-		.flatten();
-	let (mime, bytes) = copied.swap_remove(jpeg.unwrap_or(0));
-	Picture::Ready(mime.to_owned(), bytes)
+		if mime == "image/png"
+			|| (target == PictureAs::Copied && first.is_none() && mime != "image/jpeg")
+		{
+			return Picture::Ready(mime.to_owned(), bytes);
+		}
+		if first.is_none() {
+			first = Some((mime, bytes));
+		}
+	}
+	match (target, first, decoded) {
+		(PictureAs::Copied, Some((mime, bytes)), _) => Picture::Ready(mime.to_owned(), bytes),
+		(_, _, Some(image)) => Picture::Encode(Encode::Pixels(image)),
+		(PictureAs::Png, Some((_, bytes)), None) => Picture::Encode(Encode::Decode(bytes)),
+		(_, None, None) => Picture::None,
+	}
 }
 
-/// The clipboard's picture for a program that reads no pastes, its host
-/// saving it as a PNG ([`PictureAs::Png`]): a copied PNG as it is, else the
-/// decoded image ([`Encode::Pixels`]), else a copied picture in another type
-/// programs read decoded and written out as a PNG ([`Encode::Decode`]).
-fn picture_png(copied: &[(String, Vec<u8>)], decoded: Option<&stencil_window::Image>) -> Picture {
-	if let Some((_, bytes)) = copied
-		.iter()
-		.find(|(_, bytes)| super::attach::mime_of(bytes) == Some("image/png"))
-	{
-		return Picture::Ready(String::from("image/png"), bytes.clone());
-	}
-	if let Some(decoded) = decoded {
-		return Picture::Encode(Encode::Pixels {
-			width:   decoded.width,
-			height:  decoded.height,
-			pixels:  Arc::clone(&decoded.pixels),
-			compact: false,
-		});
-	}
-	copied
-		.iter()
-		.find(|(_, bytes)| super::attach::mime_of(bytes).is_some())
-		.map_or(Picture::None, |(_, bytes)| Picture::Encode(Encode::Decode(bytes.clone())))
-}
-
-/// A `width`×`height` picture encoded for a program (MIME type, bytes): a
-/// paste, an annotated image ([`super::annotate`]). As a PNG, every pixel
-/// as it is. With `compact`, a PNG over [`BIG_PNG`] (a photo) gives way to
-/// a JPEG, as one copied does ([`picture_copied`]), unless the image has
-/// transparency to lose. `None`, logged, when it does not encode or
-/// `pixels` falls short of its size.
+/// A pasted or annotated picture encoded losslessly, at its original
+/// pixels per point when known. `None`, logged, when it does not encode.
 pub(super) fn encoded(
 	width: u32,
 	height: u32,
 	pixels: &[stencil_color::Rgba8],
-	compact: bool,
+	scale: Option<f64>,
 ) -> Option<(String, Vec<u8>)> {
-	let pixels = pixels.get(..width as usize * height as usize)?;
 	let mut png = Vec::new();
-	if let Err(error) = stencil_image::encode_png(width, height, pixels, &mut png) {
+	let result = match scale {
+		Some(scale) => stencil_image::encode_png_at_scale(width, height, pixels, scale, &mut png),
+		None => stencil_image::encode_png(width, height, pixels, &mut png),
+	};
+	if let Err(error) = result {
 		tracing::warn!(%error, "the picture did not encode");
 		return None;
-	}
-	if compact && png.len() > BIG_PNG && pixels.iter().all(|px| px.a() == u8::MAX) {
-		let mut jpeg = Vec::new();
-		match stencil_image::encode_jpeg(width, height, pixels, JPEG_QUALITY, &mut jpeg) {
-			Ok(()) => return Some((String::from("image/jpeg"), jpeg)),
-			Err(error) => tracing::warn!(%error, "the photo stays a PNG"),
-		}
 	}
 	Some((String::from("image/png"), png))
 }
@@ -931,13 +875,13 @@ const LIMITS: stencil_image::Limits =
 /// when it does not encode.
 fn encode(job: Encode) -> Option<(String, Vec<u8>)> {
 	match job {
-		Encode::Pixels { width, height, pixels, compact } => encoded(width, height, &pixels, compact),
+		Encode::Pixels(image) => encoded(image.width, image.height, &image.pixels, Some(image.scale)),
 		Encode::Decode(bytes) => {
 			let format = stencil_image::Format::sniff(&bytes)?;
 			let bitmap = stencil_image::decode(format, &bytes, LIMITS)
 				.inspect_err(|error| tracing::debug!(%error, "paste: picture not decoded"))
 				.ok()?;
-			encoded(bitmap.width, bitmap.height, &bitmap.pixels, false)
+			encoded(bitmap.width, bitmap.height, &bitmap.pixels, None)
 		},
 	}
 }
@@ -2094,10 +2038,7 @@ mod tests {
 		// for a program reading no pastes, encoded off the UI thread.
 		let image = ClipboardData { image: Some(icon), ..ClipboardData::default() };
 		assert!(kinds(image.clone(), PictureAs::Png).is_empty(), "the picture comes apart");
-		assert!(matches!(
-			flavors(image, PictureAs::Png).1,
-			Picture::Encode(Encode::Pixels { compact: false, .. })
-		));
+		assert!(matches!(flavors(image, PictureAs::Png).1, Picture::Encode(Encode::Pixels(_))));
 	}
 
 	/// The picture a paste hands on, encoding a job as its worker would.
@@ -2133,26 +2074,26 @@ mod tests {
 	/// they are, not by what the clipboard calls them.
 	#[test]
 	fn a_copied_picture_is_pasted_as_it_was_copied() {
-		let jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 0x10, b'J', b'F', b'I', b'F'];
-		let webp = b"RIFF\x04\0\0\0WEBPVP8 ".to_vec();
+		let paste = |copied, decoded| resolved(paste_picture(copied, decoded, PictureAs::Copied));
+		let jpeg = &[0xff, 0xd8, 0xff, 0xe0, 0, 0x10, b'J', b'F', b'I', b'F'][..];
 		let decoded = image(1, &[stencil_color::Rgba8([1, 2, 3, 255])]);
-		// Safari's Copy on an image: its WebP, which no host decodes for it.
-		let copied = vec![(String::from("org.webmproject.webp"), webp.clone())];
-		assert_eq!(resolved(picture_copied(copied, None)), Some((String::from("image/webp"), webp)));
-		// The clipboard's order stands, and its names don't count.
-		let copied =
-			vec![(String::from("image/png"), jpeg.clone()), (String::from("public.png"), png(1, 1))];
+		// The contents count, not the name. A JPEG alone is not re-encoded.
+		let copied = vec![(String::from("image/png"), jpeg.to_vec())];
 		assert_eq!(
-			resolved(picture_copied(copied, Some(&decoded))),
-			Some((String::from("image/jpeg"), jpeg))
+			paste(copied, Some(decoded.clone())),
+			Some((String::from("image/jpeg"), jpeg.to_vec()))
 		);
-		// What is no picture programs read is passed over.
+		// A browser may put a PNG preview after the original GIF or WebP.
+		for (original, mime) in
+			[(&b"GIF89a\x01\0\x01\0"[..], "image/gif"), (&b"RIFF\x04\0\0\0WEBPVP8 "[..], "image/webp")]
+		{
+			let copied =
+				vec![(mime.to_owned(), original.to_vec()), (String::from("public.png"), png(1, 1))];
+			assert_eq!(paste(copied, None), Some((mime.to_owned(), original.to_vec())));
+		}
 		let copied = vec![(String::from("public.png"), b"not a picture".to_vec())];
-		assert_eq!(
-			resolved(picture_copied(copied, Some(&decoded))),
-			encoded(decoded.width, decoded.height, &decoded.pixels, true)
-		);
-		assert_eq!(resolved(picture_copied(Vec::new(), None)), None);
+		assert_eq!(paste(copied, Some(decoded)).expect("decoded fallback").0, "image/png");
+		assert_eq!(paste(Vec::new(), None), None);
 	}
 
 	/// A program that reads no pastes gets a PNG its host saves: a copied PNG
@@ -2160,94 +2101,79 @@ mod tests {
 	/// written out, else the decoded image is encoded.
 	#[test]
 	fn a_png_is_handed_on_for_a_program_that_reads_no_pastes() {
-		let big = png(2, 2);
-		let copied = vec![(String::from("public.png"), big.clone())];
-		assert_eq!(resolved(picture_png(&copied, None)), Some((String::from("image/png"), big)));
+		let paste = |copied, decoded| resolved(paste_picture(copied, decoded, PictureAs::Png));
+		let original = png(2, 2);
 		let mut jpeg = Vec::new();
-		stencil_image::encode_jpeg(
-			2,
-			2,
-			&[stencil_color::Rgba8([9, 8, 7, 255]); 4],
-			JPEG_QUALITY,
-			&mut jpeg,
-		)
-		.expect("a JPEG");
-		let copied = vec![(String::from("public.jpeg"), jpeg)];
-		let (mime, bytes) = resolved(picture_png(&copied, None)).expect("it encodes");
-		assert_eq!(
-			(mime.as_str(), super::super::attach::mime_of(&bytes)),
-			("image/png", Some("image/png"))
-		);
-		let decoded = image(1, &[stencil_color::Rgba8([4, 5, 6, 255])]);
-		let (mime, bytes) = resolved(picture_png(&[], Some(&decoded))).expect("it encodes");
-		assert_eq!(
-			(mime.as_str(), super::super::attach::mime_of(&bytes)),
-			("image/png", Some("image/png"))
-		);
-	}
-
-	/// A photo an app copied as a bitmap comes as a huge PNG with a JPEG
-	/// beside it: the JPEG goes. A PNG alone goes whatever its size.
-	#[test]
-	fn a_big_png_gives_way_to_the_jpeg_beside_it() {
-		let jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 0x10];
-		let mut big = png(1, 1);
-		big.resize(BIG_PNG + 1, 0);
-		let both = vec![
-			(String::from("public.png"), big.clone()),
+		stencil_image::encode_jpeg(2, 2, &[stencil_color::Rgba8([9, 8, 7, 255]); 4], 90, &mut jpeg)
+			.expect("a JPEG");
+		let copied = vec![
 			(String::from("public.jpeg"), jpeg.clone()),
+			(String::from("public.png"), original.clone()),
 		];
+		assert_eq!(paste(copied, None), Some((String::from("image/png"), original)));
+		let back = stencil_image::decode(stencil_image::Format::Jpeg, &jpeg, LIMITS).expect("a JPEG");
+		let copied = vec![(String::from("public.jpeg"), jpeg)];
+		let (mime, bytes) = paste(copied, None).expect("it encodes");
+		assert_eq!(mime, "image/png");
 		assert_eq!(
-			resolved(picture_copied(both, None)),
-			Some((String::from("image/jpeg"), jpeg.clone()))
+			stencil_image::decode(stencil_image::Format::Png, &bytes, LIMITS).expect("a PNG"),
+			back
 		);
-		let small =
-			vec![(String::from("public.png"), png(1, 1)), (String::from("public.jpeg"), jpeg)];
-		assert_eq!(
-			resolved(picture_copied(small, None))
-				.map(|(mime, _)| mime)
-				.as_deref(),
-			Some("image/png")
-		);
-		let alone = vec![(String::from("public.png"), big.clone())];
-		assert_eq!(resolved(picture_copied(alone, None)), Some((String::from("image/png"), big)));
 	}
 
-	/// A picture copied in no type programs read is encoded anew: as a PNG,
-	/// every pixel kept (a screenshot stays sharp), unless that PNG is a
-	/// photo's size and nothing in it is transparent: then as a JPEG.
+	/// Lossless PNG wins over JPEG in either order, even for a big picture.
 	#[test]
-	fn a_decoded_picture_is_a_png_unless_it_is_a_photo() {
-		let kind = |image: &stencil_window::Image| {
-			let (mime, bytes) = resolved(picture_copied(Vec::new(), Some(image))).expect("it encodes");
-			let sniffed = super::super::attach::mime_of(&bytes);
-			assert_eq!(sniffed, Some(mime.as_str()), "named for what it is");
-			(mime, bytes)
-		};
-		let small = [stencil_color::Rgba8([200, 10, 10, 255]), stencil_color::Rgba8([0, 0, 0, 0])];
-		let (mime, bytes) = kind(&image(2, &small));
-		assert_eq!(mime, "image/png");
-		let back =
-			stencil_image::decode(stencil_image::Format::Png, &bytes, stencil_image::Limits::NONE)
-				.expect("it decodes");
-		assert_eq!(&back.pixels[..], &small[..], "pixel for pixel");
+	fn a_png_is_preferred_over_jpeg_in_either_clipboard_order() {
+		let mut big = png(1, 1);
+		big.resize((4 << 20) + 1, 0);
+		for original in [png(1, 1), big] {
+			for jpeg_first in [true, false] {
+				let mut copied = vec![
+					(String::from("public.png"), original.clone()),
+					(String::from("public.jpeg"), vec![0xff, 0xd8, 0xff, 0xe0, 0, 0x10]),
+				];
+				if jpeg_first {
+					copied.swap(0, 1);
+				}
+				let (mime, bytes) =
+					resolved(paste_picture(copied, None, PictureAs::Copied)).expect("a picture");
+				assert_eq!(mime, "image/png");
+				assert_eq!(bytes, original);
+			}
+		}
+	}
 
-		// Noise, as a photo's detail is to a PNG: 1400² of it is well over
-		// the limit.
+	/// Bitmap-only clipboards preserve every pixel and the logical size,
+	/// including transparency and high-detail opaque pictures.
+	#[test]
+	fn a_decoded_picture_keeps_every_pixel_and_its_density() {
+		let round_trip = |width, pixels: &[stencil_color::Rgba8]| {
+			let mut image = image(width, pixels);
+			image.scale = 2.0;
+			let height = image.height;
+			let (mime, bytes) = resolved(paste_picture(Vec::new(), Some(image), PictureAs::Copied))
+				.expect("it encodes");
+			assert_eq!(mime, "image/png");
+			let info = stencil_image::info(&bytes).expect("metadata");
+			assert_eq!(info.density.map(f32::round), Some(144.0));
+			let back =
+				stencil_image::decode(stencil_image::Format::Png, &bytes, LIMITS).expect("it decodes");
+			assert_eq!((back.width, back.height), (width, height));
+			assert_eq!(back.pixels, pixels);
+		};
+		round_trip(2, &[
+			stencil_color::Rgba8([200, 10, 10, 123]),
+			stencil_color::Rgba8([0, 0, 0, 0]),
+		]);
 		let mut seed = 0x2545_f491_u32;
-		let mut noise: Vec<stencil_color::Rgba8> = (0..1400 * 1400)
+		let noise: Vec<_> = (0..1400 * 1400)
 			.map(|_| {
 				seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
 				let [r, g, b, _] = seed.to_be_bytes();
 				stencil_color::Rgba8([r, g, b, 255])
 			})
 			.collect();
-		let (mime, jpeg) = kind(&image(1400, &noise));
-		assert_eq!(mime, "image/jpeg");
-		noise[0] = stencil_color::Rgba8([0, 0, 0, 0]);
-		let (mime, png) = kind(&image(1400, &noise));
-		assert_eq!(mime, "image/png", "a clear pixel is not lost to a JPEG");
-		assert!(png.len() > BIG_PNG && jpeg.len() < png.len());
+		round_trip(1400, &noise);
 	}
 
 	/// An app whose pane shows all it is sent (`cat -v`) and takes pastes

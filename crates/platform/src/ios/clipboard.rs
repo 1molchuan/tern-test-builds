@@ -242,9 +242,9 @@ pub fn write(data: &ClipboardData) {
 		keys.push(NSString::from_str(HTML));
 		values.push(Retained::into_super(Retained::into_super(NSData::with_bytes(html.as_bytes()))));
 	}
-	if let Some(png) = data.image.as_ref().and_then(encode) {
+	if let Some(png) = data.image.as_ref().and_then(crate::clipboard_png::encode) {
 		keys.push(NSString::from_str(PNG));
-		values.push(Retained::into_super(Retained::into_super(NSData::with_bytes(&png))));
+		values.push(Retained::into_super(Retained::into_super(NSData::from_vec(png))));
 	}
 	if let Some(url) = data
 		.files
@@ -287,14 +287,4 @@ fn decode(bytes: &[u8]) -> Option<Image> {
 		pixels:   Arc::from(image.pixels),
 		template: false,
 	})
-}
-
-/// `image` as an RGBA PNG; `None` when it has too few pixels.
-fn encode(image: &Image) -> Option<Vec<u8>> {
-	let len = image.width as usize * image.height as usize;
-	let mut png = Vec::new();
-	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png)
-		.inspect_err(|e| tracing::debug!(error = %e, "cannot encode the pasteboard image"))
-		.ok()?;
-	Some(png)
 }

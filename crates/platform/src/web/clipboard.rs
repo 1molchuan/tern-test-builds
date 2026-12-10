@@ -13,10 +13,10 @@ use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, Uint8Clamped
 use stencil_color::Rgba8;
 use stencil_image::PixelRect;
 use stencil_input::{SVG_FLAVOR, SvgImage};
-use wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
 	Blob, BlobPropertyBag, CanvasRenderingContext2d, ClipboardItem, DataTransfer, Document, File,
-	HtmlCanvasElement, ImageBitmap, ImageData,
+	HtmlCanvasElement, ImageBitmap,
 };
 
 use super::{
@@ -178,7 +178,7 @@ impl Host {
 	/// empty clears it). Inside the copy or cut event being handled, text
 	/// and HTML are written through the event; otherwise (or with an image)
 	/// through `navigator.clipboard.write` with a `ClipboardItem` holding
-	/// `text/plain`, `text/html` and `image/png` (encoded through a canvas),
+	/// `text/plain`, `text/html` and `image/png`,
 	/// which browsers may refuse outside a user gesture or insecure context
 	/// (silently: the write is asynchronous). Browsers without
 	/// `ClipboardItem` get the text only. Files are not written: pages cannot
@@ -382,11 +382,7 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 	};
 	let text = data.text.as_deref().unwrap_or_default();
 	let rich = data.html.is_some() || data.image.is_some() || data.svg_image.is_some();
-	let item = if rich {
-		item(&shared.document, data, svg_png)
-	} else {
-		None
-	};
+	let item = if rich { item(data, svg_png) } else { None };
 	let written = match item {
 		Some(item) => clipboard.write(&Array::of1(&item)),
 		None => clipboard.write_text(text),
@@ -402,11 +398,7 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 /// A `ClipboardItem` holding `data`'s text, HTML and image (as a promised
 /// PNG: `svg_png` for its SVG image, plus any supported SVG flavor);
 /// `None` when the browser has no `ClipboardItem`.
-fn item(
-	document: &Document,
-	data: &ClipboardData,
-	svg_png: Option<Promise>,
-) -> Option<ClipboardItem> {
+fn item(data: &ClipboardData, svg_png: Option<Promise>) -> Option<ClipboardItem> {
 	let window = web_sys::window()?;
 	let constructor = Reflect::get(&window, &JsValue::from_str("ClipboardItem")).ok()?;
 	if !constructor.is_function() {
@@ -425,7 +417,7 @@ fn item(
 			let _ = Reflect::set(&record, &JsValue::from_str(kind), &blob);
 		}
 	}
-	let png = svg_png.or_else(|| png(document, data.image.as_ref()?));
+	let png = svg_png.or_else(|| data.image.as_ref().map(png));
 	if let Some(png) = png {
 		let _ = Reflect::set(&record, &JsValue::from_str("image/png"), &png);
 		if let Some((kind, bytes)) = data.custom.iter().find(|(kind, _)| kind == SVG_FLAVOR) {
@@ -448,28 +440,29 @@ fn svg_blob(constructor: &JsValue, key: &JsValue, bytes: &[u8]) -> Option<Blob> 
 	if !supports.call1(constructor, key).ok()?.is_truthy() {
 		return None;
 	}
+	blob(SVG_FLAVOR, bytes)
+}
+
+/// A typed blob copied directly from the wasm bytes.
+fn blob(kind: &str, bytes: &[u8]) -> Option<Blob> {
 	let options = BlobPropertyBag::new();
-	options.set_type(SVG_FLAVOR);
+	options.set_type(kind);
 	// SAFETY: the Blob constructor copies the view synchronously; nothing
 	// allocates in wasm memory while the view is in use.
 	let view = unsafe { Uint8Array::view(bytes) };
 	Blob::new_with_u8_array_sequence_and_options(&Array::of1(&view), &options).ok()
 }
 
-/// `image` encoded as PNG through a canvas (`toBlob`): a promise of the
-/// `Blob` (a promise keeps the clipboard write inside the user gesture while
-/// it encodes). `None` when the pixel data does not match the size.
-fn png(document: &Document, image: &Image) -> Option<Promise> {
-	let (width, height) = (image.width, image.height);
-	let len = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
-	if image.pixels.len() != len {
-		return None;
-	}
-	let context = context(document, width, height)?;
-	let bytes: &[u8] = bytemuck::cast_slice(&image.pixels);
-	let pixels = ImageData::new_with_u8_clamped_array_and_sh(Clamped(bytes), width, height).ok()?;
-	context.put_image_data(&pixels, 0.0, 0.0).ok()?;
-	Some(encode(&context.canvas()?))
+/// Promise the PNG so `clipboard.write` still runs inside the gesture. A
+/// canvas would premultiply the pixels and write its own fixed resolution.
+fn png(image: &Image) -> Promise {
+	let image = image.clone();
+	wasm_bindgen_futures::future_to_promise(async move {
+		crate::clipboard_png::encode(&image)
+			.and_then(|bytes| blob("image/png", &bytes))
+			.map(JsValue::from)
+			.ok_or_else(|| JsValue::from_str("PNG encoding failed"))
+	})
 }
 
 /// The copied `svg` drawn once, stretched over its size: remembered as the

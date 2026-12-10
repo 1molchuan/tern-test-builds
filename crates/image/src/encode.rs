@@ -15,11 +15,46 @@ use crate::jpeg::ZIGZAG;
 ///
 /// Fails when `out` fails or `pixels` has the wrong length.
 pub fn encode_png(width: u32, height: u32, pixels: &[Rgba8], out: impl Write) -> io::Result<()> {
+	rgba_png(width, height, pixels, None, out)
+}
+
+/// Converts pixels per typographic point to the whole pixels per metre used by
+/// PNG and DIB.
+pub fn pixels_per_meter(scale: f64) -> u32 {
+	(scale * (72.0 / 0.0254)).round() as u32
+}
+
+/// Writes an RGBA PNG at `scale` pixels per point without resampling the
+/// pixels.
+///
+/// # Errors
+///
+/// Fails when `out` fails or `pixels` has the wrong length.
+pub fn encode_png_at_scale(
+	width: u32,
+	height: u32,
+	pixels: &[Rgba8],
+	scale: f64,
+	out: impl Write,
+) -> io::Result<()> {
+	let ppm = pixels_per_meter(scale);
+	let dimensions = png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter };
+	rgba_png(width, height, pixels, Some(dimensions), out)
+}
+
+fn rgba_png(
+	width: u32,
+	height: u32,
+	pixels: &[Rgba8],
+	dimensions: Option<png::PixelDimensions>,
+	out: impl Write,
+) -> io::Result<()> {
 	let _span = tracing::debug_span!("encode_png", width, height).entered();
 	let mut encoder = png::Encoder::new(out, width, height);
 	encoder.set_color(png::ColorType::Rgba);
 	encoder.set_depth(png::BitDepth::Eight);
 	encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+	encoder.set_pixel_dims(dimensions);
 	let mut writer = encoder.write_header()?;
 	writer.write_image_data(bytemuck::cast_slice(pixels))?;
 	writer.finish()?;

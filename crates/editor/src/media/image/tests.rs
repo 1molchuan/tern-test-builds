@@ -27,8 +27,8 @@ struct App {
 	ui:     Ui<Self>,
 	/// The block.
 	view:   Option<FileView>,
-	/// The last image put on the clipboard (size).
-	copied: Option<(u32, u32)>,
+	/// Pixel dimensions and pixels per point put on the clipboard.
+	copied: Option<(u32, u32, f64)>,
 	/// The vector representation offered beside the bitmap.
 	svg:    Option<Vec<u8>>,
 	/// Selection-changed calls.
@@ -83,7 +83,9 @@ impl EditorHost for App {
 	}
 
 	fn copy_image(&mut self, _id: u64, data: stencil_ui::ClipboardData) {
-		self.copied = data.image.map(|image| (image.width, image.height));
+		self.copied = data
+			.image
+			.map(|image| (image.width, image.height, image.scale));
 		self.svg = data
 			.custom
 			.into_iter()
@@ -310,7 +312,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	app.until(now, "the fit flight", |a| !a.image().camera.as_ref().is_some_and(Camera::moving));
 	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
 	app.key(Key::Char('c'), META);
-	assert_eq!(app.copied, Some((300, 200)));
+	assert_eq!(app.copied, Some((300, 200, 2.0)));
 	app.key(Key::Char('c'), SHIFT_META);
 	assert_eq!(app.ui.copied(), Some("#251507C8"));
 }
@@ -385,7 +387,7 @@ fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_reado
 	app.key(Key::Char('c'), META);
 	assert_eq!(app.copied, None);
 	let now = app.until(now + 1.0, "the deferred copy", |a| a.copied.is_some());
-	assert_eq!(app.copied, Some((w, h)));
+	assert_eq!(app.copied, Some((w, h, 1.0)));
 	assert!(held(&mut app));
 	// A readout waits for them, then is exact.
 	let now = hidden_until_released(&mut app, now);
@@ -482,7 +484,7 @@ fn a_mouse_wheel_zooms_about_the_pointer_where_the_host_asks_and_trackpads_still
 #[test]
 fn a_gif_plays_within_the_ring_and_steps_frames() {
 	let mut app = app(Kind::Image);
-	app.load(gif(16, 16, 30, 2), "spin.gif");
+	app.load(gif(16, 16, 30, 2), "spin@3x.gif");
 	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible.is_some());
 	assert_eq!(app.image().facts().frame, Some((1, 30)));
 	// It plays (20 ms a frame) and never holds more than the ring.
@@ -521,6 +523,8 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 	}
 	assert_eq!(app.image().facts().frame, Some((30, 30)));
 	assert!(app.image().resident_frames() <= stencil_code::limits::IMAGE_RING);
+	app.key(Key::Char('c'), META);
+	assert_eq!(app.copied, Some((16, 16, 3.0)));
 }
 
 #[test]
@@ -560,7 +564,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(255, 0, 0, 255))));
 	copy_image(&mut app, 1);
 	let now = app.until(now, "the copied SVG", |a| a.copied.is_some());
-	assert_eq!(app.copied, Some((200, 100)));
+	assert_eq!(app.copied, Some((200, 100, 1.0)));
 	// A zoom changes only the painter's pose: the drawing is ready while
 	// the camera moves, with no settle timer or raster upload to wait for.
 	// A host showing the readout reads the pixel again once it settles.
@@ -587,7 +591,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	app.copied = None;
 	app.key(Key::Char('c'), META);
 	let now = app.until(now, "copy at 150% on a 2× screen", |a| a.copied.is_some());
-	assert_eq!(app.copied, Some((300, 150)));
+	assert_eq!(app.copied, Some((300, 150, 1.0)));
 	assert_eq!(app.svg.as_deref(), Some(svg.as_bytes()));
 
 	let waker = app.waker();
@@ -759,7 +763,7 @@ fn extension_only_tga_and_svgz_load_in_image_view() {
 	svgz_app.focus();
 	svgz_app.key(Key::Char('c'), META);
 	svgz_app.until(now, "the copied SVGZ", |a| a.copied.is_some());
-	assert_eq!(svgz_app.copied, Some((16, 8)));
+	assert_eq!(svgz_app.copied, Some((16, 8, 1.0)));
 	assert_eq!(svgz_app.svg.as_deref(), Some(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="8" height="4" fill="red"/></svg>"#.as_slice()));
 }
 

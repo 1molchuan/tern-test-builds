@@ -164,16 +164,11 @@ pub fn density(name: &str, info: &Info) -> f32 {
 	{
 		return f32::from(n);
 	}
-	if info.format == Format::Png
-		&& let Some(dpi) = info.density
-	{
-		let r = dpi / 72.0;
-		let n = r.round();
-		if (2.0..=4.0).contains(&n) && (r - n).abs() < 0.05 {
-			return n;
-		}
+	if info.format == Format::Png {
+		info.screen_scale()
+	} else {
+		1.0
 	}
-	1.0
 }
 
 /// The phone's parts ([`ImageView::set_touch`]): in the tools slot, which
@@ -1536,37 +1531,39 @@ fn percent(zoom: f32) -> String {
 type Deferred<A> = Box<dyn FnOnce(&mut A)>;
 
 /// Copies the image `id` shows (⌘C, Copy image): through
-/// [`EditorHost::copy_image`]. A still copies its exact pixels, once they
-/// are decoded again when released; an SVG keeps its source alongside a
-/// bitmap at the displayed pixel density, never below intrinsic size × device
-/// scale unless capped.
+/// [`EditorHost::copy_image`]. A still or animation frame keeps its pixels
+/// and point size regardless of viewer zoom. An SVG keeps its source beside
+/// a bitmap at the displayed pixel density, capped at 16 megapixels.
 pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(Some(copy)) = with(app, id, |ui, v| match &mut v.content {
-		Content::Raster(p) => {
-			let full = p.exact(&v.wake);
-			if full.is_none() {
-				let copy: Deferred<A> = Box::new(move |app: &mut A| copy_image(app, id));
-				v.copy = Some(Box::new(copy));
-			}
-			full.map(Clip::Pixels)
-		},
-		Content::Anim(p) => p.bitmap().cloned().map(Clip::Pixels),
-		Content::Vector(vec) => {
-			let zoom = v.camera.as_ref()?.pose().k.max(1.0);
-			let picture = Picture::for_copy(vec.parsed.svg.clone(), zoom * ui.scale.max(1.0))?;
-			Some(Clip::Picture(picture, vec.parsed.clipboard_bytes()))
-		},
-		Content::None => None,
+	let Some(Some(copy)) = with(app, id, |ui, v| {
+		let bitmap = match &mut v.content {
+			Content::Raster(p) => {
+				let full = p.exact(&v.wake);
+				if full.is_none() {
+					let copy: Deferred<A> = Box::new(move |app: &mut A| copy_image(app, id));
+					v.copy = Some(Box::new(copy));
+				}
+				full?
+			},
+			Content::Anim(p) => p.bitmap().cloned()?,
+			Content::Vector(vec) => {
+				let zoom = v.camera.as_ref()?.pose().k.max(1.0);
+				let picture = Picture::for_copy(vec.parsed.svg.clone(), zoom * ui.scale.max(1.0))?;
+				return Some(Clip::Picture(picture, vec.parsed.clipboard_bytes()));
+			},
+			Content::None => return None,
+		};
+		Some(Clip::Pixels(bitmap, f64::from(v.density)))
 	}) else {
 		return;
 	};
 	match copy {
-		Clip::Pixels(bitmap) => {
+		Clip::Pixels(bitmap, scale) => {
 			let image = stencil_input::Image {
-				width:    bitmap.width,
-				height:   bitmap.height,
-				scale:    1.0,
-				pixels:   Arc::from(bitmap.pixels.as_slice()),
+				width: bitmap.width,
+				height: bitmap.height,
+				scale,
+				pixels: Arc::from(bitmap.pixels.as_slice()),
 				template: false,
 			};
 			let data = ClipboardData { image: Some(image), ..ClipboardData::default() };
@@ -1584,8 +1581,8 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 
 /// What Copy Image copies.
 enum Clip {
-	/// A still's or an animation frame's pixels.
-	Pixels(Arc<Bitmap>),
+	/// A still's or an animation frame's pixels and pixels per point.
+	Pixels(Arc<Bitmap>, f64),
 	/// An SVG, drawn for the copy.
 	Picture(Picture, Vec<u8>),
 }

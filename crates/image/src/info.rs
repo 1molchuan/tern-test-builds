@@ -47,6 +47,21 @@ pub struct Info {
 	pub exif:        Vec<(&'static str, String)>,
 }
 
+impl Info {
+	/// The whole screen scale (2×–4×) in the image density, or 1 for absent or
+	/// print DPI.
+	pub fn screen_scale(&self) -> f32 {
+		let Some(dpi) = self.density else { return 1.0 };
+		let scale = dpi / 72.0;
+		let whole = scale.round();
+		if (2.0..=4.0).contains(&whole) && (scale - whole).abs() < 0.05 {
+			whole
+		} else {
+			1.0
+		}
+	}
+}
+
 /// How an image stores color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorType {
