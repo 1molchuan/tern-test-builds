@@ -1172,15 +1172,16 @@
 		[data-role='omp.branch'],
 		[data-role='omp.task.context']
 	)
-	> .sf-section-head
+	> .sf-section-head {
+	--divider-inset: var(--sf-cw);
 	> .sf-head {
-	height: var(--sf-lh);
-	padding: 0 var(--sf-cw);
-	border-radius: 0;
-	background: none;
-	box-shadow: none;
-	font-size: inherit;
-	color: var(--t3);
+		height: var(--sf-lh);
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		font-size: inherit;
+		color: var(--t3);
+	}
 }
 .sf-chat-console
 	.sf-section:is(

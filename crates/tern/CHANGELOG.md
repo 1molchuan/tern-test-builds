@@ -62,6 +62,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Compaction dividers show the expand arrow inside the pill, after the label and token counts. Dividers without details show no arrow.
 - Thought details fold when the next tool call or reply appears; click a thought step to reopen it
 - Tabs in command output follow Tab width in replies and copy as tabs, even when a selection starts or ends inside one
 - The session mode in an agent chat is plain text you can click to switch modes; it hides when the composer folds
