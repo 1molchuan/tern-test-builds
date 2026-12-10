@@ -1352,8 +1352,13 @@
 	gap: 2px;
 }
 
-/* ---------- compaction / handoff / branch: a centered divider chip */
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+/* ---------- compaction / handoff / branch, a subagent's shared context: a centered divider chip */
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-head {
 	justify-content: center;
 	gap: 10px;
@@ -1361,16 +1366,31 @@
 	padding: 0;
 	background: none;
 }
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-head::before,
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-head::after {
 	content: '';
 	flex: 1;
 	height: 1px;
 	background: var(--l2);
 }
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-head
 	> .sf-head {
 	flex: none;
@@ -1388,23 +1408,43 @@
 		box-shadow 0.15s var(--ease),
 		color 0.15s var(--ease);
 }
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-head
 	> .sf-chev {
 	order: 2;
 }
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-head::after {
 	order: 3;
 }
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-head:hover
 	> .sf-head {
 	box-shadow: inset 0 0 0 1px var(--l3);
 	color: var(--t1);
 	transition-duration: 0s;
 }
-.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
+.sf-section:is(
+		[data-role='omp.compaction'],
+		[data-role='omp.handoff'],
+		[data-role='omp.branch'],
+		[data-role='omp.task.context']
+	)
 	> .sf-section-body {
 	margin: 10px 0 0 7px;
 	color: var(--t2);

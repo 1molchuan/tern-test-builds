@@ -770,6 +770,7 @@
 		[data-role='omp.compaction'],
 		[data-role='omp.handoff'],
 		[data-role='omp.branch'],
+		[data-role='omp.task.context'],
 		[data-role='omp.assistant.recovered']
 	)
 	> .sf-section-head {
