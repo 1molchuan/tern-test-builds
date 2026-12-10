@@ -27,9 +27,10 @@
 //! only grows as it is written and a view pinned to its end never jumps back;
 //! once it is done, they stay open a moment more ([`SETTLE_MS`], [`hold`]),
 //! then only the newest stays open (a chain's newest, where a run reads it
-//! inline as one rail, [`Seat`]) and an older one folds to its head, on as
-//! many lines as Tern's "Thought lines" says ([`crate::Env::thought_lines`],
-//! `--sf-step-lines` on the regions). A step that opens or folds eases its
+//! inline as one rail, [`Seat`]). When a tool call or reply follows, all
+//! steps fold to their heads, on as many lines as Tern's "Thought lines"
+//! says ([`crate::Env::thought_lines`], `--sf-step-lines` on the regions).
+//! A step that opens or folds eases its
 //! height from what it showed over the work fold's motion ([`ease`]). A click
 //! on a step's head, or Enter or Space on it, opens or folds it, a choice the
 //! view keeps over that default ([`crate::view::Local::steps`]); find opens a
@@ -69,7 +70,7 @@ use crate::{
 };
 
 /// How long a thought's steps stay open once its stream ended (document
-/// ms), before all but the newest fold.
+/// ms), unless the model has already moved on.
 pub(super) const SETTLE_MS: f64 = 800.0;
 
 /// What a chunk is to the rail.
@@ -260,8 +261,8 @@ pub(super) struct Rail {
 impl Rail {
 	/// Puts chunk views `roots` (one per chunk, in order) on `steps` under
 	/// `el`, seated where the work fold says ([`Rail::seat`]);
-	/// `picked` holds the steps the user opened (true) or folded, `stream`
-	/// says the thought is still being written and `hold` that every step
+	/// `picked` holds the steps the user opened or folded, `stream` says the
+	/// current thought is still being written, and `hold` that every step
 	/// stays open ([`hold`]). A shown step that opens or folds goes on
 	/// `moves` with its height, to ease from it ([`ease`]).
 	#[expect(clippy::too_many_arguments, reason = "one draw of the rail's inputs")]
@@ -273,6 +274,7 @@ impl Rail {
 		steps: Vec<Step>,
 		picked: Option<&HashMap<usize, bool>>,
 		stream: bool,
+		current: bool,
 		hold: bool,
 		seat: Seat,
 		moves: &mut Vec<(NodeId, f32)>,
@@ -325,7 +327,7 @@ impl Rail {
 			let open = picked
 				.and_then(|p| p.get(&i))
 				.copied()
-				.unwrap_or(hold || (i == newest && !seat.below));
+				.unwrap_or(hold || (current && i == newest && !seat.below));
 			ui.toggle_class(els.step, "sf-step-title", step.title);
 			show_open(ui, els, step, open, moves);
 		}
@@ -349,9 +351,9 @@ impl Rail {
 
 	/// Shows the steps from `seat.skip` on under `el`, the first of them
 	/// marked by the brain unless a rail above it in its run step shows
-	/// ([`Seat`]), and its newest step open unless one below goes on or the
-	/// user `picked` it: the work fold holds those before out of sight, a
-	/// long thought reading inline in a run showing its last few steps
+	/// ([`Seat`]), and its newest step open while `current` unless one below
+	/// goes on or the user `picked` it. The work fold holds earlier steps out
+	/// of sight when a long thought reads inline
 	/// ([`crate::fold`]). `el` goes on `moves` with its height, to ease from
 	/// it ([`ease`]). A no-op until the rail is drawn.
 	pub(super) fn seat<A: 'static>(
@@ -359,6 +361,7 @@ impl Rail {
 		ui: &mut Ui<A>,
 		el: NodeId,
 		seat: Seat,
+		current: bool,
 		picked: Option<&HashMap<usize, bool>>,
 		moves: &mut Vec<(NodeId, f32)>,
 	) {
@@ -377,7 +380,7 @@ impl Rail {
 			&& picked.is_none_or(|p| !p.contains_key(&newest))
 			&& let (Some(els), Some(step)) = (self.els.get(newest), self.steps.get(newest))
 		{
-			show_open(ui, els, step, !seat.below, moves);
+			show_open(ui, els, step, current && !seat.below, moves);
 		}
 		if seat.above {
 			if let Some(ic) = self.ic {
@@ -482,24 +485,20 @@ fn brain<A: 'static>(ui: &mut Ui<A>) -> NodeId {
 	ic
 }
 
-/// Whether the steps of `md` node `id`'s rail stay open: while it streams,
-/// and for [`SETTLE_MS`] once it ended after a draw that `held` them, on a
-/// clock in `clocks` ([`super::settle`] draws it again when due). A rail
-/// drawn first once its stream ended holds nothing.
+/// Whether a `current` rail stays open: while it streams, and for
+/// [`SETTLE_MS`] after a draw that `held` it. [`super::settle`] redraws it
+/// when due. A rail first drawn after streaming holds nothing.
 pub(super) fn hold(
 	clocks: &mut HashMap<String, f64>,
 	id: &str,
+	current: bool,
 	stream: bool,
 	held: bool,
 	now: f64,
 ) -> bool {
-	if stream {
+	if !current || stream || !held {
 		clocks.remove(id);
-		return true;
-	}
-	if !held {
-		clocks.remove(id);
-		return false;
+		return current && stream;
 	}
 	let due = if let Some(&due) = clocks.get(id) {
 		due

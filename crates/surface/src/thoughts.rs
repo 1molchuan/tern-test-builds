@@ -27,6 +27,8 @@
 //! Off the phone, every thought has a Copy ([`copy_button`]) over its
 //! top-right corner, shown while the thought is hovered, folded or not.
 
+use std::sync::Arc;
+
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_term::{
@@ -38,7 +40,8 @@ use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 
 use crate::{
 	clock::{self, Format},
-	kinds::{chips, layout},
+	fold,
+	kinds::{chips, layout, md},
 	props::Props,
 	view::{self, Cx, State},
 };
@@ -251,6 +254,50 @@ fn chains(doc: &Document, main: &Node) -> Vec<(String, Chain)> {
 	}
 	close(doc, &mut out, &mut cur);
 	out
+}
+
+/// Keeps only the rails after the last tool, reply text or other transcript
+/// content eligible to open automatically. Notes and reply footers don't
+/// move the conversation on.
+pub(crate) fn sync_tail<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
+	let doc = cx.doc();
+	let mut tail = HashSet::default();
+	let mut thought = |section: &Node| {
+		for id in section.children() {
+			if doc.get(id).is_some_and(|node| node.kind() == Kind::Md) {
+				tail.insert(Arc::clone(id));
+			}
+		}
+	};
+	'blocks: for block in main.children().iter().rev().filter_map(|id| doc.get(id)) {
+		if aside(block) {
+			continue;
+		}
+		if view::is_thought(block) {
+			thought(block);
+		} else if message(block) {
+			for kid in block.children().iter().rev().filter_map(|id| doc.get(id)) {
+				if aside(kid) {
+					continue;
+				}
+				if !view::is_thought(kid) {
+					break 'blocks;
+				}
+				thought(kid);
+			}
+		} else if !fold::annotation(doc, block) {
+			break;
+		}
+	}
+	md::sync_rail_tail(cx, tail);
+}
+
+/// Whether a node can follow a thought without closing its rail.
+pub(crate) fn aside(node: &Node) -> bool {
+	matches!(part::chat(node), Some(Chat::Note | Chat::Notice))
+		|| fold::gallery(node)
+		|| fold::footer(node)
+		|| Props(node.props()).flag("hidden")
 }
 
 /// Whether `block` is a reply-shaped message ([`part::reply_shaped`]).

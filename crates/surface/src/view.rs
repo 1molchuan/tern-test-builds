@@ -1832,6 +1832,9 @@ pub struct Transcript {
 	/// Where the work fold seats each thought body's rail in its run step,
 	/// by its `md` id, unless where it stands alone ([`kinds::md::seat`]).
 	pub(crate) rail_seats:   HashMap<String, kinds::md::Seat>,
+	/// Thought bodies after the last tool or reply text, eligible to open
+	/// automatically.
+	pub(crate) rail_tail:    HashSet<Arc<str>>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
 	pub thoughts:            HashMap<String, thoughts::Chain>,

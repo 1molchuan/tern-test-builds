@@ -47,8 +47,8 @@
 //! [`view::is_thought`]) reads math strictly ([`Math::Strict`]): a model
 //! thinking aloud writes shell (`$HOME/…=$HOME`) beside its TeX, so only
 //! dollars standing apart from words typeset. It draws on a [`rail`]: its
-//! chunks are steps on a line, the newest open, the older folded to one line, a
-//! step said again in a row counted `×N`.
+//! chunks are steps on a line, folded unless they are current or opened by
+//! the reader, with a step said again in a row counted `×N`.
 //!
 //! File paths written in prose or as a whole code span (`src/a.rs:12`,
 //! `crates/x/y.rs:10-20`, `src/a.rs#L4`, the forms
@@ -91,10 +91,11 @@ use std::{
 	fmt::Write as _,
 	marker::PhantomData,
 	rc::{Rc, Weak},
+	sync::Arc,
 };
 
 use stencil_diagram_view::figure;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_markdown::{Block, Definitions, Math, Options};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
@@ -749,6 +750,23 @@ pub(crate) fn prune(st: &mut State, doc: &Document) {
 		.retain(|id, _| doc.get(id).is_some());
 }
 
+/// Updates the rails that gained or lost their automatic opening, without
+/// waiting for their own Markdown or any tool output to change.
+pub(crate) fn sync_rail_tail<A: HasUi>(cx: &mut Cx<'_, A>, tail: HashSet<Arc<str>>) {
+	let old = std::mem::replace(&mut cx.st.transcript.rail_tail, tail);
+	let changed: Vec<_> = old
+		.symmetric_difference(&cx.st.transcript.rail_tail)
+		.cloned()
+		.collect();
+	for id in changed {
+		view::with_mounted(cx, &id, |cx, _, m| {
+			if m.get::<MdState<A>>().is_some() {
+				draw(cx, &id, m.el, m.state::<MdState<A>>());
+			}
+		});
+	}
+}
+
 /// How many steps thought body `node` reads on its rail once finished
 /// ([`rail::count`]), remembered in `lens` at the node's version so a body
 /// is counted again only when it changed.
@@ -796,8 +814,14 @@ pub(crate) fn seat<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, seat: S
 		return;
 	};
 	if let Some(s) = m.get::<MdState<A>>() {
-		s.rail
-			.seat(ui, m.el, seat, st.local.steps.get(id), &mut st.rail_moves);
+		s.rail.seat(
+			ui,
+			m.el,
+			seat,
+			st.transcript.rail_tail.contains(id),
+			st.local.steps.get(id),
+			&mut st.rail_moves,
+		);
 	}
 }
 
@@ -868,16 +892,17 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				.enumerate()
 				.map(|(index, chunk)| (chunk.src.as_str(), chunk.line, s.stream && index == tail)),
 		);
-		let held = s.rail.held();
-		let hold = rail::hold(&mut cx.st.clocks.rails, id, s.stream, held, cx.env.now);
 		let st = &mut *cx.st;
+		let current = st.transcript.rail_tail.contains(id);
+		let hold = rail::hold(&mut st.clocks.rails, id, current, s.stream, s.rail.held(), cx.env.now);
 		s.rail.draw(
 			cx.ui,
 			el,
 			&order,
 			steps,
 			st.local.steps.get(id),
-			s.stream,
+			current && s.stream,
+			current,
 			hold,
 			st.transcript
 				.rail_seats

@@ -56,6 +56,7 @@ impl View {
 				fold_motion:  fold::Motion::default(),
 				rail_lens:    HashMap::default(),
 				rail_seats:   HashMap::default(),
+				rail_tail:    HashSet::default(),
 				thoughts:     HashMap::default(),
 			},
 			scrolling: Scrolling::default(),

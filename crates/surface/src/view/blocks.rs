@@ -39,6 +39,7 @@ pub(super) fn sync_region<A: HasUi>(
 			cx.st.transcript.fold_scan = fold::Scan::default();
 			cx.st.transcript.fold_touched.clear();
 			cx.st.transcript.rail_seats.clear();
+			cx.st.transcript.rail_tail.clear();
 			cx.st.transcript.thoughts.clear();
 			cx.st.transcript.blocks = Blocks::new();
 			cx.st.transcript.fill = Filling::default();
@@ -79,6 +80,7 @@ pub(super) fn sync_region<A: HasUi>(
 	// Find the work fold's runs before the window mounts, so a block of a
 	// folded step takes no room and mounts as a lightweight stub.
 	if decor {
+		thoughts::sync_tail(cx, node);
 		fold::rescan(cx, node);
 	}
 	// A new child list leaves the engine's window as of the old one: the
@@ -151,10 +153,10 @@ pub(super) fn is_prompt(block: &Node) -> bool {
 	part::chat(block) == Some(part::Chat::Prompt)
 }
 
-/// What the work fold ([`fold`]) and the thought chains ([`thoughts`]) read
-/// of `main`'s block `block`, hashed: its kind, role, chat part and whether
-/// it is hidden; a tool's or card's `title`, `name`, `status`, `access` and
-/// `took`; a
+/// What the work fold ([`fold`]) and thought rails and chains ([`thoughts`])
+/// read of `main`'s block `block`, hashed: its kind, role, chat part and
+/// whether it is hidden; a tool's or card's `title`, `name`, `status`, `access`
+/// and `took`; a
 /// note's props (a Spotlight figure); a reply's `interrupted`, its children's
 /// kinds, whether they think or stream, and the thinking ones' props. Text
 /// streaming into a message, or arguments into a tool, leaves it be: a tool's
@@ -167,6 +169,7 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 	p.str("chatPart").hash(&mut h);
 	p.flag("hidden").hash(&mut h);
 	match block.kind() {
+		_ if is_thought(block) => block.version().hash(&mut h),
 		Kind::Tool | Kind::Card => {
 			p.str("title").hash(&mut h);
 			p.str("name").hash(&mut h);
@@ -185,6 +188,7 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 				let thinking = is_thought(kid);
 				kid.kind().as_str().hash(&mut h);
 				thinking.hash(&mut h);
+				thoughts::aside(kid).hash(&mut h);
 				Props(kid.props()).flag("stream").hash(&mut h);
 				if thinking {
 					kid.id().hash(&mut h);
@@ -192,6 +196,7 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 				}
 			}
 		},
+		Kind::Col => fold::annotation(doc, block).hash(&mut h),
 		_ => {},
 	}
 	h.finish()

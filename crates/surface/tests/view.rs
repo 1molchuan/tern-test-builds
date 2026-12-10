@@ -306,6 +306,38 @@ fn a_streaming_thought_keeps_its_steps_open_so_it_never_shrinks_until_it_ends() 
 	assert!(!open(&pane, steps[0]) && open(&pane, steps[1]), "done, all but the newest fold");
 }
 
+#[test]
+fn the_next_tool_or_reply_folds_a_thought_without_waiting_for_its_settle() {
+	for (parent, next) in [
+		("main", bash("next", "Check the output", "running")),
+		("main", answer("next")),
+		("r", json!({"id": "next", "k": "md", "p": {"text": "Here is the result.", "stream": true}})),
+	] {
+		let mut pane = Pane::new();
+		pane.main(&[json!({"id": "r", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "t", "k": "section", "p": {"role": "omp.thinking.live",
+				"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
+				{"id": "reason", "k": "md", "p": {"stream": true,
+					"text": "**Checking the parser**\n\nLooking for the root cause.\n\n**Checking the fix**\n\nComparing the resulting output."}},
+			]},
+		]})]);
+		pane.frame(json!([["set", "reason", {"stream": null}]]));
+		pane.sync();
+		assert_eq!(open_steps(&pane, &["reason"]), [true, true]);
+
+		pane.frame(json!([["add", "next", parent, null, next]]));
+		pane.sync();
+		assert_eq!(open_steps(&pane, &["reason"]), [false, false], "{parent}");
+
+		pane.pass(RAIL_MOTION_MS);
+		let head = all(&pane, "[data-id='reason'] .sf-step-head")[1];
+		pane.click(head);
+		pane.sync();
+		pane.pass(SETTLE_MS);
+		assert_eq!(open_steps(&pane, &["reason"]), [false, true], "still opens by click");
+	}
+}
+
 /// How long a finished thought keeps its steps open (`rail::SETTLE_MS`).
 const SETTLE_MS: f64 = 800.0;
 /// The work fold's motion, which a rail step's fold and opening take too.
@@ -14599,8 +14631,8 @@ fn a_chain_read_inline_is_one_rail_with_the_brain_on_its_first_step_shown() {
 	);
 	assert_eq!(
 		open_steps(&pane, &["r0.k0/body", "r0.k1/body", "r0.k2/body"]),
-		[false, false, false, false, true],
-		"the chain's newest step alone is open"
+		[false, false, false, false, false],
+		"the next call folds the whole rail"
 	);
 	// Three calls after it: the head holds the first thought's three steps.
 	let mut pane = run(3);
@@ -14636,8 +14668,8 @@ fn a_chain_opened_from_its_line_reads_as_one_rail() {
 	assert_eq!(k1.y, k0.y + k0.h, "the second sits as the first's next step");
 	assert_eq!(
 		open_steps(&pane, &["r0.k0/body", "r0.k1/body"]),
-		[false, false, true],
-		"the chain's newest step alone is open"
+		[false, false, false],
+		"opening a historical rail shows its step titles without opening their details"
 	);
 }
 

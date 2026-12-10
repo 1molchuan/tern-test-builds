@@ -2888,7 +2888,7 @@ fn streams(doc: &Document, node: &Node) -> bool {
 }
 
 /// Whether `node` is omp's gallery of what a turn's reads showed.
-fn gallery(node: &Node) -> bool {
+pub(crate) fn gallery(node: &Node) -> bool {
 	Props(node.props()).str("role") == Some("omp.reads")
 }
 
@@ -2907,7 +2907,7 @@ fn reads_only(doc: &Document, node: &Node) -> bool {
 /// says nothing of its own, so a reply holding only it and thoughts (a turn
 /// interrupted, or switched to another model, before it answered) answers
 /// nothing.
-fn footer(node: &Node) -> bool {
+pub(crate) fn footer(node: &Node) -> bool {
 	Props(node.props()).str("role") == Some("omp.turn.usage")
 }
 
@@ -3075,7 +3075,7 @@ fn carried(doc: &Document, block: &Node) -> bool {
 /// it: the request's usage line (`omp.usage.turn`, which the chat sheets set
 /// right under the block before it) or a notice (`omp.notice.*`: the rules a
 /// stream rewind applied, a todo reminder).
-fn annotation(doc: &Document, block: &Node) -> bool {
+pub(crate) fn annotation(doc: &Document, block: &Node) -> bool {
 	block.kind() == Kind::Col
 		&& doc
 			.children(block)

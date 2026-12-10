@@ -60,6 +60,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Thought details fold when the next tool call or reply appears; click a thought step to reopen it
 - Tabs in command output follow Tab width in replies and copy as tabs, even when a selection starts or ends inside one
 - The session mode in an agent chat is plain text you can click to switch modes; it hides when the composer folds
 - Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
