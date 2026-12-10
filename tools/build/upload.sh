@@ -21,15 +21,18 @@
 # set, names a Markdown file published as the build's release notes (the
 # version's CHANGELOG.md section).
 #
-# Every build carries its signed manifest, which this adds: PRODUCT-VERSION.
-# manifest lists each file's sha256, size and name (crates/tern/src/signed.rs
-# has the format), and PRODUCT-VERSION.manifest.p7s is its detached CMS
-# signature by Stencil Labs, Inc.'s code-signing key (codesign.ts
-# sign-detached, through Cloud KMS with the same OIDC token: Bun is needed),
-# uploaded as kinds manifest and signature on platform and arch `any`.
-# Installed Terns refuse a build without them. Before anything is created the
-# signature is checked with openssl, and its signer's key must be one Tern
-# pins (PINNED in signed.rs): a release that clients would refuse fails here.
+# Every build carries its signed manifest, which this adds as two more web
+# files, PRODUCT-build-manifest.txt and PRODUCT-build-manifest.txt.sig (the
+# format and the keys clients pin: crates/tern/src/signed.rs, the scheme of
+# omp's packages/coding-agent/src/cli/build-manifest.ts). The manifest names
+# the product, the version, the channel (stable), the source
+# ($GITHUB_REPOSITORY@$GITHUB_SHA) and every file's sha256, size, target
+# (PLATFORM-ARCH) and name; the signature is Stencil Labs, Inc.'s Cloud KMS
+# key's RSA signature over SHA-256 of `stencil.build-manifest.v1\n` and the
+# manifest (codesign.ts sign-message, with the same OIDC token: Bun is
+# needed). Before anything is created the signature is checked with openssl
+# against the keys Tern pins (KEYS in signed.rs): a build clients would
+# refuse is never published.
 set -euo pipefail
 
 if (($# < 3)); then
@@ -68,7 +71,7 @@ parse() {
 	local spec=$1
 	kind=${spec##*:}
 	case $kind in
-	archive | installer | symbols | web | manifest | signature) spec=${spec%:*} ;;
+	archive | installer | symbols | web) spec=${spec%:*} ;;
 	*) kind=archive ;;
 	esac
 	arch=${spec##*:}
@@ -96,28 +99,43 @@ for spec in "$@"; do
 	declare_file "$spec"
 done
 
-# The signed manifest of every file above (sorted by name: jq compares code
-# points, the byte order of UTF-8), signed and checked.
+# The signed manifest of every file above, signed and checked.
+: "${GITHUB_REPOSITORY:?not set: the manifest names the source repository}"
+: "${GITHUB_SHA:?not set: the manifest names the source commit}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-manifest="$work/$product-$version.manifest"
+manifest="$work/$product-build-manifest.txt"
 {
-	printf 'stencil-build-manifest 1\nproduct %s\nversion %s\n' "$product" "$version"
-	jq -r 'sort_by(.name)[] | "\(.sha256) \(.size) \(.name)"' <<<"$files"
+	printf 'product %s\nversion %s\nchannel stable\nsource %s@%s\n' \
+		"$product" "$version" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+	jq -r '.[] | "file \(.sha256) \(.size) \(.platform)-\(.arch) \(.name)"' <<<"$files"
 } >"$manifest"
-bun "$here/codesign.ts" sign-detached "$manifest"
-openssl cms -verify -binary -inform DER -in "$manifest.p7s" -content "$manifest" \
-	-purpose any -noverify -signer "$work/signer.pem" -out /dev/null
-spki=$(openssl x509 -in "$work/signer.pem" -noout -pubkey |
-	openssl pkey -pubin -outform DER | shasum -a 256 | cut -d' ' -f1)
-if ! grep -q "\"$spki\"" "$here/../../crates/tern/src/signed.rs"; then
-	echo "$0: the manifest's signer key ($spki) isn't one Tern pins (crates/tern/src/signed.rs)" >&2
+{
+	printf 'stencil.build-manifest.v1\n'
+	cat "$manifest"
+} >"$work/message"
+bun "$here/codesign.ts" sign-message "$work/message" "$manifest.sig"
+# Each pinned key, one PEM file apiece.
+awk -v dir="$work" '
+	/"-----BEGIN PUBLIC KEY-----$/ { n++; out = dir "/key" n ".pem"; print "-----BEGIN PUBLIC KEY-----" >out; next }
+	out != "" { print >out }
+	/^-----END PUBLIC KEY-----/ { out = "" }
+' "$here/../../crates/tern/src/signed.rs"
+verified=
+for key in "$work"/key*.pem; do
+	if openssl dgst -sha256 -verify "$key" -signature "$manifest.sig" "$work/message" >/dev/null; then
+		verified=$key
+		break
+	fi
+done
+if [[ -z $verified ]]; then
+	echo "$0: the build manifest's signature doesn't verify with a key Tern pins (crates/tern/src/signed.rs)" >&2
 	exit 1
 fi
-echo "signed $(basename "$manifest") (signer key $spki)"
-set -- "$@" "$manifest:any:any:manifest" "$manifest.p7s:any:any:signature"
-declare_file "$manifest:any:any:manifest"
-declare_file "$manifest.p7s:any:any:signature"
+echo "signed $(basename "$manifest") ($(basename "$verified"))"
+set -- "$@" "$manifest:web:wasm32:web" "$manifest.sig:web:wasm32:web"
+declare_file "$manifest:web:wasm32:web"
+declare_file "$manifest.sig:web:wasm32:web"
 
 notes=
 if [[ -n ${BUILD_NOTES:-} ]]; then

@@ -36,8 +36,9 @@ name: Tern
 # packages, kept as a run artifact and, when publishing, on build.stencil.so
 # for admins. The `testflight` job builds Tern for iPhone and iPad on macOS
 # and, for a release tag, uploads it to App Store Connect for TestFlight.
-# Every published build carries a manifest of its files signed with Stencil's
-# code-signing key (upload.sh, through Cloud KMS): installed Terns take no
+# Every published build carries tern-build-manifest.txt, a manifest of its
+# files signed with Stencil's release key (upload.sh, through Cloud KMS; the
+# scheme omp's updater shares), as two web files: installed Terns take no
 # update without it, so the release fails when it can't be signed, whatever
 # the Windows signing mode.
 on:
@@ -554,9 +555,9 @@ jobs:
          # installed Terns update from.
          # The version's crates/tern/CHANGELOG.md section rides along as the
          # build's release notes (shown on the Discord build card). upload.sh
-         # adds the build's manifest and its signature, checked against the
-         # key Tern pins; any failure there fails the release (installed
-         # Terns would refuse the build).
+         # adds the build's signed manifest (tern-build-manifest.txt and .sig,
+         # web files), checked against the keys Tern pins; any failure there
+         # fails the release (installed Terns would refuse the build).
          - name: Upload
            run: |
               version="${{ needs.version.outputs.version }}"
