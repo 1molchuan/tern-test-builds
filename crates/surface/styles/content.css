@@ -121,13 +121,6 @@
 	padding: 0 0.3em;
 	border-radius: 4px;
 }
-.sf-md .md :not(pre) > code {
-	/* a token stays whole on its line: an atomic box, moved to the next line whole; only one
-	   longer than the line wraps, inside its own box */
-	display: inline-block;
-	max-width: 100%;
-	vertical-align: baseline;
-}
 .sf-md .md pre code {
 	padding: 0;
 	border-radius: 0;
