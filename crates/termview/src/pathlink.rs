@@ -457,6 +457,17 @@ mod tests {
 	}
 
 	#[test]
+	fn a_mentions_at_sign_is_no_part_of_its_path() {
+		assert_eq!(code("@crates/edit/a.lark"), "crates/edit/a.lark | crates/edit/a.lark | -:-");
+		assert_eq!(prose("read @src/a.rs:3 first"), ["src/a.rs:3 | src/a.rs | 3:-"]);
+		// Inside a path it stays.
+		assert_eq!(
+			code("node_modules/@scope/x/a.js"),
+			"node_modules/@scope/x/a.js | node_modules/@scope/x/a.js | -:-"
+		);
+	}
+
+	#[test]
 	fn a_code_span_is_a_path_only_as_a_whole() {
 		assert_eq!(code("crates/x/y.rs:10-20"), "crates/x/y.rs:10-20 | crates/x/y.rs | 10:--20");
 		assert_eq!(code("src/a.rs#L3"), "src/a.rs#L3 | src/a.rs | 3:-");
