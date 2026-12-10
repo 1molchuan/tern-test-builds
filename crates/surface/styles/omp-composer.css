@@ -230,45 +230,55 @@
 	}
 }
 
-/* The draft's input mode is a badge; the session mode in the bar is plain text. */
+/* Leading composer atoms (compaction, bash/python/btw, tangent, skips-ask): inline-weighted
+   icon + optional label in a color-keyed 1px rounded frame with no fill; session mode in the
+   bar stays plain text. */
 :where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'] {
+	--mode-color: var(--omp-bashMode, var(--sf-warn));
 	flex: none;
-	gap: 4px;
-	height: 20px;
-	margin-top: max(0px, calc((var(--sf-lh) - 20px) / 2));
-	padding: 0 8px;
-	/* controls-lint: allow the composer's chips stay round inside the round composer */
-	border-radius: 999px;
-	font: 500 12px/1 var(--sans);
-	color: var(--warn);
-	background: rgb(from var(--sf-warn) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%);
+	gap: 5px;
+	height: 24px;
+	margin-top: max(0px, calc((var(--sf-lh) - 24px) / 2));
+	padding: 0 7px;
+	/* controls-lint: allow inline composer atom box, slightly rounded rather than a pill */
+	border-radius: 5px;
+	font: 600 13px/1 var(--tv-font, var(--mono));
+	color: var(--mode-color);
+	background: none;
+	box-shadow: inset 0 0 0 1px rgb(from var(--mode-color) r g b/55%);
+	transition:
+		background-color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease);
+}
+/* icon-only mode chips (bash, python, btw) sit in a near-square box */
+:where([data-role='omp.composer.line'])
+	> [data-role='omp.composer.mode']:not(:has(.sf-text)) {
+	padding: 0 5px;
+}
+:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'][data-tone] {
+	--mode-color: var(--tc);
 }
 .sf-col[data-role='omp.editor.python'] [data-role='omp.composer.mode'] {
-	color: var(--sf-info);
-	background: rgb(from var(--sf-info) r g b/10%);
+	--mode-color: var(--omp-pythonMode, var(--sf-info));
 }
 .sf-col[data-role='omp.editor.btw-ask'] [data-role='omp.composer.mode'] {
-	color: var(--omp-btwMode, var(--accent));
-	background: rgb(from var(--omp-btwMode, var(--accent)) r g b/10%);
+	--mode-color: var(--omp-btwMode, var(--accent));
 }
-/* the `btw` chip: in the accent, and a click on it goes back to the chat */
 .sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {
-	color: var(--accent);
-	background: rgb(from var(--accent) r g b/10%);
-	transition: background-color 0.15s var(--ease);
+	--mode-color: var(--accent);
 }
-.sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode']:hover {
-	background: rgb(from var(--accent) r g b/18%);
+:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'].sf-act:hover {
+	background: rgb(from var(--mode-color) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--mode-color) r g b/75%);
 	transition-duration: 0s;
 }
 [data-role='omp.composer.mode'] .sf-icon {
-	width: 12px;
-	height: 12px;
+	width: 14px;
+	height: 14px;
 }
 [data-role='omp.composer.mode'] .sf-icon .ico {
-	width: 12px;
-	height: 12px;
+	width: 14px;
+	height: 14px;
 }
 
 /* viewing a subagent (omp.composer.focus): the glass's title while what you
