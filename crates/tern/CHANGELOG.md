@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
+- An agent chat asks for permission with one button per answer (such as Deny and Allow) instead of a list of answers with Deny and Choose buttons under it
 
 ### Fixed
 

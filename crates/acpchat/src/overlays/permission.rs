@@ -1,8 +1,9 @@
 //! The permission sheet for `session/request_permission` (← Hermes
 //! `prompts.tsx` approval): the tool's title, its command or diff, and the
-//! agent's options in order, with Deny and Choose in the sheet's foot so a
-//! long command never scrolls them away. Digits pick an option; Esc picks
-//! the first `reject_once`, else cancels.
+//! agent's options as the buttons of the sheet's foot, so a long command never
+//! scrolls them away: rejects first, then allows, the default last. Enter
+//! picks the default (the first `allow_once`, else `allow_always`), Esc the
+//! first `reject_once` (else cancels), digits a button left to right.
 
 use std::path::Path;
 
@@ -12,10 +13,7 @@ use tern_sdk::{Key, Node, ui};
 
 use crate::{
 	msg::Msg,
-	overlay::{
-		Action, Button, Choice, Effect, Overlay, Step, actions_row, digit, item_key, moved,
-		option_list,
-	},
+	overlay::{Action, Button, Effect, Overlay, Step, actions_row, digit},
 	view::tools::{diff_text, lang_of},
 };
 
@@ -30,8 +28,8 @@ pub struct Permission {
 	request:  acp::RequestPermissionRequest,
 	/// The question: the tool's title.
 	question: String,
-	/// The highlighted option.
-	selected: usize,
+	/// The foot's buttons left to right, as indices into the options.
+	order:    Vec<usize>,
 }
 
 impl Permission {
@@ -48,7 +46,34 @@ impl Permission {
 			.unwrap_or_else(|| {
 				stencil_i18n::tr!("overlays_permission.allow_this_tool_call").into_owned()
 			});
-		Self { id, request, question, selected: 0 }
+		let mut sheet = Self { id, request, question, order: Vec::new() };
+		let default = sheet.default();
+		let mut order: Vec<usize> = (0..sheet.request.options.len()).collect();
+		order.sort_by_key(|&i| {
+			let allows = matches!(
+				sheet.request.options[i].kind,
+				acp::PermissionOptionKind::AllowOnce | acp::PermissionOptionKind::AllowAlways
+			);
+			(allows, Some(i) == default)
+		});
+		sheet.order = order;
+		sheet
+	}
+
+	/// The option Enter picks: the first `allow_once`, else `allow_always`.
+	fn default(&self) -> Option<usize> {
+		let first = |kind| self.request.options.iter().position(|o| o.kind == kind);
+		first(acp::PermissionOptionKind::AllowOnce)
+			.or_else(|| first(acp::PermissionOptionKind::AllowAlways))
+	}
+
+	/// The option Esc picks: the first `reject_once`.
+	fn rejecting(&self) -> Option<usize> {
+		self
+			.request
+			.options
+			.iter()
+			.position(|o| o.kind == acp::PermissionOptionKind::RejectOnce)
 	}
 
 	/// Answers with option `index`.
@@ -66,12 +91,7 @@ impl Permission {
 
 	/// Esc: the first `reject_once`, else `cancelled`.
 	fn reject(&self) -> Step {
-		match self
-			.request
-			.options
-			.iter()
-			.position(|o| o.kind == acp::PermissionOptionKind::RejectOnce)
-		{
+		match self.rejecting() {
 			Some(index) => self.pick(index),
 			None => Step::Finish(Effect::Permission {
 				id:      self.id.clone(),
@@ -142,21 +162,50 @@ impl Overlay for Permission {
 		KEY
 	}
 
-	fn node(&self, id: &str) -> Node<Msg> {
-		let choices: Vec<Choice> = self
-			.request
-			.options
+	/// The foot holds the options: each button keyed by its option's index,
+	/// except Esc's, keyed `deny` (where Tern's notifications find it).
+	fn node(&self, _id: &str) -> Node<Msg> {
+		let options = &self.request.options;
+		let (enter, escape) = (self.default(), self.rejecting());
+		let digits: Vec<String> = (1..=self.order.len().min(9))
+			.map(|n| n.to_string())
+			.collect();
+		let keys: Vec<Option<&str>> = self
+			.order
 			.iter()
 			.enumerate()
-			.map(|(i, o)| {
-				let mut choice = Choice::new(i.to_string(), o.name.clone());
-				choice.icon = Some(match o.kind {
-					acp::PermissionOptionKind::AllowOnce | acp::PermissionOptionKind::AllowAlways => {
-						"check"
-					},
-					_ => "x",
-				});
-				choice
+			.map(|(at, &i)| {
+				if Some(i) == enter {
+					Some("enter")
+				} else if Some(i) == escape {
+					Some("escape")
+				} else {
+					digits.get(at).map(String::as_str)
+				}
+			})
+			.collect();
+		let acts: Vec<String> = self
+			.order
+			.iter()
+			.map(|&i| {
+				if Some(i) == escape {
+					String::from("deny")
+				} else {
+					i.to_string()
+				}
+			})
+			.collect();
+		let buttons: Vec<Button<'_>> = self
+			.order
+			.iter()
+			.zip(&keys)
+			.zip(&acts)
+			.map(|((&i, key), act)| Button {
+				act,
+				label: &options[i].name,
+				keys: key.as_slice(),
+				hint: key.unwrap_or_default(),
+				primary: Some(i) == enter,
 			})
 			.collect();
 		ui::overlay()
@@ -174,43 +223,19 @@ impl Overlay for Permission {
 							.key("question")
 							.role("omp.ask.question"),
 					)
-					.children(self.detail())
-					.child(option_list(
-						KEY,
-						"options",
-						&format!("{id}.body.options"),
-						&choices,
-						self.selected,
-					)),
+					.children(self.detail()),
 			)
-			.foot(actions_row(KEY, &[
-				Button {
-					act:     "deny",
-					label:   &stencil_i18n::tr!("overlays_permission.deny"),
-					keys:    &["escape"],
-					hint:    "escape",
-					primary: false,
-				},
-				Button {
-					act:     "choose",
-					label:   &stencil_i18n::tr!("overlays_permission.choose"),
-					keys:    &["enter"],
-					hint:    &stencil_i18n::tr!("overlays_permission.enter_1_9_pick_up_down_move"),
-					primary: true,
-				},
-			]))
+			.foot(actions_row(KEY, &buttons))
 			.into()
 	}
 
 	fn key_press(&mut self, key: &Key) -> Step {
-		let count = self.request.options.len();
-		if let Some(to) = moved(key, self.selected, count) {
-			self.selected = to;
-			Step::Stay
-		} else if let Some(index) = digit(key, count) {
+		if let Some(at) = digit(key, self.order.len()) {
+			self.pick(self.order[at])
+		} else if key.is("enter")
+			&& let Some(index) = self.default()
+		{
 			self.pick(index)
-		} else if key.is("enter") {
-			self.pick(self.selected)
 		} else if key.is("escape") {
 			self.reject()
 		} else {
@@ -220,15 +245,8 @@ impl Overlay for Permission {
 
 	fn action(&mut self, action: Action) -> Step {
 		match action {
-			Action::Select(item) => {
-				if let Ok(i) = item_key(&item).parse::<usize>() {
-					self.selected = i;
-				}
-				Step::Stay
-			},
-			Action::Activate(item) if let Ok(i) = item_key(&item).parse::<usize>() => self.pick(i),
 			Action::Act(act) if act == "deny" => self.reject(),
-			Action::Act(act) if act == "choose" => self.pick(self.selected),
+			Action::Act(act) if let Ok(index) = act.parse::<usize>() => self.pick(index),
 			_ => Step::Stay,
 		}
 	}
@@ -264,16 +282,18 @@ mod tests {
 	}
 
 	#[test]
-	fn escape_rejects_once_and_digits_pick_in_order() {
-		let mut sheet = Permission::new(Value::from(7), request(), None);
+	fn enter_allows_escape_rejects_once_and_digits_pick_left_to_right() {
+		let mut sheet = Permission::new(Value::from(6), request(), None);
+		assert_eq!(chosen(sheet.key_press(&Key::named("enter"))).as_deref(), Some("allow"));
 		assert_eq!(chosen(sheet.key_press(&Key::named("escape"))).as_deref(), Some("reject"));
-		let mut sheet = Permission::new(Value::from(8), request(), None);
-		assert_eq!(chosen(sheet.key_press(&Key::named("2"))).as_deref(), Some("never"));
+		assert_eq!(chosen(sheet.key_press(&Key::named("1"))).as_deref(), Some("never"));
+		assert_eq!(chosen(sheet.key_press(&Key::named("3"))).as_deref(), Some("allow"));
+		assert_eq!(chosen(sheet.key_press(&Key::named("4"))), None);
 	}
 
 	#[test]
-	fn deny_and_choose_sit_in_the_foot_not_the_scrolling_body() {
-		let sheet = Permission::new(Value::from(9), request(), None);
+	fn the_options_are_the_foots_buttons_rejects_first_and_the_default_last() {
+		let mut sheet = Permission::new(Value::from(9), request(), None);
 		let node = sheet.node("layer.permission");
 		let prop = |n: &Node<Msg>, name: &str| {
 			n.props()
@@ -290,13 +310,18 @@ mod tests {
 		};
 		let foot = child("foot");
 		assert_eq!(prop(foot, "role").as_deref(), Some("omp.actions"));
-		let buttons: Vec<String> = foot
+		let buttons: Vec<(String, Option<String>)> = foot
 			.child_nodes()
 			.iter()
 			.filter(|&b| prop(b, "role").as_deref() == Some("omp.btn"))
-			.filter_map(|b| prop(b, "key"))
+			.filter_map(|b| Some((prop(b, "key")?, prop(b, "tone"))))
 			.collect();
-		assert_eq!(buttons, ["deny", "choose"]);
+		let keys: Vec<&str> = buttons.iter().map(|(key, _)| key.as_str()).collect();
+		assert_eq!(keys, ["1", "deny", "0"], "Never, Reject (Esc), Allow");
+		assert_eq!(buttons[2].1.as_deref(), Some("accent"), "the default is the primary");
+		for (key, option) in [("1", "never"), ("deny", "reject"), ("0", "allow")] {
+			assert_eq!(chosen(sheet.action(Action::Act(key.to_owned()))).as_deref(), Some(option));
+		}
 		let body = child("body");
 		assert!(
 			body
