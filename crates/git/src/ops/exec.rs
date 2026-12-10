@@ -114,6 +114,7 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::Lfs(op) => lfs(repo, *op),
 		Op::LfsTrack(pattern) => lfs_pattern(repo, "track", pattern, "outcome.lfs-track"),
 		Op::LfsUntrack(pattern) => lfs_pattern(repo, "untrack", pattern, "outcome.lfs-untrack"),
+		Op::Untrack(paths) => untrack(repo, paths),
 		Op::GitflowInit(flow) => gitflow_init(repo, flow),
 		Op::SparseSet(paths) => sparse_set(repo, paths),
 		Op::SparseDisable => {
@@ -182,6 +183,7 @@ pub const fn kind(op: &Op) -> &'static str {
 		Op::Lfs(_) => "lfs",
 		Op::LfsTrack(_) => "lfs_track",
 		Op::LfsUntrack(_) => "lfs_untrack",
+		Op::Untrack(_) => "untrack",
 		Op::GitflowInit(_) => "gitflow_init",
 		Op::SparseSet(_) => "sparse_set",
 		Op::SparseDisable => "sparse_disable",
@@ -455,6 +457,21 @@ fn stash_file(repo: &Repo, path: &str) -> Result<Outcome, GitError> {
 	let paths = [path.to_owned()];
 	git(repo, &with_paths(&["stash", "push", "--include-untracked"], &paths))?;
 	Ok(toast(tr!("outcome.stashed-file", path = path)))
+}
+
+/// `git rm --cached -r -- <paths>`: the files leave the index and stay on
+/// disk.
+fn untrack(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
+	if paths.iter().all(|path| path.trim().is_empty()) {
+		return Err(GitError::Invalid(tr!("error.empty-path").into_owned()));
+	}
+	git(repo, &untrack_args(paths))?;
+	Ok(toast(tr!("outcome.untracked-files", count = paths.len())))
+}
+
+/// The arguments of [`untrack`].
+fn untrack_args(paths: &[String]) -> Vec<&str> {
+	with_paths(&["rm", "--cached", "-r", "-q"], paths)
 }
 
 /// Appends `pattern` to the root `.gitignore` unless a line already equals it.
@@ -1290,6 +1307,34 @@ pub mod tests {
 			push:    false,
 		};
 		assert!(matches!(execute(&t.repo, &op), Err(GitError::Invalid(_))));
+	}
+
+	#[test]
+	fn untrack_removes_from_the_index_only() {
+		let paths = [String::from("a.txt"), String::from("-dir/x*")];
+		assert_eq!(untrack_args(&paths), [
+			"--literal-pathspecs",
+			"rm",
+			"--cached",
+			"-r",
+			"-q",
+			"--",
+			"a.txt",
+			"-dir/x*"
+		]);
+
+		let t = TempRepo::with_commit();
+		t.write("dir/b.txt", "b\n");
+		t.exec(Op::StageAll);
+		t.commit("b");
+		t.exec(Op::Untrack(vec![String::from("a.txt"), String::from("dir")]));
+		assert_eq!(t.git(&["ls-files"]).trim(), "");
+		assert_eq!(t.read("a.txt").as_deref(), Some("one\n"));
+		assert_eq!(t.read("dir/b.txt").as_deref(), Some("b\n"));
+		assert!(matches!(
+			execute(&t.repo, &Op::Untrack(vec![String::from(" ")])),
+			Err(GitError::Invalid(_))
+		));
 	}
 
 	#[test]

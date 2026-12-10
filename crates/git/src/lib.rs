@@ -22,6 +22,7 @@
 //! is refused with [`GitError::PureJj`] — Tern drives git and does not write
 //! jj's store.
 
+pub mod actions;
 pub mod ai;
 pub mod ai_stage;
 pub mod asset;
@@ -31,6 +32,7 @@ pub mod cache;
 pub mod diff;
 #[cfg(desktop)]
 pub mod fixture;
+pub mod forge;
 pub mod formatting;
 pub mod graph;
 mod i18n;

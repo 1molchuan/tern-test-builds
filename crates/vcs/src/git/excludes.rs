@@ -1,11 +1,14 @@
 //! Git's ignore rules for one checkout ([`GitRepo::excludes`]): gitoxide's
 //! exclude stack, owned so it can move to the thread that walks the tree.
 
+use std::path::Path;
+
 use gix::{
 	bstr::BStr,
 	index::entry::Mode,
 	worktree::{Stack, stack::state::ignore::Source},
 };
+use stencil_data::rules::Decider;
 
 use super::{GitRepo, open::load_index_unverified};
 use crate::error::{Error, Result};
@@ -86,6 +89,45 @@ impl Excludes {
 			return true;
 		}
 		self.matches(rel, is_dir)
+	}
+
+	/// The rule that decides whether repo-relative `rel` is ignored, as
+	/// `git check-ignore -v` reports it: the pattern that ignores an ancestor
+	/// directory, else the last pattern matching `rel` itself (a `!` one
+	/// re-includes it); `None` when no pattern matches.
+	pub fn explain(&mut self, rel: &[u8], is_dir: bool) -> Option<Decider> {
+		let rel = rel.strip_suffix(b"/").unwrap_or(rel);
+		if rel.is_empty() {
+			return None;
+		}
+		let root = self.stack.base().to_owned();
+		for (slash, _) in rel.iter().enumerate().filter(|&(_, &b)| b == b'/') {
+			if let Some(decider) = self.decider(&root, &rel[..slash], true)
+				&& !decider.negated
+			{
+				return Some(decider);
+			}
+		}
+		self.decider(&root, rel, is_dir)
+	}
+
+	/// The last pattern in effect at `path` matching it, its ancestors aside.
+	fn decider(&mut self, root: &Path, path: &[u8], is_dir: bool) -> Option<Decider> {
+		let mode = if is_dir { Mode::DIR } else { Mode::FILE };
+		let platform = self
+			.stack
+			.at_entry(BStr::new(path), Some(mode), &self.objects)
+			.ok()?;
+		let found = platform.matching_exclude_pattern()?;
+		Some(Decider {
+			source:  found.source.map(|source| super::rules::label(root, source)),
+			path:    found
+				.source
+				.map(|source| source.to_string_lossy().into_owned()),
+			line:    found.sequence_number,
+			pattern: found.pattern.to_string(),
+			negated: found.pattern.is_negative(),
+		})
 	}
 
 	/// Makes `parent` the remembered directory, checking only the components

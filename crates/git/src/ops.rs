@@ -227,6 +227,9 @@ pub enum Op {
 	LfsTrack(String),
 	/// `git lfs untrack <pattern>`.
 	LfsUntrack(String),
+	/// `git rm --cached -- <paths>`: stop tracking files, keeping them on
+	/// disk.
+	Untrack(Vec<String>),
 	/// Write git-flow config and create the develop branch when missing.
 	GitflowInit(Gitflow),
 	/// `git sparse-checkout set` with newline- or space-separated paths.

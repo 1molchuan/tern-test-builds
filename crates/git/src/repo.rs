@@ -457,7 +457,8 @@ impl PendingKind {
 			| Op::UnstageLines { .. }
 			| Op::DiscardLines { .. }
 			| Op::StageSelection { .. }
-			| Op::Discard(_) => Self::Worktree,
+			| Op::Discard(_)
+			| Op::Untrack(_) => Self::Worktree,
 			Op::Fetch { .. } => Self::Fetch,
 			Op::Pull(_) => Self::Pull,
 			Op::Push { .. } => Self::Push,
@@ -2554,6 +2555,8 @@ pub fn op_label(op: &Op) -> String {
 		Op::Lfs(op) => tr!("op.lfs", command = op.as_str()),
 		Op::LfsTrack(p) => tr!("op.lfs-track", pattern = p),
 		Op::LfsUntrack(p) => tr!("op.lfs-untrack", pattern = p),
+		Op::Untrack(p) if p.len() == 1 => tr!("op.untrack-file", path = file_name(&p[0])),
+		Op::Untrack(p) => tr!("op.untrack-files", count = p.len()),
 		Op::GitflowInit(_) => tr!("op.gitflow").into_owned(),
 		Op::SparseSet(_) => tr!("op.sparse").into_owned(),
 		Op::SparseDisable => tr!("op.sparse-disable").into_owned(),

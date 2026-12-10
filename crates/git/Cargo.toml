@@ -16,6 +16,7 @@ parking_lot.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+stencil-data.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-encoding.workspace = true

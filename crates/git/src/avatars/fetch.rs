@@ -18,6 +18,7 @@ use stencil_thread::{Builder, Qos, Wake};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use super::{Avatar, SIZE, decode, noreply_urls};
+use crate::forge::github_token;
 
 /// `User-Agent` of every avatar and API request.
 const USER_AGENT: &str = concat!("Tern/", env!("CARGO_PKG_VERSION"));
@@ -123,7 +124,7 @@ impl Avatars {
 
 	/// Queues `email` unless already requested with the same `github`
 	/// repository (`(owner, repo)` of a github.com remote, see
-	/// [`super::github_repo`]). Blank emails are ignored.
+	/// [`crate::forge::github_repo`]). Blank emails are ignored.
 	pub fn request(&mut self, email: &str, github: Option<(String, String)>) {
 		if email.trim().is_empty() || !self.requested.insert((email.to_owned(), github.clone())) {
 			return;
@@ -414,15 +415,6 @@ fn get(
 		.ok()
 }
 
-/// `GITHUB_TOKEN` or `GH_TOKEN`, when set.
-fn github_token() -> Option<String> {
-	["GITHUB_TOKEN", "GH_TOKEN"]
-		.iter()
-		.filter_map(|name| std::env::var(name).ok())
-		.map(|token| token.trim().to_owned())
-		.find(|token| !token.is_empty())
-}
-
 /// Percent-encodes a query value (`@` and `+` in emails).
 fn percent_encode(value: &str) -> String {
 	let mut encoded = String::with_capacity(value.len());
@@ -473,7 +465,6 @@ mod tests {
 	use stencil_color::{PremulRgba8, Rgba8};
 
 	use super::*;
-	use crate::avatars::github_repo;
 
 	/// A unique scratch directory under the system temp dir, removed on drop.
 	struct TempDir(PathBuf);
@@ -505,29 +496,6 @@ mod tests {
 	/// The premultiplied pixel at `(x, y)`.
 	fn pixel(avatar: &Avatar, x: usize, y: usize) -> PremulRgba8 {
 		avatar.pixels[y * avatar.width as usize + x]
-	}
-
-	/// An owned `(owner, repo)`.
-	fn pair(owner: &str, repo: &str) -> (String, String) {
-		(owner.to_owned(), repo.to_owned())
-	}
-
-	#[test]
-	fn github_repo_parses_https_ssh_and_scp_remotes() {
-		assert_eq!(
-			github_repo("https://github.com/rust-lang/rust.git"),
-			Some(pair("rust-lang", "rust"))
-		);
-		assert_eq!(github_repo("https://user:tok@github.com/o/r/"), Some(pair("o", "r")));
-		assert_eq!(github_repo("git@github.com:o/r.git"), Some(pair("o", "r")));
-		assert_eq!(github_repo("ssh://git@github.com/o/r"), Some(pair("o", "r")));
-		assert_eq!(github_repo("ssh://git@ssh.github.com:443/o/r.git"), Some(pair("o", "r")));
-		assert_eq!(github_repo(" GitHub.com:o/r "), Some(pair("o", "r")));
-		assert_eq!(github_repo("https://gitlab.com/o/r.git"), None);
-		assert_eq!(github_repo("git@bitbucket.org:o/r.git"), None);
-		assert_eq!(github_repo("https://github.com/o"), None);
-		assert_eq!(github_repo("https://github.com/o/r/tree/main"), None);
-		assert_eq!(github_repo("/local/path/repo"), None);
 	}
 
 	#[test]

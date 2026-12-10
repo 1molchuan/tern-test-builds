@@ -18,6 +18,7 @@ mod open;
 mod patch;
 pub mod program;
 mod read;
+mod rules;
 mod status;
 
 use std::{
@@ -27,6 +28,7 @@ use std::{
 
 pub use blob::Stored;
 pub use excludes::Excludes;
+pub use rules::census_standalone;
 
 use crate::{
 	error::{Error, Result},

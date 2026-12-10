@@ -18,6 +18,9 @@ stencil-cfg.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 gix.workspace = true
 parking_lot.workspace = true
+# The rules-file model a census and a path check answer in.
+stencil-data.workspace = true
+stencil-hash.workspace = true
 stencil-io.workspace = true
 # `console::windowless`: git starts without a console window on Windows.
 stencil-sys.workspace = true

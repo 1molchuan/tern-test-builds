@@ -15,8 +15,8 @@
 //! answer turns the API off for the session; repositories the API cannot
 //! see are skipped for the session; transport failures pause the network
 //! for a minute. Every email is requested at most once per `Avatars`, by
-//! four fetch threads (`fetch`, native only). `GITHUB_TOKEN` / `GH_TOKEN` (when
-//! set) authenticate API calls.
+//! four fetch threads (`fetch`, native only). [`crate::forge::github_token`]
+//! (when there is one) authenticates API calls.
 
 #[cfg(desktop)]
 pub use fetch::Avatars;
@@ -63,32 +63,6 @@ pub fn noreply_urls(email: &str) -> Vec<String> {
 		return vec![format!("https://avatars.githubusercontent.com/{user}?s={SIZE}")];
 	}
 	Vec::new()
-}
-
-/// `(owner, repo)` of a github.com remote URL: `https://github.com/o/r.git`,
-/// `ssh://git@github.com/o/r`, scp-style `git@github.com:o/r.git`; `None`
-/// for other hosts or malformed paths.
-pub fn github_repo(url: &str) -> Option<(String, String)> {
-	let url = url.trim();
-	let (authority, path) = match url.split_once("://") {
-		Some((_, rest)) => rest.split_once('/')?,
-		None => url.split_once(':')?,
-	};
-	let host = authority
-		.rsplit_once('@')
-		.map_or(authority, |(_, host)| host);
-	let host = host.split_once(':').map_or(host, |(host, _)| host);
-	if !["github.com", "www.github.com", "ssh.github.com"]
-		.iter()
-		.any(|known| host.eq_ignore_ascii_case(known))
-	{
-		return None;
-	}
-	let path = path.trim_matches('/');
-	let path = path.strip_suffix(".git").unwrap_or(path);
-	let (owner, repo) = path.split_once('/')?;
-	let valid = |part: &str| !part.is_empty() && !part.contains(['/', '?', '#', ' ']);
-	(valid(owner) && valid(repo)).then(|| (owner.to_owned(), repo.to_owned()))
 }
 
 /// Decodes an image of any [`Format`] into a [`SIZE`]×[`SIZE`]

@@ -11,7 +11,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use stencil_git::{avatars, repos::Repos};
+use stencil_git::{forge, repos::Repos};
 use stencil_hash::HashMap;
 use stencil_ui::{
 	ImageKey, NodeId, PaintCx, Painted, Ui,
@@ -133,7 +133,7 @@ pub fn sync(app: &mut Tern) {
 				.iter()
 				.find(|remote| remote.name == "origin")
 				.or_else(|| r.snap.remotes.first())
-				.and_then(|remote| avatars::github_repo(&remote.url))
+				.and_then(|remote| forge::github_repo(&remote.url))
 		});
 	app.git.avatars.github = github;
 }
