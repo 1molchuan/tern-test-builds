@@ -2647,7 +2647,7 @@ fn decorate_inline(
 /// the line-start and line-end sides were cut: left and right in horizontal
 /// text, top and bottom in vertical. Fragments come one per line, so all
 /// but the first are cut at the start and all but the last at the end.
-fn slice(geo: &mut BoxGeom, vertical: bool, start: bool, end: bool) {
+const fn slice(geo: &mut BoxGeom, vertical: bool, start: bool, end: bool) {
 	let BoxGeom { widths, padding, radii, .. } = geo;
 	let z = Vec2::ZERO;
 	if vertical {
