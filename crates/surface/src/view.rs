@@ -46,7 +46,7 @@
 //! reaches after each layout and positions them by the persistent model. The
 //! view mounts the blocks it wants ([`mount_main`]) as it syncs and fits. A
 //! selection spanning the transcript keeps only the blocks holding its
-//! ends mounted ([`stencil_ui::Document::set_items_copied`]), copying the
+//! ends mounted ([`stencil_ui::ItemSelection::Stored`]), copying the
 //! blocks between from the surface document
 //! ([`stencil_ui::Document::set_item_text`]). A frame streaming into one
 //! block restamps only the blocks stamped since the last sync. The host

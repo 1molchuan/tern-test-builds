@@ -2,6 +2,8 @@
 //! estimating unmounted blocks' extents and mounting the window (see the
 //! module docs).
 
+use stencil_ui::ItemSelection;
+
 use super::*;
 
 /// Draws region `id` (`main`, `dock` or `layer`) into its element; true
@@ -246,7 +248,7 @@ pub(super) fn blocks<A: HasUi>(
 			.sync_items(main, ids.iter().map(|id| (keys[id], stamp(id))), |i, _| {
 				wraps.rows(doc, &ids[i], cols).max(ESTIMATE_LINES) * line
 			});
-		cx.ui.set_items_copied(main, true);
+		cx.ui.set_item_selection(main, ItemSelection::Stored);
 		if reset {
 			dirty = Some(0);
 		} else if ids.len() < b.sigs.len() {

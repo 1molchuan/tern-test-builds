@@ -5,7 +5,7 @@ use std::rc::Rc;
 use stencil_hash::{HashMap, HashSet};
 
 use crate::{
-	Document, HasUi, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag, Ui,
+	Document, HasUi, ItemSelection, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag, Ui,
 	input::{Selection, TextPos, selection_text, set_selection},
 	run_callbacks,
 };
@@ -730,6 +730,29 @@ fn percentage_padding_matches_virtual_slots_and_reveal_positions() {
 	assert_eq!(shown_at(&d, s, row), 7.0, "item reveal honors resolved CSS and scroll padding");
 }
 
+#[test]
+fn a_document_selection_across_widget_owned_rows_leaves_the_window_alone() {
+	let (mut d, scroll, rows) = scroller(".r{height:40px}");
+	let body = d.body();
+	let before = d.create_text("before");
+	d.insert_before(body, before, Some(scroll));
+	let after = d.append_text(body, "after");
+	d.set_uniform_items(rows, 1_000_000, 40.0);
+	d.set_item_selection(rows, ItemSelection::Widget);
+	d.flush();
+	let visible = d.wanted_items(rows);
+	assert!(visible.contains(&0) && visible.len() < 100);
+	set_selection(
+		&mut d,
+		Some(Selection { anchor: TextPos::new(before, 0), focus: TextPos::new(after, 5) }),
+	);
+	d.flush();
+	assert_eq!(d.wanted_items(rows), visible);
+	assert!(d.held_items(rows).is_empty());
+	assert!(d.missing_item_texts(rows).is_empty());
+	assert!(selection_text(&d).contains("after"));
+}
+
 /// A copied container keeps only the items holding the selection's ends
 /// mounted; the app supplies the text of the covered items between them and
 /// copying joins it, a blank line around each inserted text.
@@ -737,7 +760,7 @@ fn percentage_padding_matches_virtual_slots_and_reveal_positions() {
 fn a_copied_container_mounts_only_its_selection_ends_and_copies_the_rest() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");
 	d.set_uniform_items(c, 200, 40.0);
-	d.set_items_copied(c, true);
+	d.set_item_selection(c, ItemSelection::Stored);
 	d.flush();
 	let wanted = d.wanted_items(c);
 	assert!(wanted.contains(&3), "{wanted:?}");
@@ -784,7 +807,7 @@ fn a_copied_container_mounts_only_its_selection_ends_and_copies_the_rest() {
 	assert_eq!(selection_text(&d), expected);
 }
 
-/// Without `set_items_copied`, a selection still wants (and mounts) every
+/// With the default selection policy, a selection still wants (and mounts) every
 /// item it covers, as before.
 #[test]
 fn an_uncopied_container_still_mounts_the_whole_covered_range() {
@@ -827,7 +850,7 @@ fn an_uncopied_container_still_mounts_the_whole_covered_range() {
 fn a_restamped_copied_item_loses_its_stored_text() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");
 	d.sync_items(c, (0..200).map(|k| (k, 1)), |_, _| 40.0);
-	d.set_items_copied(c, true);
+	d.set_item_selection(c, ItemSelection::Stored);
 	d.flush();
 	let wanted = d.wanted_items(c);
 	let mut elements = Vec::new();
@@ -871,7 +894,7 @@ fn a_restamped_copied_item_loses_its_stored_text() {
 fn a_spaced_stored_item_copies_with_blank_lines_around_it() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");
 	d.set_uniform_items(c, 4, 40.0);
-	d.set_items_copied(c, true);
+	d.set_item_selection(c, ItemSelection::Stored);
 	d.flush();
 	// Only items 0 and 3 are mounted, 3 for the selection's end.
 	let first = d.create(Tag::Div);

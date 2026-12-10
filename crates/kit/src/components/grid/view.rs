@@ -7,7 +7,7 @@ use std::{cmp::Reverse, fmt::NumBuffer};
 
 use stencil_math::{Rect, Vec2};
 use stencil_ui::{
-	ImageKey, InlineStyle, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
+	ImageKey, InlineStyle, ItemSelection, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
 	css::{FontFamily, Property, Value},
 	gfx,
 };
@@ -506,6 +506,7 @@ impl Grid {
 		let items = el(ui, Tag::Div, "gr-rows", body);
 		ui.set_attr(items, "role", "rowgroup");
 		ui.set_uniform_items(items, 0, ROW_HEIGHT);
+		ui.set_item_selection(items, ItemSelection::Widget);
 		ui.set_items(items, Items {
 			mount:   Box::new(move |app: &mut A, i| {
 				let mut node = None;

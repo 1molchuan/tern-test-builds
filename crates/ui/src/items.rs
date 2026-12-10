@@ -23,8 +23,7 @@
 //! - closure-driven: [`Ui::set_items`] registers how to build and release item
 //!   `i`, and [`settle_items`] (run by [`crate::run_callbacks`]) does the rest.
 //!
-//! A container can opt into copying without mounting its selection
-//! ([`Document::set_items_copied`]): a selection then keeps only the items
+//! A container can opt into [`ItemSelection::Stored`]: a selection then keeps only the items
 //! holding its ends mounted ([`Document::held_items`]) and the app supplies
 //! the text of the selected items between them
 //! ([`Document::missing_item_texts`], [`Document::set_item_text`]), which
@@ -212,6 +211,18 @@ pub struct VirtualGroup {
 	pub nodes: Range<usize>,
 }
 
+/// How document text selection affects a virtual container's mount window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ItemSelection {
+	/// Mount the selected items so document copy can read their text.
+	#[default]
+	Mount,
+	/// Mount the endpoints and copy intervening items through [`Document::set_item_text`].
+	Stored,
+	/// Keep the viewport window. The widget owns selection and copy.
+	Widget,
+}
+
 /// The state of one virtual container.
 pub struct Virtual {
 	/// The items' extents.
@@ -256,10 +267,8 @@ pub struct Virtual {
 	/// pinned item and, in a copied container, those holding the
 	/// selection's ends ([`Document::set_mounted_items_held`]).
 	held:      SmallVec<[(usize, NodeId); 3]>,
-	/// Whether selection copying reads this container's unmounted selected
-	/// items through [`Document::set_item_text`] instead of mounting every
-	/// item between the selection's ends.
-	copied:    bool,
+	/// How document text selection affects mounting and copying.
+	selection: ItemSelection,
 	/// The items inside this container holding the selection's ends,
 	/// ascending ([`Self::end_items`]).
 	ends:      SmallVec<[usize; 2]>,
@@ -293,7 +302,7 @@ impl Virtual {
 			view_len: 0.0,
 			pinned: None,
 			held: SmallVec::new(),
-			copied: false,
+			selection: ItemSelection::Mount,
 			ends: SmallVec::new(),
 			covered: 0..0,
 			texts: HashMap::default(),
@@ -504,7 +513,7 @@ impl Virtual {
 		c: NodeId,
 		bounds: &crate::input::Bounds,
 	) -> Option<Range<usize>> {
-		if bounds.excludes_subtree(doc, c) {
+		if self.selection == ItemSelection::Widget || bounds.excludes_subtree(doc, c) {
 			return None;
 		}
 		let (start, end) = bounds.ends();
@@ -550,7 +559,7 @@ impl Virtual {
 		if let Some(p) = self.pinned.filter(|&p| out_of_window(p)) {
 			out.push(p);
 		}
-		if self.copied {
+		if self.copied() {
 			for &e in &self.ends {
 				if out_of_window(e) && !out.contains(&e) {
 					out.push(e);
@@ -563,9 +572,9 @@ impl Virtual {
 	}
 
 	/// Whether selection copying keeps only this container's selection-end
-	/// items mounted ([`Document::set_items_copied`]).
+	/// items mounted ([`ItemSelection::Stored`]).
 	pub(crate) const fn copied(&self) -> bool {
-		self.copied
+		matches!(self.selection, ItemSelection::Stored)
 	}
 
 	/// The item range the document selection covers in this container.
@@ -576,7 +585,7 @@ impl Virtual {
 	/// Indices in `covered` that are neither in the mounted window nor held
 	/// and lack a current stored text (ascending).
 	fn missing_texts(&self) -> Vec<usize> {
-		if !self.copied {
+		if !self.copied() {
 			return Vec::new();
 		}
 		self
@@ -617,7 +626,7 @@ impl Virtual {
 	/// is set apart by a blank line, current for its content stamp
 	/// ([`Document::set_item_text`]).
 	pub(crate) fn stored_text(&self, index: usize) -> Option<(bool, &Rc<str>)> {
-		if !self.copied || !self.covered.contains(&index) {
+		if !self.copied() || !self.covered.contains(&index) {
 			return None;
 		}
 		if self.window.contains(&index) || self.held.iter().any(|&(h, _)| h == index) {
@@ -950,7 +959,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		let ends = selection.as_ref().map_or_else(SmallVec::new, |bounds| {
 			doc.virtuals
 				.get(&c)
-				.filter(|v| v.copied)
+				.filter(|v| v.copied())
 				.map_or_else(SmallVec::new, |v| v.end_items(doc, c, bounds))
 		});
 		let Some(v) = doc.virtuals.get_mut(&c) else {
@@ -1000,7 +1009,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 			}
 		}
 		v.wanted = wanted;
-		if v.copied {
+		if v.copied() {
 			if let Some(covered) = selected {
 				v.covered = covered;
 				v.ends = ends;
@@ -1318,19 +1327,16 @@ impl Document {
 			.map_or_else(SmallVec::new, Virtual::held_wanted)
 	}
 
-	/// Opts `container` into copying its unmounted selected items through
-	/// [`Document::set_item_text`]: a selection then keeps only the items
-	/// holding its ends mounted ([`Document::held_items`]), not every item
-	/// between.
-	pub fn set_items_copied(&mut self, container: NodeId, on: bool) {
+	/// Chooses how a document text selection through `container` affects its virtual items.
+	pub fn set_item_selection(&mut self, container: NodeId, selection: ItemSelection) {
 		let Some(v) = self.virtuals.get_mut(&container) else {
 			return;
 		};
-		if v.copied == on {
+		if v.selection == selection {
 			return;
 		}
-		v.copied = on;
-		if !on {
+		v.selection = selection;
+		if !v.copied() {
 			v.ends.clear();
 			v.covered = 0..0;
 			v.texts.clear();
@@ -1357,7 +1363,7 @@ impl Document {
 		let Some(v) = self.virtuals.get_mut(&container) else {
 			return;
 		};
-		if !v.copied || !v.covered.contains(&index) {
+		if !v.copied() || !v.covered.contains(&index) {
 			return;
 		}
 		let (Some(key), Some(stamp)) = (v.text_key(index), v.stamp_at(index)) else {

@@ -33,6 +33,10 @@
 			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
 	}
 }
+/* Cell ranges copy through the grid model, not the document text selection. */
+.gr-rows {
+	user-select: none;
+}
 .gr-scroll {
 	position: absolute;
 	left: 0;

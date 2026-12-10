@@ -136,7 +136,8 @@ pub use input::{
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use items::{
-	ItemExtent, ItemPositions, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items,
+	ItemExtent, ItemPositions, ItemSelection, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount,
+	settle_items,
 };
 pub use layout::AvailableSpace;
 pub use native_view::{NativeHole, NativeLayer, NativeSlot, NativeView};
