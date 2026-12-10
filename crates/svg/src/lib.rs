@@ -4,7 +4,7 @@
 //! byte stream, serialize it back to SVG, or use [`probe`] to read the
 //! intrinsic size without resolving the document body.
 
-use std::{cell::Cell, io::Read, ops::ControlFlow};
+use std::{borrow::Cow, cell::Cell, io::Read, ops::ControlFlow};
 
 use flate2::bufread::GzDecoder;
 use stencil_math::Size;
@@ -83,6 +83,21 @@ fn markup_start(bytes: &[u8]) -> Option<u8> {
 
 fn has_svg_header(bytes: &[u8]) -> bool {
 	is_gzip(bytes) || markup_start(bytes) == Some(b'<')
+}
+
+/// The XML bytes to parse or put on the clipboard, borrowed for an uncompressed
+/// SVG.
+///
+/// # Errors
+///
+/// Returns [`Error::MalformedGZip`] for invalid gzip or more than 64 MiB of
+/// inflated XML.
+pub fn source_bytes(data: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
+	if is_gzip(data) {
+		decompress_svgz(data).map(Cow::Owned)
+	} else {
+		Ok(Cow::Borrowed(data))
+	}
 }
 
 /// Decompresses a gzip-compressed SVG document, up to 64 MiB of output.

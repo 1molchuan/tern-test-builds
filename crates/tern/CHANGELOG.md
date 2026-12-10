@@ -74,6 +74,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Copying an SVG from the image viewer keeps the vector for apps that accept it and gives other apps a sharper image when zoomed in
 - A busy DevTools window no longer holds up drawing or input in the window it inspects
 - Large `ls` listings return to the prompt faster and show filenames in a scrollable table; Raw still shows every entry
 - Views with many copies of the same icon take less work to draw, including the first time they appear

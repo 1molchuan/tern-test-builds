@@ -50,7 +50,7 @@ use stencil_kit::{
 	IconButton, MenuItem, ToastLevel, motion::fling::VelocityTracker, toast, toast_level,
 };
 use stencil_math::{Rect, Size, Vec2};
-use stencil_media::{Svg, SvgFonts};
+use stencil_media::SvgFonts;
 use stencil_thread::Wake;
 use stencil_ui::{
 	ClipboardData, Component, Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton,
@@ -269,7 +269,7 @@ pub struct ImageView {
 	/// The still decoder.
 	decode:        Option<Handle<Decoded>>,
 	/// The SVG parser and retained drawing builder.
-	parse:         Option<Handle<Result<Svg, String>>>,
+	parse:         Option<Handle<Result<vector::Parsed, String>>>,
 	/// A parsed SVG whose backdrop is being measured, shown once it is.
 	measure:       Option<Measure>,
 	/// The headers (rasters).
@@ -1053,9 +1053,12 @@ impl ImageView {
 		let mut probed = false;
 		let mut backdrop = scene.backdrop;
 		if let Content::Vector(v) = &mut self.content {
-			changed = scene.svg.as_ref().is_none_or(|svg| !svg.ptr_eq(&v.svg));
+			changed = scene
+				.svg
+				.as_ref()
+				.is_none_or(|svg| !svg.ptr_eq(&v.parsed.svg));
 			if changed {
-				scene.svg = Some(v.svg.clone());
+				scene.svg = Some(v.parsed.svg.clone());
 				scene.draws.clear();
 			}
 			probed = v.probed();
@@ -1534,8 +1537,9 @@ type Deferred<A> = Box<dyn FnOnce(&mut A)>;
 
 /// Copies the image `id` shows (⌘C, Copy image): through
 /// [`EditorHost::copy_image`]. A still copies its exact pixels, once they
-/// are decoded again when released; an SVG copies as rendered at the
-/// device scale.
+/// are decoded again when released; an SVG keeps its source alongside a
+/// bitmap at the displayed pixel density, never below intrinsic size × device
+/// scale unless capped.
 pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 	let Some(Some(copy)) = with(app, id, |ui, v| match &mut v.content {
 		Content::Raster(p) => {
@@ -1548,10 +1552,9 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 		},
 		Content::Anim(p) => p.bitmap().cloned().map(Clip::Pixels),
 		Content::Vector(vec) => {
-			// Drawn once, capped at 16 Mpx, for an explicit copy.
-			let Size { w, h } = vec.size();
-			let scale = ui.scale.max(1.0).min((16e6 / (w * h).max(1.0)).sqrt());
-			Picture::at_scale(vec.svg.clone(), scale).map(Clip::Picture)
+			let zoom = v.camera.as_ref()?.pose().k.max(1.0);
+			let picture = Picture::for_copy(vec.parsed.svg.clone(), zoom * ui.scale.max(1.0))?;
+			Some(Clip::Picture(picture, vec.parsed.clipboard_bytes()))
 		},
 		Content::None => None,
 	}) else {
@@ -1569,7 +1572,13 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 			let data = ClipboardData { image: Some(image), ..ClipboardData::default() };
 			copied(app, id, data, [bitmap.width, bitmap.height]);
 		},
-		Clip::Picture(picture) => copy_picture(app, id, picture),
+		Clip::Picture(picture, source) => {
+			let data = ClipboardData {
+				custom: vec![(stencil_input::SVG_FLAVOR.into(), source)],
+				..ClipboardData::default()
+			};
+			copy_picture(app, id, picture, data);
+		},
 	}
 }
 
@@ -1578,14 +1587,14 @@ enum Clip {
 	/// A still's or an animation frame's pixels.
 	Pixels(Arc<Bitmap>),
 	/// An SVG, drawn for the copy.
-	Picture(Picture),
+	Picture(Picture, Vec<u8>),
 }
 
 /// Copies `picture` of block `id` ([`stencil_ui::picture::copy`]): once
 /// drawn natively, at once in the browser.
-fn copy_picture<A: EditorHost>(app: &mut A, id: u64, picture: Picture) {
+fn copy_picture<A: EditorHost>(app: &mut A, id: u64, picture: Picture, data: ClipboardData) {
 	let size = picture.size;
-	stencil_ui::picture::copy(app, picture, 1.0, ClipboardData::default(), move |app, data| {
+	stencil_ui::picture::copy(app, picture, 1.0, data, move |app, data| {
 		let Some(data) = data else {
 			let [width, height] = size;
 			toast_level(
@@ -1618,7 +1627,7 @@ pub fn copy_diagram<A: EditorHost>(app: &mut A, id: u64, source: &str) {
 	let ui = app.ui();
 	let theme = stencil_kit::Theme::current(ui.document());
 	if let Some(picture) = stencil_diagram_view::diagram_picture(source, theme, ui.scale.max(2.0)) {
-		copy_picture(app, id, picture);
+		copy_picture(app, id, picture, ClipboardData::default());
 	}
 }
 

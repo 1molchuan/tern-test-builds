@@ -72,6 +72,26 @@ impl Picture {
 		Some(Self::new(svg, size))
 	}
 
+	/// The whole SVG at the requested pixel density, capped at 16 megapixels for
+	/// Copy Image.
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "positive pixel dimensions clamped to the copy budget"
+	)]
+	pub fn for_copy(svg: Svg, scale: f32) -> Option<Self> {
+		const PIXELS: u32 = 16_000_000;
+		if !(scale.is_finite() && scale > 0.0) {
+			return None;
+		}
+		let size = svg.size();
+		let (w, h) = (f64::from(size.w), f64::from(size.h));
+		let scale = f64::from(scale).min((f64::from(PIXELS) / (w * h)).sqrt());
+		let width = ((w * scale).ceil() as u32).clamp(1, PIXELS);
+		let height = ((h * scale).ceil() as u32).clamp(1, PIXELS / width);
+		Some(Self::new(svg, [width, height]))
+	}
+
 	/// [`Self::region`] clamped to the grid: the pixels the picture returns.
 	pub fn bounds(&self) -> PixelRect {
 		let [width, height] = self.size;
@@ -433,6 +453,14 @@ mod tests {
 		assert_eq!(bitmap.pixel(15, 19), PremulRgba8([255, 0, 0, 255]));
 		assert_eq!(bitmap.pixel(16, 0), blue.premultiply(), "the background shows");
 		assert_eq!(bitmap.pixel(31, 19), PremulRgba8([0, 255, 0, 255]), "currentColor");
+	}
+
+	#[test]
+	fn an_enlarged_copy_stays_within_the_pixel_budget_after_rounding() {
+		let svg = Svg::parse(HALVES, None).expect("parses");
+		let [w, h] = Picture::for_copy(svg, 1000.0).expect("a grid").size;
+		assert!(u64::from(w) * u64::from(h) <= 16_000_000);
+		assert!(w.abs_diff(2 * h) <= 2 && w >= 5656);
 	}
 
 	/// A circle and a diagonal gradient: antialiased edges cross every seam.

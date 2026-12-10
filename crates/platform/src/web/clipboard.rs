@@ -9,10 +9,10 @@ use std::{
 	sync::Arc,
 };
 
-use js_sys::{Array, Function, Object, Promise, Reflect, Uint8ClampedArray};
+use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, Uint8ClampedArray};
 use stencil_color::Rgba8;
 use stencil_image::PixelRect;
-use stencil_input::SvgImage;
+use stencil_input::{SVG_FLAVOR, SvgImage};
 use wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure};
 use web_sys::{
 	Blob, BlobPropertyBag, CanvasRenderingContext2d, ClipboardItem, DataTransfer, Document, File,
@@ -186,7 +186,8 @@ impl Host {
 	/// [`Self::clipboard_flavors`] until the next paste) and, inside a copy
 	/// or cut event, written through it when they are UTF-8 (a
 	/// `DataTransfer` carries strings); the Clipboard API cannot carry
-	/// arbitrary types, so they never reach it.
+	/// arbitrary types. An `image/svg+xml` flavor is also written alongside
+	/// the PNG when the browser reports support for it.
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		write(&self.shared, data);
 	}
@@ -330,8 +331,8 @@ pub(super) fn context(
 /// [`Host::set_clipboard`]: remembers `data` (without files; an SVG image
 /// as its pixels once the browser has drawn them) and writes it through the
 /// copy or cut event being handled when it has no image (with its UTF-8
-/// custom flavors), else through the Clipboard API (without custom
-/// flavors).
+/// custom flavors), else through the Clipboard API (with SVG beside PNG
+/// when supported).
 pub fn write(shared: &Shared, data: &ClipboardData) {
 	let change =
 		shared
@@ -399,15 +400,16 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 }
 
 /// A `ClipboardItem` holding `data`'s text, HTML and image (as a promised
-/// PNG: `svg_png` for its SVG image); `None` when the browser has no
-/// `ClipboardItem`.
+/// PNG: `svg_png` for its SVG image, plus any supported SVG flavor);
+/// `None` when the browser has no `ClipboardItem`.
 fn item(
 	document: &Document,
 	data: &ClipboardData,
 	svg_png: Option<Promise>,
 ) -> Option<ClipboardItem> {
 	let window = web_sys::window()?;
-	if !Reflect::has(&window, &JsValue::from_str("ClipboardItem")).unwrap_or(false) {
+	let constructor = Reflect::get(&window, &JsValue::from_str("ClipboardItem")).ok()?;
+	if !constructor.is_function() {
 		return None;
 	}
 	let record = Object::new();
@@ -426,8 +428,32 @@ fn item(
 	let png = svg_png.or_else(|| png(document, data.image.as_ref()?));
 	if let Some(png) = png {
 		let _ = Reflect::set(&record, &JsValue::from_str("image/png"), &png);
+		if let Some((kind, bytes)) = data.custom.iter().find(|(kind, _)| kind == SVG_FLAVOR) {
+			let key = JsValue::from_str(kind);
+			if let Some(blob) = svg_blob(&constructor, &key, bytes) {
+				let _ = Reflect::set(&record, &key, &blob);
+			}
+		}
 	}
 	ClipboardItem::new_with_record_from_str_to_blob_promise(&record).ok()
+}
+
+/// Older browsers lack `ClipboardItem.supports`: omit SVG there so the
+/// unsupported type cannot cause rejection of the whole item, PNG included.
+fn svg_blob(constructor: &JsValue, key: &JsValue, bytes: &[u8]) -> Option<Blob> {
+	let supports = Reflect::get(constructor, &JsValue::from_str("supports"))
+		.ok()?
+		.dyn_into::<Function>()
+		.ok()?;
+	if !supports.call1(constructor, key).ok()?.is_truthy() {
+		return None;
+	}
+	let options = BlobPropertyBag::new();
+	options.set_type(SVG_FLAVOR);
+	// SAFETY: the Blob constructor copies the view synchronously; nothing
+	// allocates in wasm memory while the view is in use.
+	let view = unsafe { Uint8Array::view(bytes) };
+	Blob::new_with_u8_array_sequence_and_options(&Array::of1(&view), &options).ok()
 }
 
 /// `image` encoded as PNG through a canvas (`toBlob`): a promise of the

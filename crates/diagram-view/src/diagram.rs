@@ -446,9 +446,6 @@ thread_local! {
 	static RECORDS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Largest copied picture, in pixels ([`diagram_picture`]).
-const COPY_PIXELS: f32 = 16e6;
-
 /// Mermaid `source` laid out in the kit's colors for `appearance` as a
 /// picture that stands on its own (Copy Image), or `None` when the source
 /// does not render.
@@ -458,9 +455,8 @@ const COPY_PIXELS: f32 = 16e6;
 pub fn diagram_picture(source: &str, appearance: Appearance, scale: f32) -> Option<Picture> {
 	let theme = kit_theme(appearance);
 	let diagram = diagram(source, &theme)?;
-	let cap = (COPY_PIXELS / (diagram.width * diagram.height).max(1.0)).sqrt();
 	let parsed = FONTS.with(|fonts| Parsed::new(&diagram, fonts).ok())?;
-	let picture = Picture::at_scale(parsed.svg().clone(), scale.min(cap))?;
+	let picture = Picture::for_copy(parsed.svg().clone(), scale)?;
 	Some(Picture { background: Some(theme.paper.into()), ..picture })
 }
 

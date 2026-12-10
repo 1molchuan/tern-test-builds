@@ -29,6 +29,8 @@ struct App {
 	view:   Option<FileView>,
 	/// The last image put on the clipboard (size).
 	copied: Option<(u32, u32)>,
+	/// The vector representation offered beside the bitmap.
+	svg:    Option<Vec<u8>>,
 	/// Selection-changed calls.
 	picks:  u32,
 	/// Activate calls.
@@ -82,6 +84,11 @@ impl EditorHost for App {
 
 	fn copy_image(&mut self, _id: u64, data: stencil_ui::ClipboardData) {
 		self.copied = data.image.map(|image| (image.width, image.height));
+		self.svg = data
+			.custom
+			.into_iter()
+			.find(|(t, _)| t == stencil_input::SVG_FLAVOR)
+			.map(|(_, bytes)| bytes);
 	}
 
 	fn view_image(&mut self, _id: u64) -> bool {
@@ -110,6 +117,7 @@ fn app(kind: Kind) -> App {
 		ui,
 		view: Some(view),
 		copied: None,
+		svg: None,
 		picks: 0,
 		active: 0,
 		larger: false,
@@ -576,6 +584,12 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 		app.image().facts().pointer.map(|(_, _, color)| color),
 		Some(Rgba8::new(255, 0, 0, 255))
 	);
+	app.copied = None;
+	app.key(Key::Char('c'), META);
+	let now = app.until(now, "copy at 150% on a 2× screen", |a| a.copied.is_some());
+	assert_eq!(app.copied, Some((300, 150)));
+	assert_eq!(app.svg.as_deref(), Some(svg.as_bytes()));
+
 	let waker = app.waker();
 	let edited =
 		svg.replace("width=\"100\" height=\"50\"><rect", "width=\"200\" height=\"100\"><rect");
@@ -609,7 +623,11 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 			.set_svg_source(ui, "<svg", &waker);
 	}
 	let err = app.image().err;
-	app.until(now + 160.0, "the error chip", |a| a.ui.has_class(err, "on"));
+	let now = app.until(now + 160.0, "the error chip", |a| a.ui.has_class(err, "on"));
+	app.copied = None;
+	app.key(Key::Char('c'), META);
+	app.until(now, "copy of the last good drawing", |a| a.copied.is_some());
+	assert_eq!(app.svg.as_deref(), Some(edited.as_bytes()));
 	assert_eq!(app.image().facts().width, 200);
 	assert!(app.image().failure().is_none());
 	assert!(
@@ -732,12 +750,17 @@ fn extension_only_tga_and_svgz_load_in_image_view() {
 	];
 	let mut svgz_app = app(Kind::Image);
 	svgz_app.load(SVGZ.to_vec(), "mark.svgz");
-	svgz_app.until(0.0, "SVGZ rendered", |a| {
+	let now = svgz_app.until(0.0, "SVGZ rendered", |a| {
 		a.image().timings().visible.is_some() && a.image().settled()
 	});
 	let facts = svgz_app.image().facts();
 	assert_eq!((facts.format, facts.width, facts.height), ("SVG", 8, 4));
 	assert!(svgz_app.image().failure().is_none());
+	svgz_app.focus();
+	svgz_app.key(Key::Char('c'), META);
+	svgz_app.until(now, "the copied SVGZ", |a| a.copied.is_some());
+	assert_eq!(svgz_app.copied, Some((16, 8)));
+	assert_eq!(svgz_app.svg.as_deref(), Some(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="8" height="4" fill="red"/></svg>"#.as_slice()));
 }
 
 /// `STENCIL_IMAGE_PERF=/path/to/24mp.jpg cango test -p stencil-editor

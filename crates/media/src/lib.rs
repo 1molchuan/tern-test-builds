@@ -20,6 +20,8 @@ pub use stencil_svg::Options;
 pub use stencil_svg::WriteOptions;
 /// Reads an SVG's intrinsic size without building a document.
 pub use stencil_svg::probe;
+/// The original XML bytes of an SVG or compressed SVGZ.
+pub use stencil_svg::source_bytes;
 use stencil_svg::{Codec, Pixels, Tree};
 /// Retained GPU drawing and its appearance and reveal controls.
 pub use stencil_svg_gfx::{Look, Svg as Drawing, SvgReveal, Tint, TintPaints};

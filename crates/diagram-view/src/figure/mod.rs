@@ -67,9 +67,6 @@ const LOST_MS: f64 = 10_000.0;
 /// into its window, a theme switched back).
 const KEEP: usize = 48;
 
-/// Largest picture [`picture`] asks for, in pixels.
-const MAX_PIXELS: u32 = 16_000_000;
-
 /// The page fonts ([`crate::adopt_fonts`]) every figure parse draws text
 /// with, loaded by the first.
 static FONTS: LazyLock<Fonts> = LazyLock::new(crate::page_fonts);
@@ -623,23 +620,9 @@ pub fn to_svg(source: &str, palette: &Palette, background: Rgba8) -> Option<Stri
 ///
 /// `scale` device px per CSS px (capped at 16 Mpx) over `background`;
 /// parsed on this thread, drawn by [`Ui::picture`].
-#[expect(
-	clippy::cast_possible_truncation,
-	clippy::cast_sign_loss,
-	reason = "rounding to whole pixels before clamping to the allocation limit"
-)]
 pub fn picture(source: &str, palette: &Palette, scale: f32, background: Rgba8) -> Option<Picture> {
-	let svg = standalone(source, palette)?;
-	let Size { w, h } = svg.size();
-	let (w, h) = (f64::from(w), f64::from(h));
-	let scale = f64::from(scale).min((f64::from(MAX_PIXELS) / (w * h).max(1.0)).sqrt());
-	let width = ((w * scale).ceil() as u32).clamp(1, MAX_PIXELS);
-	let height = ((h * scale).ceil() as u32).clamp(1, MAX_PIXELS / width);
-	Some(Picture {
-		background: Some(background),
-		current_color: palette.fg().rgb(),
-		..Picture::new(svg, [width, height])
-	})
+	let picture = Picture::for_copy(standalone(source, palette)?, scale)?;
+	Some(Picture { background: Some(background), current_color: palette.fg().rgb(), ..picture })
 }
 
 #[cfg(test)]

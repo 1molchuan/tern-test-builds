@@ -209,10 +209,10 @@ pub fn types(owner: HWND) -> Vec<String> {
 
 /// The bytes of each of `types` (registered format names, matched without
 /// case like Windows does) on the clipboard, in the order its owner offered
-/// them: exactly what [`write`] stored for a flavor written here
-/// ([`FRAMED`]); another app's block may hold trailing bytes past what it
-/// stored (`GlobalSize` rounds up). Empty when the clipboard cannot be
-/// opened.
+/// them. SVG is raw XML, without the global block's zero padding. Private
+/// flavors written here include their length ([`FRAMED`]); another app's
+/// block may hold trailing bytes past what it stored (`GlobalSize` rounds
+/// up). Empty when the clipboard cannot be opened.
 pub fn flavors(owner: HWND, types: &[&str]) -> Vec<(String, Vec<u8>)> {
 	let _span = tracing::debug_span!("clipboard_flavors", asked = types.len()).entered();
 	let wanted: Vec<(u32, &str)> = types
@@ -234,7 +234,7 @@ pub fn flavors(owner: HWND, types: &[&str]) -> Vec<(String, Vec<u8>)> {
 		// SAFETY: the clipboard is open; the handle stays owned by it and is
 		// only used until it closes.
 		let data = unsafe { GetClipboardData(format) };
-		if let Some(bytes) = with_bytes(data, |block| unframe(block).to_vec()) {
+		if let Some(bytes) = with_bytes(data, |block| flavor_payload(name, block).to_vec()) {
 			found.push((name.to_owned(), bytes));
 		}
 	}
@@ -289,8 +289,9 @@ fn register(name: &str) -> u32 {
 /// clears it): text, HTML as `CF_HTML`, the image as `PNG`, `CF_DIBV5` and
 /// `CF_DIB` (straight alpha; the system derives `CF_BITMAP`), files as
 /// `CF_HDROP`, custom flavors as formats registered by their names (the
-/// first of each), their length first ([`FRAMED`]). Does nothing when the
-/// clipboard cannot be opened.
+/// first of each). SVG is raw XML offered before the bitmap fallback; other
+/// custom formats store their length first ([`FRAMED`]). Does nothing when
+/// the clipboard cannot be opened.
 pub fn write(owner: HWND, data: &ClipboardData) {
 	let _span = tracing::debug_span!(
 		"clipboard_write",
@@ -306,13 +307,25 @@ pub fn write(owner: HWND, data: &ClipboardData) {
 	};
 	// SAFETY: the clipboard is open.
 	unsafe { EmptyClipboard() };
+	offer(data, put);
+}
+
+/// Presents the native blocks in clipboard enumeration order.
+fn offer(data: &ClipboardData, mut put: impl FnMut(u32, &[u8])) {
 	if let Some(text) = &data.text {
-		put(u32::from(CF_UNICODETEXT), &crlf_wide(text));
+		put(u32::from(CF_UNICODETEXT), bytemuck::cast_slice(&crlf_wide(text)));
 	}
 	if let Some(html) = &data.html {
 		let mut bytes = cf_html(html).into_bytes();
 		bytes.push(0);
 		put(FORMATS.html, &bytes);
+	}
+	if let Some((_, svg)) = data
+		.custom
+		.iter()
+		.find(|(kind, _)| kind.eq_ignore_ascii_case(stencil_input::SVG_FLAVOR))
+	{
+		put(register(stencil_input::SVG_FLAVOR), svg);
 	}
 	if let Some(image) = &data.image {
 		if let Some(png) = encode_png(image) {
@@ -325,13 +338,33 @@ pub fn write(owner: HWND, data: &ClipboardData) {
 		}
 	}
 	if !data.files.is_empty() {
-		put(u32::from(CF_HDROP), &drag::drop_files(&data.files));
+		put(u32::from(CF_HDROP), bytemuck::cast_slice(&drag::drop_files(&data.files)));
 	}
 	for (index, (kind, bytes)) in data.custom.iter().enumerate() {
-		if !data.custom[..index].iter().any(|(k, _)| k == kind) {
+		if !kind.eq_ignore_ascii_case(stencil_input::SVG_FLAVOR)
+			&& !data.custom[..index].iter().any(|(k, _)| k == kind)
+		{
 			put(register(kind), &frame(bytes));
 		}
 	}
+}
+
+/// Reads private frames or the public XML representation. `global` zeros
+/// any surplus bytes, but a UTF-16/32 XML document itself can end in zero
+/// bytes: keep the complete last code unit, including trailing whitespace.
+fn flavor_payload<'a>(name: &str, block: &'a [u8]) -> &'a [u8] {
+	if !name.eq_ignore_ascii_case(stencil_input::SVG_FLAVOR) {
+		return unframe(block);
+	}
+	let end = block.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+	// A BOM or the first ASCII markup/whitespace character identifies a
+	// multi-byte XML encoding; all other encodings use single bytes here.
+	let unit = match block {
+		[0, 0, ..] | [_, 0, 0, 0, ..] | [0xff, 0xfe, 0, 0, ..] => 4,
+		[0, _, ..] | [_, 0, ..] | [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => 2,
+		_ => 1,
+	};
+	&block[..end.next_multiple_of(unit).min(block.len())]
 }
 
 /// `payload` as the block of a custom flavor holds it: [`FRAMED`], its
@@ -359,12 +392,12 @@ fn unframe(block: &[u8]) -> &[u8] {
 	}
 }
 
-/// Stores a copy of `items` on the open clipboard as `format`.
-fn put<T: Copy>(format: u32, items: &[T]) {
+/// Stores a copy of `bytes` on the open clipboard as `format`.
+fn put(format: u32, bytes: &[u8]) {
 	if format == 0 {
 		return;
 	}
-	let Some(memory) = global(items) else {
+	let Some(memory) = global(bytes) else {
 		return;
 	};
 	// SAFETY: the caller opened the clipboard, which owns `memory` once it
@@ -720,6 +753,72 @@ mod tests {
 		for v5 in [true, false] {
 			let dib = encode_dib(&image, v5).unwrap();
 			assert_eq!(decode_dib(&dib), Some((2, 2, image.pixels.to_vec())));
+		}
+	}
+
+	#[test]
+	fn svg_is_offered_as_xml_before_the_bitmap_and_other_flavors_stay_framed() {
+		let svg = "<svg><!-- étoile --></svg>\r\n".as_bytes();
+		let private = b"\x00payload\x00";
+		let data = ClipboardData {
+			image: Some(Image {
+				width:    1,
+				height:   1,
+				scale:    1.0,
+				pixels:   Arc::from([Rgba8::from_u32(0xff00_00ff)]),
+				template: false,
+			}),
+			custom: vec![
+				("stencil-test-private".into(), private.to_vec()),
+				("Image/SVG+XML".into(), svg.to_vec()),
+				("image/svg+xml".into(), b"<other/>".to_vec()),
+			],
+			..Default::default()
+		};
+		let svg_format = register("image/svg+xml");
+		let private_format = register("stencil-test-private");
+		let mut formats = Vec::new();
+		offer(&data, |format, block| {
+			formats.push(format);
+			if format == svg_format {
+				assert_eq!(block, svg);
+				let mut padded = block.to_vec();
+				padded.extend([0; 5]);
+				assert_eq!(flavor_payload("IMAGE/SVG+XML", &padded), svg);
+			} else if format == private_format {
+				assert!(block.starts_with(&FRAMED));
+				assert_eq!(flavor_payload("stencil-test-private", block), private);
+			}
+		});
+		assert_eq!(formats, [
+			svg_format,
+			FORMATS.png,
+			u32::from(CF_DIBV5),
+			u32::from(CF_DIB),
+			private_format
+		]);
+	}
+
+	#[test]
+	fn svg_reads_keep_the_last_xml_code_unit_but_not_global_memory_padding() {
+		let xml = "<svg/>\n";
+		for bytes in [
+			xml.encode_utf16()
+				.flat_map(u16::to_le_bytes)
+				.collect::<Vec<_>>(),
+			[0xfe, 0xff]
+				.into_iter()
+				.chain(xml.encode_utf16().flat_map(u16::to_be_bytes))
+				.collect(),
+			xml.chars()
+				.flat_map(|ch| u32::from(ch).to_le_bytes())
+				.collect(),
+		] {
+			for padding in 0..5 {
+				let mut block = bytes.clone();
+				block.resize(bytes.len() + padding, 0);
+				assert_eq!(flavor_payload("image/svg+xml", &block), bytes);
+			}
 		}
 	}
 

@@ -14,7 +14,7 @@ use stencil_math::{Affine2, Rect, Size};
 use stencil_path::AxisPath;
 use stencil_xml as xml;
 
-use crate::{Error, FillRule, Options, ParseDepth, Path, StrokeStyle, WriteOptions, is_gzip};
+use crate::{Error, FillRule, Options, ParseDepth, Path, StrokeStyle, WriteOptions, source_bytes};
 
 /// The resolved, viewport-sized SVG scene.
 #[derive(Clone, Debug)]
@@ -54,14 +54,8 @@ impl Tree {
 	/// Returns an error for invalid encoding, compression, or document content.
 	pub fn from_data(data: &[u8], opt: &Options<'_>) -> Result<Self, Error> {
 		let _depth = ParseDepth::enter()?;
-		let decompressed;
-		let data = if is_gzip(data) {
-			decompressed = crate::decompress_svgz(data)?;
-			&decompressed
-		} else {
-			data
-		};
-		let text = std::str::from_utf8(data).map_err(|_| Error::NotAnUtf8Str)?;
+		let data = source_bytes(data)?;
+		let text = std::str::from_utf8(&data).map_err(|_| Error::NotAnUtf8Str)?;
 		Self::parse_str(text, opt)
 	}
 

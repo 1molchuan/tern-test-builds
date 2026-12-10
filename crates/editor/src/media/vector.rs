@@ -36,15 +36,35 @@ pub struct Parse {
 	pub fonts: SvgFonts,
 }
 
+/// A drawing and the exact source revision it parsed successfully.
+#[derive(Clone)]
+pub struct Parsed {
+	/// The resolved drawing.
+	pub svg: Svg,
+	/// Original bytes, possibly SVGZ.
+	source:  Arc<[u8]>,
+}
+
+impl Parsed {
+	/// Uncompressed XML for a vector paste, even while a newer edit fails to
+	/// parse.
+	pub fn clipboard_bytes(&self) -> Vec<u8> {
+		stencil_media::source_bytes(&self.source)
+			.expect("a shown SVG has already decompressed successfully")
+			.into_owned()
+	}
+}
+
 impl Task for Parse {
-	type Out = Result<Svg, String>;
+	type Out = Result<Parsed, String>;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let _span = tracing::debug_span!("svg_parse", bytes = self.bytes.len()).entered();
 		out.push(
 			Svg::parse(&self.bytes, Some(&self.fonts))
-				.inspect(|svg| {
+				.map(|svg| {
 					svg.drawing();
+					Parsed { svg, source: Arc::clone(&self.bytes) }
 				})
 				.map_err(|err| err.to_string()),
 		);
@@ -91,19 +111,19 @@ impl Asked {
 /// frame shows it on the wrong backdrop.
 pub struct Measure {
 	/// The parsed source.
-	svg:   Svg,
+	parsed: Parsed,
 	/// The measuring picture; `None` when the SVG has no drawable size.
-	asked: Option<Asked>,
+	asked:  Option<Asked>,
 }
 
 impl Measure {
 	/// Asks for `svg`'s measuring picture; `wake` runs the view's tick when
 	/// it lands.
-	pub fn new<A: 'static>(ui: &mut Ui<A>, svg: Svg, wake: &Wake) -> Self {
-		let Size { w, h } = svg.size();
-		let asked = Picture::at_scale(svg.clone(), MEASURE_SIDE / w.max(h))
+	pub fn new<A: 'static>(ui: &mut Ui<A>, parsed: Parsed, wake: &Wake) -> Self {
+		let Size { w, h } = parsed.svg.size();
+		let asked = Picture::at_scale(parsed.svg.clone(), MEASURE_SIDE / w.max(h))
 			.map(|picture| Asked::new(ui, picture, wake));
-		Self { svg, asked }
+		Self { parsed, asked }
 	}
 
 	/// The vector to show once its backdrop is measured (the checkerboard
@@ -117,7 +137,7 @@ impl Measure {
 			None => None,
 		};
 		let backdrop = pixels.map_or(Backdrop::Checker, |pixels| Backdrop::of(&pixels, identity));
-		Some(Vector { svg: self.svg.clone(), backdrop, shown: None, asked: None })
+		Some(Vector { parsed: self.parsed.clone(), backdrop, shown: None, asked: None })
 	}
 }
 
@@ -141,7 +161,7 @@ impl View {
 /// A shown SVG, ready to draw as soon as parsing finishes.
 pub struct Vector {
 	/// The parsed source for vector drawing, pixel readout and bitmap export.
-	pub svg:      Svg,
+	pub parsed:   Parsed,
 	/// What shows under its transparent pixels.
 	pub backdrop: Backdrop,
 	/// The block read back for the readout, or `None` when it could not be
@@ -154,7 +174,7 @@ pub struct Vector {
 impl Vector {
 	/// The intrinsic size (CSS px).
 	pub fn size(&self) -> Size {
-		self.svg.size()
+		self.parsed.svg.size()
 	}
 
 	/// Returns the color under SVG point `at` at the shown scale from the
@@ -171,7 +191,7 @@ impl Vector {
 		wake: &Wake,
 	) -> Option<Rgba8> {
 		let size = self.size();
-		let [w, h] = self.svg.pixel_size(scale)?;
+		let [w, h] = self.parsed.svg.pixel_size(scale)?;
 		let px = ((at.x / size.w * w as f32).max(0.0) as u32).min(w - 1);
 		let py = ((at.y / size.h * h as f32).max(0.0) as u32).min(h - 1);
 		if let Some((view, pixels)) = &self.shown
@@ -191,7 +211,8 @@ impl Vector {
 		}
 		let (x, y) = (px / BLOCK * BLOCK, py / BLOCK * BLOCK);
 		let region = PixelRect::new(x, y, BLOCK.min(w - x), BLOCK.min(h - y));
-		let picture = Picture { region: Some(region), ..Picture::new(self.svg.clone(), [w, h]) };
+		let picture =
+			Picture { region: Some(region), ..Picture::new(self.parsed.svg.clone(), [w, h]) };
 		self.asked = Some((View { scale, region }, Asked::new(ui, picture, wake)));
 		None
 	}
