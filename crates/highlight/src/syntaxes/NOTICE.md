@@ -19,5 +19,5 @@ commit listed.
 | (converted by) | [sharkdp/bat](https://github.com/sharkdp/bat) `af7e2817b2f0be12caecf92f906b771c8308a42c` | MIT (bat is MIT OR Apache-2.0), © 2018-2023 bat-developers | [`bat-LICENSE-MIT.txt`](licenses/bat-LICENSE-MIT.txt) |
 
 `Astro.sublime-syntax` composes the TypeScript grammar above with syntect's HTML. The other grammars
-here (ARM64 Assembly, Blade, CUDA, HLSL, INI, LLVM IR, Metal, PTX, WGSL, sklang, x86 Assembly) are
+here (ARM64 Assembly, Blade, CUDA, HLSL, INI, LLVM IR, Metal, PTX, TLA+, WGSL, sklang, x86 Assembly) are
 Stencil's own.

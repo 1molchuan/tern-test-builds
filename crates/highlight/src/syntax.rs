@@ -175,6 +175,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["jl", "julia"], "Julia"),
 	(&["nix"], "Nix"),
 	(&["mermaid", "mmd"], "Mermaid"),
+	(&["tla", "tlaplus", "tla+"], "TLA+"),
 	(&["rs", "rust"], "Rust"),
 	(&["go", "golang"], "Go"),
 	(&["java"], "Java"),
@@ -1231,6 +1232,52 @@ mod tests {
 		assert_eq!(token_at("gleam", code, 9, "type"), Some(Token::Keyword));
 		assert_eq!(token_at("gleam", code, 9, "Circle"), Some(Token::Type));
 		assert_eq!(token_at("gleam", code, 9, "radius"), Some(Token::Property));
+	}
+
+	#[test]
+	fn tla_folds_into_tokens() {
+		let code = concat!(
+			"---- MODULE Clock ----\n",
+			"EXTENDS Naturals, Sequences\n",
+			"VARIABLES hr, log\n",
+			"\\* line comment\n",
+			"(* outer (* nested *) still comment *)\n",
+			"Init == /\\ hr = \\h1F /\\ log = <<>>\n",
+			"Tick(n) == IF hr' = \"a\\tb\" THEN Len(log) ELSE r.field + 1..5\n",
+			"Rec == [a |-> 1, b |-> TRUE]\n",
+			"Spec == Init /\\ [][Next]_vars /\\ WF_vars(Next)\n",
+			"<1>2. \\A x \\in Nat : x >= 0\n",
+			"====\n",
+		);
+		assert_eq!(token_at("tla", code, 0, "MODULE"), Some(Token::Keyword));
+		assert_eq!(token_at("tla", code, 0, "Clock"), Some(Token::Variable));
+		assert_eq!(token_at("tla", code, 1, "EXTENDS"), Some(Token::Keyword));
+		assert_eq!(token_at("tla", code, 1, "Sequences"), Some(Token::Variable));
+		assert_eq!(token_at("tla", code, 2, "VARIABLES"), Some(Token::Keyword));
+		assert_eq!(token_at("tla", code, 2, "hr"), None);
+		assert_eq!(token_at("tla", code, 3, "line"), Some(Token::Comment));
+		assert_eq!(token_at("tla", code, 4, "still"), Some(Token::Comment));
+		assert_eq!(token_at("tla", code, 5, "Init"), Some(Token::Function));
+		assert_eq!(token_at("tla", code, 5, "/\\"), Some(Token::Operator));
+		assert_eq!(token_at("tla", code, 5, "\\h1F"), Some(Token::Number));
+		assert_eq!(token_at("tla", code, 6, "Tick"), Some(Token::Function));
+		assert_eq!(token_at("tla", code, 6, "IF"), Some(Token::Keyword));
+		assert_eq!(token_at("tla", code, 6, "'"), Some(Token::Operator));
+		assert_eq!(token_at("tla", code, 6, "\\t"), Some(Token::Escape));
+		assert_eq!(token_at("tla", code, 6, "Len"), Some(Token::Function));
+		assert_eq!(token_at("tla", code, 6, "field"), Some(Token::Property));
+		assert_eq!(token_at("tla", code, 6, "5"), Some(Token::Number));
+		assert_eq!(token_at("tla", code, 7, "a |->"), Some(Token::Property));
+		assert_eq!(token_at("tla", code, 7, "TRUE"), Some(Token::Constant));
+		assert_eq!(token_at("tla", code, 8, "WF_"), Some(Token::Keyword));
+		assert_eq!(token_at("tla", code, 8, "[]"), Some(Token::Operator));
+		assert_eq!(token_at("tla", code, 9, "<1>2."), Some(Token::Variable));
+		assert_eq!(token_at("tla", code, 9, "\\A"), Some(Token::Operator));
+		assert_eq!(token_at("tla", code, 9, "Nat"), Some(Token::Type));
+		assert_eq!(token_at("tla", code, 10, "===="), Some(Token::Punctuation));
+		// A function's domain is not a record field.
+		let func = "F == [x \\in S |-> x]\n";
+		assert_eq!(token_at("tla", func, 0, "S |->"), None);
 	}
 
 	#[test]

@@ -149,6 +149,7 @@ const TABLE: &[(&[&str], Comments)] = &[
 	(&["hs", "haskell"], Comments { line: Some("--"), block: Some(("{-", "-}")) }),
 	(&["erl", "erlang", "tex", "latex"], Comments { line: Some("%"), block: None }),
 	(&["mermaid", "mmd"], Comments { line: Some("%%"), block: None }),
+	(&["tla", "tlaplus", "tla+"], Comments { line: Some("\\*"), block: Some(("(*", "*)")) }),
 	(&["el", "elisp", "emacs-lisp", "lisp", "clj", "cljs", "clojure", "ini", "cfg"], Comments {
 		line:  Some(";"),
 		block: None,

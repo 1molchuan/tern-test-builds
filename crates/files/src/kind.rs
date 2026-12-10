@@ -124,7 +124,7 @@ fn by_ext(ext: &str) -> Option<FileKind> {
 		| "scss" | "sass" | "less" | "html" | "htm" | "xml" | "sql" | "wgsl" | "glsl" | "hlsl"
 		| "metal" | "cu" | "cuh" | "proto" | "graphql" | "gql" | "nix" | "r" | "jl" | "v" | "sv"
 		| "vhd" | "tf" | "wat" | "asm" | "s" | "ll" | "d" | "nim" | "cr" | "gleam" | "odin"
-		| "pl" | "pm" | "ptx" => FileKind::Code,
+		| "pl" | "pm" | "ptx" | "tla" => FileKind::Code,
 		"md" | "mdx" | "markdown" => FileKind::Markdown,
 		"json" | "jsonc" | "json5" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf" | "env"
 		| "properties" | "plist" | "csv" | "tsv" | "ron" | "kdl" | "editorconfig" | "mtl" | "ics"

@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 
 #### Files & viewer
 
+- **TLA+ highlighting**: `.tla` files, and `tla` code blocks in Markdown, are highlighted
 - **Broader image support**: open BMP, ICO, CUR, animated ANI, ICNS, multi-page TIFF (with page navigation), TGA, DDS, KTX/KTX2, Basis, AVIF, PSD/PSB, HDR, OpenEXR, JPEG XL (stills and animations), JPEG 2000, Netpbm/PFM, QOI, farbfeld, PCX, SGI, Sun Raster, XBM, XPM, WBMP, `.svgz`, HEIC/HEIF (on Apple devices) and camera RAW previews (DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF) with EXIF metadata
 - **Slides**: open PowerPoint presentations (`.pptx`) with text, shapes, pictures, tables, speaker notes and a slide navigator
 - **Archives**: browse ZIP, tar, RAR, 7z, CAB, ASAR, ISO, CPIO, RPM, AR/DEB, LZH, ARJ, single compressed files and package archives (`.jar`, `.whl`, `.apk`, `.ipa`, `.crate`, `.nupkg`, `.vsix`), including password-protected archives, and click any entry to open it
