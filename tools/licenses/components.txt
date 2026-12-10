@@ -31,6 +31,7 @@ crates/highlight/licenses
 crates/highlight/src/syntaxes/NOTICE.md
 crates/highlight/src/syntaxes/licenses
 crates/tern/themes/NOTICE.md
+crates/data/rules-templates/NOTICE.md
 
 # Ported code.
 crates/canvas/src/ink/NOTICE.md

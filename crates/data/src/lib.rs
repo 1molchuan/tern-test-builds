@@ -35,9 +35,11 @@ mod format;
 pub mod ini;
 pub mod json;
 pub mod net;
+pub mod rules;
 pub mod schema;
 pub mod toml;
 mod tree;
+pub mod workflow;
 pub mod yaml;
 
 pub use edit::{EditError, New, Op, Splice, apply};
