@@ -512,6 +512,16 @@ impl Host {
 		self.view.set_ime(on);
 	}
 
+	/// Makes the text editing commands of keys what Windows and Linux bind
+	/// them to (`on`) instead of AppKit's, for a keyboard whose Ctrl and ⌘
+	/// the system swaps (Karabiner, Modifier Keys): the ⌘ AppKit reports is
+	/// the Ctrl key, so ⌘← (Ctrl+←) moves a word left and Home to the
+	/// line's start, and chords PCs leave unbound in text (⌥←, ⌃A) do
+	/// nothing. Typing and input methods stay AppKit's. Off by default.
+	pub fn set_pc_keys(&mut self, on: bool) {
+		self.view.set_pc_keys(on);
+	}
+
 	/// Drops the composition the input system holds, committing nothing:
 	/// the app committed it itself (`discardMarkedText`).
 	pub fn end_composition(&mut self) {

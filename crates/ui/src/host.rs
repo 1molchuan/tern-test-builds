@@ -105,6 +105,13 @@ pub struct HostPrefs {
 	/// ([`HostRequest::PastePrimary`]): `None` (the default) follows the
 	/// desktop's own setting where it has one (Linux).
 	pub middle_paste:  Option<bool>,
+	/// Whether a Mac's text editing keys mean what they do on Windows and
+	/// Linux, for a keyboard whose Ctrl and ⌘ the system swaps (Karabiner,
+	/// Modifier Keys): the ⌘ the host reports is the Ctrl key, so it moves
+	/// and deletes by word (Ctrl+←), Home and End go to the line's ends,
+	/// and the chords PCs leave unbound in text (⌥←, ⌃A) do nothing. Off by
+	/// default; other hosts keep their own conventions.
+	pub pc_keys:       bool,
 }
 
 impl Default for HostPrefs {
@@ -115,6 +122,7 @@ impl Default for HostPrefs {
 			wheel_scale:   1.0,
 			smooth_scroll: true,
 			middle_paste:  None,
+			pc_keys:       false,
 		}
 	}
 }

@@ -1225,6 +1225,7 @@ impl Tern {
 				smooth_scroll: settings.smooth_scroll,
 				wheel_scale:   settings.wheel_scale(),
 				middle_paste:  settings.middle_paste.pref(),
+				pc_keys:       settings.keyboard() == stencil_termview::Keyboard::Swapped,
 			},
 			..*self.ui.host_config()
 		};

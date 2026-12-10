@@ -267,7 +267,7 @@ pub mod camera;
 	target_os = "macos",
 	allow(
 		dead_code,
-		reason = "AppKit resolves input itself; macOS uses only the keymap and key characters"
+		reason = "macOS takes only the keymap, key characters and the PC's text bindings"
 	)
 )]
 mod conventions;

@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 
 - `agy`, `claude`, `codex` and `copilot` typed with permission, effort or mode flags (such as `agy --dangerously-skip-permissions` or `codex --yolo`) open in Tern's chat with them instead of the agent's own interface
 
+#### macOS
+
+- With Settings › Keyboard › Ctrl and ⌘ swapped on, Ctrl+arrows in text fields and editors move by word instead of to the line's ends, and Home and End go to the line's start and end, as on Linux
+
 ## 0.9.51
 
 ### Changed

@@ -931,8 +931,10 @@ pub struct Settings {
 	pub keymap_prefix:           String,
 	/// macOS: Ctrl and ⌘ are swapped system-wide (Karabiner, Modifier
 	/// Keys), so Tern reads them back as on PCs ([`Keyboard::Swapped`]):
-	/// Ctrl chords reach programs, Ctrl+Shift chords are Tern's and
-	/// `keybinds` name the physical keys. Off by default.
+	/// Ctrl chords reach programs, Ctrl+Shift chords are Tern's, `keybinds`
+	/// name the physical keys and text fields and editors take Windows' and
+	/// Linux's editing keys (Ctrl+← a word left, Home to the line's start).
+	/// Off by default.
 	pub swap_ctrl_cmd:           bool,
 	/// Which Option keys send Alt on macOS.
 	pub option_as_alt:           OptionKey,

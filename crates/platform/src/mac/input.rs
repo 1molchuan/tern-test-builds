@@ -11,8 +11,12 @@ use objc2_app_kit::{
 use objc2_foundation::{NSString, NSUInteger};
 
 use crate::{
-	Code, DVec2, EditCommand, Event, Key, Modifiers, Pointer, PointerButton, PointerType,
-	ScrollPhase, SwipeDirection, Vec2, input::LINE_PIXELS, keycodes, keycodes::vk,
+	Code, DVec2, EditCommand, Event, Key, Keymap, Modifiers, Pointer, PointerButton, PointerType,
+	ScrollPhase, SwipeDirection, Vec2,
+	conventions::{self, Binding},
+	input::LINE_PIXELS,
+	keycodes,
+	keycodes::vk,
 };
 
 /// `NX_DEVICERALTKEYMASK`: the device-dependent bit of the right Option key
@@ -305,6 +309,25 @@ pub fn unbound_command(event: &NSEvent) -> Option<EditCommand> {
 	unbound(event.keyCode(), modifiers(event.modifierFlags()))
 }
 
+/// The editing command Windows and Linux bind key-down `event` to in a
+/// text field, for a keyboard whose Ctrl and ⌘ the system swaps
+/// ([`Host::set_pc_keys`](super::host::Host::set_pc_keys)): the ⌘ AppKit
+/// reports is the Ctrl key, its ⌃ the Windows key. `None` for keys PCs
+/// type or leave unbound in text (⌥←, ⌃A).
+pub fn pc_command(event: &NSEvent) -> Option<EditCommand> {
+	let code = keycodes::from_mac(event.keyCode());
+	pc(key_for(event, code), modifiers(event.modifierFlags()))
+}
+
+/// [`pc_command`] of `key` with `mods` as AppKit reports them.
+fn pc(key: Key, mods: Modifiers) -> Option<EditCommand> {
+	let held = mods.physical(Keymap::Pc);
+	match conventions::binding(key, held, Keymap::Pc, conventions::TextInput::On)? {
+		Binding::Menu(command) | Binding::Text(Some(command)) => Some(command),
+		Binding::Text(None) => None,
+	}
+}
+
 /// [`unbound_command`] of key code `code` with `mods` held.
 const fn unbound(code: u16, mods: Modifiers) -> Option<EditCommand> {
 	if code == vk::FORWARD_DELETE && mods.primary && !mods.alt && !mods.secondary {
@@ -357,6 +380,22 @@ mod tests {
 		let alt_cmd = Modifiers { alt: true, ..cmd };
 		assert_eq!(unbound(vk::FORWARD_DELETE, alt_cmd), None);
 		assert_eq!(unbound(vk::DELETE, cmd), None);
+	}
+
+	#[test]
+	fn swapped_ctrl_arrives_as_command_and_moves_by_word() {
+		let ctrl = modifiers(NSEventModifierFlags::Command);
+		assert_eq!(pc(Key::Left, ctrl), Some(EditCommand::MoveWordLeft { extend: false }));
+		let select = modifiers(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
+		assert_eq!(pc(Key::Right, select), Some(EditCommand::MoveWordRight { extend: true }));
+		assert_eq!(pc(Key::Backspace, ctrl), Some(EditCommand::DeleteWordBackward));
+		assert_eq!(pc(Key::Char('y'), ctrl), Some(EditCommand::Redo));
+		let plain = Modifiers::default();
+		assert_eq!(pc(Key::Home, plain), Some(EditCommand::MoveLineStart { extend: false }));
+		assert_eq!(pc(Key::End, plain), Some(EditCommand::MoveLineEnd { extend: false }));
+		// Option and the Windows key (AppKit's ⌃) bind nothing in PC text.
+		assert_eq!(pc(Key::Left, modifiers(NSEventModifierFlags::Option)), None);
+		assert_eq!(pc(Key::Char('a'), modifiers(NSEventModifierFlags::Control)), None);
 	}
 
 	#[test]

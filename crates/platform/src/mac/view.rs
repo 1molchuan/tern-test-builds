@@ -23,9 +23,9 @@ use objc2::{
 use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
 	NSAppearanceNameDarkAqua, NSApplication, NSColor, NSCursor, NSDragOperation, NSDraggingContext,
-	NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu,
-	NSMenuItem, NSResponder, NSScreen, NSTextCursorAccessoryPlacement, NSTextInputClient, NSTouch,
-	NSTouchPhase, NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSView,
+	NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType,
+	NSMenu, NSMenuItem, NSResponder, NSScreen, NSTextCursorAccessoryPlacement, NSTextInputClient,
+	NSTouch, NSTouchPhase, NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSView,
 	NSViewFrameDidChangeNotification, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
 	NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
@@ -48,8 +48,8 @@ use super::{
 	drag::{self, DropTarget, Outgoing, Source},
 	host::Host,
 	input::{
-		self, edit_command, key_event, modifier_key_down, modifiers, scroll_delta, scroll_phase,
-		swipe_direction, unbound_command, utf16_len,
+		self, edit_command, key_event, modifier_key_down, modifiers, pc_command, scroll_delta,
+		scroll_phase, swipe_direction, unbound_command, utf16_len,
 	},
 	menu::{self, Built, Mode},
 	window,
@@ -277,6 +277,8 @@ pub struct ViewIvars {
 	caret: Cell<Option<DRect>>,
 	/// Input methods compose in the focused text field (`set_ime`).
 	ime: Cell<bool>,
+	/// Keys' editing commands are what PCs bind them to (`set_pc_keys`).
+	pc_keys: Cell<bool>,
 	/// Current IME marked text.
 	marked: RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
@@ -383,6 +385,7 @@ impl ViewIvars {
 			pointer_locked: Cell::new(false),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
+			pc_keys: Cell::new(false),
 			marked: RefCell::new(String::new()),
 			marked_selection: Cell::new(NSRange::new(0, 0)),
 			live_resizing: Cell::new(false),
@@ -1028,11 +1031,16 @@ define_class!(
 				return;
 			}
 			let name = selector.name().to_str().ok();
-			let command = if name == Some("noop:") {
+			let key = self.current_event();
+			let command = match key.as_deref() {
+				// Read as on a PC, the key being interpreted means what Windows
+				// and Linux bind it to, whatever AppKit's bindings say.
+				Some(key) if self.ivars().pc_keys.get() && key.r#type() == NSEventType::KeyDown => {
+					pc_command(key)
+				},
 				// The key being interpreted, which AppKit leaves unbound.
-				self.current_event().and_then(|event| unbound_command(&event))
-			} else {
-				name.and_then(edit_command)
+				key if name == Some("noop:") => key.and_then(unbound_command),
+				_ => name.and_then(edit_command),
 			};
 			if let Some(command) = command {
 				self.dispatch(Event::Command(command));
@@ -1734,6 +1742,12 @@ impl StencilView {
 		if previous.is_some() != caret.is_some() {
 			self.sync_input_sources();
 		}
+	}
+
+	/// Makes keys' editing commands what PCs bind them to, or AppKit's
+	/// ([`Host::set_pc_keys`]).
+	pub(crate) fn set_pc_keys(&self, on: bool) {
+		self.ivars().pc_keys.set(on);
 	}
 
 	/// Turns input methods on (the default) or off in focused text fields.
