@@ -11,7 +11,9 @@ use std::ops::Range;
 pub enum Math {
 	/// None: every delimiter is text, as in a Word document full of prices.
 	Off,
-	/// Every delimiter, `$` by pandoc's anti-currency rules ([`Self::span`]).
+	/// Every delimiter, `$` by pandoc's anti-currency rules, and no `$`
+	/// closing right before a `{`: `${a}-${b}` is two template interpolations,
+	/// not the formula `{a}-` ([`Self::span`]).
 	#[default]
 	On,
 	/// As [`Self::On`], but a `$` or `$$` span stands apart from the words
@@ -41,7 +43,8 @@ impl Math {
 	/// opener here is never escaped. `$` spans may not cross a line nor close
 	/// inside a `{…}` group, the opener may not be followed by whitespace,
 	/// the closer may not follow whitespace nor precede a digit (`$20 and $30`
-	/// is prose); `$$` bodies must not be blank. A body containing a backtick
+	/// is prose) or a `{` (`${a}-${b}` is code); `$$` bodies must not be
+	/// blank. A body containing a backtick
 	/// is prose, not math. [`Self::Strict`] adds its rules to the dollars'.
 	pub fn span(self, s: &str, at: usize) -> Option<Span> {
 		if self == Self::Off {
@@ -105,12 +108,13 @@ impl Math {
 					if matches!(b[i - 1], b' ' | b'\t') {
 						return None;
 					}
-					if self.closes_before(b.get(i + 1).copied()) {
+					let next = b.get(i + 1).copied();
+					if self.closes_before(next) {
 						return (!s[from..i].trim().is_empty()).then_some(i);
 					}
-					// Strictly, a `$` opening a word is shell's next variable:
-					// the text is shell, and no later `$` closes.
-					if self == Self::Strict {
+					// A `$` opening `${…}`, or strictly any word, is the next
+					// interpolation: the text is code, and no later `$` closes.
+					if self == Self::Strict || next == Some(b'{') {
 						return None;
 					}
 				},
@@ -122,12 +126,13 @@ impl Math {
 	}
 
 	/// Whether a closing `$` may precede `next`: never a digit (`$5 and $6`
-	/// is prose), and strictly no letter, `{` or `(` either (shell's `$HOME`,
-	/// `${x}`, `$(cmd)` opening right after).
-	fn closes_before(self, next: Option<u8>) -> bool {
+	/// is prose) nor a `{` (`${x}` opening right after), and strictly no
+	/// letter or `(` either (shell's `$HOME`, `$(cmd)`). The source writer
+	/// asks it before writing `$tex$` ahead of text.
+	pub(crate) fn closes_before(self, next: Option<u8>) -> bool {
 		next.is_none_or(|c| match self {
 			Self::Strict => !c.is_ascii_alphanumeric() && !matches!(c, b'{' | b'('),
-			Self::On | Self::Off => !c.is_ascii_digit(),
+			Self::On | Self::Off => !c.is_ascii_digit() && c != b'{',
 		})
 	}
 }

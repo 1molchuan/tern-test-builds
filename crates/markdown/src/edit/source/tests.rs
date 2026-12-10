@@ -750,6 +750,8 @@ fn math_and_html() {
 	same("\\$\\$\n\\$\\$", &doc_![p!["$$\n$$"]]);
 	same("a $x$ b", &doc_![p!["a ", inline_math("x"), " b"]]);
 	same("a \\(x \\) b", &doc_![p!["a ", inline_math("x "), " b"]]);
+	// `$x${b}` would not close before the `{`.
+	same("a \\(x\\){b}", &doc_![p!["a ", inline_math("x"), "{b}"]]);
 	use crate::edit::builder::{html, html_block, img_tag};
 	same("<div>\nhi\n</div>", &doc_![html_block("<div>\nhi\n</div>")]);
 	// Inline HTML is html-marked text, written back as is.

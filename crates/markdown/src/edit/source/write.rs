@@ -959,13 +959,12 @@ impl<'a> Writer<'a> {
 				self.line_start = false;
 			},
 			(NodeType::InlineMath, Attrs::Tex(tex)) => {
-				let next_digit = parent
+				let next = parent
 					.maybe_child(index + 1)
 					.and_then(Node::text)
-					.and_then(|t| t.chars().next())
-					.is_some_and(|c| c.is_ascii_digit());
+					.and_then(|t| t.bytes().next());
 				let dollar = format!("${tex}$");
-				let fits = !next_digit
+				let fits = Math::On.closes_before(next)
 					&& Math::On
 						.span(&dollar, 0)
 						.is_some_and(|s| s.end == dollar.len());

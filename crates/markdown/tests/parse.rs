@@ -120,6 +120,10 @@ fn dollar_math_follows_the_anti_currency_rules() {
 	assert_eq!(render("$x^2$ and $$y$$"), "<math false>x^2</math> and <math true>y</math>");
 	assert_eq!(render("$ x$ and $x $"), "$ x$ and $x $");
 	assert_eq!(render("$x$5 more"), "$x$5 more");
+	assert_eq!(
+		render("${first}-${last} and ${}^{14}$C"),
+		"${first}-${last} and <math false>{}^{14}</math>C"
+	);
 	assert_eq!(render("\\$x$ literal"), "$x$ literal");
 	assert_eq!(render("$a\nb$"), "$a\nb$");
 	assert_eq!(render("$x `code` y$"), "$x <code>code</code> y$");
