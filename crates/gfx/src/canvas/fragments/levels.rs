@@ -89,7 +89,7 @@ impl Fragments {
 		// passes of the frame before must not see.
 		#[cfg(native)]
 		debug_assert!(self.ahead.is_none(), "a frame plans once the last one's passes are submitted");
-		let Self { map, born, newest, scheduling, settling, .. } = self;
+		let Self { map, born, newest, repeats, scheduling, settling, .. } = self;
 		let mut out = std::mem::take(&mut scheduling.spare);
 		out.clear_plans();
 		let inputs = GraphFrame {
@@ -141,7 +141,7 @@ impl Fragments {
 			{
 				graph.discoveries += 1;
 			}
-			latest_versions(scene, 0, newest, &mut out.latest, &mut graph.repeated);
+			latest_versions(scene, 0, newest, repeats.active(), &mut out.latest, &mut graph.repeated);
 			all.clear();
 			stack.clear();
 			visited.clear();
@@ -975,7 +975,10 @@ impl Fragments {
 			.get(&fragment.id)
 			.is_none_or(|known| known.version < fragment.version);
 		if newer {
-			self.newest.insert(fragment.id, Arc::clone(fragment));
+			let old = self.newest.insert(fragment.id, Arc::clone(fragment));
+			self
+				.repeats
+				.published(fragment.id, old.as_deref(), Some(fragment));
 			self.scheduling.graph.publications.insert(fragment.id);
 		}
 	}
@@ -1007,7 +1010,9 @@ impl Fragments {
 	pub(crate) fn remove(&mut self, sh: &Shared, id: FragmentId) {
 		let Scheduling { graph, spare, .. } = &mut self.scheduling;
 		graph.publications.remove(&id);
-		if self.newest.remove(&id).is_some() && spare.latest.contains_key(&id) {
+		let old = self.newest.remove(&id);
+		self.repeats.published(id, old.as_deref(), None);
+		if old.is_some() && spare.latest.contains_key(&id) {
 			// Discard the published recording and any recordings it alone
 			// reached now, rather than pinning them until another window frame.
 			spare.clear_graph();

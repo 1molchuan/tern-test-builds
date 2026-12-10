@@ -7,6 +7,7 @@ use crate::{Size, Vec2};
 mod levels;
 #[cfg(native)]
 mod planners;
+mod repeats;
 
 #[cfg(native)]
 pub use planners::*;
@@ -17,6 +18,8 @@ pub struct FragCanvas {
 	pub(crate) canvas:      Canvas,
 	/// Version of the recording last planned.
 	pub(super) version:     u64,
+	/// An unchanged public version can switch between inline and shared ink.
+	pub(super) realization: u64,
 	/// Logical size of the recording last planned.
 	pub(super) size:        Size,
 	/// Texels per local px of the canvas target.
@@ -504,6 +507,7 @@ impl Scheduling {
 			let placed = !f.canvas.damage.full_redraw
 				&& f.hoists == hoists
 				&& f.version == frag.version
+				&& f.realization == frag.scene.realization()
 				&& f.size == frag.size
 				&& f.scale == raster
 				&& f.px == px
@@ -567,6 +571,7 @@ impl Scheduling {
 			f.draws.clear();
 			f.draws.extend_from_slice(&node.kids);
 			f.version = frag.version;
+			f.realization = frag.scene.realization();
 			f.size = frag.size;
 			f.scale = raster;
 			f.px = px;
@@ -815,6 +820,8 @@ pub struct Fragments {
 	/// Recordings published newer than the references scenes may still hold
 	/// ([`Self::publish`]): the newest version of their id is drawn.
 	pub(super) newest:     HashMap<FragmentId, Arc<Fragment>>,
+	/// Late-bound drawings in the last frame's reachable recordings.
+	pub(super) repeats:    repeats::RepeatPlan,
 	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
 	pub(super) hidden:     Vec<Hidden>,
 	/// What of those stays ([`Self::set_options`]).
@@ -921,6 +928,7 @@ pub(super) fn latest_versions(
 	scene: &Scene,
 	depth: usize,
 	published: &HashMap<FragmentId, Arc<Fragment>>,
+	realizations: Option<&repeats::RepeatPlan>,
 	latest: &mut HashMap<FragmentId, Arc<Fragment>>,
 	repeated: &mut HashMap<FragmentId, bool>,
 ) {
@@ -932,6 +940,9 @@ pub(super) fn latest_versions(
 			.get(&fragment.id)
 			.filter(|newer| newer.version > fragment.version)
 			.unwrap_or(fragment);
+		let fragment = realizations
+			.and_then(|r| r.pane(fragment))
+			.unwrap_or(fragment);
 		if let Some(f) = latest.get(&fragment.id) {
 			*repeated.entry(fragment.id).or_default() |= !Arc::ptr_eq(f, fragment);
 			if f.version >= fragment.version {
@@ -939,7 +950,7 @@ pub(super) fn latest_versions(
 			}
 		}
 		latest.insert(fragment.id, Arc::clone(fragment));
-		latest_versions(&fragment.scene, depth + 1, published, latest, repeated);
+		latest_versions(&fragment.scene, depth + 1, published, realizations, latest, repeated);
 	}
 }
 
@@ -1296,6 +1307,7 @@ impl FragCanvas {
 		Self {
 			canvas: Canvas::new(device),
 			version: 0,
+			realization: 0,
 			size: Size::from([0.0; 2]),
 			scale: 0.0,
 			ideal: 0.0,

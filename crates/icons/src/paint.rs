@@ -6,7 +6,7 @@
 
 use std::{
 	cell::RefCell,
-	sync::{Arc, LazyLock, OnceLock},
+	sync::{Arc, LazyLock, OnceLock, Weak},
 };
 
 use parking_lot::Mutex;
@@ -98,20 +98,52 @@ struct Variant {
 	fit:     [u32; 4],
 }
 
-struct Recording {
-	first:    NodeId,
-	fragment: Option<Arc<gfx::Fragment>>,
+/// A look keeps its identity while any scene references it, even if a large
+/// frame has pushed it out of the hot cache before its next placement.
+struct Recordings {
+	hot:   Lru<Variant, Arc<gfx::RepeatDrawing>>,
+	live:  HashMap<Variant, Weak<gfx::RepeatDrawing>>,
+	sweep: usize,
+}
+
+impl Recordings {
+	fn place(
+		&mut self,
+		scene: &mut gfx::Scene,
+		origin: gfx::Vec2,
+		key: Variant,
+		create: impl FnOnce() -> gfx::RepeatDrawing,
+	) {
+		if let Some(drawing) = self.hot.get(&key) {
+			scene.repeatable(origin, drawing);
+			return;
+		}
+		let drawing = self
+			.live
+			.get(&key)
+			.and_then(Weak::upgrade)
+			.unwrap_or_else(|| {
+				if self.live.len() >= self.sweep {
+					self.live.retain(|_, drawing| drawing.strong_count() != 0);
+					self.sweep = (self.live.len() * 2).max(128);
+				}
+				let drawing = Arc::new(create());
+				self.live.insert(key, Arc::downgrade(&drawing));
+				drawing
+			});
+		scene.repeatable(origin, &drawing);
+		self.hot.insert(key, drawing, 1);
+	}
 }
 
 thread_local! {
-	// Scenes, not textures: each renderer owns and budgets its own canvases.
-	// Only promote a look when a second element actually draws it.
-	static RECORDINGS: RefCell<Lru<Variant, Recording>> = RefCell::new(Lru::new(128));
+	static RECORDINGS: RefCell<Recordings> = RefCell::new(Recordings {
+		hot: Lru::new(128), live: HashMap::default(), sweep: 128,
+	});
 }
 
 #[derive(Clone, Copy)]
 struct Grid {
-	node:   NodeId,
 	scale:  f32,
 	offset: gfx::Vec2,
 }
@@ -192,11 +224,7 @@ impl IconPainted {
 			w * scale,
 			h * scale,
 		);
-		let drawing = parsed.svg.drawing();
-		// The parse table and this painter own two references. A genuinely
-		// unique icon needn't even hash a variant or take a cache slot.
 		if let Some(grid) = grid
-			&& Arc::strong_count(parsed) > 2
 			&& let Some((local, canvas)) = grid.placement(fit)
 		{
 			let key = Variant {
@@ -207,36 +235,26 @@ impl IconPainted {
 				scale:   grid.scale.to_bits(),
 				fit:     local.to_array().map(f32::to_bits),
 			};
-			let reused = RECORDINGS.with_borrow_mut(|cache| {
-				let entry = match cache.get(&key) {
-					None => {
-						cache.insert(key, Recording { first: grid.node, fragment: None }, 1);
-						return false;
-					},
-					Some(entry) if entry.first == grid.node && entry.fragment.is_none() => return false,
-					Some(entry) => entry,
-				};
-				let fragment = entry.fragment.get_or_insert_with(|| {
-					let mut scene = gfx::Scene::new();
-					// Svg::draw clips to the fitted viewport, so this includes all
-					// visible ink, including strokes on its boundary.
-					drawing.draw(&mut scene, local, look);
-					Arc::new(gfx::Fragment {
-						id: gfx::FragmentId::next(),
-						version: 1,
-						size: canvas.size(),
-						origin: gfx::Vec2::ZERO,
-						scene,
+			RECORDINGS.with_borrow_mut(|cache| {
+				cache.place(scene, canvas.origin(), key, || {
+					let parsed = Arc::clone(parsed);
+					let (current, stroke_width) = (look.current, look.stroke_width);
+					gfx::RepeatDrawing::new(canvas.size(), move |scene, at| {
+						let tint = key.accent.then(|| parsed.accent());
+						parsed
+							.svg
+							.drawing()
+							.draw(scene, local.translate(at.x, at.y), &Look {
+								current,
+								tint,
+								stroke_width,
+							});
 					})
 				});
-				scene.fragment(canvas, fragment);
-				true
 			});
-			if reused {
-				return;
-			}
+			return;
 		}
-		drawing.draw(scene, fit, look);
+		parsed.svg.drawing().draw(scene, fit, look);
 	}
 }
 
@@ -249,11 +267,8 @@ impl Painted for IconPainted {
 		// Magnified/projected layer rasters can exceed the fragment planner's
 		// density ceiling; mildly minified fragments are kept at device scale.
 		// Paint vectors on those grids, not a resampled otherwise-identical icon.
-		let grid = (cx.scale == cx.doc.scale).then_some(Grid {
-			node:   cx.node,
-			scale:  cx.scale,
-			offset: cx.raster_offset,
-		});
+		let grid =
+			(cx.scale == cx.doc.scale).then_some(Grid { scale: cx.scale, offset: cx.raster_offset });
 		self.draw(cx.scene, rect, &self.look(cx.style), grid);
 	}
 
@@ -561,50 +576,180 @@ mod tests {
 		}
 	}
 
+	/// Record each icon in its own paint chunk: a duplicate may not become
+	/// visible to the renderer until immutable and moved chunks meet.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn file_sheet(count: u32, mut place: impl FnMut(&mut gfx::Scene, u32, gfx::Rect)) -> gfx::Scene {
+		let mut scene = gfx::Scene::new();
+		for i in 0..count {
+			let mut chunk = gfx::Scene::new();
+			let rect = gfx::Rect::new((i % 40 * 16) as f32, (i / 40 * 16) as f32, 16.0, 16.0);
+			place(&mut chunk, i, rect);
+			if i % 2 == 0 {
+				scene.append_cached(&std::sync::Arc::new(chunk));
+			} else {
+				scene.append(&mut chunk);
+			}
+		}
+		scene
+	}
+
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
-	fn repeated_looks_raster_once_and_instance_the_placements() {
-		let mut ui = stencil_ui::Ui::<()>::new();
+	fn cold_file_singletons_cost_exactly_the_inline_draws() {
 		let gpu = gfx::Gpu::new().expect("graphics device");
+		let grid = super::Grid { scale: 1.0, offset: gfx::Vec2::ZERO };
+		for count in [1, 32] {
+			let [inline, candidates] = [None, Some(grid)].map(|grid| {
+				let sheet = file_sheet(count, |chunk, i, rect| {
+					let look = Look {
+						current: Rgba::from_u32(0x114400 + i),
+						stroke_width: Some(1.45),
+						..Look::default()
+					};
+					IconPainted::new(Icon::File.any()).draw(chunk, rect, &look, grid);
+				});
+				let mut renderer = gfx::Renderer::new(&gpu);
+				renderer.render_offscreen(
+					&gpu,
+					&sheet,
+					&mut NoGlyphs,
+					count * 16,
+					16,
+					1.0,
+					Rgba::WHITE,
+				);
+				renderer.frame_timings()
+			});
+			assert!(inline.draws > 0);
+			assert_eq!((candidates.canvases, candidates.draws), (0, inline.draws), "{count} looks");
+		}
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	fn explicit_file_fragment(look: &Look<'_>) -> std::sync::Arc<gfx::Fragment> {
+		let tile = gfx::Rect::new(0.0, 0.0, 16.0, 16.0);
+		let mut scene = gfx::Scene::new();
+		IconPainted::new(Icon::File.any()).draw(&mut scene, tile, look, None);
+		std::sync::Arc::new(gfx::Fragment {
+			id: gfx::FragmentId::next(),
+			version: 1,
+			size: tile.size(),
+			origin: gfx::Vec2::ZERO,
+			scene,
+		})
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn cold_and_warm_file_sheet_sample_every_placement() {
+		let gpu = gfx::Gpu::new().expect("graphics device");
+		let grid = super::Grid { scale: 1.0, offset: gfx::Vec2::ZERO };
+		let look =
+			Look { current: Rgba::from_u32(0x571bc1), stroke_width: Some(1.45), ..Look::default() };
+		let fragment = explicit_file_fragment(&look);
+		let frame = |renderer: &mut gfx::Renderer, sheet: &gfx::Scene, width: u32| {
+			renderer.render_offscreen(&gpu, sheet, &mut NoGlyphs, width, 480, 1.0, Rgba::WHITE);
+			renderer.frame_timings()
+		};
+
+		// Controls for the old cold frame (first inline), and for the exact
+		// cost of one raster and 1,200 samples on this graphics backend.
+		let [first_inline, all_samples] = [true, false].map(|first_inline| {
+			let sheet = file_sheet(1200, |chunk, i, rect| {
+				if first_inline && i == 0 {
+					IconPainted::new(Icon::File.any()).draw(chunk, rect, &look, None);
+				} else {
+					chunk.fragment(rect, &fragment);
+				}
+			});
+			frame(&mut gfx::Renderer::new(&gpu), &sheet, 640)
+		});
+		assert_eq!(all_samples.canvases, 1);
+		assert!(first_inline.draws > all_samples.draws, "the control must detect a stray vector");
+
+		let candidates = || {
+			file_sheet(1200, |chunk, _, rect| {
+				IconPainted::new(Icon::File.any()).draw(chunk, rect, &look, Some(grid));
+			})
+		};
+		let sheet = candidates();
 		let mut renderer = gfx::Renderer::new(&gpu);
-		let painters: Vec<_> = (0..32)
-			.map(|_| IconPainted::new(Icon::Check.any()))
-			.collect();
-		for unique in [true, false] {
-			let mut scene = gfx::Scene::new();
-			for (i, painter) in (0..32_u32).zip(&painters) {
-				let grid = super::Grid {
-					node:   ui.create(stencil_ui::Tag::Svg),
-					scale:  1.0,
-					offset: gfx::Vec2::ZERO,
-				};
-				let rect = gfx::Rect::new((i % 8 * 18) as f32, (i / 8 * 18) as f32, 16.0, 16.0);
-				let look = Look {
-					current: Rgba::from_u32(if unique { 0x114400 + i } else { 0x571bc1 }),
-					stroke_width: Some(1.45),
-					..Look::default()
-				};
-				painter.draw(&mut scene, rect, &look, Some(grid));
-			}
-			renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 144, 72, 1.0, Rgba::WHITE);
-			let frame = renderer.frame_timings();
-			eprintln!("32 icons, unique={unique}: {} canvases, {} draws", frame.canvases, frame.draws);
-			assert_eq!(frame.canvases, u32::from(!unique));
-			if !unique {
-				assert!(frame.draws < 8, "one texture should batch its placements: {frame:?}");
+		let cold = frame(&mut renderer, &sheet, 640);
+		assert_eq!((cold.canvases, cold.draws), (1, all_samples.draws));
+		// A new recording and resized root must draw all placements again,
+		// but the same renderer already has the immutable icon's pixels.
+		let warm = frame(&mut renderer, &candidates(), 641);
+		assert_eq!((warm.canvases, warm.draws), (0, 1));
+		eprintln!(
+			"1,200 files, draws: first inline {}, all samples {}, warm {}",
+			first_inline.draws, cold.draws, warm.draws
+		);
+
+		// Draw counts alone can't detect a missing placement in an instance
+		// batch. Compare *every* displayed tile to an independent inline one.
+		let inline =
+			renderer.render_to_image(&gpu, &fragment.scene, &mut NoGlyphs, 16, 16, 1.0, Rgba::WHITE);
+		assert!(inline.pixels.iter().any(|p| p.0[1] < 128), "the file glyph must have ink");
+		let image = renderer.render_to_image(&gpu, &sheet, &mut NoGlyphs, 640, 480, 1.0, Rgba::WHITE);
+		for y in 0..480 {
+			for x in 0..640 {
+				let expected = inline.pixel(x % 16, y % 16).0;
+				let actual = image.pixel(x, y).0;
+				assert!(
+					actual
+						.into_iter()
+						.zip(expected)
+						.all(|(a, b)| a.abs_diff(b) <= 3),
+					"file tile at ({x}, {y}): {actual:?} != {expected:?}"
+				);
 			}
 		}
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
+	fn cold_file_repeat_survives_128_intervening_looks() {
+		let gpu = gfx::Gpu::new().expect("graphics device");
+		let grid = super::Grid { scale: 1.0, offset: gfx::Vec2::ZERO };
+		let look = |i| Look {
+			current: Rgba::from_u32(0x714400 + i),
+			stroke_width: Some(1.45),
+			..Look::default()
+		};
+		let fragment = explicit_file_fragment(&look(0));
+		// The paint cache can evict the first look, but a live paint chunk
+		// still owns its placement. Its next occurrence has to meet it.
+		let [control, candidates] = [false, true].map(|candidates| {
+			let sheet = file_sheet(130, |chunk, i, rect| {
+				let color = if i == 129 { 0 } else { i };
+				if !candidates && color == 0 {
+					chunk.fragment(rect, &fragment);
+				} else {
+					IconPainted::new(Icon::File.any()).draw(
+						chunk,
+						rect,
+						&look(color),
+						candidates.then_some(grid),
+					);
+				}
+			});
+			let mut renderer = gfx::Renderer::new(&gpu);
+			renderer.render_offscreen(&gpu, &sheet, &mut NoGlyphs, 640, 64, 1.0, Rgba::WHITE);
+			renderer.frame_timings()
+		});
+		assert_eq!(control.canvases, 1);
+		assert_eq!((candidates.canvases, candidates.draws), (1, control.draws));
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
 	fn repeated_fractional_icons_match_inline_under_transforms() {
 		use stencil_math::{Mat4, Vec3};
-		let mut ui = stencil_ui::Ui::<()>::new();
 		let gpu = gfx::Gpu::new().expect("graphics device");
 		for scale in [1.0, 2.0] {
 			for rotated in [false, true] {
-				let render = |share: bool, ui: &mut stencil_ui::Ui<()>| {
+				let render = |share: bool| {
 					let mut scene = gfx::Scene::new();
 					let offset = if rotated {
 						gfx::Vec2::ZERO
@@ -631,9 +776,17 @@ mod tests {
 						style.set(Property::StrokeWidth, Value::Number(2.375));
 						for (x, painter) in [1.125, 19.125, 37.125].into_iter().zip(&painters) {
 							let rect = gfx::Rect::new(x, 1.375 + i as f32 * 17.0, 17.75, 15.25);
-							let grid =
-								super::Grid { node: ui.create(stencil_ui::Tag::Svg), scale, offset };
+							let grid = super::Grid { scale, offset };
 							painter.draw(&mut scene, rect, &painter.look(&style), share.then_some(grid));
+							if x == 1.125 {
+								// Covers ink from this icon and lies behind the next
+								// two. Gathering all samples at either end changes ink.
+								scene.fill(
+									gfx::Rect::new(2.0, rect.y + 2.0, 48.0, 8.0),
+									gfx::Radii::ZERO,
+									&gfx::Paint::Solid(Rgba::new(0.8, 0.2, 0.1, 0.65)),
+								);
+							}
 						}
 					}
 					scene.pop_clip();
@@ -648,8 +801,8 @@ mod tests {
 						Rgba::WHITE,
 					)
 				};
-				let original = render(false, &mut ui);
-				let shared = render(true, &mut ui);
+				let original = render(false);
+				let shared = render(true);
 				let diff = original
 					.pixels
 					.iter()

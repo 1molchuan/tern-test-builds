@@ -1185,6 +1185,9 @@ impl FragmentId {
 	}
 }
 
+mod repeats;
+pub use repeats::RepeatDrawing;
+
 /// A display list recorded on its own, drawn by the renderer into a retained
 /// canvas and composited wherever a scene references it (`Scene::fragment`).
 #[derive(Debug)]
@@ -1652,6 +1655,14 @@ pub struct Scene {
 	cmds:                     Vec<Cmd>,
 	/// Shared command ranges interleaved with `cmds`, in logical order.
 	pieces:                   Vec<Piece>,
+	/// Drawings inserted at logical command boundaries when the frame's
+	/// placement counts are known. Not part of either physical command buffer.
+	repeats:                  Vec<repeats::Placement>,
+	/// Includes referenced fragment scenes; the ordinary path need not walk
+	/// them.
+	has_repeats:              bool,
+	/// This is the chosen (inline/shared) realization of a retained recording.
+	realized:                 bool,
 	pub(crate) data:          Arenas,
 	/// Commands containing an arena index or a glyph/effect/point slice.
 	fixups:                   Vec<u32>,
@@ -1843,6 +1854,9 @@ impl Scene {
 	pub fn clear(&mut self) {
 		self.cmds.clear();
 		self.pieces.clear();
+		self.repeats.clear();
+		self.has_repeats = false;
+		self.realized = false;
 		if let Some(data) = self.data.0.as_deref_mut() {
 			// Keep no more allocations than this recording needed.
 			let spare = &mut self.spare_layers.0;
@@ -1904,6 +1918,7 @@ impl Scene {
 		scene.points.reserve_exact(self.points.len());
 		scene.glyph_effects.reserve_exact(self.glyph_effects.len());
 		scene.leases.reserve_exact(self.leases.len());
+		scene.repeats.reserve_exact(self.repeats.len());
 		scene.refs.reserve_exact(self.refs.len());
 		scene.structure.reserve_exact(self.structure.len());
 		scene.paths.reserve_exact(self.paths.len());
@@ -1917,8 +1932,9 @@ impl Scene {
 		scene
 	}
 
-	/// Returns the number of commands including ranges shared with other
-	/// recordings.
+	/// Returns the number of ordinary commands including shared ranges.
+	/// [`Self::repeatable`] placements become commands only in the renderer's
+	/// realization of the completed frame.
 	pub fn command_count(&self) -> usize {
 		self.cmds.len() + self.pieces.last().map_or(0, |p| p.end - p.before)
 	}
@@ -2098,7 +2114,10 @@ impl Scene {
 		if !other.cmds.is_empty() {
 			other.cached_hashes.prepare(other);
 		}
-		self.append_indexes(other);
+		let base = self.append_indexes(other);
+		self
+			.repeats
+			.extend(other.repeats.iter().cloned().map(|p| p.shifted(base)));
 		let mut end = self.command_count();
 		for (owner, range) in other.runs(0..other.command_count()) {
 			end += range.len();
@@ -2126,7 +2145,10 @@ impl Scene {
 		let bases = self.data.bases();
 		let offsets = [self.glyphs.len(), self.glyph_effects.len(), self.points.len()];
 		let logical = self.command_count();
-		self.append_indexes(other);
+		let base = self.append_indexes(other);
+		self
+			.repeats
+			.extend(other.repeats.drain(..).map(|p| p.shifted(base)));
 		self.pieces.extend(other.pieces.drain(..).map(|mut p| {
 			p.end += logical;
 			p.before += start;
@@ -2169,12 +2191,13 @@ impl Scene {
 	/// Appends the indexes of the logical stream. Physical payload handles and
 	/// glyph-run indexes belong to their segment; none of those are rebased
 	/// here.
-	fn append_indexes(&mut self, other: &Self) {
+	fn append_indexes(&mut self, other: &Self) -> Ref {
 		let cmd = arena_index(self.command_count());
 		let images = self.images.len() as u32;
 		let slots = self.slots.len() as u32;
+		let base = Ref { cmd, images, slots };
 		if other.is_empty() {
-			return;
+			return base;
 		}
 		if cmd == 0 && images == 0 && slots == 0 {
 			self.refs.extend_from_slice(&other.refs);
@@ -2185,6 +2208,7 @@ impl Scene {
 				slots:  slots + r.slots,
 			}));
 		}
+		self.has_repeats |= other.has_repeats;
 		let append_indices = |out: &mut Vec<u32>, src: &[u32]| {
 			if cmd == 0 {
 				out.extend_from_slice(src);
@@ -2207,11 +2231,12 @@ impl Scene {
 			self.reach = OnceLock::new();
 		}
 		self.stamp.forget();
+		base
 	}
 
 	/// True when nothing has been recorded.
 	pub const fn is_empty(&self) -> bool {
-		self.cmds.is_empty() && self.pieces.is_empty()
+		self.cmds.is_empty() && self.pieces.is_empty() && self.repeats.is_empty()
 	}
 
 	/// Appends `cmd`. Every command enters here, where the content's stamp
@@ -2439,6 +2464,7 @@ impl Scene {
 		}
 		self.slots.extend(layer.slot);
 		if layer.filter_contents().next().is_some() {
+			self.has_repeats |= layer.filter_contents().any(|(f, _)| f.scene.has_repeats);
 			self.record_ref();
 		}
 		let layer = if let Some(mut slot) = self.spare_layers.0.pop() {
@@ -2486,6 +2512,7 @@ impl Scene {
 	/// space: transforms, clips and layers around it apply as for any draw).
 	#[inline]
 	pub fn fragment(&mut self, rect: Rect, fragment: &Arc<Fragment>) {
+		self.has_repeats |= fragment.scene.has_repeats;
 		self.record_ref();
 		let fragment = store(&mut self.data.write().fragment, Arc::clone(fragment));
 		self.push(Cmd::Fragment { rect, fragment });
@@ -2744,6 +2771,14 @@ impl Scene {
 	/// say), since a joined run is damaged and culled as one.
 	#[inline]
 	pub fn extend_glyphs(&mut self, glyphs: &[GlyphInstance], paint: &Paint) {
+		if self
+			.repeats
+			.last()
+			.is_some_and(|p| p.at.cmd as usize == self.command_count())
+		{
+			self.glyphs(glyphs, paint);
+			return;
+		}
 		let matches = |data: &Arenas, p: PaintRef| match (p, paint) {
 			(PaintRef::Solid(a), Paint::Solid(b)) => a == *b,
 			(PaintRef::Complex(id), b) => data.paint(id).as_ref() == b,

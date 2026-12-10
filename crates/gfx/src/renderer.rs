@@ -1657,10 +1657,12 @@ fn plan_into(
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
 	let Frame { scene, glyphs, px, scale, clear, stamp, window, compose, encoding } = frame;
+	let [r, g, b, _] = scene.ground().unwrap_or(clear).clamp().premultiply().0;
+	let realized = fragments.realize_drawings(scene);
+	let scene = realized.as_deref().unwrap_or(scene);
 	let shared = shared_mut(sh);
 	shared.begin_frame();
 	shared.path_store.begin_frame(&gpu.device);
-	let [r, g, b, _] = scene.ground().unwrap_or(clear).clamp().premultiply().0;
 	shared.sense_under = [r, g, b];
 	shared.window_senses = window;
 	// Kinds another renderer registered since this one's last frame.

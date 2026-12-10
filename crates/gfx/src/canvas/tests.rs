@@ -16,6 +16,53 @@ fn fill(scene: &mut Scene, rect: Rect, color: Rgba) {
 }
 
 #[test]
+fn repeat_ink_changes_what_an_immutable_pane_actually_composites() {
+	let ink = Arc::new(crate::RepeatDrawing::new(Size::new(4.0, 4.0), |scene, at| {
+		fill(scene, Rect::from_origin_size(at, Size::new(4.0, 4.0)), Rgba::WHITE);
+	}));
+	let pane = |id, version, with_ink| {
+		let mut scene = Scene::new();
+		if with_ink {
+			scene.repeatable(Vec2::ONE, &ink);
+		}
+		// Foreground above the icon keeps this an independently composed pane.
+		fill(&mut scene, Rect::new(6.0, 6.0, 2.0, 2.0), Rgba::WHITE);
+		Arc::new(Fragment { id, version, size: Size::new(8.0, 8.0), origin: Vec2::ZERO, scene })
+	};
+	let a = pane(FragmentId::next(), 1, true);
+	let b = pane(FragmentId::next(), 1, false);
+	let mut root = Scene::new();
+	root.fragment(Rect::new(0.0, 0.0, 8.0, 8.0), &a);
+	root.fragment(Rect::new(8.0, 0.0, 8.0, 8.0), &b);
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let draw =
+		|r: &mut Renderer| r.render_offscreen(&gpu, &root, &mut NoGlyphs, 16, 8, 1.0, Rgba::BLACK);
+	draw(&mut renderer);
+	assert!(renderer.fragments.get(a.id).unwrap().draws.is_empty());
+	renderer.publish_fragment(&pane(b.id, 2, true));
+	draw(&mut renderer);
+	let left = renderer.fragments.get(a.id).unwrap();
+	let [id] = left.draws[..] else {
+		panic!("unchanged pane must now composite the shared icon")
+	};
+	assert_eq!(renderer.fragments.get(b.id).unwrap().draws, [id]);
+	let icon_frame = renderer.fragments.get(id).unwrap().planned;
+	draw(&mut renderer);
+	assert_eq!(
+		renderer.fragments.get(id).unwrap().planned,
+		icon_frame,
+		"warm frame reused the raster"
+	);
+	renderer.publish_fragment(&pane(b.id, 3, false));
+	draw(&mut renderer);
+	assert!(
+		renderer.fragments.get(a.id).unwrap().draws.is_empty(),
+		"the sole placement drew inline again"
+	);
+}
+
+#[test]
 fn graph_tiles_a_disjoint_input_and_keeps_source_alpha_available() {
 	use stencil_math::Affine2;
 
@@ -668,7 +715,7 @@ fn recording(size: Size, record: impl FnOnce(&mut Scene)) -> Arc<Fragment> {
 /// fragments that hoist, when the present pass can composite it.
 fn hoisted(scene: &Scene, scale: f32) -> Option<(Vec<Piece>, Vec<FragmentId>)> {
 	let mut latest = HashMap::default();
-	latest_versions(scene, 0, &HashMap::default(), &mut latest, &mut Default::default());
+	latest_versions(scene, 0, &HashMap::default(), None, &mut latest, &mut Default::default());
 	let (mut stack, mut clips, mut pieces, mut hoists) =
 		(Vec::new(), Vec::new(), Vec::new(), Vec::new());
 	let mut hoisting = Hoisting {

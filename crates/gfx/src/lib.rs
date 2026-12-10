@@ -135,8 +135,8 @@ pub use renderer::{PreparedImage, Renderer};
 pub use scene::{
 	BackdropScope, BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
 	GlyphInstance, GlyphKey, GlyphScene, GlyphSource, ImageId, ImageLease, Layer, LayerOutputClip,
-	LineStyle, Mask, Mesh, MeshVertex, Paint, Radii, RecordedCommand, Sampling, Scene, Shadow,
-	Shape, ShapeSet, Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
+	LineStyle, Mask, Mesh, MeshVertex, Paint, Radii, RecordedCommand, RepeatDrawing, Sampling,
+	Scene, Shadow, Shape, ShapeSet, Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
 };
 pub use scope::ErrorScope;
 pub use sense::{BackdropStats, Sense, SenseSink, Sensed};
