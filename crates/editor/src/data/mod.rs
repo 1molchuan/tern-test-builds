@@ -807,6 +807,11 @@ impl DataView {
 	}
 
 	/// The outline, when mounted.
+	pub const fn outline(&self) -> Option<&outline::OutlineView> {
+		self.outline.as_ref()
+	}
+
+	/// The outline, when mounted.
 	pub const fn outline_mut(&mut self) -> Option<&mut outline::OutlineView> {
 		self.outline.as_mut()
 	}

@@ -2202,6 +2202,15 @@ impl Command {
 		let file = super::file::focused(app)
 			.and_then(|id| app.session.pane(id))
 			.and_then(|p| p.file());
+		if super::draft::value_focused(app) {
+			match self {
+				Self::Save | Self::GoToLine | Self::ToggleWrap => return true,
+				Self::SaveAs | Self::Revert | Self::ToggleSource | Self::ReopenWithEncoding => {
+					return false;
+				},
+				_ => {},
+			}
+		}
 		match self {
 			// The outline and the forms edit the text in place.
 			Self::Save | Self::SaveAs | Self::Revert => file.is_some_and(|b| {

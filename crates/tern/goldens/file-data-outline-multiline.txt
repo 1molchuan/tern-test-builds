@@ -1,6 +1,6 @@
 # Line breaks and hidden bytes are visible in the grid preview.
-# The hidden-size button opens a scrollable editor without growing the row.
-# Return inserts a real line break; the dialog's Save commits it as a string.
+# The hidden-size button opens the Ctrl+G file editor with the value's path.
+# The file editor can undo within the draft; clicking below applies the final string.
 size 1280 800
 ready
 file open data/multiline.json tab
@@ -12,8 +12,11 @@ shot file-data-outline-multiline
 key Meta+a
 type "\"First line\""
 key Enter
+clipboard text "Undo this"
+key Meta+v
+key Meta+z
 type "Second line."
-click .mdl-go
+click 640 780
 wait 260
 file mode source
 shot file-data-outline-multiline-source

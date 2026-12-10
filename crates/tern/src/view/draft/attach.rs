@@ -306,20 +306,24 @@ pub(super) fn sync(app: &mut Tern) {
 		return;
 	}
 	open.att.seq = now;
-	let node = open.node.clone();
+	let Some(composer) = open.composer.as_ref() else {
+		return;
+	};
+	let node = composer.node.clone();
 	let text = composer_text(app, pane, &node);
 	let Some(open) = app.draft.open.as_mut() else {
 		return;
 	};
 	let mut landed = None;
 	if let Some(text) = text
+		&& let Some(composer) = open.composer.as_mut()
 		&& let Some(watch) = open.att.watch.take_if(|w| w.before != text)
 	{
 		app.ui.cancel_timer(watch.timer);
 		landed = Some(inserted(&watch.before, &text).to_owned());
 		// The composer holds what it inserted too, wherever its caret was:
 		// the close puts the draft back whatever it holds then.
-		open.was = (text, usize::MAX);
+		composer.was = (text, usize::MAX);
 	}
 	let attachments = super::draft(app, pane).map(|d| d.attachments);
 	let Some(open) = app.draft.open.as_mut() else {
@@ -804,12 +808,13 @@ fn size_peek(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, pic: Pic) {
 /// ([`super::super::window`]), and the editor watches for what it inserts.
 /// False when the editor is closed or `data` holds neither.
 pub fn paste(app: &mut Tern, data: stencil_window::ClipboardData) -> bool {
-	let Some(pane) = app.draft.open.as_ref().map(|o| o.pane) else {
+	let Some(open) = app.draft.open.as_ref().filter(|o| o.composer.is_some()) else {
 		return false;
 	};
 	if data.files.is_empty() && data.image.is_none() && data.custom.is_empty() {
 		return false;
 	}
+	let pane = open.pane;
 	watch(app);
 	super::super::window::paste_pane(app, pane, data);
 	true
@@ -866,12 +871,18 @@ fn dropped(app: &mut Tern, ev: &mut Event) {
 /// program (the first one's, while one is waiting), and starts the time
 /// it has to take it.
 fn watch(app: &mut Tern) {
-	let Some((pane, node)) = app.draft.open.as_ref().map(|o| (o.pane, o.node.clone())) else {
+	let Some(open) = app.draft.open.as_ref() else {
 		return;
 	};
-	let before = composer_text(app, pane, &node);
+	let Some(composer) = open.composer.as_ref() else {
+		return;
+	};
+	let before = composer_text(app, open.pane, &composer.node);
 	let Tern { ui, draft, .. } = app;
 	let Some(open) = draft.open.as_mut() else {
+		return;
+	};
+	let Some(composer) = open.composer.as_ref() else {
 		return;
 	};
 	let before = match open.att.watch.take() {
@@ -879,7 +890,7 @@ fn watch(app: &mut Tern) {
 			ui.cancel_timer(w.timer);
 			w.before
 		},
-		None => before.unwrap_or_else(|| open.was.0.clone()),
+		None => before.unwrap_or_else(|| composer.was.0.clone()),
 	};
 	let timer = ui.after(WATCH_MS, expired);
 	open.att.watch = Some(Watch { before, timer });

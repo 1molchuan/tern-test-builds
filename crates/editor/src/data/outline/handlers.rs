@@ -27,7 +27,7 @@ use serde_json::{Map as JsonMap, Value as Json};
 use stencil_data::{Format, NodeId, Seg, Tree, Value, schema::Fix};
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
-use stencil_textbuf::{ChangeSet, EditKind};
+use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Key, NodeId as El, PointerButton, Tag, Ui,
 };
@@ -1341,7 +1341,7 @@ enum Plan {
 /// Commits the inline editor (`pick`: take the popover's highlighted row);
 /// `advance` then edits the next (`true`) or previous value.
 fn commit<A: EditorHost>(app: &mut A, id: u64, advance: Option<bool>, pick: bool) {
-	let (plan, ed, input, next) = {
+	let (plan, target, input, next) = {
 		let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id) else {
 			return;
 		};
@@ -1352,7 +1352,7 @@ fn commit<A: EditorHost>(app: &mut A, id: u64, advance: Option<bool>, pick: bool
 		let Some(o) = data.outline_mut() else {
 			return;
 		};
-		let Some(ed) = o.editing.clone() else {
+		let Some(ed) = o.editing.as_ref() else {
 			return;
 		};
 		let input = ui.input_value(o.edit_in).to_owned();
@@ -1364,16 +1364,16 @@ fn commit<A: EditorHost>(app: &mut A, id: u64, advance: Option<bool>, pick: bool
 			})
 			.flatten()
 			.map(|p| p.value.clone());
-		let next = advance.and_then(|forward| next_target(o, &ed, forward));
-		let plan = plan(o, &tree, &text, &ed, &input, picked);
+		let next = advance.and_then(|forward| next_target(o, ed, forward));
+		let plan = plan(o, &tree, &text, ed, &input, picked);
+		let target = ed.target.clone();
 		o.close_edit(ui);
 		ui.focus(o.root);
-		(plan, ed, input, next)
+		(plan, target, input, next)
 	};
 	let reopen = |app: &mut A, msg: Option<String>| {
 		if let Some((ui, o)) = outline(app, id) {
-			let target = ed.target.clone();
-			o.begin(ui, target, Some(&input));
+			o.begin(ui, target.clone(), Some(&input));
 			if let Some(msg) = msg {
 				ui.add_class(o.edit, "bad");
 				ui.set_text(o.edit_err, &msg);
@@ -1418,37 +1418,38 @@ fn commit<A: EditorHost>(app: &mut A, id: u64, advance: Option<bool>, pick: bool
 	app.selection_changed(id);
 }
 
-/// Saves the multiline draft as one outline edit, keeping it open on error.
-pub(super) fn commit_expanded<A: EditorHost>(app: &mut A, id: u64) {
-	let (plan, dialog) = {
-		let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id) else {
-			return;
+/// Applies the host editor's draft as one undoable outline edit.
+///
+/// # Errors
+/// Returns the source-format or read-only error if the value cannot be saved.
+pub fn save_value<A: EditorHost>(app: &mut A, id: u64, input: &Rope) -> Result<(), String> {
+	let plan = {
+		let Some(EditorMut { view, doc: Some(doc), .. }) = app.editor(id) else {
+			return Ok(());
 		};
 		let Some(data) = view.data_mut() else {
-			return;
+			return Ok(());
 		};
 		let (tree, text) = data.current(&doc);
 		let Some(o) = data.outline_mut() else {
-			return;
+			return Ok(());
 		};
-		let Some(ed) = o.editing.as_ref() else { return };
-		let Some(expanded) = ed.expanded else { return };
-		let input = ui.input_value(expanded.input);
-		let plan = if input == ed.initial {
-			Plan::Nothing
-		} else {
-			plan(o, &tree, &text, ed, input, None)
+		let Some(ed) = o.editing.as_ref() else {
+			return Ok(());
 		};
-		(plan, expanded.dialog)
+		let Some(original) = ed.expanded.as_ref() else {
+			return Ok(());
+		};
+		if input == original {
+			return Ok(());
+		}
+		plan(o, &tree, &text, ed, &input.to_string(), None)
 	};
-	if let Plan::Steps(steps, select) = plan
-		&& let Err(msg) = apply(app, id, &steps, select)
-	{
-		dialog.set_error(app.ui(), Some(&msg));
-		return;
+	if let Plan::Steps(steps, select) = plan {
+		apply(app, id, &steps, select)?;
+		app.selection_changed(id);
 	}
-	cancel_edit(app, id);
-	app.selection_changed(id);
+	Ok(())
 }
 
 /// What committing `ed` with `input` (or a popover `picked` row) does.

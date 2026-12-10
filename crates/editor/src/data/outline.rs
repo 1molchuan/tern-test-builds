@@ -8,7 +8,7 @@
 //! `.ed-dt-scroll` with the rows (`.ed-dt-rows`, an engine virtual
 //! container of pooled 26px `.ed-dt-row`s), the inline editor
 //! `.ed-dt-edit` and its popover `.ed-dt-pop` (enum choices, schema
-//! options), a dialog for multiline strings, and the foot line `.ed-dt-foot`
+//! options), a host editor for long strings, and the foot line `.ed-dt-foot`
 //! (the selection's schema description, an edit's error, else the keys).
 //!
 //! The rows come from [`model::flatten`]; every edit is a
@@ -27,12 +27,16 @@ use serde_json::Value as Json;
 use stencil_data::{Format, NodeId, Seg, Tree, Value, schema::Type};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_kit::{Dialog, DialogHandle, DialogSize};
+use stencil_textbuf::{
+	Rope,
+	encoding::{EolCounts, Meta},
+};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Component, EditContext, Items, NodeId as El, ScrollBlock, Tag, Ui, css::Property as P, ui,
 };
 
+pub use self::handlers::save_value;
 use self::{
 	extends::Extends,
 	model::{Folds, Kind, ROW, Row, Rows, SegRef, step},
@@ -40,6 +44,22 @@ use self::{
 };
 use super::{Net, Parsed};
 use crate::{EditorHost, EditorMut};
+
+/// A structured string handed to the host's editor without a backing file.
+pub struct ValueDraft {
+	/// The localized title of the value editor.
+	pub title:     Cow<'static, str>,
+	/// The key path shown in the editor's location.
+	pub path:      String,
+	/// Decoded string contents, not source syntax.
+	pub text:      Rope,
+	/// The original string's line endings, used by Return.
+	pub stored:    Meta,
+	/// The initial caret's byte offset.
+	pub caret:     usize,
+	/// Why the value can be viewed but not changed.
+	pub read_only: Option<String>,
+}
 
 /// The rows' inset from the scroller's sides (CSS px; the sheet's).
 const INSET: f32 = 6.0;
@@ -150,8 +170,7 @@ enum EditStart<'a> {
 	Expand,
 }
 
-/// An edit in the row or in the multiline dialog.
-#[derive(Clone, Debug)]
+/// An edit in the row or in the host's expanded editor.
 struct Editing {
 	/// What it changes.
 	target:   Target,
@@ -161,17 +180,10 @@ struct Editing {
 	was:      Option<Value>,
 	/// The types the schema allows.
 	types:    Vec<Type>,
-	/// The starting field value (normalized by the textarea for multiline
-	/// edits).
+	/// The initial inline text, before filtering the picker.
 	initial:  String,
-	expanded: Option<ExpandedEdit>,
-}
-
-/// The scoped multiline editor and its text field.
-#[derive(Clone, Copy, Debug)]
-struct ExpandedEdit {
-	dialog: DialogHandle,
-	input:  El,
+	/// The string before an expanded edit, for a no-op save.
+	expanded: Option<Rope>,
 }
 
 /// A popover row: an enum choice or a schema property.
@@ -1087,11 +1099,16 @@ impl OutlineView {
 
 	/// Gives the outline the keyboard.
 	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		let node = self
-			.editing
-			.as_ref()
-			.map_or(self.root, |e| e.expanded.map_or(self.edit_in, |e| e.input));
-		ui.focus(node);
+		ui.focus(if self.editing.as_ref().is_some_and(|e| e.expanded.is_none()) {
+			self.edit_in
+		} else {
+			self.root
+		});
+	}
+
+	/// Whether the host's expanded editor still owns this value edit.
+	pub fn has_expanded(&self) -> bool {
+		self.editing.as_ref().is_some_and(|e| e.expanded.is_some())
 	}
 
 	/// The selection's key path (`server`, `port`; list items `[i]`).
@@ -1171,17 +1188,15 @@ impl OutlineView {
 	}
 
 	/// Discards a draft when the outline is replaced or hidden.
-	pub(crate) fn dismiss_expanded<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		if self.editing.as_ref().is_some_and(|e| e.expanded.is_some()) {
+	pub fn dismiss_expanded<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if self.has_expanded() {
 			self.close_edit(ui);
 		}
 	}
 
 	/// Hides the editor and its popover.
 	fn close_edit<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		if let Some(expanded) = self.editing.take().and_then(|e| e.expanded) {
-			expanded.dialog.close(ui);
-		}
+		self.editing = None;
 		ui.set_attr(self.edit, "hidden", true);
 		ui.remove_class(self.root, "editing");
 		self.close_pop(ui);
@@ -1205,7 +1220,7 @@ impl OutlineView {
 	fn edit_target<A: EditorHost>(&mut self, ui: &mut Ui<A>, target: Target, start: EditStart<'_>) {
 		let view = matches!(start, EditStart::Expand);
 		let editable = !self.read_only && self.error.is_none();
-		if (!editable && !view) || self.editing.as_ref().is_some_and(|e| e.expanded.is_some()) {
+		if (!editable && !view) || self.has_expanded() {
 			return;
 		}
 		let Some((tree, text)) = self.tree() else {
@@ -1370,11 +1385,21 @@ impl OutlineView {
 			Target::Chip { .. } => CHIP_PREVIEW_COLS,
 			_ => PREVIEW_COLS,
 		};
-		let expand = |s: &str| preview_end(s, cols) < s.len() || s.contains(['\n', '\r']);
+		let expand = |s: &str| model::preview_span(s, cols).0 < s.len() || s.contains(['\n', '\r']);
 		if matches!(was, Some(Value::Str(_)))
 			&& (view || expand(&initial) || typed.is_some_and(expand))
 		{
-			self.begin_expanded(ui, target, row, initial, typed);
+			let path = path_for_schema.unwrap_or_else(|| match &target {
+				Target::Chip { list, index } => {
+					let mut path = list.clone();
+					if let Some(n) = index {
+						path.push(Seg::Index(*n));
+					}
+					path
+				},
+				_ => Vec::new(),
+			});
+			self.begin_expanded(ui, target, row, initial, typed, model::dotted(&path));
 			return;
 		}
 		if view {
@@ -1470,8 +1495,7 @@ impl OutlineView {
 		self.filter_pop(ui, &initial);
 	}
 
-	/// Opens a bounded text editor without changing the height of the outline
-	/// row.
+	/// Hands the string to the host's file editor without changing the row.
 	fn begin_expanded<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -1479,6 +1503,7 @@ impl OutlineView {
 		row: usize,
 		initial: String,
 		typed: Option<&str>,
+		path: String,
 	) {
 		if self.editing.is_some() {
 			self.close_edit(ui);
@@ -1486,48 +1511,39 @@ impl OutlineView {
 		self.select(ui, Some(row), true);
 		ui.focus(self.root);
 
-		let field = ui.create(Tag::Div);
-		for class in ["fld", "mono", "ed-dt-area"] {
-			ui.add_class(field, class);
-		}
-		let input = ui.create(Tag::Textarea);
-		ui.add_class(input, "fld-in");
-		ui.set_attr(input, "aria-label", tr!("data_outline.edit_label"));
-		ui.set_attr(input, "spellcheck", "false");
-		ui.set_attr(input, "autocomplete", "off");
-		ui.append(field, input);
-		ui.set_input_value(input, &initial);
-		// Saving untouched text must not rewrite a string with CRLF or CR.
-		let initial = if initial.contains('\r') {
-			ui.input_value(input).to_owned()
+		let original = Rope::from(initial.as_str());
+		let text = typed.map_or_else(|| original.clone(), Rope::from);
+		let endings = EolCounts::of(&original);
+		let stored = Meta { eol: endings.eol(), newline: endings.dominant(), ..Meta::default() };
+		let read_only = if self.error.is_some() {
+			Some(tr!("data_outline.read_only_broken").into_owned())
 		} else {
-			initial
+			self
+				.read_only
+				.then(|| tr!("data_outline.read_only").into_owned())
 		};
-		if let Some(text) = typed {
-			ui.set_input_value(input, text);
+		let title = if read_only.is_some() {
+			tr!("data_outline.edit_label")
 		} else {
-			ui.select_input_range(input, 0, 0);
-		}
-		let id = self.id;
-		let dialog = if self.read_only || self.error.is_some() {
-			ui.set_attr(input, "readonly", true);
-			Dialog::new(tr!("data_outline.edit_label")).cancel(tr!("action.close"))
-		} else {
-			Dialog::new(tr!("data_outline.menu_edit"))
-				.primary(tr!("file_actions.save"), move |app| handlers::commit_expanded(app, id))
+			tr!("data_outline.menu_edit")
 		};
-		let dialog = dialog
-			.size(DialogSize::Lg)
-			.on_close(move |app| handlers::cancel_edit(app, id))
-			.body(move |ui, body| ui.append(body, field))
-			.open(ui, self.root);
+		let draft =
+			ValueDraft { title, path, caret: typed.map_or(0, str::len), text, stored, read_only };
 		self.editing = Some(Editing {
 			target,
 			row,
 			was: None,
 			types: Vec::new(),
-			initial,
-			expanded: Some(ExpandedEdit { dialog, input }),
+			initial: String::new(),
+			expanded: Some(original),
+		});
+		let id = self.id;
+		ui.after(0.0, move |app: &mut A| {
+			if outline(app, id).is_some_and(|(_, o)| o.has_expanded())
+				&& !app.open_value_editor(id, draft)
+			{
+				handlers::cancel_edit(app, id);
+			}
 		});
 	}
 
@@ -1716,8 +1732,28 @@ fn string_preview<A: 'static>(
 ) {
 	let preview = span(ui, parent, "ed-dt-preview");
 	let text = span(ui, preview, "s");
-	let (line, hidden) = preview_line(value, cols);
-	marked(ui, text, &line, query);
+	let (mut line, hidden) = preview_line(value, cols);
+	if !line.contains(['\r', '\n']) {
+		marked(ui, text, line, query);
+	} else {
+		while let Some((before, after)) = line.split_once(['\n', '\r']) {
+			if !before.is_empty() {
+				let run = span(ui, text, "");
+				marked(ui, run, before, query);
+			}
+			let mark = span(ui, text, "ed-dt-break");
+			ui.set_text(mark, "\u{2009}↵\u{2009}");
+			line = if line.as_bytes()[before.len()] == b'\r' {
+				after.strip_prefix('\n').unwrap_or(after)
+			} else {
+				after
+			};
+		}
+		if !line.is_empty() {
+			let run = span(ui, text, "");
+			marked(ui, run, line, query);
+		}
+	}
 	if hidden != 0 {
 		let more = ui.create(Tag::Button);
 		ui.add_class(more, "ed-dt-reveal");
@@ -1729,48 +1765,17 @@ fn string_preview<A: 'static>(
 	}
 }
 
-/// Byte offset of the preview cutoff, bounded by `cols` characters.
-fn preview_end(s: &str, cols: usize) -> usize {
-	if s.len() <= cols {
-		return s.len();
-	}
-	let end = s.char_indices().nth(cols).map_or(s.len(), |(i, _)| i);
-	// A CRLF represents one break; don't cut in the middle.
-	if s[..end].ends_with('\r') && s.as_bytes().get(end) == Some(&b'\n') {
-		end - 1
-	} else {
-		end
-	}
-}
-
 /// The bounded, visible prefix and the exact number of bytes omitted by the
 /// cap.
-fn preview_line(value: &str, cols: usize) -> (Cow<'_, str>, usize) {
-	let end = preview_end(value, cols);
+fn preview_line(value: &str, cols: usize) -> (&str, usize) {
+	let (end, _) = model::preview_span(value, cols);
 	// Leave room in the preview's width for the trailing disclosure.
 	let end = if end < value.len() {
-		preview_end(value, cols - 12)
+		model::preview_span(value, cols - 12).0
 	} else {
 		end
 	};
-	let raw = &value[..end];
-	let hidden = value.len() - end;
-	if !raw.contains(['\n', '\r']) {
-		return (Cow::Borrowed(raw), hidden);
-	}
-	let mut line = String::with_capacity(raw.len());
-	let mut chars = raw.chars().peekable();
-	while let Some(c) = chars.next() {
-		line.push(match c {
-			'\r' => {
-				chars.next_if_eq(&'\n');
-				'↵'
-			},
-			'\n' => '↵',
-			_ => c,
-		});
-	}
-	(Cow::Owned(line), hidden)
+	(&value[..end], value.len() - end)
 }
 
 #[cfg(test)]
@@ -1778,13 +1783,13 @@ mod tests {
 	use super::preview_line;
 
 	#[test]
-	fn preview_keeps_breaks_visible_and_counts_hidden_utf8_bytes() {
-		assert_eq!(preview_line("a\r\nb\nc\rd", 24), ("a↵b↵c↵d".into(), 0));
-
+	fn preview_reserves_room_for_spaced_breaks_and_counts_hidden_utf8_bytes() {
 		let tail = "next line that does not fit";
-		let value = format!("é界\r\n{tail}");
-		assert_eq!(preview_line(&value, 16), ("é界↵".into(), tail.len()));
-		assert_eq!(preview_line(&value, 15), ("é界".into(), tail.len() + 2));
+		for sep in ["\r\n", "\n", "\r"] {
+			let value = format!("é界{sep}{tail}");
+			assert_eq!(preview_line(&value, 17), (&value[..value.len() - tail.len()], tail.len()));
+			assert_eq!(preview_line(&value, 16), ("é界", tail.len() + sep.len()));
+		}
 	}
 }
 

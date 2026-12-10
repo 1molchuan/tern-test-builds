@@ -25,7 +25,19 @@ impl EditorHost for Tern {
 		Some(EditorMut { ui, view, doc })
 	}
 
+	fn open_value_editor(
+		&mut self,
+		id: u64,
+		value: stencil_editor::data::outline::ValueDraft,
+	) -> bool {
+		crate::view::draft::open_value(self, id, value)
+	}
+
 	fn save(&mut self, id: u64, req: SaveRequest) {
+		if id == crate::view::draft::BLOCK {
+			crate::view::draft::close(self);
+			return;
+		}
 		let Some(block) = self.session.pane(id).and_then(Pane::file).cloned() else {
 			return;
 		};

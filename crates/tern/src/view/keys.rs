@@ -500,18 +500,18 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	let canvas = super::canvas::focused(app).is_some();
 	let disasm = super::disasm::focused(app).is_some();
 	let screen = super::screen::focused(app);
-	// The draft editor's view (a chat composer's draft, ⌃G) takes the
-	// editor chords of its mode, as a file block's does.
+	// The scratch file editor takes keys before the pane it covers.
 	let draft = super::draft::focused(app);
+	let editor = draft.or(file);
 	let grid = app
 		.ui
 		.focused()
 		.is_some_and(|n| app.ui.has_class(n, "tv-input"));
 	match action {
 		// ⌘⏎ stays a SQL editor's Execute (a cell editor's Run comes first).
-		Action::Code(CodeChord::Leave | CodeChord::NewLine(false)) => file
-			.or(draft)
-			.is_some_and(|m| m.is_code() || m == Mode::Hex),
+		Action::Code(CodeChord::Leave | CodeChord::NewLine(false)) => {
+			editor.is_some_and(|m| m.is_code() || m == Mode::Hex)
+		},
 		// ⌘L stays a SQLite block's log.
 		Action::Code(CodeChord::SelectLine) if sql_editor => false,
 		// The notebook's find bar searches every cell: a cell editor's own
@@ -519,18 +519,14 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Code(CodeChord::Find(_)) if cell_editor => false,
 		// Rendered Markdown finds over the text it draws.
 		Action::Code(CodeChord::Find(_) | CodeChord::FindStep(_) | CodeChord::UseSelection)
-			if file.or(draft) == Some(Mode::Rendered) =>
+			if editor == Some(Mode::Rendered) =>
 		{
 			true
 		},
 		Action::Code(_) => {
-			file
-				.or(draft)
-				.is_some_and(|m| m.is_code() || m == Mode::Hex)
-				|| sql_editor
-				|| cell_editor
+			editor.is_some_and(|m| m.is_code() || m == Mode::Hex) || sql_editor || cell_editor
 		},
-		Action::Markdown(_) => file.or(draft) == Some(Mode::Rendered),
+		Action::Markdown(_) => editor == Some(Mode::Rendered),
 		Action::Sqlite(chord) => super::sqlite::applies(app, *chord),
 		Action::Notebook(chord) => super::notebook::applies(app, *chord),
 		Action::Board(chord) => super::board::applies(app, *chord),
@@ -586,7 +582,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(command @ (Command::Save | Command::SaveAs | Command::Revert)) => {
 			command.available(app)
 		},
-		Action::Run(Command::GoToLine) => file.is_some_and(Mode::is_text),
+		Action::Run(Command::GoToLine) => {
+			file.is_some_and(Mode::is_text) || super::draft::value_focused(app)
+		},
 		Action::Run(Command::ToggleSource) => {
 			matches!(
 				file,
@@ -1403,11 +1401,17 @@ pub fn named(app: &mut Tern, name: &str) -> Result<(), String> {
 /// keys close it instead, wherever focus is: a close meant for it never
 /// ends the block behind it.
 fn pressed(app: &mut Tern, action: Action) {
-	if prefs::is_open(app) && matches!(action, Action::Run(Command::ClosePane | Command::CloseTab)) {
-		prefs::close(app);
-	} else {
-		run(app, action);
+	if matches!(action, Action::Run(Command::ClosePane | Command::CloseTab)) {
+		if prefs::is_open(app) {
+			prefs::close(app);
+			return;
+		}
+		if super::draft::value_focused(app) {
+			super::draft::close(app);
+			return;
+		}
 	}
+	run(app, action);
 }
 
 /// Runs a shortcut's action.
@@ -1455,7 +1459,9 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 			}
 		},
 		Action::Code(chord) => {
-			if let Some(id) = super::file::focused(app)
+			if super::draft::focused(app).is_some() {
+				stencil_code::run_chord(app, super::draft::BLOCK, 0, chord);
+			} else if let Some(id) = super::file::focused(app)
 				&& !stencil_editor::markdown::find_chord(app, id, chord)
 			{
 				stencil_code::run_chord(app, id, 0, chord);

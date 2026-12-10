@@ -153,7 +153,18 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 
 /// Runs a file-block command on the focused file block.
 pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
-	use crate::view::commands::Command;
+	use crate::view::{commands::Command, draft};
+	if draft::value_focused(app) {
+		match command {
+			Command::Save => {
+				draft::close(app);
+			},
+			Command::GoToLine => draft::focus_goto(app),
+			Command::ToggleWrap => draft::action(app, FileAction::ToggleWrap),
+			_ => {},
+		}
+		return;
+	}
 	let Some(id) = focused(app) else {
 		return;
 	};

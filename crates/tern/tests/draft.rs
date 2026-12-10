@@ -7,7 +7,9 @@
 //! caret at the end of the second line) over a stand-in program that
 //! applies `edit` events (its `hello`).
 
-use serde_json::Value;
+use std::fs;
+
+use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
@@ -63,6 +65,19 @@ fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
 	assert_eq!(draft["mode"], "source", "as Markdown source: {draft}");
 	assert_eq!(draft["focused"], true, "with the keys: {draft}");
 
+	for line in ["down 420 86", "move 1100 485"] {
+		run(&mut session, line);
+	}
+	assert_eq!(state(&mut session)["pane_drag"], Value::Null, "a draft is not a pane");
+	for line in ["up 1100 485", "type \" Throw this away.\"", "click .tn-draft-discard"] {
+		run(&mut session, line);
+	}
+	assert_eq!(state(&mut session)["draft"], Value::Null, "Discard dismisses it");
+	for line in [CTRL_G, "wait 300"] {
+		run(&mut session, line);
+	}
+	assert_eq!(state(&mut session)["draft"]["text"], DRAFT, "Discard never rewrites the composer");
+
 	let added = " Same for the ack budget.";
 	for line in [&format!("type {added:?}"), "wait 100", "key Escape", "wait 300"] {
 		run(&mut session, line);
@@ -100,6 +115,57 @@ const TXT: &str = "\u{f15c}";
 
 /// The attachments fixture's draft before its paste's label.
 const BEFORE_PASTE: &str = "\u{f03e} #1 compare these against the ANSI render ";
+
+#[test]
+fn value_drafts_apply_on_an_outside_click_but_discard_leaves_the_source_alone() {
+	let dir = tempfile::tempdir().expect("scratch directory");
+	let path = dir.path().join("draft.json");
+	let original = json!({
+		"value": "First line\r\nA long second line that stays visible in the expanded draft.",
+		"other": 7,
+	});
+	fs::write(&path, original.to_string()).expect("write fixture");
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
+	session
+		.open("value-draft", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	let open = format!("file open {:?} tab", path.to_string_lossy());
+	for line in [
+		"ready",
+		"file autosave off",
+		&open,
+		"file mode outline",
+		"click .ed-dt-reveal",
+		"wait 260",
+		"key Meta+a",
+		"type \"Discard me\"",
+		"click .tn-draft-discard",
+		"file save",
+		"file wait saved",
+	] {
+		run(&mut session, line);
+	}
+	let disk = || {
+		serde_json::from_slice::<Value>(&fs::read(&path).expect("read source")).expect("JSON source")
+	};
+	assert_eq!(disk(), original, "Discard does not change the source");
+	for line in [
+		"click .ed-dt-reveal",
+		"wait 260",
+		"key Meta+a",
+		"type \"New\"",
+		"key Enter",
+		"type \"value\"",
+		"click 640 780",
+		"file save",
+		"file wait saved",
+	] {
+		run(&mut session, line);
+	}
+	assert_eq!(state(&mut session)["draft"], Value::Null, "the outside press dismisses it");
+	assert_eq!(disk(), json!({"value": "New\r\nvalue", "other": 7}), "only the value changes");
+}
 
 /// Boots Tern headless as `name`, plays the attachments fixture's first
 /// frame and opens its draft with ⌃G.

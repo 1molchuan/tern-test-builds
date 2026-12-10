@@ -537,49 +537,41 @@ html.tn-w-git .tn-head .tn-git {
 		opacity 0.31s var(--out),
 		visibility 0s;
 }
-.tn-zoomring::before,
-.tn-zoomring::after {
+.tn-zoomring::before {
 	content: '';
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
-}
-.tn-zoomring::before {
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
 }
 .tn-zoomring::after {
+	content: '';
+	--tn-edge-stops: transparent 0%, transparent 60%, var(--accent) 96%, transparent 100%;
+	animation: tnEdgeLap 6s linear infinite paused;
+}
+.tn-zoomring::after,
+.tn-draft-edge {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
 	padding: 1.5px;
-	background-image: perimeter-gradient(
-		12px,
-		0,
-		transparent 0%,
-		transparent 60%,
-		var(--accent) 96%,
-		transparent 100%
-	);
+	background-image: perimeter-gradient(12px, 0, var(--tn-edge-stops));
 	-webkit-mask:
 		linear-gradient(#000 0 0) content-box,
 		linear-gradient(#000 0 0);
 	-webkit-mask-composite: xor;
 	mask-composite: exclude;
-	animation: tnZoomLap 6s linear infinite paused;
 }
 .tn-pane.zoomed .tn-zoomring::after {
 	animation-play-state: running;
 }
-html.inactive .tn-pane.zoomed .tn-zoomring::after {
+html.inactive .tn-pane.zoomed .tn-zoomring::after,
+html.inactive .tn-draft-edge {
 	animation-play-state: paused;
 }
-@keyframes tnZoomLap {
+@keyframes tnEdgeLap {
 	to {
-		background-image: perimeter-gradient(
-			12px,
-			1,
-			transparent 0%,
-			transparent 60%,
-			var(--accent) 96%,
-			transparent 100%
-		);
+		background-image: perimeter-gradient(12px, 1, var(--tn-edge-stops));
 	}
 }
 

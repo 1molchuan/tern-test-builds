@@ -92,8 +92,8 @@
 			transition: opacity 0.15s var(--ease);
 		}
 	}
-	/* the header is the handle: a grip at its start, a tint under the pointer */
-	.tn-head {
+	/* Only panes you can keep have a draggable header. */
+	&:not(.tn-draft) .tn-head {
 		cursor: grab;
 		transition: background 0.15s var(--ease);
 		&:hover {

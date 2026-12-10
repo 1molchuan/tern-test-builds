@@ -1,11 +1,21 @@
-/* The draft editor (view/draft.rs): a chat composer's draft in the editor, worn as a glimpse
-   (glimpse.css: the scrim, the card, its foot) over the tab. It is no block to keep anywhere,
-   so its header is no handle. */
-.tn-stage .tn-pane.glimpse.tn-draft .tn-head {
-	cursor: default;
-	&:hover {
-		background: none;
-	}
+/* Scratch editors share a quiet sweep around the edge, never over the text. */
+.tn-draft-edge {
+	--tn-edge-stops:
+		rgb(from var(--accent) r g b/10%) 0%,
+		rgb(from var(--accent) r g b/10%) 64%,
+		rgb(from var(--accent) r g b/75%) 88%,
+		rgb(from var(--accent) r g b/10%) 100%;
+	z-index: 12;
+	pointer-events: none;
+	animation: tnEdgeLap 7s steps(140, end) infinite;
+}
+
+.tn-draft-discard {
+	margin-right: 4px;
+}
+
+.tn-stage .tn-pane.glimpse.tn-value .tn-draft-foot {
+	display: none;
 }
 
 /* Its foot (view/draft/attach.rs): the composer's attachments as a strip of cards beside the dismiss hint, which

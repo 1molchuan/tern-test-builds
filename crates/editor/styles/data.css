@@ -387,6 +387,9 @@
 	overflow: hidden;
 	white-space: nowrap;
 }
+.ed-dt-break {
+	color: var(--t3);
+}
 .ed-dt-reveal {
 	flex: none;
 	height: 20px;
@@ -611,6 +614,27 @@
 
 /* grids: one card drawn row by row (head, records, `+ New row`) */
 .ed-dt-row.dt-g {
+	&:hover,
+	&:active {
+		background-color: transparent;
+	}
+	&.on::before {
+		content: none;
+	}
+	&.dt-gr:hover .ed-dt-v,
+	&.dt-ga:hover .ed-dt-v {
+		background-color: var(--row-hover);
+	}
+	&.dt-gr:active .ed-dt-v,
+	&.dt-ga:active .ed-dt-v {
+		background-color: var(--row-press);
+	}
+	&.on .ed-dt-v {
+		background-color: var(--row-cur-idle);
+	}
+	.ed-dt:focus-within &.on .ed-dt-v {
+		background-color: var(--row-cur);
+	}
 	.ed-dt-tw {
 		visibility: hidden;
 	}
@@ -647,9 +671,6 @@
 		}
 	}
 	&.dt-gh {
-		&:hover {
-			background-color: transparent;
-		}
 		.ed-dt-v {
 			border-radius: 8px 8px 0 0;
 			background: var(--tbl-head, var(--l1));
@@ -816,18 +837,6 @@
 	white-space: nowrap;
 	&:empty {
 		display: none;
-	}
-}
-
-.fld.ed-dt-area {
-	height: min(320px, 42vh);
-	min-height: 0;
-	padding: 8px 10px;
-	> textarea {
-		line-height: 20px;
-		overflow-y: auto;
-		overflow-wrap: anywhere;
-		scrollbar-width: thin;
 	}
 }
 

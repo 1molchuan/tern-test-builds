@@ -67,6 +67,12 @@ pub trait EditorHost: CodeHost {
 	/// out.
 	fn action(&mut self, id: u64, action: FileAction);
 
+	/// Opens a scratch file editor for a structured string from block `id`.
+	/// Hosts without an expanded editor return false.
+	fn open_value_editor(&mut self, _id: u64, _draft: crate::data::outline::ValueDraft) -> bool {
+		false
+	}
+
 	/// The window's waker, handed to worker threads.
 	fn waker(&self) -> Wake;
 

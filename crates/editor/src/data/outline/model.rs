@@ -550,8 +550,9 @@ impl Cx<'_, '_> {
 				else {
 					continue;
 				};
-				let w = match tree.node(c).value {
+				let w = match &tree.node(c).value {
 					Value::Bool(_) => 16.0,
+					Value::Str(s) => preview_span(s, GRID_PREVIEW_COLS).1 as f32 * VAL_CH,
 					_ => {
 						literal(tree, self.text, c)
 							.chars()
@@ -588,6 +589,24 @@ fn index_chars(tree: &Tree, id: NodeId) -> usize {
 		.node(id)
 		.parent
 		.map_or(1, |p| tree.node(p).children.len().to_string().len())
+}
+
+/// The preview cutoff and spent columns. A line-break marker with space on
+/// each side takes three columns; CRLF yields one marker rather than two.
+pub(super) fn preview_span(s: &str, limit: usize) -> (usize, usize) {
+	let mut used = 0;
+	let mut chars = s.char_indices().peekable();
+	while let Some((at, c)) = chars.next() {
+		let cost = if matches!(c, '\r' | '\n') { 3 } else { 1 };
+		if used + cost > limit {
+			return (at, used);
+		}
+		used += cost;
+		if c == '\r' {
+			chars.next_if(|&(_, c)| c == '\n');
+		}
+	}
+	(s.len(), used)
 }
 
 /// Scalar `id`'s value as it reads in the outline: a string unquoted, a
