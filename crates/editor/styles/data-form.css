@@ -178,20 +178,20 @@
 	}
 
 	/* Body: left column (scripts or features, more fields), right column
-	   (dependencies). */
+	   (dependencies). When the dependency table's columns no longer fit
+	   beside the left column, the table takes the whole width and the left
+	   column goes below it, as wide as the table. */
 	.ed-df-body {
 		flex: 1;
-		display: grid;
-		grid-template-columns: 340px minmax(0, 1fr);
+		display: flex;
+		flex-flow: row-reverse wrap;
+		align-items: flex-start;
+		align-content: flex-start;
 		gap: 24px;
 		padding: 14px 16px 20px 12px;
-		align-items: start;
 	}
-	&.cargo .ed-df-body {
-		grid-template-columns: 396px minmax(0, 1fr);
-	}
-	&.broken .ed-df-body {
-		grid-template-columns: minmax(0, 1fr);
+	&.broken .ed-df-side {
+		display: none;
 	}
 	.ed-df-broken {
 		display: flex;
@@ -206,11 +206,16 @@
 			height: 14px;
 		}
 	}
+	/* Grows on a line of its own only: the table's growth dwarfs it. */
 	.ed-df-side {
+		flex: 1 1 340px;
 		display: flex;
 		flex-direction: column;
 		gap: 22px;
 		min-width: 0;
+	}
+	&.cargo .ed-df-side {
+		flex-basis: 396px;
 	}
 	.ed-df-sec {
 		display: flex;
@@ -510,12 +515,15 @@
 		color: var(--t3);
 	}
 
-	/* Dependencies: tabs, lock state, table. */
+	/* Dependencies: tabs, lock state, table. First in the body: right of
+	   the left column, above it once wrapped. Its minimum is its content's
+	   (the table's column minimums), which decides when it wraps. */
 	.ed-df-main {
+		order: -1;
+		flex: 9999 1 0;
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
-		min-width: 0;
 	}
 	.ed-df-bar {
 		display: flex;
@@ -596,13 +604,13 @@
 		box-shadow: inset 0 0 0 1px var(--l2);
 		/* The range column grows for what npm values spell out (aliases,
 		   catalogs, git refs). */
-		--df-cols: minmax(0, 1.2fr) minmax(104px, 1fr) minmax(86px, 0.8fr) 56px;
+		--df-cols: minmax(120px, 1.2fr) minmax(104px, 1fr) minmax(86px, 0.8fr) 56px;
 		&.latest {
-			--df-cols: minmax(0, 1.2fr) minmax(104px, 1fr) 96px minmax(112px, 1fr) 56px;
+			--df-cols: minmax(120px, 1.2fr) minmax(104px, 1fr) 96px minmax(112px, 1fr) 56px;
 		}
 	}
 	&.cargo .ed-df-table {
-		--df-cols: minmax(110px, 0.9fr) 98px 108px minmax(0, 1.6fr) 56px;
+		--df-cols: minmax(110px, 0.9fr) 98px 108px minmax(96px, 1.6fr) 56px;
 	}
 	.ed-df-thead,
 	.ed-df-row {
@@ -1016,16 +1024,19 @@
 			width: 100%;
 			padding-left: 52px;
 		}
-		.ed-df-body,
-		&.cargo .ed-df-body {
-			grid-template-columns: minmax(0, 1fr);
+		.ed-df-body {
 			padding: 12px;
 		}
-		.ed-df-main {
-			order: -1;
-		}
-		.ed-df-table {
+		/* Phones: the table fits any width, without the Latest column. */
+		.ed-df-table,
+		.ed-df-table.latest {
 			--df-cols: minmax(0, 1fr) 84px 80px 56px;
+		}
+		.ed-df-table.latest {
+			.ed-df-latest,
+			.ed-df-thead > :nth-child(4) {
+				display: none;
+			}
 		}
 		&.cargo .ed-df-table {
 			--df-cols: minmax(0, 1fr) 84px 84px 56px;
