@@ -19,6 +19,10 @@
 //!   relative to the pane's directory when it is inside it. In a pane on a
 //!   remote host both browse that host's files through its daemon
 //!   ([`browse::Source`]) and name the host in the field and the path line.
+//! - **Move agent to directory** (a click on the directory in an agent's
+//!   composer bar): the same file browser over directories, from the pane's
+//!   directory; ↵ moves the pane's agent session there (omp's `/move`,
+//!   [`stencil_surface::View::move_session`]).
 //! - **Move pane to tab…**: the session's other tabs, a new tab, then the other
 //!   sessions' tabs on the focused pane's host (`Session › tab`); ↵ moves the
 //!   focused pane there (the keyboard twin of dropping a pane on a tab).
@@ -144,6 +148,9 @@ pub enum Browse {
 	Goto,
 	/// Insert path: files and directories; ↵ types the path.
 	Insert,
+	/// Move agent to directory: directories; ↵ moves the pane's agent
+	/// session there.
+	MoveSession,
 	/// A host path ask ([`pick_path`]): directories and the asked files; ↵
 	/// answers the ask.
 	Pick,
@@ -595,6 +602,11 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 		Browse::Insert => {
 			(Icon::File, tr!("stage.picker.insert_path"), tr!("stage.picker.insert_placeholder"))
 		},
+		Browse::MoveSession => (
+			Icon::FolderGo,
+			tr!("stage.picker.move_agent"),
+			tr!("stage.picker.move_agent_placeholder"),
+		),
 		// Host path asks open through `pick_path`.
 		Browse::Pick => return,
 	};
@@ -626,6 +638,11 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 			(&["/"], &tr!("stage.picker.open_folder")),
 			(&["⌫"], &tr!("stage.picker.hint_up")),
 			(&["↵"], &tr!("stage.picker.hint_insert")),
+		]),
+		Browse::MoveSession => legend(app, &[
+			(&["/"], &tr!("stage.picker.open_folder")),
+			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&["↵"], &tr!("stage.picker.hint_move")),
 		]),
 		Browse::Pick => {},
 	}
@@ -1103,6 +1120,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::Language(_) => ("language", None),
 		Mode::Browse { kind: Browse::Goto, dir, .. } => ("goto", Some(display_path(dir))),
 		Mode::Browse { kind: Browse::Insert, dir, .. } => ("insert", Some(display_path(dir))),
+		Mode::Browse { kind: Browse::MoveSession, dir, .. } => ("move-dir", Some(display_path(dir))),
 		Mode::Browse { kind: Browse::Pick, dir, .. } => ("path", Some(display_path(dir))),
 		Mode::MoveTo(_) => ("move", None),
 		Mode::MoveToSession(_) => ("move-session", None),
@@ -1227,7 +1245,7 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 		*dir = to;
 	}
 	let (kind, dir) = (*kind, dir.clone());
-	let dirs_only = kind == Browse::Goto;
+	let dirs_only = matches!(kind, Browse::Goto | Browse::MoveSession);
 	let saving = saving_name(&app.picker).map(str::to_owned);
 	if let Some(ask) = &mut app.picker.asked {
 		ask.replace = None;
@@ -1352,6 +1370,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		let here = match kind {
 			Browse::Goto => Some(tr!("stage.picker.open_here")),
 			Browse::Insert => Some(tr!("stage.picker.current_directory")),
+			Browse::MoveSession => Some(tr!("stage.picker.move_here")),
 			Browse::Pick => None,
 		};
 		let mut rows: Vec<Row> = here
@@ -2120,6 +2139,7 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			match kind {
 				Browse::Goto => open_dir(app, folder, split),
 				Browse::Insert => insert(app, pane, &origin, target),
+				Browse::MoveSession => move_session(app, pane, &folder),
 				// Answered by `choose_path`.
 				Browse::Pick => {},
 			}
@@ -2262,6 +2282,18 @@ fn insert(app: &mut Tern, pane: u64, origin: &Path, target: PathBuf) {
 	}
 	app.paste_into(pane, &text, Vec::new());
 	app.render();
+}
+
+/// Moves pane `pane`'s agent session to `dir` (omp's `/move`).
+fn move_session(app: &mut Tern, pane: u64, dir: &Path) {
+	let Tern { session, stage, .. } = app;
+	if let Some((term, (_, views))) = session
+		.pane_mut(pane)
+		.and_then(|p| p.term.as_mut())
+		.zip(stage.surfaces_mut(pane))
+	{
+		views.move_session(term, &dir.to_string_lossy());
+	}
 }
 
 /// The field's keys: ↑/↓ (⌃P/⌃N) move, ⇞/⇟ page, Home/End (empty query)

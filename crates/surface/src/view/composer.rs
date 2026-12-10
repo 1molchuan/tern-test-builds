@@ -891,7 +891,8 @@ pub(super) fn fit_slot<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// (`omp.composer.extras`, else at the bar's end): its icon, then the
 /// label's leading directories (`span.sf-place-dir`, ellipsized first), the
 /// `/` after them (`span.sf-place-sep`) and its last directory
-/// (`span.sf-place-leaf`), the whole path in its tooltip. Nowhere
+/// (`span.sf-place-leaf`), the whole path in its tooltip; a click asks the
+/// host to move the session elsewhere ([`Output::MoveSession`]). Nowhere
 /// without a bar or a place. True when the DOM changed.
 pub(super) fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let place = cx.env.place;
@@ -919,6 +920,11 @@ pub(super) fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let el = cx.ui.create(Tag::Div);
 		cx.ui.add_class(el, "sf-deco");
 		cx.ui.add_class(el, "sf-place");
+		cx.ui.set_attr(el, "role", "button");
+		cx.on(el, EventKind::Click, |st: &mut State, _, ev| {
+			ev.stop();
+			st.out.push(Output::MoveSession);
+		});
 		(el, Placed::default())
 	});
 	let before = extras.filter(|&e| cx.ui.parent(e) == Some(host));

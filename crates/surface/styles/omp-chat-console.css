@@ -1908,6 +1908,7 @@
 	padding: 0 10px;
 	font: inherit;
 }
+.sf-chat-console .sf-place,
 .sf-chat-console .sf-tags > :is(.sf-profile, .sf-pull) {
 	border-radius: 0;
 }

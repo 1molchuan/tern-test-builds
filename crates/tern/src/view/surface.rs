@@ -507,6 +507,14 @@ pub enum Ask {
 		/// The pane.
 		pane: u64,
 	},
+	/// Pick a directory to move the pane's agent session to
+	/// ([`stencil_surface::Output::MoveSession`], its composer bar's place
+	/// chip): Move agent to directory
+	/// ([`super::picker::Browse::MoveSession`]).
+	MoveSession {
+		/// The pane.
+		pane: u64,
+	},
 	/// Show these images large, from the one at `at` ([`super::lightbox`]).
 	Zoom {
 		/// The images, their bytes from the screen's blob store.
@@ -1114,6 +1122,7 @@ impl Views {
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
 					Output::ReviewChanges => asks.push(Ask::ReviewChanges { pane }),
+					Output::MoveSession => asks.push(Ask::MoveSession { pane }),
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
 					Output::Paged => asks.push(Ask::Paged),
 					Output::Compose => asks.push(Ask::Compose { pane }),
@@ -1530,6 +1539,17 @@ impl Views {
 		term.respond(|s| s.surface_event(&event));
 		self.hear(event);
 		true
+	}
+
+	/// Moves the live view's program's session to directory `dir` (omp's
+	/// `/move`, [`View::move_session`]); nothing while it shows no
+	/// composer.
+	pub fn move_session(&mut self, term: &mut Terminal, dir: &str) {
+		let Some(event) = self.live(term).and_then(|view| view.move_session(dir)) else {
+			return;
+		};
+		term.respond(|s| s.surface_event(&event));
+		self.hear(event);
 	}
 
 	/// Whether a chat tray's cards ([`View::tray_focused`]) or an unfolded
@@ -2664,6 +2684,12 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 					app.session.focus(pane);
 				}
 				super::git::review::toggle(app);
+			},
+			Ask::MoveSession { pane } => {
+				if app.session.focus_id() != Some(pane) {
+					app.session.focus(pane);
+				}
+				super::picker::open_browse(app, super::picker::Browse::MoveSession);
 			},
 			Ask::Paged => app.render(),
 			Ask::Compose { pane } => {

@@ -6461,6 +6461,15 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 	assert_eq!(ui.text_content(el), "stencil/crates", "the parts read as the path");
 	let title = ui.node(el).attr("title".into()).and_then(|v| v.text());
 	assert_eq!(title.as_deref(), Some("/work/stencil/crates"), "the whole path in its tooltip");
+	pane.click(el);
+	assert_eq!(pane.view.take(), [Output::MoveSession], "a click asks to move the session");
+	assert_eq!(
+		pane.view.move_session("/work/elsewhere"),
+		Some(json!({
+			"ev": "action", "sf": "s1", "id": "n", "act": "session.move", "value": "/work/elsewhere",
+		})),
+		"the host's pick reaches omp as the composer's session.move"
+	);
 	// A redraw of the bar keeps it in place; a new place redraws it.
 	pane.frame(json!([["set", "usage", {"text": "$0.14"}]]));
 	pane.place = ("~".into(), "~".into());

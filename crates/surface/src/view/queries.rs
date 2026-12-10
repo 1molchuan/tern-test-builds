@@ -266,6 +266,18 @@ impl View {
 		true
 	}
 
+	/// The host's answer to [`Output::MoveSession`]: the event that moves
+	/// omp's session to directory `dir` (the composer's `session.move`
+	/// action, which omp runs as `/move dir`), for the host to send the
+	/// program; `None` while omp shows no composer.
+	pub fn move_session(&self, dir: &str) -> Option<Value> {
+		let st = self.st.borrow();
+		let composer = st.chrome.agents.composer()?;
+		Some(json!({
+			"ev": "action", "sf": st.sf, "id": composer, "act": "session.move", "value": dir,
+		}))
+	}
+
 	/// Kills subagent `agent`: by opening the agent hub, which runs its Kill
 	/// on that agent as it draws, or through the card of a tray that opens
 	/// none; false while omp shows no hub.

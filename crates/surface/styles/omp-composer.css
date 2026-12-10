@@ -665,8 +665,8 @@
 	background: var(--l2);
 }
 /* place: the folder the session works in (the host's `.sf-place`, the view's
-   deco before the facts), drawn as a fact. It gives way first: its leading
-   directories ellipsize, then it goes */
+   deco before the facts), drawn as a fact; a click moves the session elsewhere.
+   It gives way first: its leading directories ellipsize, then it goes */
 .sf-place {
 	flex: 0 1000 auto;
 	display: flex;
@@ -674,10 +674,23 @@
 	min-width: 0;
 	height: 22px;
 	padding: 0 5px;
+	border-radius: 6px;
 	overflow: hidden;
 	font: 12px/1 var(--sans);
 	white-space: pre;
 	color: var(--t3);
+	cursor: pointer;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover {
+		background: var(--l1);
+		color: var(--t1);
+		transition-duration: 0s;
+	}
+	&:active {
+		background: var(--l2);
+	}
 }
 /* the icon keeps a fact's gap; the directories and the last one read as one path */
 .sf-place > .ico {

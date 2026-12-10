@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - `tern acp --effort <level>` selects the agent's reasoning effort for the session it opens, by id or by name
 
+#### omp & agent chats
+
+- Click the folder in omp's composer bar to move the session to another directory, browsed like Go to directory
+
 ### Changed
 
 - Typed `claude`, `codex`, `copilot` and `agy` commands carry the session to resume, continue or fork and a first prompt, model and extra directories into the chat

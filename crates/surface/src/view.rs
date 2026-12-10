@@ -446,7 +446,8 @@ pub struct Env<'a, A: 'static> {
 	/// none.
 	pub caption:           &'a str,
 	/// Where the program works, as the host names it: a chip in the dock's
-	/// composer bar ([`sync_place`], `.sf-place`).
+	/// composer bar ([`sync_place`], `.sf-place`) that asks to move the
+	/// session elsewhere ([`Output::MoveSession`]).
 	pub place:             Place<'a>,
 	/// What else the host knows of the program (its omp profile, its
 	/// branch's pull request): chips in the composer bar after the place
@@ -764,6 +765,10 @@ pub enum Output {
 	},
 	/// Review the checkout's changes ([`Tags::git`]'s chip).
 	ReviewChanges,
+	/// Move the program's session to another directory ([`Env::place`]'s
+	/// chip): the host has the user pick one and answers with
+	/// [`View::move_session`].
+	MoveSession,
 	/// Show a context menu at viewport (`x`, `y`); answer with
 	/// [`View::menu_chosen`].
 	Menu {
