@@ -6030,6 +6030,82 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 }
 
 #[test]
+fn the_markdown_composer_renders_closed_double_dollar_math_and_reveals_on_caret() {
+	let mut pane = Pane::new();
+	pane.markdown = true;
+	let count_class = |pane: &Pane, id: &str, class: &str| {
+		let ui = &pane.app.ui;
+		let mut count = 0;
+		let mut stack = vec![pane.el(id).expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, class) {
+				count += 1;
+			}
+			stack.extend(ui.children(n).iter().rev());
+		}
+		count
+	};
+	let classed = |pane: &Pane, id: &str, class: &str| {
+		let ui = &pane.app.ui;
+		let mut out = String::new();
+		let mut stack = vec![pane.el(id).expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, class) {
+				out.push_str(&ui.text_content(n));
+			} else {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		out
+	};
+	// Single `$` stays text.
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "and fix $O(n^2)$", "cursor": 16}},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	assert_eq!(count_class(&pane, "ed", "sf-ed-math"), 0);
+
+	// Unclosed `$$` stays text.
+	pane.frame(json!([["set", "ed", {"text": "and fix $$O(n^2)$", "cursor": 17}]]));
+	pane.sync();
+	assert_eq!(count_class(&pane, "ed", "sf-ed-math"), 0);
+
+	// Closing `$$` immediately converts to rendered math while keeping every
+	// byte for copy/editing.
+	let closed = "and fix $$O(n^2)$$";
+	pane.frame(json!([["set", "ed", {"text": closed, "cursor": 18}]]));
+	pane.sync();
+	assert_eq!(count_class(&pane, "ed", "sf-ed-math"), 1);
+	assert_eq!(classed(&pane, "ed", "md-hide"), "$$O(n^2)$$");
+
+	// Moving caret back into `$$O(n^2)$$` reveals the raw text.
+	pane.frame(json!([["set", "ed", {"cursor": 17}]]));
+	pane.sync();
+	assert_eq!(count_class(&pane, "ed", "sf-ed-math"), 0);
+	assert_eq!(classed(&pane, "ed", "md-syn"), "$$$$");
+
+	// Moving caret back out renders it again, and SelectAll + Copy preserves raw
+	// bytes.
+	pane.frame(json!([["set", "ed", {"cursor": 0}]]));
+	pane.sync();
+	assert_eq!(count_class(&pane, "ed", "sf-ed-math"), 1);
+	pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
+		.expect("select all applies");
+	let copied = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+		.expect("copy applies");
+	assert_eq!(copied.copy.as_ref().map(|c| c.text.as_str()), Some(closed));
+}
+
+#[test]
 fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 	let mut pane = Pane::new();
 	// A line soft-wrapping over several rows, its last one short; the caret

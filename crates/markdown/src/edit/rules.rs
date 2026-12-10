@@ -584,12 +584,64 @@ fn code_block(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	textblock_type_rule(cx, range, NodeType::CodeBlock, Some(Attrs::Code { info, fence }))
 }
 
-/// `$$` + space or Enter: an empty math block before the paragraph, the
-/// caret after it; the host then opens the
-/// block's editor.
-fn math_block(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
-	let node = NodeType::MathBlock.create(None, Fragment::empty(), MarkSet::none());
-	node_rule(cx, range, m, node)
+/// Closing `$$` paragraph matching an earlier opening `$$` paragraph in the
+/// same parent (with non-empty plain paragraphs between them): replaces the
+/// span with a `MathBlock` and an empty paragraph after it for the caret.
+fn math_block(cx: &mut Cx<'_>, range: Range<usize>, _: &RuleMatch) -> bool {
+	let doc = cx.doc();
+	let rs = doc.resolve(range.start);
+	if !alone_in_paragraph(&rs, &range) {
+		return false;
+	}
+	let d = rs.depth();
+	let parent = rs.node(d - 1);
+	let index = rs.index(d - 1);
+	let mut open_idx = None;
+	let mut lines = Vec::new();
+	for j in (0..index).rev() {
+		let child = parent.child(j);
+		if child.kind() != NodeType::Paragraph || !child.content().iter().all(Node::is_text) {
+			break;
+		}
+		let text = child.text_content();
+		if is_dollar_fence(&text) {
+			open_idx = Some(j);
+			break;
+		}
+		if text.trim().is_empty() {
+			break;
+		}
+		lines.push(text);
+	}
+	let Some(open_idx) = open_idx else {
+		return false;
+	};
+	if lines.is_empty() {
+		return false;
+	}
+	if !parent.can_replace_with(open_idx, index + 1, NodeType::MathBlock, None) {
+		return false;
+	}
+	lines.reverse();
+	let tex = lines.join("\n");
+	let mut replace_from = rs.start(d - 1);
+	for j in 0..open_idx {
+		replace_from += parent.child(j).node_size();
+	}
+	let replace_to = rs.after(d);
+	let node = NodeType::MathBlock.create(
+		Some(Attrs::Tex(Arc::from(tex))),
+		Fragment::empty(),
+		MarkSet::none(),
+	);
+	let next_para = NodeType::Paragraph.create(None, Fragment::empty(), MarkSet::none());
+	attempt(cx, |tr| {
+		tr.replace_with(replace_from, replace_to, Fragment::from_vec(vec![node, next_para]))?;
+		// Caret inside the new paragraph after the math block.
+		tr.set_selection(Selection::cursor_at(replace_from + 2));
+		tr.scroll_into_view();
+		Ok(true)
+	})
 }
 
 /// `---`, `—-`, `___ `, `*** `: a divider written with that character
@@ -691,8 +743,7 @@ fn code(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	mark_rule(cx, range, m, Mark::new(MarkType::Code))
 }
 
-/// `$x$`: inline math replacing the match (Tiptap `extension-mathematics`
-/// `InlineMath`, with this crate's `$…$` delimiters).
+/// `$$x$$`: inline math replacing the match on `$$` closure.
 fn inline_math(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	let Some(tex) = m.group(0) else {
 		return false;
@@ -1024,9 +1075,16 @@ fn find_tilde_fence(text: &str) -> Option<RuleMatch> {
 	fenced(text, "~~~")
 }
 
-/// `^\$\$[\s\n]$`.
+/// Whether `text` is a `$$` fence line (up to three leading spaces, then `$$`).
+fn is_dollar_fence(text: &str) -> bool {
+	let rest = text.trim_start_matches(' ');
+	text.len() - rest.len() <= 3 && rest == "$$"
+}
+
+/// `^\s{0,3}\$\$`: closing `$$` paragraph matching an earlier opening `$$`
+/// paragraph (`math_block` declines when no opening `$$` precedes it).
 fn find_math_block(text: &str) -> Option<RuleMatch> {
-	(strip_space(text)? == "$$").then(|| RuleMatch::whole(text, Vec::new()))
+	is_dollar_fence(text).then(|| RuleMatch::whole(text, Vec::new()))
 }
 
 /// `^(?:---|—-|___\s|\*\*\*\s)$`.
@@ -1245,13 +1303,12 @@ fn find_close_tag(text: &str) -> Option<RuleMatch> {
 	})
 }
 
-/// `$x$` closing the text: an inline math span as this crate's parser reads
-/// it ([`Math::span`]: no space inside the delimiters, no
-/// backtick, not escaped, not part of `$$`), scanning the text the way the
-/// parser does so an earlier span's closer never opens this one. Group 1
-/// is the TeX.
+/// `$$x$$` closing the text: an inline math span delimited by `$$…$$`
+/// ([`Math::Double::span`]: non-blank body, no backtick, not escaped).
+/// Single `$` stays literal text, and conversion only happens on `$$`
+/// closure. Group 1 is the trimmed TeX.
 fn find_inline_math(text: &str) -> Option<RuleMatch> {
-	if !text.ends_with('$') {
+	if !text.ends_with("$$") {
 		return None;
 	}
 	let b = text.as_bytes();
@@ -1259,9 +1316,9 @@ fn find_inline_math(text: &str) -> Option<RuleMatch> {
 	while i < b.len() {
 		match b[i] {
 			b'\\' => i += 2,
-			b'$' => match Math::On.span(text, i) {
-				Some(span) if span.end == text.len() && !span.display => {
-					let tex = text[span.body].to_owned();
+			b'$' if b.get(i + 1) == Some(&b'$') => match Math::Double.span(text, i) {
+				Some(span) if span.end == text.len() => {
+					let tex = text[span.body].trim().to_owned();
 					return Some(RuleMatch {
 						text:   text[i..].to_owned(),
 						start:  i,
@@ -1269,8 +1326,7 @@ fn find_inline_math(text: &str) -> Option<RuleMatch> {
 					});
 				},
 				Some(span) => i = span.end,
-				None if b.get(i + 1) == Some(&b'$') => i += 2,
-				None => i += 1,
+				None => i += 2,
 			},
 			_ => i += 1,
 		}

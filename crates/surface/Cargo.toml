@@ -35,6 +35,7 @@ stencil-xml.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 stencil-tern-icons.workspace = true
+stencil-tex.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true

@@ -389,6 +389,11 @@ impl MarkdownEditor {
 		if self.editor.editable() == editable {
 			return;
 		}
+		if !editable {
+			self
+				.editor
+				.close_math(ui, &mut self.kit.views(&hooks::<A>(self.id)));
+		}
 		self.editor.set_editable(ui, editable);
 		ui.toggle_class(self.root, "editable", editable);
 		self.dirty = true;

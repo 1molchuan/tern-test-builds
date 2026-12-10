@@ -559,6 +559,8 @@ fn decorations<A: 'static>(
 		}
 		if child.marks().has(MarkType::Html) {
 			html_decorations(child.text_str(), off, &mut out);
+		} else if child.marks().has(MarkType::Math) {
+			math_decorations(child.text_str(), off, &mut out);
 		} else if let Some(color) = source::code_swatch_of(child) {
 			let deco = Deco { classes: Rc::from(""), lead: Lead::Chip(color) };
 			out.push((off..off + child.node_size(), Rc::new(deco)));
@@ -583,6 +585,22 @@ fn html_decorations(raw: &str, off: usize, out: &mut Vec<(Range<usize>, Rc<Deco>
 		}
 		at += text.len();
 	});
+}
+
+/// Dims the leading and trailing `$$` delimiters of revealed math text `raw`
+/// (at `off` in its textblock's content).
+fn math_decorations(raw: &str, off: usize, out: &mut Vec<(Range<usize>, Rc<Deco>)>) {
+	let delim = || Rc::new(Deco { classes: Rc::from("md-math-delim"), lead: Lead::None });
+	if raw == "$$" {
+		out.push((off..off + 2, delim()));
+		return;
+	}
+	if raw.starts_with("$$") {
+		out.push((off..off + 2, delim()));
+	}
+	if raw.len() >= 4 && raw.ends_with("$$") {
+		out.push((off + raw.len() - 2..off + raw.len(), delim()));
+	}
 }
 
 /// `child` (at `off` in its parent's content) in the pieces `decos` cut it

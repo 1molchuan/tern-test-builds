@@ -238,7 +238,11 @@ pub(super) fn press<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: 
 	let Some(pos) = ed.editor.view().node_from_dom(ui, target) else {
 		return false;
 	};
-	if source_of(ed, pos, true).is_some() {
+	// Math unpacks inline as editable `$$…$$` text on click
+	// (`Editor::pointer_down`), rather than opening a floating popover.
+	if let Some((_, kind, _)) = source_of(ed, pos, true)
+		&& !matches!(kind, Kind::Math(_))
+	{
 		let id = ed.id;
 		ui.after(0.0, move |app: &mut A| {
 			let _ = with(app, id, |ed, ui, _| open_at(ed, ui, pos));

@@ -17,9 +17,13 @@
 //! [`SourceMap`]); [`Preview::looks`] places it around the caret on every
 //! caret move.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
-use stencil_markdown::{BlockKind, Definitions, Marks, Options, RunKind, SourceMap, parse_mapped};
+use stencil_markdown::{
+	AtomKind, Block, BlockKind, Cell, Definitions, Document, Inline, Marks, Math, Options, RunKind,
+	SourceMap, parse_mapped,
+};
+use stencil_tex::{Math as TypesetMath, Style as MathStyle};
 
 /// How a stretch of text reads: a set of `md-*` classes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,7 +35,7 @@ impl Look {
 	/// A list bullet drawn as a dot.
 	pub const BULLET: Self = Self(1 << 13);
 	/// Every flag with its class, in class order.
-	const CLASSES: [(Self, &'static str); 21] = [
+	const CLASSES: [(Self, &'static str); 22] = [
 		(Self::HIDE, "md-hide"),
 		(Self::SYNTAX, "md-syn"),
 		(Self::STRONG, "md-b"),
@@ -53,6 +57,7 @@ impl Look {
 		(Self::FENCE, "md-fence"),
 		(Self::PRE, "md-pre"),
 		(Self::RULE, "md-rule"),
+		(Self::MATH_ERR, "md-math-err"),
 	];
 	/// Inline code.
 	pub const CODE: Self = Self(1 << 5);
@@ -73,6 +78,8 @@ impl Look {
 	pub const INDENT: Self = Self(1 << 20);
 	/// A link's text.
 	pub const LINK: Self = Self(1 << 6);
+	/// TeX source that failed to typeset.
+	pub const MATH_ERR: Self = Self(1 << 21);
 	/// Plain text.
 	pub const NONE: Self = Self(0);
 	/// An ordered list's number.
@@ -154,8 +161,38 @@ struct Syntax {
 	drawn: Look,
 }
 
+/// A closed `$$…$$` formula parsed from the composer's text.
+#[derive(Clone, Debug, PartialEq)]
+struct MathAtom {
+	/// Full source range including both `$$` delimiters.
+	range: Range<usize>,
+	/// Opening `$$` byte range.
+	open:  Range<usize>,
+	/// Closing `$$` byte range.
+	close: Range<usize>,
+	/// Trimmed TeX body.
+	tex:   String,
+	/// Multiline fenced block (`$$\n…\n$$`): rendered centered in display style.
+	block: bool,
+	/// Pre-typeset formula; `None` when TeX fails to parse.
+	math:  Option<Arc<TypesetMath>>,
+}
+
+/// One rendered formula the composer draws in place of its hidden source bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnMath {
+	/// Full source range in the editor text (`$$…$$`).
+	pub range: Range<usize>,
+	/// TeX source (for `aria-label`).
+	pub tex:   String,
+	/// Display block (`$$\n…\n$$`) vs inline.
+	pub block: bool,
+	/// Typeset shapes and metrics.
+	pub math:  Arc<TypesetMath>,
+}
+
 /// The Markdown structure of one text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preview {
 	/// Looks that hold wherever the caret is (byte ranges, may overlap:
 	/// they combine).
@@ -167,19 +204,31 @@ pub struct Preview {
 	/// leaves the underline's line, since a `-` being typed there is a list
 	/// starting, not an underline (`(scope, bytes, look)`).
 	tentative: Vec<(Range<usize>, Range<usize>, Look)>,
+	/// Closed `$$…$$` formulas (sorted, disjoint by `range`).
+	math:      Vec<MathAtom>,
 }
 
 impl Preview {
 	/// Reads `text`'s Markdown structure.
 	pub fn parse(text: &str) -> Self {
-		let (_, map) = parse_mapped(text, &Options::default(), &Definitions::default());
+		let opts = Options { math: Math::Double, ..Options::default() };
+		let (doc, map) = parse_mapped(text, &opts, &Definitions::default());
 		let mut out = Self::default();
+		let mut formulas = Vec::new();
+		collect_math(&doc, &mut formulas);
+		let mut formula_idx = 0;
 		for run in &map.runs {
 			let src = span(&run.src);
 			match run.kind {
 				RunKind::Text(marks) if !marks.is_empty() => out.looks.push((src, Look::of(marks))),
 				// The backslash of `\*` hides; the character it escapes stays.
 				RunKind::Escape => out.hide(src.start..src.start + 1, src),
+				RunKind::Atom(AtomKind::Math) => {
+					if let Some(tex) = formulas.get(formula_idx) {
+						formula_idx += 1;
+						out.add_math(text, src, tex);
+					}
+				},
 				_ => {},
 			}
 		}
@@ -224,6 +273,36 @@ impl Preview {
 				.push(Syntax { bytes: b..b + 1, scope: b..b + 1, drawn: Look::BAR });
 		}
 		out
+	}
+
+	/// Records a closed `$$…$$` formula spanning `src` with TeX body `tex`.
+	fn add_math(&mut self, text: &str, src: Range<usize>, tex: &str) {
+		let trimmed = tex.trim();
+		if trimmed.is_empty() || src.len() < 4 {
+			return;
+		}
+		let raw = &text[src.clone()];
+		let Some(open_rel) = raw.find("$$") else {
+			return;
+		};
+		let Some(close_rel) = raw.rfind("$$") else {
+			return;
+		};
+		if close_rel < open_rel + 2 {
+			return;
+		}
+		let open = src.start + open_rel..src.start + open_rel + 2;
+		let close = src.start + close_rel..src.start + close_rel + 2;
+		let block = raw.contains('\n');
+		let style = if block {
+			MathStyle::Display
+		} else {
+			MathStyle::Inline
+		};
+		let math = stencil_tex::render(trimmed, style).ok().map(Arc::new);
+		self
+			.math
+			.push(MathAtom { range: src, open, close, tex: trimmed.to_owned(), block, math });
 	}
 
 	/// Hides `bytes` until the caret touches `scope`.
@@ -325,6 +404,20 @@ impl Preview {
 				.is_some_and(|c| c.start <= s.scope.end && c.end >= s.scope.start);
 			paint(&s.bytes, if near { Look::SYNTAX } else { s.drawn });
 		}
+		for m in &self.math {
+			if m.math.is_none() {
+				paint(&m.open, Look::SYNTAX);
+				paint(&m.close, Look::SYNTAX);
+				if m.open.end < m.close.start {
+					paint(&(m.open.end..m.close.start), Look::MATH_ERR);
+				}
+			} else if math_revealed(&m.range, caret.as_ref()) {
+				paint(&m.open, Look::SYNTAX);
+				paint(&m.close, Look::SYNTAX);
+			} else {
+				paint(&m.range, Look::HIDE);
+			}
+		}
 		let mut out: Vec<(Range<usize>, Look)> = Vec::new();
 		for (i, &look) in bytes.iter().enumerate() {
 			match out.last_mut() {
@@ -334,6 +427,90 @@ impl Preview {
 			}
 		}
 		out
+	}
+
+	/// The formulas drawn as typeset SVG when the caret (or selection) is at
+	/// `caret` (`None` when unfocused): sorted, disjoint by source range.
+	pub fn math(&self, caret: Option<Range<usize>>) -> Vec<DrawnMath> {
+		self
+			.math
+			.iter()
+			.filter(|m| !math_revealed(&m.range, caret.as_ref()))
+			.filter_map(|m| {
+				Some(DrawnMath {
+					range: m.range.clone(),
+					tex:   m.tex.clone(),
+					block: m.block,
+					math:  Arc::clone(m.math.as_ref()?),
+				})
+			})
+			.collect()
+	}
+}
+
+/// Whether the formula spanning `range` reveals its raw `$$…$$` source: true
+/// when a collapsed caret is strictly inside it (so closing `$$` converts
+/// immediately with the caret at `range.end`, and moving back in reveals it)
+/// or when a non-empty selection overlaps it.
+fn math_revealed(range: &Range<usize>, caret: Option<&Range<usize>>) -> bool {
+	caret.is_some_and(|c| {
+		if c.start == c.end {
+			let pos = c.start;
+			pos > range.start && pos < range.end
+		} else {
+			c.start < range.end && c.end > range.start
+		}
+	})
+}
+
+/// Collects every `Block::Math` and `Inline::Math` TeX body in pre-order
+/// (matching `SourceMap::runs`'s `AtomKind::Math` order).
+fn collect_math(doc: &Document<'_>, out: &mut Vec<String>) {
+	collect_blocks(&doc.blocks, out);
+}
+
+fn collect_blocks(blocks: &[Block<'_>], out: &mut Vec<String>) {
+	for block in blocks {
+		match block {
+			Block::Math { tex } => out.push(tex.to_string()),
+			Block::Paragraph(inlines) | Block::Heading { content: inlines, .. } => {
+				collect_inlines(inlines, out);
+			},
+			Block::Quote(inner) | Block::Callout { blocks: inner, .. } => {
+				collect_blocks(inner, out);
+			},
+			Block::List { items, .. } => {
+				for item in items {
+					collect_blocks(&item.blocks, out);
+				}
+			},
+			Block::Table { head, rows, .. } => {
+				for cell in head {
+					collect_inlines(cell, out);
+				}
+				for row in rows {
+					for cell in row {
+						if let Cell::Inline(inlines) = cell {
+							collect_inlines(inlines, out);
+						}
+					}
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
+fn collect_inlines(inlines: &[Inline<'_>], out: &mut Vec<String>) {
+	for inline in inlines {
+		match inline {
+			Inline::Math { tex, .. } => out.push(tex.to_string()),
+			Inline::Strong(inner)
+			| Inline::Em(inner)
+			| Inline::Del(inner)
+			| Inline::Link { content: inner, .. } => collect_inlines(inner, out),
+			_ => {},
+		}
 	}
 }
 
@@ -532,5 +709,55 @@ mod tests {
 	fn escapes_hide_their_backslash() {
 		assert_eq!(drawn(r"a \* b", None), vec![run(r"\", "md-hide")]);
 		assert_eq!(drawn(r"a \* b", Some(4)), vec![run(r"\", "md-syn")]);
+	}
+
+	#[test]
+	fn double_dollar_math_converts_on_closure_and_reveals_when_caret_enters() {
+		// Single `$` and unclosed `$$` stay plain text.
+		for raw in ["and fix $O(n^2)$ if relevant", "and fix $$O(n^2)", "and fix $$O(n^2)$"] {
+			let p = Preview::parse(raw);
+			assert!(p.math(None).is_empty(), "{raw:?} must not render as math");
+			assert!(drawn(raw, Some(raw.len())).is_empty());
+		}
+
+		// Closed `$$…$$`: converts immediately on closure (caret at end of `$$`).
+		let text = "and fix $$O(n^2)$$ if relevant";
+		let p = Preview::parse(text);
+		assert_eq!(p.math(Some(18..18)).len(), 1);
+		assert_eq!(p.math(Some(18..18))[0].tex, "O(n^2)");
+		assert!(!p.math(Some(18..18))[0].block);
+		assert_eq!(drawn(text, Some(18)), vec![run("$$O(n^2)$$", "md-hide")]);
+		// Caret right before opening `$$` also renders as math.
+		assert_eq!(p.math(Some(8..8)).len(), 1);
+		assert_eq!(drawn(text, Some(8)), vec![run("$$O(n^2)$$", "md-hide")]);
+		// Unfocused renders as math.
+		assert_eq!(p.math(None).len(), 1);
+
+		// Moving caret strictly inside (`9..=17`) turns it back to text with dim
+		// `$$`.
+		for at in [9, 13, 17] {
+			assert!(p.math(Some(at..at)).is_empty(), "caret at {at} reveals source");
+			assert_eq!(drawn(text, Some(at)), vec![run("$$", "md-syn"), run("$$", "md-syn")]);
+		}
+
+		// Selection overlapping the formula reveals its text.
+		assert!(p.math(Some(0..10)).is_empty());
+
+		// Multiline `$$\n...\n$$` renders as a display block.
+		let block = "$$\n\\frac{a}{b}\n$$";
+		let pb = Preview::parse(block);
+		assert_eq!(pb.math(Some(block.len()..block.len())).len(), 1);
+		assert!(pb.math(Some(block.len()..block.len()))[0].block);
+		assert!(pb.math(Some(5..5)).is_empty());
+
+		// Invalid TeX stays visible with error styling instead of hiding.
+		let bad = "a $$\\frac{a}$$ b";
+		let pbad = Preview::parse(bad);
+		assert!(pbad.math(None).is_empty());
+		assert_eq!(drawn(bad, None), vec![
+			run("$$", "md-syn"),
+			run("\\frac{a}", "md-math-err"),
+			run("$$", "md-syn"),
+		]);
 	}
 }

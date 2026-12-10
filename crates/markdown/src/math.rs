@@ -23,6 +23,9 @@ pub enum Math {
 	/// its TeX: `R=$HOME`, `${A}${B}`, `$(a)$(b)` and `kill $$ || echo $$`
 	/// stay text, `$x$`, `($\sum_i x_i$)` and `$k$-th` typeset.
 	Strict,
+	/// Only `$$…$$` (inline spans and own-line `$$` blocks); single `$`,
+	/// `\(...\)`, `\[...\]` and bare `\begin{env}` stay text.
+	Double,
 }
 
 /// A math span found in inline text.
@@ -55,9 +58,9 @@ impl Math {
 		let b = s.as_bytes();
 		let (display, width, close) = match (b.get(at), b.get(at + 1)) {
 			(Some(b'$'), Some(b'$')) => (true, 2, None),
-			(Some(b'$'), _) => (false, 1, None),
-			(Some(b'\\'), Some(b'(')) => (false, 2, Some("\\)")),
-			(Some(b'\\'), Some(b'[')) => (true, 2, Some("\\]")),
+			(Some(b'$'), _) if self != Self::Double => (false, 1, None),
+			(Some(b'\\'), Some(b'(')) if self != Self::Double => (false, 2, Some("\\)")),
+			(Some(b'\\'), Some(b'[')) if self != Self::Double => (true, 2, Some("\\]")),
 			_ => return None,
 		};
 		let strict = self == Self::Strict && close.is_none();
@@ -135,7 +138,7 @@ impl Math {
 	pub(crate) fn closes_before(self, next: Option<u8>) -> bool {
 		next.is_none_or(|c| match self {
 			Self::Strict => !c.is_ascii_alphanumeric() && !matches!(c, b'{' | b'('),
-			Self::On | Self::Off => !c.is_ascii_digit() && c != b'{',
+			Self::On | Self::Double | Self::Off => !c.is_ascii_digit() && c != b'{',
 		})
 	}
 }
@@ -153,7 +156,10 @@ fn words(body: &str) -> bool {
 		w.chars().all(char::is_alphabetic) && w.chars().nth(1).is_some()
 	};
 	let mut after_word = false;
-	body.split_whitespace().map(word).any(|w| mem::replace(&mut after_word, w) && w)
+	body
+		.split_whitespace()
+		.map(word)
+		.any(|w| mem::replace(&mut after_word, w) && w)
 }
 
 /// Whether `s[at..end]` fills its lines: only spaces and tabs before it on

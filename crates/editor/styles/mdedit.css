@@ -87,12 +87,17 @@
 	}
 }
 
-/* Atoms: one caret stop, a ring when selected. */
+/* Atoms: one caret stop, a ring when selected; math unpacks into inline text on click. */
 .editable .md .math,
-.editable .md .math-display,
+.editable .md .math-display {
+	cursor: text;
+}
 .editable .md .md-img,
 .editable .md figure {
 	cursor: default;
+}
+.md .md-math-delim {
+	color: var(--t4);
 }
 
 /* Front matter: the document's properties as quiet YAML above its first

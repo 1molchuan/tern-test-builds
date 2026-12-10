@@ -129,7 +129,14 @@ pub fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, view: NodeId, id: u64) 
 		});
 	});
 	ui.on(view, EventKind::Blur, move |app: &mut A, _ev| {
-		let _ = with(app, id, |ed, ui, _| overlay::update(ed, ui));
+		let mut out = Vec::new();
+		let _ = with(app, id, |ed, ui, doc| {
+			ed.editor
+				.close_math(ui, &mut ed.kit.views(&hooks::<A>(ed.id)));
+			ed.drain(ui, doc, &mut out);
+			overlay::update(ed, ui);
+		});
+		report(app, id, out);
 	});
 	ui.on(root, EventKind::DragOver, move |app: &mut A, ev| {
 		let _ = with(app, id, |ed, ui, _| chrome::drag_over(ed, ui, ev));

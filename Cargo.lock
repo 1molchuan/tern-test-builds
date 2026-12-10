@@ -9108,6 +9108,7 @@ dependencies = [
  "stencil-term",
  "stencil-termview",
  "stencil-tern-icons",
+ "stencil-tex",
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-thread",

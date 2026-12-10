@@ -143,18 +143,19 @@ use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
+use stencil_tex::Paint as TexPaint;
 use stencil_textbuf::segment;
 use stencil_ui::{
-	EditCommand, Event, EventKind, FieldLine, HasUi, HostText, NodeId, NodeKind, PointerButton,
-	ScrollbarPolicy, Tag, TextPos, Ui,
-	css::{Property as P, TransformFn},
+	EditCommand, Event, EventKind, FieldLine, HasUi, HostText, InlineStyle, NodeId, NodeKind,
+	PointerButton, ScrollbarPolicy, SvgElement, Tag, TextPos, Ui,
+	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
 };
 use xutf::Text as _;
 
 pub use self::clip::{Copied, CopiedDecor, OMP_RICHTEXT_FLAVOR, OMP_RICHTEXT_MIME};
-use self::markdown::{Look, Preview};
+use self::markdown::{DrawnMath, Look, Preview};
 use super::editing::{
 	self, Echo, Motion, Op, Plan, Predict, Sel, Sent, Splice, byte_to_utf16, len16,
 };
@@ -429,6 +430,8 @@ struct Drawn {
 	syntax:      Vec<(Range<usize>, Token)>,
 	/// Markdown looks (byte ranges of `text`), when it draws its Markdown.
 	md:          Vec<(Range<usize>, Look)>,
+	/// Typeset `$$…$$` formulas drawn in place of their hidden source bytes.
+	md_math:     Vec<DrawnMath>,
 	/// IME composition at the caret.
 	preedit:     Option<Preedit>,
 	/// Typing kept or sent for the program ([`Ahead::shown`]), drawn at the
@@ -923,18 +926,18 @@ impl Ed {
 		(!typed.is_empty() && e.cursor == self.cursor + len16(typed)).then_some(typed)
 	}
 
-	/// The Markdown looks of `text` around the caret and selection drawn;
-	/// none unless it draws its Markdown.
-	fn md(&self, text: &str, now: f64) -> Vec<(Range<usize>, Look)> {
+	/// The Markdown looks and typeset formulas of `text` around the caret and
+	/// selection drawn; none unless it draws its Markdown.
+	fn md(&self, text: &str, now: f64) -> (Vec<(Range<usize>, Look)>, Vec<DrawnMath>) {
 		let Some(preview) = &self.preview else {
-			return Vec::new();
+			return (Vec::new(), Vec::new());
 		};
 		let caret = self.focused.then(|| {
 			let (cursor, anchor) = self.selection(now);
 			let (a, b) = (utf16_to_byte(text, cursor), utf16_to_byte(text, anchor.unwrap_or(cursor)));
 			a.min(b)..a.max(b)
 		});
-		preview.looks(text.len(), caret)
+		(preview.looks(text.len(), caret.clone()), preview.math(caret))
 	}
 
 	/// The text byte drawn under viewport point `at`; `None` off the text
@@ -971,21 +974,27 @@ impl Ed {
 			return;
 		};
 		let next = pieces(&d.text, cursor, anchor, &self.decor);
-		let md = self.md(&d.text, ui.now);
+		let (md, md_math) = self.md(&d.text, ui.now);
 		// No typing draws ahead of the program over a native selection.
 		let ahead = self.ahead_shown(&d.text, ui.now);
 		let ahead = (d.ahead != *ahead).then(|| ahead.into_owned());
 		let shown = self.ghost_shown(ahead.as_deref().unwrap_or(&d.ahead));
 		let ghost = (d.ghost != shown).then(|| shown.to_owned());
 		let Some(d) = self.drawn.as_mut() else { return };
-		if d.pieces != next || d.md != md || ghost.is_some() || ahead.is_some() {
+		if d.pieces != next
+			|| d.md != md
+			|| d.md_math != md_math
+			|| ghost.is_some()
+			|| ahead.is_some()
+		{
 			// Markdown syntax shows at the caret and hides away from it, and
 			// the text after the caret makes room for a ghost or typing.
-			if d.md != md || ghost.is_some() || ahead.is_some() {
+			if d.md != md || d.md_math != md_math || ghost.is_some() || ahead.is_some() {
 				self.geom = None;
 			}
 			d.pieces = next;
 			d.md = md;
+			d.md_math = md_math;
 			if let Some(ghost) = ghost {
 				d.ghost = ghost;
 			}
@@ -1278,6 +1287,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		.filter(|(id, _)| id == node.id())
 		.map(|&(_, range)| range);
 	ui.toggle_class(el, "elides", elided.is_some());
+	let (md, md_math) = ed.md(text, ui.now);
 	let next = Drawn {
 		elided: elided.and_then(|range| elided_bytes(&shown, range)),
 		pieces: pieces(&shown, cursor, anchor, &ed.decor),
@@ -1287,7 +1297,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		placeholder,
 		prompt: p.text("prompt"),
 		syntax: ed.syntax(),
-		md: ed.md(text, ui.now),
+		md,
+		md_math,
 		preedit: ed.preedit_shown(),
 		ahead,
 		gutter,
@@ -2195,7 +2206,9 @@ fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: Vec2) {
 	let Some(runs) = runs(ui, flow, d.text.len()) else {
 		return;
 	};
-	let Some(b) = ui.text_position_at(at).and_then(|p| byte_at(&runs, p)) else {
+	let Some(b) = math_byte_at(ui, flow, &d.md_math, at)
+		.or_else(|| ui.text_position_at(at).and_then(|p| byte_at(&runs, p)))
+	else {
 		return;
 	};
 	let at = byte_to_utf16(&d.text, b);
@@ -2342,10 +2355,10 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 		selection =
 			Some(Sel { anchor: byte_to_utf16(text, anchor), head: byte_to_utf16(text, head) });
 		ui.clear_selection();
-	} else if let Some(b) = ui
-		.text_position_at(Vec2::new(ev.x, ev.y))
-		.and_then(|p| byte_at(&runs, p))
-	{
+	} else if let Some(b) = math_byte_at(ui, flow, &d.md_math, Vec2::new(ev.x, ev.y)).or_else(|| {
+		ui.text_position_at(Vec2::new(ev.x, ev.y))
+			.and_then(|p| byte_at(&runs, p))
+	}) {
 		click = Some(byte_to_utf16(text, b));
 	} else {
 		return;
@@ -2370,7 +2383,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 /// placeholder), in order; `None` when they do not add up to the text's
 /// `len` bytes (a run drawn as other characters).
 fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
-	const APART: [&str; 8] = [
+	const APART: [&str; 9] = [
 		"sf-ed-prompt",
 		"sf-ed-ghost",
 		"sf-ed-ph",
@@ -2379,6 +2392,7 @@ fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
 		"sf-caret",
 		"sf-ed-gutter",
 		"sf-ed-virt",
+		"sf-ed-math",
 	];
 	let mut out = Vec::new();
 	let mut at = 0;
@@ -3137,7 +3151,7 @@ fn draw_text<A: 'static>(
 		parent
 	};
 	for (stretch, look) in tokenize(range, &d.md) {
-		let parent = match look {
+		let md_parent = match look {
 			Some(look) => {
 				let md = ui.create(Tag::Span);
 				for class in look.classes() {
@@ -3148,7 +3162,7 @@ fn draw_text<A: 'static>(
 			},
 			None => parent,
 		};
-		for (part, token) in tokenize(stretch, &d.syntax) {
+		for (part, token) in tokenize(stretch.clone(), &d.syntax) {
 			let span = Span {
 				t:      d.text[part].to_owned(),
 				s:      s.to_owned(),
@@ -3162,14 +3176,92 @@ fn draw_text<A: 'static>(
 				Some(token) => {
 					let tk = ui.create(Tag::Span);
 					ui.add_class(tk, token.class());
-					ui.append(parent, tk);
+					ui.append(md_parent, tk);
 					tk
 				},
-				None => parent,
+				None => md_parent,
 			};
 			text::append(ui, into, std::slice::from_ref(&span));
 		}
+		for (idx, m) in d.md_math.iter().enumerate() {
+			if m.range.end > stretch.start && m.range.end <= stretch.end {
+				draw_math(ui, parent, idx, m);
+			}
+		}
 	}
+}
+
+/// Appends the typeset SVG widget for rendered formula `m` into `parent`.
+fn draw_math<A: 'static>(ui: &mut Ui<A>, parent: NodeId, idx: usize, m: &DrawnMath) {
+	let span = ui.create(Tag::Span);
+	ui.add_class(span, "sf-ed-math");
+	if m.block {
+		ui.add_class(span, "display");
+	}
+	ui.set_attr(span, "data-math-index", idx.to_string());
+	ui.set_attr(span, "aria-hidden", "true");
+	let total = m.math.height + m.math.depth;
+	let svg = ui.create(Tag::Svg);
+	ui.set_attr(svg, "viewBox", format!("0 {} {} {total}", -m.math.height, m.math.width));
+	let mut style = InlineStyle::new()
+		.with(P::Width, Length::Em(m.math.width))
+		.with(P::Height, Length::Em(total));
+	if !m.block {
+		style = style.with(P::VerticalAlign, Length::Em(-m.math.depth));
+	}
+	ui.set_style(svg, style);
+	ui.set_attr(svg, "role", "img");
+	ui.set_attr(svg, "aria-label", m.tex.clone());
+	for shape in &m.math.shapes {
+		let path = ui.create(Tag::SvgElement(SvgElement::Path));
+		ui.set_attr(path, "d", shape.d.clone());
+		let color = shape
+			.color
+			.map_or_else(|| "currentColor".to_owned(), |c| c.to_string());
+		match shape.paint {
+			TexPaint::Fill => ui.set_attr(path, "fill", color),
+			TexPaint::Stroke(width) => {
+				ui.set_attr(path, "fill", "none");
+				ui.set_attr(path, "stroke", color);
+				ui.set_attr(path, "stroke-width", width.to_string());
+			},
+		}
+		ui.append(svg, path);
+	}
+	ui.append(span, svg);
+	ui.append(parent, span);
+}
+
+/// The byte inside a rendered `.sf-ed-math` formula under viewport point `at`:
+/// clicking a formula places the caret inside its `$$…$$` body (left half at
+/// the body's start, right half at its end) so it turns back to text.
+fn math_byte_at<A: 'static>(
+	ui: &Ui<A>,
+	flow: NodeId,
+	md_math: &[DrawnMath],
+	at: Vec2,
+) -> Option<usize> {
+	if md_math.is_empty() {
+		return None;
+	}
+	let hit = ui.hit_test(at.x, at.y)?;
+	let el = ui.closest(hit, ".sf-ed-math")?;
+	if !ui.ancestors(el).any(|a| a == flow) {
+		return None;
+	}
+	let idx: usize = ui
+		.attr(el, "data-math-index")
+		.and_then(|v| v.text())
+		.and_then(|s| s.parse().ok())?;
+	let m = md_math.get(idx)?;
+	let target = ui.children(el).first().copied().unwrap_or(el);
+	let r = ui.rect_now(target);
+	let byte = if at.x < r.x + r.w * 0.5 {
+		(m.range.start + 2).min(m.range.end.saturating_sub(1))
+	} else {
+		m.range.end.saturating_sub(2).max(m.range.start + 1)
+	};
+	Some(byte)
 }
 
 /// Draws a gutter outside the text column, positioned after layout.
@@ -3423,24 +3515,63 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 fn caret_place<A: 'static>(ui: &Ui<A>, flow: NodeId, caret: NodeId) -> Option<gfx::Rect> {
 	let kids = ui.children(flow);
 	let at = kids.iter().position(|&n| n == caret)?;
-	texts(ui, &kids[at + 1..], false)
-		.map_while(|(node, _, aside)| (!aside).then_some(node))
-		.find_map(|node| ui.caret_rect(TextPos::new(node, 0)))
+	anchors(ui, &kids[at + 1..], false)
+		.map_while(|a| match a {
+			Anchor::Text(node, _, false) => Some(Anchor::Text(node, 0, false)),
+			Anchor::Text(_, _, true) => None,
+			Anchor::Math(el) => Some(Anchor::Math(el)),
+		})
+		.find_map(|a| match a {
+			Anchor::Text(node, ..) => ui.caret_rect(TextPos::new(node, 0)),
+			Anchor::Math(el) => math_caret_rect(ui, el, caret, false),
+		})
 		.or_else(|| {
-			texts(ui, &kids[..at], true)
-				.find_map(|(node, len, _)| ui.caret_rect(TextPos::new(node, len)))
+			anchors(ui, &kids[..at], true).find_map(|a| match a {
+				Anchor::Text(node, len, _) => ui.caret_rect(TextPos::new(node, len)),
+				Anchor::Math(el) => math_caret_rect(ui, el, caret, true),
+			})
 		})
 }
 
-/// The non-empty text nodes in `nodes` and below, in document order (`rev`:
-/// last first), each with its length and whether it is an aside: a ghost, a
-/// placeholder or a line's virtual text, drawn by the text but none of it.
-/// Gutters and generated content are left out.
-fn texts<'a, A: 'static>(
+/// Caret rect at the left (`!after`) or right (`after`) edge of rendered
+/// formula `el`'s `<svg>`.
+fn math_caret_rect<A: 'static>(
+	ui: &Ui<A>,
+	el: NodeId,
+	caret: NodeId,
+	after: bool,
+) -> Option<gfx::Rect> {
+	let target = ui.children(el).first().copied().unwrap_or(el);
+	let r = ui.rect_now(target);
+	if r.w <= 0.0 && r.h <= 0.0 {
+		return None;
+	}
+	let caret_h = ui.box_size(caret).h;
+	let x = if after { r.x + r.w } else { r.x };
+	let y = if caret_h > 0.0 {
+		r.y + (r.h - caret_h) * 0.5
+	} else {
+		r.y
+	};
+	Some(gfx::Rect::new(x, y, 0.0, if caret_h > 0.0 { caret_h } else { r.h }))
+}
+
+/// One laid-out item inside `flow` that can anchor the caret.
+enum Anchor {
+	/// Non-empty text node, its byte length, and whether it is an aside.
+	Text(NodeId, usize, bool),
+	/// A rendered `.sf-ed-math` formula.
+	Math(NodeId),
+}
+
+/// The non-empty text nodes and rendered math elements in `nodes` and below,
+/// in document order (`rev`: last first). Gutters and generated content are
+/// left out.
+fn anchors<'a, A: 'static>(
 	ui: &'a Ui<A>,
 	nodes: &[NodeId],
 	rev: bool,
-) -> impl Iterator<Item = (NodeId, usize, bool)> + 'a {
+) -> impl Iterator<Item = Anchor> + 'a {
 	const ASIDES: [&str; 3] = ["sf-ed-ghost", "sf-ed-ph", "sf-ed-virt"];
 	// Popped last first: the next node in order is on top.
 	let push = move |stack: &mut Vec<(NodeId, bool)>, kids: &[NodeId], aside: bool| {
@@ -3460,9 +3591,14 @@ fn texts<'a, A: 'static>(
 				continue;
 			}
 			match &node.kind {
-				NodeKind::Text(t) if !t.is_empty() => return Some((n, t.len(), aside)),
+				NodeKind::Text(t) if !t.is_empty() => return Some(Anchor::Text(n, t.len(), aside)),
 				NodeKind::Text(_) => {},
 				NodeKind::Element(_) if ui.has_class(n, "sf-ed-gutter") => {},
+				NodeKind::Element(_) if ui.has_class(n, "sf-ed-math") => {
+					if !aside {
+						return Some(Anchor::Math(n));
+					}
+				},
 				NodeKind::Element(_) => {
 					let aside = aside || ASIDES.iter().any(|c| ui.has_class(n, c));
 					push(&mut stack, ui.children(n), aside);

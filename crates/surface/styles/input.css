@@ -606,6 +606,28 @@
 		transparent 0
 	);
 }
+.sf-editor.markdown .sf-ed-math {
+	cursor: text;
+	user-select: none;
+	-webkit-user-select: none;
+	svg {
+		display: inline-block;
+		font-size: 1.18em;
+		overflow: visible;
+	}
+	&.display {
+		display: inline-flex;
+		justify-content: center;
+		width: 100%;
+		padding: 4px 0;
+		svg {
+			display: block;
+		}
+	}
+}
+.sf-editor.markdown .md-math-err {
+	color: var(--bad);
+}
 
 /* omp's yield-queue prefix (`->`, `=>`) once omp recognizes it: the queued pill's corner-down-right
    arrow over the prefix's two characters, which stay (transparent) so offsets and the caret hold

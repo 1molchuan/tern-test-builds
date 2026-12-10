@@ -884,6 +884,38 @@ fn strict_math_reads_shell_as_text_and_tex_apart_from_words_as_math() {
 }
 
 #[test]
+fn double_math_reads_only_closed_double_dollars() {
+	let opts = Options { math: Math::Double, ..Options::default() };
+	let para = |src: &str| match &parse(src, &opts).blocks[..] {
+		[Block::Paragraph(p)] => flat(p),
+		other => panic!("{other:?}"),
+	};
+	assert_eq!(
+		para("and fix $$O(n^2)$$ if relevant"),
+		"and fix <math true>O(n^2)</math> if relevant"
+	);
+	assert_eq!(para("echo $foo$$O(n^2)$$"), "echo $foo<math true>O(n^2)</math>");
+	for plain in [
+		"and fix $O(n^2)$ if relevant",
+		"unclosed $$O(n^2)",
+		"half closed $$O(n^2)$",
+		"escaped \\$$O(n^2)$$",
+		"`$$O(n^2)$$`",
+	] {
+		assert!(!para(plain).contains("<math"), "{plain:?} must stay plain text under Math::Double");
+	}
+	assert!(
+		matches!(&parse("$$\nx^2\n$$", &opts).blocks[..], [Block::Math { tex }] if tex == "x^2")
+	);
+	for block in ["$$\nx^2", "\\[\nz\n\\]", "\\begin{align}\nz\n\\end{align}"] {
+		assert!(
+			matches!(&parse(block, &opts).blocks[..], [Block::Paragraph(_)]),
+			"{block:?} must stay paragraph under Math::Double"
+		);
+	}
+}
+
+#[test]
 fn heading_ids_slug_the_plain_text() {
 	match &blocks("## Rate *limiting* for `POST /login` <b>x</b> — ok ##")[..] {
 		[Block::Heading { id, .. }] => assert_eq!(id, "rate-limiting-for-post-login-x-ok"),

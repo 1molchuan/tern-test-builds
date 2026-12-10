@@ -98,8 +98,7 @@ fn every_shown_syntax_makes_its_block_and_backspace_gives_it_back() {
 		("> [!CAUTION] ", "> [!CAUTION]\n> y", "> [!CAUTION\\] "),
 		("```rust ", "```rust\ny\n```", "\\`\\`\\`rust "),
 		("```rust\n", "```rust\ny\n```", "\\`\\`\\`rust\n"),
-		("$$ ", "$$\n$$\n\ny", "\\$$ "),
-		("$$\n", "$$\n$$\n\ny", "\\$\\$\n"),
+		("$$\nx\n$$", "$$\nx\n$$\n\ny", "\\$\\$\n\nx\n\n\\$\\$"),
 		("---", "---\n\ny", "\\---"),
 		("![alt](src)", "![alt](src)y", "![alt\\](src)"),
 		("| a | b |\n", "| a | b |\n| --- | --- |\n| y |  |", "| a | b |\n"),
@@ -108,7 +107,7 @@ fn every_shown_syntax_makes_its_block_and_backspace_gives_it_back() {
 		("_x_", "*x*y", "\\_x\\_"),
 		("~~x~~", "~~x~~y", "\\~\\~x\\~\\~"),
 		("`x`", "`x`y", "\\`x\\`"),
-		("$x$", "$x$y", "\\$x\\$"),
+		("$$x$$", "$x$y", "\\$\\$x\\$\\$"),
 	];
 	for &(syntax, made, back) in rules {
 		let mut a = app("");
@@ -213,8 +212,8 @@ fn arrows_move_over_visible_text_and_words_lines_and_ends() {
 		("a **bold** b\n", 1, EditCommand::MoveRight { extend: f }, (2, 2)),
 		("a **bold** b\n", 2, EditCommand::MoveRight { extend: f }, (5, 5)),
 		("a **bold** b\n", 4, EditCommand::MoveLeft { extend: f }, (1, 1)),
-		// → onto an atom selects it.
-		("a $x$ b\n", 2, EditCommand::MoveRight { extend: f }, (2, 5)),
+		// → onto an image atom selects it.
+		("a ![alt](src) b\n", 2, EditCommand::MoveRight { extend: f }, (2, 13)),
 		("one two three\n", 0, EditCommand::MoveWordRight { extend: f }, (3, 3)),
 		("one two three\n", 13, EditCommand::MoveWordLeft { extend: f }, (8, 8)),
 		("one two three\n", 7, EditCommand::MoveLineStart { extend: f }, (0, 0)),

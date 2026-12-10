@@ -857,3 +857,133 @@ fn chords_and_commands_run_through_the_editor() {
 	t.type_text("x");
 	assert_eq!(t.ed.text(), "## ***word***\n", "read-only text does not change");
 }
+
+#[test]
+fn inline_math_converts_on_double_dollar_closure_and_reveals_on_caret_reentry() {
+	let mut t = mount("");
+	// Single `$` stays text.
+	t.type_text("fix $O(n^2)$");
+	assert_eq!(t.ed.text(), "fix \\$O(n^2)\\$");
+	assert_eq!(t.ed.state().doc.child(0).child_count(), 1);
+
+	// Double `$$` stays text until closing `$$`.
+	let mut t = mount("");
+	t.type_text("fix $$O(n^2)$");
+	assert!(
+		t.ed
+			.state()
+			.doc
+			.child(0)
+			.content()
+			.iter()
+			.all(|n| n.kind() != NodeType::InlineMath),
+		"must not convert before closing $$"
+	);
+	t.type_text("$");
+	assert_eq!(t.ed.text(), "fix $O(n^2)$");
+	assert!(
+		t.ed
+			.state()
+			.doc
+			.child(0)
+			.content()
+			.iter()
+			.any(|n| n.kind() == NodeType::InlineMath),
+		"converts immediately on $$ closure"
+	);
+	let _ = t.ed.take_events();
+
+	// Moving caret back in reveals `$$O(n^2)$$` without emitting any text edit.
+	t.cmd(EditCommand::MoveLeft { extend: false });
+	assert_eq!(t.ed.state().doc.child(0).text_content(), "fix $$O(n^2)$$");
+	assert!(
+		!t.ed
+			.take_events()
+			.iter()
+			.any(|e| matches!(e, EditorEvent::Changed(_))),
+		"passing caret into math does not dirty the document"
+	);
+
+	// Moving caret back out without edits restores `InlineMath` cleanly.
+	t.cmd(EditCommand::MoveRight { extend: false });
+	t.cmd(EditCommand::MoveRight { extend: false });
+	assert!(
+		t.ed
+			.state()
+			.doc
+			.child(0)
+			.content()
+			.iter()
+			.any(|n| n.kind() == NodeType::InlineMath),
+		"leaving math re-renders it"
+	);
+	assert!(
+		!t.ed
+			.take_events()
+			.iter()
+			.any(|e| matches!(e, EditorEvent::Changed(_))),
+		"leaving unedited math emits no text edit"
+	);
+
+	// Moving caret back in, editing TeX, and leaving commits the updated
+	// formula.
+	t.cmd(EditCommand::MoveLeft { extend: false });
+	t.type_text("+1");
+	t.cmd(EditCommand::MoveRight { extend: false });
+	t.cmd(EditCommand::MoveRight { extend: false });
+	assert_eq!(t.ed.text(), "fix $O(n^2)+1$");
+	assert!(
+		t.ed
+			.state()
+			.doc
+			.child(0)
+			.content()
+			.iter()
+			.any(|n| n.kind() == NodeType::InlineMath)
+	);
+}
+
+#[test]
+fn math_block_reveals_on_caret_entry_and_folds_back_on_exit() {
+	let src = "Top.\n\n$$\nx^2\n$$\n\nBottom.\n";
+	let mut t = mount(src);
+	assert_eq!(t.ed.state().doc.child(1).kind(), NodeType::MathBlock);
+	let _ = t.ed.take_events();
+
+	// Move down from "Top." into the MathBlock: unpacks to `$$` / `x^2` / `$$`
+	// without dirtying.
+	t.cmd(EditCommand::MoveDown { extend: false });
+	assert_eq!(t.ed.state().doc.child(1).kind(), NodeType::Paragraph);
+	assert_eq!(t.ed.state().doc.child(1).text_content(), "$$");
+	assert_eq!(t.ed.state().doc.child(2).text_content(), "x^2");
+	assert_eq!(t.ed.state().doc.child(3).text_content(), "$$");
+	assert!(
+		!t.ed
+			.take_events()
+			.iter()
+			.any(|e| matches!(e, EditorEvent::Changed(_))),
+		"entering math block does not dirty the document"
+	);
+
+	// Move back up out of the block without editing: folds back cleanly.
+	t.cmd(EditCommand::MoveUp { extend: false });
+	t.cmd(EditCommand::MoveUp { extend: false });
+	assert_eq!(t.ed.state().doc.child(1).kind(), NodeType::MathBlock);
+	assert_eq!(t.ed.text(), src);
+	assert!(
+		!t.ed
+			.take_events()
+			.iter()
+			.any(|e| matches!(e, EditorEvent::Changed(_))),
+		"leaving unedited math block emits no text edit"
+	);
+
+	// Enter again, edit `x^2` -> `x^2+y`, and move down out into "Bottom.".
+	t.cmd(EditCommand::MoveDown { extend: false });
+	t.cmd(EditCommand::MoveLineEnd { extend: false });
+	t.type_text("+y");
+	t.cmd(EditCommand::MoveDown { extend: false });
+	t.cmd(EditCommand::MoveDown { extend: false });
+	assert_eq!(t.ed.state().doc.child(1).kind(), NodeType::MathBlock);
+	assert_eq!(t.ed.text(), "Top.\n\n$$\nx^2+y\n$$\n\nBottom.\n");
+}

@@ -35,7 +35,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use stencil_textbuf::EditKind;
 use stencil_ui::{
@@ -44,21 +44,24 @@ use stencil_ui::{
 	gfx::{Rect, Size, Vec2},
 };
 
-use crate::edit::{
-	commands::{
-		self, Cx, blocks,
-		core::{self, Active},
-		list,
-	},
-	keymap::{self, ChordAction, Keymap},
-	model::{Attrs, Fragment, MarkAttrs, MarkSet, MarkType, Node, NodeType, Slice},
-	rules::{self, RuleRun},
-	source::{self, Source, TextEdit},
-	state::{EditorState, Selection, Transaction, UiEvent, gap_cursor_valid},
-	transform::{Mappable, Mapping, Step},
-	view::{
-		DocView, NodeViews,
-		input::{self, Unit, ViewLayout},
+use crate::{
+	Math,
+	edit::{
+		commands::{
+			self, Cx, blocks,
+			core::{self, Active},
+			list,
+		},
+		keymap::{self, ChordAction, Keymap},
+		model::{Attrs, Fragment, Mark, MarkAttrs, MarkSet, MarkType, Node, NodeType, Slice},
+		rules::{self, RuleRun},
+		source::{self, Source, TextEdit},
+		state::{EditorState, Selection, Transaction, UiEvent, gap_cursor_valid},
+		transform::{Mappable, Mapping, MarkRemoval, Step},
+		view::{
+			DocView, NodeViews,
+			input::{self, Unit, ViewLayout},
+		},
 	},
 };
 
@@ -239,6 +242,32 @@ struct Slash {
 	dismissed: Option<Range<usize>>,
 }
 
+/// A math atom (`InlineMath` or `MathBlock`) unpacked as editable `$$…$$` text
+/// while the caret is inside it. While `clean` is `Some`, no edit has been made
+/// yet: `Editor::text` and `Editor::source` still hold the original atom so
+/// moving the caret through a formula never dirties the file.
+struct OpenMath {
+	/// The unpacked range in `Editor::state.doc`.
+	from:  usize,
+	to:    usize,
+	/// `true` when unpacked from a `MathBlock`, `false` from an `InlineMath`.
+	block: bool,
+	/// Present until the first real edit after unpacking.
+	clean: Option<CleanMath>,
+}
+
+/// Snapshot held while an [`OpenMath`] has not been edited yet.
+struct CleanMath {
+	/// Document before unpacking (matches `Editor::text` and `Editor::source`).
+	doc:      Node,
+	/// Position of the original atom in `doc`.
+	atom_pos: usize,
+	/// Mapping from `doc` (atom) to the unpacked tree.
+	forward:  Mapping,
+	/// Inverse mapping from the unpacked tree back to `doc`.
+	backward: Mapping,
+}
+
 /// The rich Markdown editor: state, view, source
 /// sync, keymap, input rules and slash trigger.
 ///
@@ -272,6 +301,8 @@ pub struct Editor {
 	triggers:      Vec<Trigger>,
 	/// The active trigger.
 	slash:         Slash,
+	/// A math atom currently unpacked in place as `$$…$$` text for editing.
+	open_math:     Option<OpenMath>,
 	/// The head's rect after the last scroll into view, until taken.
 	scroll_target: Option<Rect>,
 	/// Events not yet taken.
@@ -308,6 +339,7 @@ impl Editor {
 			composition: 0,
 			triggers: Vec::new(),
 			slash: Slash::default(),
+			open_math: None,
 			scroll_target: None,
 			events: Vec::new(),
 		}
@@ -479,6 +511,12 @@ impl Editor {
 		views: &mut dyn NodeViews<A>,
 	) {
 		let _span = tracing::trace_span!("md_editor_read_text", edits = edits.len()).entered();
+		if let Some(open) = self.open_math.take()
+			&& let Some(clean) = open.clean
+		{
+			let sel = map_selection(&clean.doc, self.state.selection, &clean.backward);
+			self.state = EditorState::with_selection(clean.doc, sel);
+		}
 		let old = self.state.clone();
 		let step = self.source.read_edits(&self.state.doc, edits, new_src);
 		self.text.clear();
@@ -525,6 +563,16 @@ impl Editor {
 		self.state = EditorState::new(doc);
 		// No mapping leads into the fresh tree.
 		self.drag = None;
+		self.open_math = None;
+	}
+
+	/// Closes any math formula currently unpacked as `$$…$$` text (re-rendering
+	/// it when still closed, or restoring it cleanly when unedited). Called on
+	/// blur and when switching to read-only.
+	pub fn close_math<A: 'static>(&mut self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
+		if self.open_math.is_some() {
+			self.close_open_math(ui, views, false);
+		}
 	}
 
 	/// Applies `tr`, an outside change of the text (never history's;
@@ -735,6 +783,29 @@ impl Editor {
 		let Some(sel) = sel else {
 			return true;
 		};
+		if clicks == 1
+			&& !mods.shift
+			&& self.editable
+			&& let Selection::Node { from, .. } = sel
+			&& self
+				.state
+				.doc
+				.node_at(from)
+				.is_some_and(|n| matches!(n.kind(), NodeType::InlineMath | NodeType::MathBlock))
+		{
+			let from_end = self.view.node_dom(from).is_none_or(|dom| {
+				let r = ui.rect_now(dom);
+				x >= r.x + r.w * 0.5
+			});
+			let is_block = self
+				.state
+				.doc
+				.node_at(from)
+				.is_some_and(|n| n.kind() == NodeType::MathBlock);
+			if self.open_math_node(ui, from, is_block || from_end, views) {
+				return true;
+			}
+		}
 		self.drag = match (clicks, sel) {
 			(2, Selection::Text { anchor, head }) => {
 				Some(Drag { anchor, word: Some((anchor.min(head), anchor.max(head))) })
@@ -893,20 +964,27 @@ impl Editor {
 	/// ([`Source::offset_of`]): inside text, the byte that draws it; on
 	/// hidden syntax, the nearest caret's.
 	pub fn offset_of(&self, pos: usize) -> usize {
+		if let Some(clean) = self.open_math.as_ref().and_then(|m| m.clean.as_ref()) {
+			return self
+				.source
+				.offset_of(&clean.doc, clean.backward.map(pos, -1));
+		}
 		self.source.offset_of(&self.state.doc, pos)
 	}
 
 	/// The document position of offset `offset` in [`Self::text`]
 	/// ([`Source::pos_of`]): the nearest caret position.
 	pub fn pos_of(&self, offset: usize) -> usize {
+		if let Some(clean) = self.open_math.as_ref().and_then(|m| m.clean.as_ref()) {
+			return clean.forward.map(self.source.pos_of(&clean.doc, offset), 1);
+		}
 		self.source.pos_of(&self.state.doc, offset)
 	}
 
 	/// The selection as `(anchor, head)` offsets in [`Self::text`].
 	pub fn selection_offsets(&self) -> (usize, usize) {
-		let doc = &self.state.doc;
 		let sel = self.state.selection;
-		(self.source.offset_of(doc, sel.anchor()), self.source.offset_of(doc, sel.head()))
+		(self.offset_of(sel.anchor()), self.offset_of(sel.head()))
 	}
 
 	/// Selects from text offset `anchor` to `head` (the nearest caret
@@ -919,7 +997,7 @@ impl Editor {
 		views: &mut dyn NodeViews<A>,
 	) {
 		let doc = self.state.doc.clone();
-		let (a, h) = (self.source.pos_of(&doc, anchor), self.source.pos_of(&doc, head));
+		let (a, h) = (self.pos_of(anchor), self.pos_of(head));
 		self.select(ui, Selection::between(&doc, a, h, None), Motion::default(), false, views);
 	}
 
@@ -966,9 +1044,24 @@ impl Editor {
 		let changed = trs.iter().any(|t| t.doc_changed());
 		let edits = if changed {
 			let mapping = mapping_of(&trs);
+			let (base_doc, write_mapping) =
+				if let Some(clean) = self.open_math.as_mut().and_then(|m| m.clean.take()) {
+					let mut total = clean.forward;
+					total.append_mapping(&mapping);
+					(clean.doc, total)
+				} else {
+					(old.doc.clone(), mapping.clone())
+				};
+			if let Some(open) = &mut self.open_math {
+				open.from = mapping.map(open.from, 1);
+				open.to = mapping.map(open.to, -1);
+				if open.from >= open.to {
+					self.open_math = None;
+				}
+			}
 			let edits = self
 				.source
-				.write_tr(&old.doc, &state.doc, &mapping, &self.text);
+				.write_tr(&base_doc, &state.doc, &write_mapping, &self.text);
 			apply_edits(&mut self.text, &edits);
 			edits
 		} else {
@@ -996,6 +1089,7 @@ impl Editor {
 			self.events.push(EditorEvent::SelectionChanged);
 		}
 		self.update_slash(&trs, false);
+		self.settle_open_math(ui, views);
 		out
 	}
 
@@ -1304,6 +1398,10 @@ impl Editor {
 			self.update_slash(&[], true);
 			return true;
 		}
+		if self.open_math.is_some() {
+			self.close_open_math(ui, views, true);
+			return true;
+		}
 		let sel = self.state.selection;
 		if sel
 			.selected_node(&self.state.doc)
@@ -1387,6 +1485,19 @@ impl Editor {
 		let sel =
 			input::horizontal(&self.view, &self.state.doc, self.state.selection, dir, unit, extend);
 		if let Some(sel) = sel {
+			if !extend
+				&& unit == Unit::Char
+				&& self.editable
+				&& let Selection::Node { from, .. } = sel
+				&& self
+					.state
+					.doc
+					.node_at(from)
+					.is_some_and(|n| matches!(n.kind(), NodeType::InlineMath | NodeType::MathBlock))
+				&& self.open_math_node(ui, from, dir < 0, views)
+			{
+				return;
+			}
 			self.select(ui, sel, Motion::default(), false, views);
 		}
 	}
@@ -1439,7 +1550,228 @@ impl Editor {
 			(m.assoc, m.goal),
 		);
 		if let Some(v) = v {
+			if !extend
+				&& self.editable
+				&& let Selection::Node { from, .. } = v.selection
+				&& self
+					.state
+					.doc
+					.node_at(from)
+					.is_some_and(|n| n.kind() == NodeType::MathBlock)
+				&& self.open_math_node(ui, from, dir < 0, views)
+			{
+				return;
+			}
 			self.select(ui, v.selection, Motion { goal: v.goal, assoc: 1 }, false, views);
+		}
+	}
+
+	// -----------------------------------------------------------------
+	// In-place math editing
+
+	/// Unpacks the `InlineMath` or `MathBlock` at `pos` into editable `$$…$$`
+	/// text in place with the caret inside (`from_end`: at the end of the TeX
+	/// body, else at its start). Does not touch `self.text` or `self.source`
+	/// until the user edits.
+	fn open_math_node<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		pos: usize,
+		from_end: bool,
+		views: &mut dyn NodeViews<A>,
+	) -> bool {
+		if !self.editable {
+			return false;
+		}
+		let Some(node) = self.state.doc.node_at(pos) else {
+			return false;
+		};
+		let mark = MarkSet::one(Mark::new(MarkType::Math));
+		let (frag, block, caret) = match (node.kind(), node.attrs()) {
+			(NodeType::InlineMath, Attrs::Tex(tex)) => {
+				let raw = format!("$${tex}$$");
+				let caret = if from_end {
+					pos + 2 + tex.len()
+				} else {
+					pos + 2
+				};
+				(Fragment::from_node(Node::text_node(raw.as_str(), mark)), false, caret)
+			},
+			(NodeType::MathBlock, Attrs::Tex(tex)) => {
+				let fence = || {
+					NodeType::Paragraph.create(
+						None,
+						Fragment::from_node(Node::text_node("$$", mark.clone())),
+						MarkSet::none(),
+					)
+				};
+				let mut paras = vec![fence()];
+				for line in tex.split('\n') {
+					let content = if line.is_empty() {
+						Fragment::empty()
+					} else {
+						Fragment::from_node(Node::text_node(line, mark.clone()))
+					};
+					paras.push(NodeType::Paragraph.create(None, content, MarkSet::none()));
+				}
+				paras.push(fence());
+				let frag = Fragment::from_vec(paras);
+				let size = frag.size();
+				// Opening fence paragraph is 4 (`<p>$$</p>`), first body content
+				// starts at +5; closing fence paragraph is 4, last body content
+				// ends at size - 5.
+				let caret = if from_end { pos + size - 5 } else { pos + 5 };
+				(frag, true, caret)
+			},
+			_ => return false,
+		};
+		let frag_size = frag.size();
+		let old_doc = self.state.doc.clone();
+		let mut tr = self.state.tr();
+		if tr.replace_with(pos, pos + 1, frag).is_err() {
+			return false;
+		}
+		tr.set_selection(Selection::cursor_at(caret));
+		tr.scroll_into_view();
+		let (next_state, trs) = self.state.apply_transaction(tr);
+		let forward = mapping_of(&trs);
+		let backward = forward.invert();
+		self.open_math = Some(OpenMath {
+			from: pos,
+			to: pos + frag_size,
+			block,
+			clean: Some(CleanMath { doc: old_doc, atom_pos: pos, forward, backward }),
+		});
+		self.state = next_state;
+		self.motion = Motion::default();
+		self.view.update(ui, &self.state.doc, views);
+		self.scroll_head(ui);
+		self.sync_caret(ui);
+		self.events.push(EditorEvent::SelectionChanged);
+		self.update_slash(&trs, false);
+		true
+	}
+
+	/// Closes `self.open_math` once the selection leaves its range.
+	fn settle_open_math<A: 'static>(&mut self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
+		let Some(open) = &self.open_math else {
+			return;
+		};
+		let sel = self.state.selection;
+		let inside = if open.block {
+			sel.is_text() && sel.from() > open.from && sel.to() <= open.to.saturating_sub(1)
+		} else {
+			sel.is_text()
+				&& if sel.empty() {
+					sel.head() > open.from && sel.head() < open.to
+				} else {
+					sel.from() >= open.from && sel.to() <= open.to
+				}
+		};
+		if !inside {
+			self.close_open_math(ui, views, false);
+		}
+	}
+
+	/// Folds `self.open_math` back into a rendered math atom (or restores the
+	/// untouched document when unedited, or strips `MarkType::Math` if the `$$`
+	/// delimiters were broken).
+	fn close_open_math<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		views: &mut dyn NodeViews<A>,
+		exit_after: bool,
+	) {
+		let Some(open) = self.open_math.take() else {
+			return;
+		};
+		let sel = self.state.selection;
+		if let Some(clean) = open.clean {
+			let mapped = if exit_after {
+				if open.block {
+					Selection::near(&clean.doc.resolve(clean.atom_pos + 1), 1)
+				} else {
+					Selection::cursor_at(clean.atom_pos + 1)
+				}
+			} else if !open.block && sel.empty() && sel.head() == open.from {
+				Selection::cursor_at(clean.atom_pos)
+			} else if !open.block && sel.empty() && sel.head() == open.to {
+				Selection::cursor_at(clean.atom_pos + 1)
+			} else {
+				map_selection(&clean.doc, sel, &clean.backward)
+			};
+			self.state = EditorState::with_selection(clean.doc, mapped);
+			self.view.update(ui, &self.state.doc, views);
+			self.sync_caret(ui);
+			self.events.push(EditorEvent::SelectionChanged);
+			return;
+		}
+		let doc_size = self.state.doc.content().size();
+		let from = open.from.min(doc_size);
+		let to = open.to.min(doc_size);
+		if from >= to {
+			return;
+		}
+		let mut tr = self.state.tr();
+		let folded = if !open.block {
+			let rf = self.state.doc.resolve(from);
+			let rt = self.state.doc.resolve(to);
+			let raw = (rf.same_parent(&rt) && rf.parent().inline_content())
+				.then(|| self.state.doc.text_between(from, to, None, None));
+			let valid = raw.as_deref().and_then(|s| {
+				Math::Double
+					.span(s, 0)
+					.filter(|span| span.end == s.len())
+					.map(|span| s[span.body].trim().to_owned())
+			});
+			if let Some(tex) = valid {
+				let node = NodeType::InlineMath.create(
+					Some(Attrs::Tex(Arc::from(tex))),
+					Fragment::empty(),
+					MarkSet::none(),
+				);
+				if tr.replace_with(from, to, Fragment::from_node(node)).is_ok() {
+					let next_sel = if exit_after || (sel.empty() && sel.head() == to) {
+						Selection::cursor_at(from + 1)
+					} else if sel.empty() && sel.head() == from {
+						Selection::cursor_at(from)
+					} else {
+						map_selection(tr.doc(), sel, tr.mapping())
+					};
+					tr.set_selection(next_sel);
+					true
+				} else {
+					false
+				}
+			} else {
+				false
+			}
+		} else if let Some(tex) = math_block_tex(&self.state.doc, from, to) {
+			let node = NodeType::MathBlock.create(
+				Some(Attrs::Tex(Arc::from(tex))),
+				Fragment::empty(),
+				MarkSet::none(),
+			);
+			if tr.replace_with(from, to, Fragment::from_node(node)).is_ok() {
+				let next_sel = if exit_after {
+					Selection::near(&tr.doc().resolve(from + 1), 1)
+				} else {
+					map_selection(tr.doc(), sel, tr.mapping())
+				};
+				tr.set_selection(next_sel);
+				true
+			} else {
+				false
+			}
+		} else {
+			false
+		};
+		if !folded {
+			let _ = tr.remove_mark(from, to, MarkRemoval::Type(MarkType::Math));
+			tr.set_selection(sel);
+		}
+		if !tr.steps().is_empty() {
+			self.apply(ui, tr, EditKind::Other, self.motion, views);
 		}
 	}
 
@@ -1629,6 +1961,63 @@ impl Editor {
 		}
 		self.slash = next;
 	}
+}
+
+/// Maps `sel` through `mapping` onto `doc`.
+fn map_selection(doc: &Node, sel: Selection, mapping: &Mapping) -> Selection {
+	let max = doc.content().size();
+	match sel {
+		Selection::Node { from, .. } => {
+			let at = mapping.map(from, 1).min(max);
+			Selection::near(&doc.resolve(at), 1)
+		},
+		Selection::Gap { pos } => {
+			let at = mapping.map(pos, 1).min(max);
+			Selection::near(&doc.resolve(at), 1)
+		},
+		Selection::All { .. } => Selection::all(doc),
+		Selection::Text { anchor, head } => {
+			let a = mapping.map(anchor, 1).min(max);
+			let h = mapping.map(head, 1).min(max);
+			Selection::between(doc, a, h, None)
+		},
+	}
+}
+
+/// Extracts the joined TeX body if `from..to` in `doc` is a run of sibling
+/// paragraphs framed by opening and closing `$$` fence paragraphs.
+fn math_block_tex(doc: &Node, from: usize, to: usize) -> Option<String> {
+	let rf = doc.resolve(from);
+	let rt = doc.resolve(to);
+	if !rf.same_parent(&rt) || rf.parent().inline_content() {
+		return None;
+	}
+	let parent = rf.parent();
+	let start = rf.index(rf.depth());
+	let end = rt.index(rt.depth());
+	if end < start + 3 {
+		return None;
+	}
+	let is_fence = |n: &Node| {
+		n.kind() == NodeType::Paragraph && n.content().iter().all(Node::is_text) && {
+			let t = n.text_content();
+			let rest = t.trim_start_matches(' ');
+			t.len() - rest.len() <= 3 && rest == "$$"
+		}
+	};
+	if !is_fence(parent.child(start)) || !is_fence(parent.child(end - 1)) {
+		return None;
+	}
+	let mut lines = Vec::with_capacity(end - start - 2);
+	for i in start + 1..end - 1 {
+		let child = parent.child(i);
+		if child.kind() != NodeType::Paragraph || !child.content().iter().all(Node::is_text) {
+			return None;
+		}
+		lines.push(child.text_content());
+	}
+	let tex = lines.join("\n");
+	(!tex.trim().is_empty()).then_some(tex)
 }
 
 /// The positions of the document before `trs` into the one after them.

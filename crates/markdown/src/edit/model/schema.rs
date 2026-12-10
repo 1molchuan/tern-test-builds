@@ -319,6 +319,9 @@ pub enum MarkType {
 	/// Inline raw HTML (a tag, a comment): its text is its source, written
 	/// as is.
 	Html,
+	/// Math source (`$$…$$`) revealed in place while the caret edits it:
+	/// written verbatim without escaping, input rules off.
+	Math,
 }
 
 /// The number of mark types.
@@ -365,21 +368,34 @@ const MARKS: [MarkSpec; MARK_TYPES] = [
 	MarkSpec::new("strong"),
 	MarkSpec::new("em"),
 	MarkSpec::new("strike"),
-	MarkSpec { excludes: Some("code html"), code: true, exitable: true, ..MarkSpec::new("code") },
+	MarkSpec {
+		excludes: Some("code html math"),
+		code: true,
+		exitable: true,
+		..MarkSpec::new("code")
+	},
 	MarkSpec {
 		inclusive: false,
-		excludes: Some("code html"),
+		excludes: Some("code html math"),
 		code: true,
 		exitable: true,
 		keep_on_split: false,
 		..MarkSpec::new("html")
 	},
+	MarkSpec {
+		inclusive: true,
+		excludes: Some("code html math"),
+		code: true,
+		exitable: true,
+		keep_on_split: true,
+		..MarkSpec::new("math")
+	},
 ];
 
 impl MarkType {
 	/// Every mark type, in rank order.
-	pub const ALL: [Self; 6] =
-		[Self::Link, Self::Strong, Self::Em, Self::Strike, Self::Code, Self::Html];
+	pub const ALL: [Self; 7] =
+		[Self::Link, Self::Strong, Self::Em, Self::Strike, Self::Code, Self::Html, Self::Math];
 
 	/// Its spec.
 	pub const fn spec(self) -> &'static MarkSpec {

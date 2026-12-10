@@ -268,5 +268,6 @@ pub(super) fn mark_dom<A: 'static>(ui: &mut Ui<A>, mark: &Mark) -> NodeId {
 		(MarkType::Strike, _) => el(ui, Tag::Del, &[]),
 		(MarkType::Code, _) => el(ui, Tag::Code, &[]),
 		(MarkType::Html, _) => el(ui, Tag::Span, &["md-ihtml"]),
+		(MarkType::Math, _) => el(ui, Tag::Span, &["md-math-src"]),
 	}
 }

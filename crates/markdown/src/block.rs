@@ -999,6 +999,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				&& !interrupting
 				&& self.opts.math != Math::Off
 				&& let Some(fence) = math::Fence::open(&line.text[cur.offset..])
+				&& (self.opts.math != Math::Double || fence == math::Fence::Dollars)
 				&& let Some(close) = self.math_close(container, fence)
 			{
 				container = self.add(container, Kind::Math { close, lines: Vec::new() });
@@ -1006,7 +1007,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				break;
 			}
 			if !indented
-				&& self.opts.math != Math::Off
+				&& matches!(self.opts.math, Math::On | Math::Strict)
 				&& let Some(name) = math::env_begin(&line.text[cur.offset..])
 				&& let Some(end) = self.env_end(container - usize::from(para_like), name)
 			{

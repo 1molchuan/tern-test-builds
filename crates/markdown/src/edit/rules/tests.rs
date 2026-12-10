@@ -355,9 +355,21 @@ fn tilde_code_block() {
 
 #[test]
 fn math_block_rule() {
+	// Opening `$$` + space or Enter stays plain text until closed.
 	let s = type_text(state(&doc_![p!["<a>"]]), "$$");
-	assert_state(&enter(&s), &doc_![math_block(""), p!["<a>"]]);
-	check(&doc_![p!["<a>"]], "$$ ", &doc_![math_block(""), p!["<a>"]]);
+	assert!(handle_enter(&s).is_none(), "opening $$ + Enter does not convert prematurely");
+	check(&doc_![p!["<a>"]], "$$ ", &doc_![p!["$$ <a>"]]);
+	// Closing `$$` paragraph matching an earlier `$$` paragraph converts on
+	// closure.
+	let s = check(&doc_![p!["$$"], p!["x^2"], p!["y^2"], p!["<a>"]], "$$", &doc_![
+		math_block("x^2\ny^2"),
+		p!["<a>"]
+	]);
+	// Backspace right after undoes the conversion back to the typed text.
+	let s = undo(&s);
+	assert_eq!(s.doc, *doc_![p!["$$"], p!["x^2"], p!["y^2"], p!["$$"]].node());
+	// Empty `$$` followed by `$$` does not convert.
+	check(&doc_![p!["$$"], p!["<a>"]], "$$", &doc_![p!["$$"], p!["$$<a>"]]);
 }
 
 #[test]
@@ -445,10 +457,14 @@ fn italic_strike_code() {
 
 #[test]
 fn inline_math_rule() {
-	check(&doc_![p!["<a>"]], "$x$", &doc_![p![inline_math("x"), "<a>"]]);
-	check(&doc_![p!["<a>"]], "a $x^2$", &doc_![p!["a ", inline_math("x^2"), "<a>"]]);
+	check(&doc_![p!["<a>"]], "$$x$$", &doc_![p![inline_math("x"), "<a>"]]);
+	check(&doc_![p!["<a>"]], "a $$x^2$$", &doc_![p!["a ", inline_math("x^2"), "<a>"]]);
+	check(&doc_![p!["<a>"]], "a $$ O(n^2) $$", &doc_![p!["a ", inline_math("O(n^2)"), "<a>"]]);
+	// Single `$` and unclosed `$$` stay literal text.
+	check(&doc_![p!["<a>"]], "$x$", &doc_![p!["$x$<a>"]]);
+	check(&doc_![p!["<a>"]], "$$x$", &doc_![p!["$$x$<a>"]]);
 	check(&doc_![p!["<a>"]], "$5 and $", &doc_![p!["$5 and $<a>"]]);
-	check(&doc_![p!["<a>"]], "\\$x$", &doc_![p!["\\$x$<a>"]]);
+	check(&doc_![p!["<a>"]], "\\$$x$$", &doc_![p!["\\$$x$$<a>"]]);
 }
 
 #[test]
