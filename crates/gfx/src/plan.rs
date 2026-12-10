@@ -32,7 +32,7 @@ use crate::{
 	gpu,
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
 	limits::{MAX_TAPS, MAX_TILE_SEGMENTS},
-	raster::{axis_aligned, transform_scale},
+	raster::{axis_aligned, raster_stretch, transform_scale},
 	renderer::{
 		BackdropAtlas, BackdropEntry, CacheEntry, DeferredRasterCache, DeferredRasterEntry, Draw, Op,
 		Pipe, SLOT, Shared, Slot, Tex,

@@ -241,7 +241,7 @@ pub(super) fn layer_scale(
 ) -> f32 {
 	// A turning layer's stretch is 1 give or take rounding: taken as 1, it
 	// keeps one density and with it its cached raster.
-	let stretch = transform_scale(transform, area);
+	let stretch = raster_stretch(transform, area);
 	let stretch = if (stretch - 1.0).abs() < 1e-4 {
 		1.0
 	} else {

@@ -26,13 +26,12 @@ const MAX_FACTOR: f32 = 2.0;
 /// largest singular value of the projected map's Jacobian (perspective-aware).
 /// 1 for a translation, `k` for `scale(k)`.
 pub fn transform_scale(m: &Mat4, rect: &Rect) -> f32 {
-	let affine = m.x_axis.w == 0.0 && m.y_axis.w == 0.0;
 	let corners;
-	let points: &[Vec2] = if affine {
-		&[rect.origin()]
-	} else {
+	let points: &[Vec2] = if projective(m) {
 		corners = rect.corners();
 		&corners
+	} else {
+		&[rect.origin()]
 	};
 	let mut best = 0.0_f32;
 	for p in points {
@@ -57,6 +56,29 @@ pub fn transform_scale(m: &Mat4, rect: &Rect) -> f32 {
 		best
 	} else {
 		1.0
+	}
+}
+
+/// Whether `m` maps the local plane (z = 0) with perspective: its texels
+/// land on the parent's at a scale and phase that vary across it.
+fn projective(m: &Mat4) -> bool {
+	m.x_axis.w != 0.0 || m.y_axis.w != 0.0
+}
+
+/// Texels per local px a layer under `m` rasters at per parent texel, which
+/// the UI's layer raster scales and the planner's layer densities start
+/// from: [`transform_scale`] over `rect`, except 1 under a perspective whose
+/// stretch stays within what a moving raster holds through ([`SHRINK_HOLD`]
+/// down, [`HYSTERESIS`] up). A perspective resamples its layer whatever the
+/// raster's scale; at the parent's, content recorded at the device density (a
+/// pane's fragment canvas and its glyphs) lands on it texel for texel and
+/// resamples once on its way to the screen, not twice.
+pub fn raster_stretch(m: &Mat4, rect: &Rect) -> f32 {
+	let k = transform_scale(m, rect);
+	if projective(m) && (-SHRINK_HOLD..=HYSTERESIS).contains(&k.log2()) {
+		1.0
+	} else {
+		k
 	}
 }
 

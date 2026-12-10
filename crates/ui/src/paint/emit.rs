@@ -1816,7 +1816,7 @@ impl<'a> Emitter<'a> {
 			return (self.scale, self.offset);
 		};
 		let prev = self.raster.get(&node).copied();
-		let k = gfx::transform_scale(&layer.transform, &layer.bounds);
+		let k = gfx::raster_stretch(&layer.transform, &layer.bounds);
 		let ideal = self.scale * k;
 		let t = to_screen.w_axis;
 		let translation = t.project().truncate();
