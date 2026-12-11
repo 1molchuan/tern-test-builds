@@ -8,8 +8,12 @@
 //! done, tried again later ([`backoff`], or when a `429`'s `Retry-After`
 //! says) until the message is no longer worth delivering, dropped, or the
 //! grant itself is forgotten. A newer message about the same notification
-//! or the same surface replaces an older one still waiting. Every message's
-//! end goes back to the loop ([`Outcome`]), which alone changes the grants.
+//! or the same surface replaces an older one still waiting and takes its
+//! turn, so a busy surface cannot cut short a wait the gateway asked for.
+//! A grant's surface states also keep to the gateway's budget for them
+//! ([`Pace`]): they wait on the host for room rather than draw `429`s.
+//! Every message's end goes back to the loop ([`Outcome`]), which alone
+//! changes the grants.
 
 use std::{
 	sync::Arc,
@@ -18,6 +22,7 @@ use std::{
 
 use flume::{Receiver, RecvTimeoutError};
 use serde::Serialize;
+use stencil_hash::HashMap;
 use stencil_thread::{Builder, Qos};
 
 use super::{Kind, live::Event};
@@ -30,6 +35,14 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 
 /// The longest wait between two tries the sender picks by itself.
 const LAST_RETRY: Duration = Duration::from_mins(1);
+
+/// How often a grant may post a surface state once its burst is spent: the
+/// push gateway's `120 activity posts an hour` per grant.
+const SURFACE_EVERY: Duration = Duration::from_secs(30);
+
+/// How many surface states a grant that has been quiet may post at once:
+/// the gateway's burst for them.
+const SURFACE_BURST: u32 = 20;
 
 /// One push for a gateway.
 pub(in crate::daemon) struct Message {
@@ -226,12 +239,20 @@ struct Queue(Vec<Waiting>);
 
 impl Queue {
 	/// Queues `waiting` in place of an older message about the same
-	/// notification or the same live surface.
-	fn put(&mut self, waiting: Waiting) {
+	/// notification or the same live surface, which it takes the turn and
+	/// the failed tries of: a newer state goes no sooner than the older
+	/// one would have.
+	fn put(&mut self, mut waiting: Waiting) {
 		let (grant, id) = (&waiting.message.grant, &waiting.message.id);
-		self
+		if let Some(at) = self
 			.0
-			.retain(|w| w.message.grant != *grant || w.message.id != *id);
+			.iter()
+			.position(|w| w.message.grant == *grant && w.message.id == *id)
+		{
+			let older = self.0.remove(at);
+			waiting.attempt = waiting.attempt.max(older.attempt);
+			waiting.at = waiting.at.max(older.at);
+		}
 		self.0.push(waiting);
 	}
 
@@ -251,6 +272,50 @@ impl Queue {
 			.filter(|&at| self.0[at].at <= now)
 			.min_by_key(|&at| self.0[at].at)?;
 		Some(self.0.remove(at))
+	}
+}
+
+/// Each grant's budget for surface states as the gateway keeps it
+/// ([`SURFACE_EVERY`], [`SURFACE_BURST`]), so a busy surface's states wait
+/// on the host for room: for each grant, when the posts it made will have
+/// been paid for. A post fits while that is at most [`Pace::AHEAD`] away.
+#[derive(Default)]
+struct Pace(HashMap<String, Instant>);
+
+impl Pace {
+	/// How far ahead of now a grant's posts may be paid for: its burst,
+	/// less the post being made.
+	const AHEAD: Duration = SURFACE_EVERY.saturating_mul(SURFACE_BURST - 1);
+
+	/// The soonest at `now` that grant `grant`'s next surface state fits
+	/// its budget.
+	fn due(&self, grant: &str, now: Instant) -> Instant {
+		self
+			.0
+			.get(grant)
+			.and_then(|&paid| paid.checked_sub(Self::AHEAD))
+			.map_or(now, |due| due.max(now))
+	}
+
+	/// Charges grant `grant` a post the gateway counted at `now`.
+	fn spend(&mut self, grant: &str, now: Instant) {
+		match self.0.get_mut(grant) {
+			Some(paid) => *paid = (*paid).max(now) + SURFACE_EVERY,
+			None => {
+				self.0.insert(grant.to_owned(), now + SURFACE_EVERY);
+			},
+		}
+	}
+
+	/// The gateway refused grant `grant` a post at `now` for its budget and
+	/// admits the next `after` from then: the host's count follows it.
+	fn spent(&mut self, grant: &str, now: Instant, after: Duration) {
+		self.0.insert(grant.to_owned(), now + after + Self::AHEAD);
+	}
+
+	/// Drops grant `grant`'s budget.
+	fn forget(&mut self, grant: &str) {
+		self.0.remove(grant);
 	}
 }
 
@@ -311,6 +376,7 @@ impl Sender {
 fn run(jobs: &Receiver<Job>, report: &(dyn Fn(Outcome) + Send + Sync)) {
 	let agent = crate::account::http_agent(Some(POST_TIMEOUT));
 	let mut queue = Queue::default();
+	let mut pace = Pace::default();
 	loop {
 		let job = match queue.next() {
 			Some(at) => jobs.recv_deadline(at),
@@ -323,20 +389,48 @@ fn run(jobs: &Receiver<Job>, report: &(dyn Fn(Outcome) + Send + Sync)) {
 			},
 			Ok(Job::Forget(grant)) => {
 				queue.forget(&grant);
+				pace.forget(&grant);
 				continue;
 			},
 			Err(RecvTimeoutError::Disconnected) => return,
 			Err(RecvTimeoutError::Timeout) => {},
 		}
-		let Some(mut waiting) = queue.take_due(Instant::now()) else {
+		let now = Instant::now();
+		let Some(mut waiting) = queue.take_due(now) else {
 			continue;
 		};
+		let surface = matches!(waiting.message.what, What::Surface { .. });
+		// A surface's state waits for room in its grant's budget: the gateway
+		// would refuse it until then.
+		if surface {
+			let due = pace.due(&waiting.message.grant, now);
+			if due > now {
+				waiting.at = due;
+				queue.put(waiting);
+				continue;
+			}
+		}
 		let message = &waiting.message;
-		let end = match post(&agent, message, Instant::now()) {
+		let answer = post(&agent, message, Instant::now());
+		// The gateway counts what it answers, but for a refusal of the budget
+		// itself, whose `Retry-After` says when the budget has room again.
+		if surface {
+			match answer {
+				Some((Verdict::Retry(Some(after)), 429)) => {
+					pace.spent(&message.grant, Instant::now(), after);
+				},
+				Some((_, status)) if status != 0 && status != 429 => {
+					pace.spend(&message.grant, Instant::now());
+				},
+				_ => {},
+			}
+		}
+		let end = match answer {
 			None => Some(End::Expired),
 			Some((Verdict::Sent, _)) => Some(End::Sent),
 			Some((Verdict::Forget, status)) => {
 				queue.forget(&message.grant);
+				pace.forget(&message.grant);
 				Some(End::Forget(status))
 			},
 			Some((Verdict::Refuse, status)) => Some(End::Refused(status)),
@@ -532,11 +626,13 @@ mod tests {
 	}
 
 	#[test]
-	fn a_newer_message_replaces_the_one_waiting_for_the_same_notification() {
+	fn a_newer_message_replaces_the_one_waiting_for_the_same_notification_and_takes_its_turn() {
 		let now = Instant::now();
 		let later = now + Duration::from_secs(5);
 		let mut queue = Queue::default();
 		assert_eq!(queue.next(), None);
+		// "old" failed three times and waits, as a `Retry-After` asked, until
+		// `later`.
 		queue.put(Waiting { message: message("g", "g.pane-1", "old"), attempt: 3, at: later });
 		queue.put(Waiting { message: message("g", "g.pane-2", "other"), attempt: 0, at: now });
 		queue.put(Waiting {
@@ -547,14 +643,49 @@ mod tests {
 		queue.put(Waiting { message: message("g", "g.pane-1", "new"), attempt: 0, at: now });
 		assert_eq!(queue.next(), Some(now));
 		assert_eq!(queue.take_due(now).map(carried).as_deref(), Some("other"));
-		assert_eq!(queue.take_due(now).map(carried).as_deref(), Some("new"));
-		assert_eq!(queue.take_due(now).map(carried), None, "the other grant's is not due");
+		assert_eq!(
+			queue.take_due(now).map(carried),
+			None,
+			"a newer message keeps the older one's wait"
+		);
 		assert_eq!(queue.next(), Some(later));
+		assert_eq!(queue.take_due(later).map(carried).as_deref(), Some("theirs"));
+		let new = queue
+			.take_due(later)
+			.expect("the newer message is due when the older one was");
+		assert_eq!(new.attempt, 3, "and its count of failed tries");
+		assert_eq!(carried(new), "new");
 		// A grant that goes takes its messages along.
 		queue.put(Waiting { message: message("g", "g.pane-3", "last"), attempt: 0, at: now });
+		queue.put(Waiting { message: message("h", "h.pane-2", "kept"), attempt: 0, at: now });
 		queue.forget("g");
-		assert_eq!(queue.take_due(later).map(carried).as_deref(), Some("theirs"));
+		assert_eq!(queue.take_due(now).map(carried).as_deref(), Some("kept"));
 		assert_eq!(queue.next(), None);
+	}
+
+	#[test]
+	fn surface_states_keep_to_the_gateways_budget_of_a_burst_then_one_each_period() {
+		let now = Instant::now();
+		let mut pace = Pace::default();
+		for post in 0..SURFACE_BURST {
+			assert_eq!(pace.due("g", now), now, "post {post} of the burst");
+			pace.spend("g", now);
+		}
+		assert_eq!(pace.due("g", now), now + SURFACE_EVERY, "the burst is spent");
+		assert_eq!(pace.due("h", now), now, "another grant's budget is its own");
+		// A refusal of the budget puts the next post where `Retry-After` says,
+		// and one each period after it.
+		let refused = now + Duration::from_secs(3);
+		pace.spent("g", refused, Duration::from_secs(90));
+		let admitted = refused + Duration::from_secs(90);
+		assert_eq!(pace.due("g", refused), admitted);
+		pace.spend("g", admitted);
+		assert_eq!(pace.due("g", admitted), admitted + SURFACE_EVERY);
+		// A grant quiet for its whole burst's worth has it back.
+		let rested = admitted + SURFACE_EVERY.saturating_mul(SURFACE_BURST);
+		assert_eq!(pace.due("g", rested), rested);
+		pace.forget("g");
+		assert_eq!(pace.due("g", admitted), admitted, "a forgotten grant owes nothing");
 	}
 
 	#[test]
