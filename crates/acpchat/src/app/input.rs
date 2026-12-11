@@ -44,8 +44,8 @@ pub(super) enum Shortcut {
 	/// Esc: stops the turn, else clears the draft on a second press
 	/// ([`escape`]).
 	Escape,
-	/// Shift+Tab or Alt+M: the next mode (`session/set_mode`, or the mode
-	/// option's `session/set_config_option`).
+	/// Alt+M: the next mode (`session/set_mode`, or the mode option's
+	/// `session/set_config_option`).
 	CycleMode,
 	/// Alt+↑: the last queued prompt back into the composer.
 	Unqueue,
@@ -55,7 +55,7 @@ pub(super) enum Shortcut {
 	SearchHistory,
 	/// Alt+P: the model picker.
 	PickModel,
-	/// Alt+T: the thought level's next value
+	/// Shift+Tab or Alt+T: the thought level's next value
 	/// (`session/set_config_option`).
 	CycleThinking,
 	/// Ctrl+O: every tool's output open, or back as it was.
@@ -70,11 +70,11 @@ pub(super) enum Shortcut {
 pub(super) fn shortcut(key: &Key, empty: bool) -> Option<Shortcut> {
 	const KEYS: &[(&str, Shortcut)] = &[
 		("escape", Shortcut::Escape),
-		("shift+tab", Shortcut::CycleMode),
 		("alt+m", Shortcut::CycleMode),
 		("alt+up", Shortcut::Unqueue),
 		("ctrl+r", Shortcut::SearchHistory),
 		("alt+p", Shortcut::PickModel),
+		("shift+tab", Shortcut::CycleThinking),
 		("alt+t", Shortcut::CycleThinking),
 		("ctrl+o", Shortcut::ExpandAll),
 		("ctrl+t", Shortcut::Todos),

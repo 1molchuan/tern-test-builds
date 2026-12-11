@@ -377,10 +377,11 @@ impl App {
 			}
 			self.transcript.agent_turn(&turn.source, now_ms());
 			self.prompts.turn = Some(Turn {
-				started:  Instant::now(),
-				age:      None,
-				stopping: false,
-				agent:    true,
+				started:   Instant::now(),
+				age:       None,
+				stopping:  false,
+				preempted: false,
+				agent:     true,
 			});
 			ui.raw(osc::BUSY);
 		} else if self.prompts.turn.as_ref().is_some_and(|t| t.agent) {

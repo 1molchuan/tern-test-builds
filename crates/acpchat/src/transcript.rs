@@ -353,6 +353,9 @@ pub enum End {
 	},
 	/// Abandoned without an answer (the agent exited, a new session).
 	Interrupted,
+	/// Interrupted to send a queued prompt: ends without an abort error,
+	/// settling open tool calls as cancelled.
+	Preempted(Option<Value>),
 }
 
 /// The ordered entries of one chat plus the reducer that grows them.
@@ -903,13 +906,17 @@ impl Transcript {
 		};
 		turn.took = Some(now.saturating_sub(turn.started));
 		turn.status = TurnStatus::Done;
+		let mut cancelled = false;
 		match end {
 			End::Response(response) => {
 				let reason = response
 					.get("stopReason")
 					.and_then(|r| serde_json::from_value::<acp::StopReason>(r.clone()).ok());
 				match reason {
-					Some(acp::StopReason::Cancelled) => turn.status = TurnStatus::Interrupted,
+					Some(acp::StopReason::Cancelled) => {
+						turn.status = TurnStatus::Interrupted;
+						cancelled = true;
+					},
 					Some(acp::StopReason::MaxTokens) => {
 						turn.warning = Some(stencil_i18n::tr!("transcript.output_limit").into());
 					},
@@ -925,13 +932,24 @@ impl Transcript {
 				turn.usage =
 					tokens(response.get("usage")).or_else(|| turn.quota.as_ref().and_then(quota_tokens));
 			},
+			End::Preempted(response) => {
+				cancelled = true;
+				if let Some(response) = response {
+					turn.quota = Quota::from_response(&response);
+					turn.usage = tokens(response.get("usage"))
+						.or_else(|| turn.quota.as_ref().and_then(quota_tokens));
+				}
+			},
 			End::Failed { code, message } => {
 				turn.status = TurnStatus::Error;
 				turn.error = Some(Failure { code, message });
 			},
-			End::Interrupted => turn.status = TurnStatus::Interrupted,
+			End::Interrupted => {
+				turn.status = TurnStatus::Interrupted;
+				cancelled = true;
+			},
 		}
-		let unsettled = if turn.status == TurnStatus::Interrupted {
+		let unsettled = if cancelled {
 			ToolStatus::Cancelled
 		} else {
 			ToolStatus::Error

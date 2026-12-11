@@ -1181,3 +1181,27 @@ fn a_rate_limit_stays_until_another_replaces_it() {
 	usage(&mut t, Some(json!({"_claude/rateLimit": {"status": "rejected"}})));
 	assert_eq!(t.session.rate_limit.as_ref().map(|l| l.status), Some(LimitStatus::Rejected));
 }
+
+#[test]
+fn preempted_turn_ends_without_abort_error_and_cancels_open_tools() {
+	let mut t = Transcript::new();
+	t.submit("first", 0, 1_000);
+	apply(
+		&mut t,
+		claude("toolu_1", "Bash", json!({"kind": "execute", "rawInput": {"command": "sleep 60"}})),
+		1_200,
+	);
+	t.end_turn(
+		End::Preempted(Some(json!({
+			"stopReason": "cancelled",
+			"usage": {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}
+		}))),
+		2_000,
+	);
+	let done = turn(&t, 1);
+	assert_eq!(done.status, TurnStatus::Done);
+	assert_eq!(done.usage.map(|u| u.total), Some(120));
+	assert!(matches!(&done.blocks[..], [Block::Tool(tool)] if tool.status == ToolStatus::Cancelled));
+	let nodes = render(&t);
+	assert!(with_role(&nodes[1], "omp.assistant.abort").is_empty());
+}

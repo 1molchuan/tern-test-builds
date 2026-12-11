@@ -146,7 +146,22 @@ pub(super) fn settled_of(end: &End) -> (osc::State, Option<String>) {
 		},
 		End::Response(_) => (osc::State::Done, None),
 		End::Failed { message, .. } => (osc::State::Error, Some(message.clone())),
-		End::Interrupted => (osc::State::Idle, None),
+		End::Interrupted | End::Preempted(_) => (osc::State::Idle, None),
+	}
+}
+
+/// Rewrites a cancelled or interrupted turn end to [`End::Preempted`] when the
+/// user interrupted it to send a queued prompt, leaving normal answers and
+/// failures as they are.
+pub(super) fn preempted_end(end: End) -> End {
+	match end {
+		End::Response(result)
+			if result.get("stopReason").and_then(Value::as_str) == Some("cancelled") =>
+		{
+			End::Preempted(Some(result))
+		},
+		End::Interrupted => End::Preempted(None),
+		other => other,
 	}
 }
 
@@ -219,10 +234,15 @@ impl App {
 	}
 
 	/// Sends what the user wrote with the composer's images: a local command
-	/// runs here; else it goes where [`Gate::route`] says.
+	/// runs here; else it goes where [`Gate::lane`] says. An empty submit while
+	/// a turn runs and prompts are queued interrupts the turn quietly so the
+	/// queued prompt sends next (Enter+Enter).
 	pub(super) fn submit(&mut self, ui: &mut Ui, raw: &str) {
 		let text = raw.trim();
 		if text.is_empty() && self.draft.composer.attachments().is_empty() {
+			if self.prompts.turn.is_some() && !self.prompts.queue.is_empty() {
+				self.preempt_turn(ui);
+			}
 			return;
 		}
 		if self.command(ui, text) {
@@ -340,16 +360,22 @@ impl App {
 		let request = acp::PromptRequest::new(session, built.blocks);
 		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt);
 		self.index_session(None);
-		self.prompts.turn =
-			Some(Turn { started: Instant::now(), age: None, stopping: false, agent: false });
+		self.prompts.turn = Some(Turn {
+			started:   Instant::now(),
+			age:       None,
+			stopping:  false,
+			preempted: false,
+			agent:     false,
+		});
 		ui.raw(osc::BUSY);
 	}
 
 	/// The turn ended: the transcript closes it, then the queue drains.
 	pub(super) fn end_turn(&mut self, ui: &mut Ui, end: End) {
+		let preempted = self.prompts.turn.take().is_some_and(|t| t.preempted);
+		let end = if preempted { preempted_end(end) } else { end };
 		self.status.settled = Some(settled_of(&end));
 		self.transcript.end_turn(end, now_ms());
-		self.prompts.turn = None;
 		ui.raw(osc::IDLE);
 		self.drain_queue(ui);
 	}
@@ -395,9 +421,27 @@ impl App {
 	/// prompt request) close, answered cancelled. A turn the agent started
 	/// itself ends here, as no prompt answer will.
 	pub(super) fn cancel_turn(&mut self, ui: &mut Ui) {
+		self.stop_turn(ui, false);
+	}
+
+	/// Enter while busy with a queued prompt: interrupts the running turn
+	/// quietly so the queued prompt sends next.
+	fn preempt_turn(&mut self, ui: &mut Ui) {
+		self.stop_turn(ui, true);
+	}
+
+	/// Cancels the running turn (`session/cancel`); `preempted` suppresses the
+	/// interrupt error when the turn settles.
+	fn stop_turn(&mut self, ui: &mut Ui, preempted: bool) {
 		let (Some(turn), Some(session)) = (&mut self.prompts.turn, self.session.id.clone()) else {
 			return;
 		};
+		if preempted && turn.stopping {
+			return;
+		}
+		if preempted {
+			turn.preempted = true;
+		}
 		turn.stopping = true;
 		let agent = turn.agent;
 		let Some(client) = &self.agent.client else {

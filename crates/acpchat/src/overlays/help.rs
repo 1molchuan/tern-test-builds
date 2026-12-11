@@ -37,9 +37,9 @@ const HOTKEYS: &[Group] = &[
 	("Control", "overlays_help.control", &[
 		(&["escape"], "overlays_help.close_the_completion_stop_the_turn"),
 		(&["escape"], "overlays_help.clear_the_draft_twice"),
-		(&["shift+tab", "alt+m"], "overlays_help.switch_mode"),
+		(&["alt+m"], "overlays_help.switch_mode"),
 		(&["alt+p"], "overlays_help.switch_model"),
-		(&["alt+t"], "overlays_help.change_thinking_level"),
+		(&["shift+tab", "alt+t"], "overlays_help.change_thinking_level"),
 		(&["ctrl+o"], "overlays_help.show_every_tool_output"),
 		(&["ctrl+t"], "overlays_help.show_hide_the_to_do_list"),
 		(&["alt+up"], "overlays_help.edit_the_last_queued_prompt"),

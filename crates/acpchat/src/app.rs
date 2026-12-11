@@ -393,14 +393,17 @@ struct Leave {
 /// The running turn, for the working row.
 struct Turn {
 	/// When it started.
-	started:  Instant,
+	started:   Instant,
 	/// The age the working row's timer was first sent with.
-	age:      Option<i64>,
-	/// Esc was pressed.
-	stopping: bool,
+	age:       Option<i64>,
+	/// Esc or Enter+Enter cancelled the turn.
+	stopping:  bool,
+	/// Enter+Enter interrupted the turn to send a queued prompt without an
+	/// abort error.
+	preempted: bool,
 	/// The agent started it on its own (`_qwencode/start_turn`): no prompt
 	/// answer ends it.
-	agent:    bool,
+	agent:     bool,
 }
 
 /// Which launch-option notices were shown (each once per chat).

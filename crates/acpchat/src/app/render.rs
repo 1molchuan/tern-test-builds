@@ -1,7 +1,7 @@
 //! Rendering the whole view: the transcript, the dock and the overlays.
 
 use stencil_acp::{acp, ext::legacy};
-use tern_sdk::View;
+use tern_sdk::{View, ui};
 
 use super::{App, INPUT_ID, Ui};
 use crate::{
@@ -17,6 +17,15 @@ pub(super) fn legacy_current(models: &legacy::Models) -> &str {
 		.iter()
 		.find(|m| m.id == models.current)
 		.map_or(models.current.as_str(), |m| m.name.as_str())
+}
+
+/// The composer's placeholder: the session's title (italic in smart quotes, as
+/// omp draws it) once named, else the agent's ask hint.
+pub(super) fn placeholder(title: Option<&str>, agent: &str) -> ui::Text {
+	match title.map(str::trim).filter(|t| !t.is_empty()) {
+		Some(title) => ui::span(format!("“{title}”")).style("em").into(),
+		None => stencil_i18n::tr!("app_render.ask_commands_files", agent = agent).into(),
+	}
 }
 
 impl App {
@@ -110,10 +119,8 @@ impl App {
 		let usage = self.transcript.session.usage.as_ref();
 		let readonly =
 			self.agent.client.is_none() || self.sign_in.signed_out || self.agent.install.is_some();
-		let placeholder = stencil_i18n::tr!(
-			"app_render.ask_commands_files",
-			agent = self.launch.agent.name.as_str()
-		);
+		let placeholder =
+			placeholder(self.transcript.session.title.as_deref(), self.launch.agent.name.as_str());
 		let ghost = if modal {
 			String::new()
 		} else {
@@ -121,7 +128,7 @@ impl App {
 		};
 		let dock = dock::nodes(&dock::Dock {
 			composer: &self.draft.composer,
-			placeholder: &placeholder,
+			placeholder,
 			sendable: self.session.id.is_some() && !readonly,
 			readonly,
 			busy: age.map(|age| dock::Busy { label: &label, age }),

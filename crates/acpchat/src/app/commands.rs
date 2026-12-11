@@ -367,8 +367,7 @@ impl App {
 		}
 	}
 
-	/// Shift+Tab (Alt+M): the next session mode, else the mode option's next
-	/// value.
+	/// Alt+M: the next session mode, else the mode option's next value.
 	pub(super) fn cycle_mode(&mut self) {
 		if let Some(modes) = self
 			.session
@@ -382,7 +381,7 @@ impl App {
 		self.cycle_option(&acp::SessionConfigOptionCategory::Mode);
 	}
 
-	/// The thought level chip (Alt+T): its option's next value.
+	/// Shift+Tab, Alt+T, or the thought level chip: its option's next value.
 	pub(super) fn cycle_effort(&mut self) {
 		self.cycle_option(&acp::SessionConfigOptionCategory::ThoughtLevel);
 	}

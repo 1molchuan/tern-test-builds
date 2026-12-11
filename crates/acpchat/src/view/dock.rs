@@ -64,8 +64,8 @@ pub struct Busy<'a> {
 pub struct Dock<'a> {
 	/// The composer.
 	pub composer:    &'a Composer,
-	/// The placeholder.
-	pub placeholder: &'a str,
+	/// The placeholder (the session's title when named, else the ask hint).
+	pub placeholder: ui::Text,
 	/// Whether Tern may submit through the composer.
 	pub sendable:    bool,
 	/// Whether the composer is read-only (no session, signed out, exited).
@@ -154,7 +154,7 @@ fn agents(count: usize) -> Node<Msg> {
 		.into()
 }
 
-/// The working row: spinner, label, elapsed time and Stop.
+/// The working row: spinner, elapsed time, label and Stop.
 fn working(busy: &Busy<'_>) -> Node<Msg> {
 	ui::row()
 		.align("center")
@@ -167,6 +167,8 @@ fn working(busy: &Busy<'_>) -> Node<Msg> {
 				.style("starburst")
 				.tone("accent"),
 		)
+		.child(ui::elapsed().key("elapsed").age(busy.age).format("short"))
+		.child(ui::text("·").key("sep").role("omp.working.sep"))
 		.child(
 			ui::shimmer(ui::span(busy.label).style("muted"))
 				.key("label")
@@ -174,8 +176,6 @@ fn working(busy: &Busy<'_>) -> Node<Msg> {
 				.prop("palette", serde_json::json!({"high": "accent", "low": "dim", "mid": "muted"}))
 				.role("omp.working.label"),
 		)
-		.child(ui::text("·").key("sep").role("omp.working.sep"))
-		.child(ui::elapsed().key("elapsed").age(busy.age).format("short"))
 		.child(ui::row().grow(1.0).key("fill"))
 		.child(
 			ui::row()
@@ -303,7 +303,7 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 		.key("input")
 		.text(cx.composer.text.as_str())
 		.cursor(cx.composer.cursor)
-		.placeholder(cx.placeholder)
+		.placeholder(cx.placeholder.clone())
 		.sendable(cx.sendable)
 		.readonly(cx.readonly)
 		.prop("maxLines", 18)
@@ -563,5 +563,23 @@ mod tests {
 		assert_eq!(window_name("seven_day_opus"), "7d Opus");
 		assert_eq!(window_name("seven_day"), "7d");
 		assert_eq!(window_name("overage_monthly"), "overage monthly");
+	}
+
+	#[test]
+	fn working_row_orders_spinner_elapsed_sep_then_label() {
+		let row = working(&Busy { label: "Working", age: 2_400 });
+		let children: Vec<(&str, Option<&str>)> = row
+			.child_nodes()
+			.iter()
+			.map(|n| (n.kind(), n.props().get("role").and_then(serde_json::Value::as_str)))
+			.collect();
+		assert_eq!(children, [
+			("spinner", None),
+			("elapsed", None),
+			("text", Some("omp.working.sep")),
+			("shimmer", Some("omp.working.label")),
+			("row", None),
+			("row", Some("omp.working.stop")),
+		]);
 	}
 }
