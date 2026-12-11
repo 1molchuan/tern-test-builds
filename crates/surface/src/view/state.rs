@@ -107,8 +107,7 @@ impl State {
 			&& self.look.metrics == look
 			&& self.look.split_diffs == env.split_diffs
 			&& self.look.tab_width == env.tab_width
-			&& self.look.fold_work == env.fold_work
-			&& self.look.expand_thoughts == env.expand_thoughts
+			&& (self.look.fold_work, self.look.expand_thoughts) == env.transcript_folds(surface)
 			&& self.look.wrap_code == env.wrap_code
 			&& self.look.markdown == env.markdown_composer
 			&& self.look.chat == env.chat

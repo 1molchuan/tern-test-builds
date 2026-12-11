@@ -130,7 +130,6 @@
 use std::{
 	cmp::Reverse,
 	hash::{Hash, Hasher},
-	iter,
 	rc::Rc,
 };
 
@@ -153,7 +152,6 @@ use crate::{
 	icons,
 	kinds::{self, chips, md::Seat, media},
 	props::Props,
-	rewind,
 	text::{self, Span},
 	thoughts,
 	view::{self, Cx, State},
@@ -386,26 +384,6 @@ impl Head {
 			.collect();
 		(plan, held)
 	}
-
-	/// The run's blocks in order, each with whether the held steps' line
-	/// stands for it: every block of a step it holds whole, and those of a
-	/// thought it holds in part whose rails it holds ([`Step::covers`]).
-	fn blocks(&self) -> impl Iterator<Item = (&str, bool)> {
-		self
-			.steps
-			.iter()
-			.zip(self.plan().0)
-			.flat_map(|(step, Plan { show, held })| {
-				step.ids.iter().enumerate().map(move |(j, id)| {
-					let gone = match show {
-						Show::Gone => true,
-						Show::Inline => step.covers(j, held),
-						_ => false,
-					};
-					(id.as_str(), gone)
-				})
-			})
-	}
 }
 
 /// The pictures a run's reads showed (omp's `omp.reads` gallery), in boxes
@@ -550,18 +528,6 @@ impl More {
 	/// to take it out.
 	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, steps: &[Step], plan: &[Plan], held: usize) {
 		self.shown_row = held > 0 && plan.iter().any(|p| p.show != Show::Gone);
-		// The held steps' marks: the picked one may be among them.
-		let mut marks = steps
-			.iter()
-			.zip(plan)
-			.filter(|(_, p)| p.held > 0)
-			.map(|(s, _)| s.mark);
-		let mark = if marks.clone().any(|m| m == Some(Mark::Pick)) {
-			Some(Mark::Pick)
-		} else {
-			marks.all(|m| m == Some(Mark::Drop)).then_some(Mark::Drop)
-		};
-		wear(ui, self.el, mark.filter(|_| self.shown_row));
 		if !self.shown_row {
 			return;
 		}
@@ -855,100 +821,6 @@ struct Step {
 	/// thoughts read inline ([`Head::plan`]), and the rails it seats as one
 	/// ([`Seat`]).
 	bodies: Vec<Body>,
-	/// The rewind page's mark on what it stands for ([`Mark::step`]), which
-	/// its line wears.
-	mark:   Option<Mark>,
-}
-
-/// omp's rewind page mark (`mark`): the item the rewind continues from
-/// (`pick`, one per page), or one it drops. A step's line wears its step's
-/// mark as `data-mark`, as the blocks do, so folded work reads picked or
-/// dropped like the rest of the page; a head wears `drop` when every step of
-/// its run is dropped, and the held steps' line `pick` when it holds the
-/// picked one. The runs stay as they are: stepping moves marks, not lines.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mark {
-	Pick,
-	Drop,
-}
-
-impl Mark {
-	/// `node`'s own mark, if any.
-	fn of(node: &Node) -> Option<Self> {
-		match Props(node.props()).str("mark")? {
-			"pick" => Some(Self::Pick),
-			"drop" => Some(Self::Drop),
-			_ => None,
-		}
-	}
-
-	/// The mark of `step`: `pick` when anything it stands for is picked,
-	/// `drop` when everything is dropped. A block counts by its own mark, a
-	/// reply without one by its thought sections' (omp marks those one by
-	/// one); the blocks a step only carries count when omp marks them.
-	fn step(doc: &Document, step: &Step) -> Option<Self> {
-		let mut dropped = None;
-		let mut count = |mark: Option<Self>, first: bool| match mark {
-			Some(Self::Pick) => true,
-			Some(Self::Drop) => {
-				dropped = dropped.or(Some(true));
-				false
-			},
-			None => {
-				if first {
-					dropped = Some(false);
-				}
-				false
-			},
-		};
-		for (i, node) in step.ids.iter().filter_map(|id| doc.get(id)).enumerate() {
-			let own = Self::of(node);
-			let mut thoughts = doc
-				.children(node)
-				.filter(|k| view::is_thought(k))
-				.peekable();
-			if own.is_some() || thoughts.peek().is_none() {
-				if count(own, i == 0) {
-					return Some(Self::Pick);
-				}
-			} else if thoughts.any(|t| count(Self::of(t), i == 0)) {
-				return Some(Self::Pick);
-			}
-		}
-		dropped.unwrap_or_default().then_some(Self::Drop)
-	}
-
-	/// Whether `node` wears the pick, or one of its parts does (omp marks a
-	/// reply's parts one by one).
-	fn picked(doc: &Document, node: &Node) -> bool {
-		iter::once(node)
-			.chain(doc.children(node))
-			.any(|n| Self::of(n) == Some(Self::Pick))
-	}
-
-	/// What a run's head wears: `drop` when every step is dropped.
-	fn head(steps: &[Step]) -> Option<Self> {
-		steps
-			.iter()
-			.all(|s| s.mark == Some(Self::Drop))
-			.then_some(Self::Drop)
-	}
-
-	/// Its `data-mark` value.
-	const fn name(self) -> &'static str {
-		match self {
-			Self::Pick => "pick",
-			Self::Drop => "drop",
-		}
-	}
-}
-
-/// Sets `el`'s `data-mark` to `mark`, or takes it off.
-fn wear<A: 'static>(ui: &mut Ui<A>, el: NodeId, mark: Option<Mark>) {
-	match mark {
-		Some(m) => ui.set_attr(el, "data-mark", m.name()),
-		None => ui.remove_attr(el, "data-mark"),
-	}
 }
 
 /// A thought step's body (an `md` right under a thought section, which
@@ -1583,7 +1455,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, region: NodeId, changed: &[String], un
 
 /// Finds runs again from the last safe boundary and updates only changed heads.
 fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
-	let fold = cx.env.fold_work;
+	let fold = cx.st.look.fold_work;
 	let force = cx.st.look.force;
 	let blocks = &mut cx.st.transcript.blocks;
 	let stale = blocks.stale_from.take();
@@ -1674,7 +1546,7 @@ fn forget_tail<A: HasUi>(
 	for Checkpoint { key, .. } in old {
 		let next = keep.get(key.as_str()).copied();
 		let head = &cx.st.transcript.folds[key];
-		if !force && next.is_some_and(|run| head.draws(run, cx.env.expand_thoughts)) {
+		if !force && next.is_some_and(|run| head.draws(run, cx.st.look.expand_thoughts)) {
 			continue;
 		}
 		marked.extend(
@@ -1760,7 +1632,7 @@ fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
 		cx.st.transcript.folds.insert(key.to_owned(), head);
 	}
 	let head = cx.st.transcript.folds.get_mut(key).unwrap();
-	let inline = cx.env.expand_thoughts;
+	let inline = cx.st.look.expand_thoughts;
 	if head.draws(&run, inline) {
 		return;
 	}
@@ -1775,15 +1647,10 @@ fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
 		head.opens.retain(|id, _| firsts.contains(id.as_str()));
 		head.steps = run.steps;
 		spot_changed = head.spot.draw(cx.ui, Spot::total(&head.steps));
-		let mark = Mark::head(&head.steps);
-		for el in [head.el, head.shots.el] {
-			wear(cx.ui, el, mark);
-		}
 		for step in &head.steps {
 			let Some(line) = head.lines.get_mut(&step.ids[0]) else {
 				continue;
 			};
-			wear(cx.ui, line.el, step.mark);
 			if let Some(body) = &mut line.body {
 				draw(cx.ui, line.el, body, step);
 			}
@@ -1938,9 +1805,8 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 	for i in first..head.steps.len() {
 		let step = &head.steps[i];
 		if i == first || missing(cx, &head, step) {
-			let (id, mark) = (step.ids[0].clone(), step.mark);
+			let id = step.ids[0].clone();
 			let line = line(cx, &key, &id);
-			wear(cx.ui, line.el, mark);
 			head.lines.insert(id, line);
 		}
 	}
@@ -2258,49 +2124,6 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 	head.opened.insert(head.steps[i].ids[0].clone());
 	refold(ui, st, &key);
 	true
-}
-
-/// The painted line standing for the rewind pick and the wire node that mounts
-/// it. An open step shows the picked node itself; navigation never changes a
-/// fold's disclosure.
-pub(crate) fn picked_line(st: &State) -> Option<(&str, Option<NodeId>)> {
-	st.transcript.folds.values().find_map(|head| {
-		let i = head.steps.iter().position(|s| s.mark == Some(Mark::Pick))?;
-		let Plan { show, held } = head.plan().0[i];
-		if held > 0 {
-			return Some((head.steps[0].at.as_str(), Some(head.more.el)));
-		}
-		let step = &head.steps[i];
-		(show == Show::Line).then(|| (step.at.as_str(), head.lines.get(&step.ids[0]).map(|l| l.el)))
-	})
-}
-
-/// Where ↑ (`up`) or ↓ takes omp's rewind page while its pick is among the
-/// steps a head holds in one line (`+58`): the node a click on picks the
-/// item before the line, or the first the run shows after it, so one press
-/// passes every step the line holds ([`rewind::skip_held`]). `None` when the
-/// pick is elsewhere or nothing there takes a pick.
-pub(crate) fn past_held<'d>(st: &State, doc: &'d Document, up: bool) -> Option<&'d Node> {
-	st.transcript.folds.values().find_map(|head| {
-		let mut blocks = head
-			.blocks()
-			.filter_map(|(id, gone)| Some((doc.get(id)?, gone)))
-			.peekable();
-		let mut first = None;
-		let mut picked = false;
-		while let Some((node, _)) = blocks.next_if(|&(_, gone)| gone) {
-			first.get_or_insert(node);
-			picked |= Mark::picked(doc, node);
-		}
-		if !picked {
-			return None;
-		}
-		if up {
-			rewind::before(doc, first?)
-		} else {
-			blocks.find_map(|(node, _)| rewind::item(doc, node, true))
-		}
-	})
 }
 
 /// Marks the blocks of the run at `key` as its head shows them, and its
@@ -2897,19 +2720,8 @@ fn runs(
 	}
 	for (i, id) in ids.iter().enumerate().skip(from) {
 		let node = doc.get(id);
-		// A toast shows over the view, and omp's rewind fork marker beside
-		// it: the fold passes over them, as over nothing.
-		if node.is_some_and(|n| n.kind() == Kind::Toast || crate::rewind::is_fork(n)) {
-			continue;
-		}
-		// omp's rewind caption over the answer ending a run stands aside:
-		// the run still ends at that answer, its duration read to it.
-		if node.is_some_and(crate::rewind::is_caption)
-			&& ids
-				.get(i + 1)
-				.and_then(|next| doc.get(next))
-				.is_some_and(|next| answer(doc, next))
-		{
+		// A toast shows over the transcript, not in the run.
+		if node.is_some_and(|n| n.kind() == Kind::Toast) {
 			continue;
 		}
 		let work = node.and_then(|n| work(doc, n));
@@ -3086,7 +2898,6 @@ impl Step {
 			spot: None,
 			live: false,
 			bodies: Vec::new(),
-			mark: None,
 		}
 	}
 
@@ -3288,10 +3099,7 @@ fn close(
 		cur.clear();
 		return;
 	}
-	let mut steps = std::mem::take(cur);
-	for step in &mut steps {
-		step.mark = Mark::step(doc, step);
-	}
+	let steps = std::mem::take(cur);
 	// From the first step's start (past events: the agent's work starts
 	// it) to where the last ended, or to the answer's start when later
 	// (the thoughts opening the answer, the run's last step then, end past

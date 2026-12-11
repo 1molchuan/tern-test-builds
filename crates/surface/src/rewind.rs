@@ -5,7 +5,7 @@
 //! omp drives the page by keys: ↑/↓ step every target, ←/→ step user turns
 //! (at a fork they only slide between branches), Enter rewinds, Escape
 //! cancels. A turn where the conversation branches carries omp's mark
-//! (`omp.rewind.fork`, [`is_fork`]), drawn in the gutter beside it.
+//! (`omp.rewind.fork`), drawn in the gutter beside it.
 //! The phone presses those keys for it ([`Output::Press`]) from two decos:
 //!
 //! - The pad, `div.sf-deco.sf-rw-pad` leading the dock's `omp.rewind.bar`: ⌃ ⌄
@@ -47,14 +47,14 @@ use stencil_term::{
 	surface::part::{self, Chat},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, Modifiers, NodeId, Tag, Ui};
+use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 
 use crate::{
-	Haptic, Output, fold,
+	Haptic, Output,
 	kinds::chips,
 	props::Props,
 	text,
-	view::{Cx, State, queue_act},
+	view::{Cx, State},
 };
 
 /// The page's `o` role.
@@ -67,9 +67,6 @@ const STRIP: &str = "omp.rewind.strip";
 const BRANCH: &str = "omp.rewind.branch";
 /// A branch column's caption: `⑂ i/n · label`.
 const HEAD: &str = "omp.rewind.branch.head";
-/// The caption over the turn the page continues from ("Continue from
-/// here · …"), in `main`.
-const HERE: &str = "omp.rewind.here";
 /// The mark beside a turn where the conversation branches (`⑂₃`), in
 /// `main` right before the turn's first block.
 const FORK: &str = "omp.rewind.fork";
@@ -90,8 +87,7 @@ pub struct Rewind {
 	pub(crate) picked: Option<String>,
 	/// The document version the pick and fork were read at.
 	seen:              u64,
-	/// A stepper pressed since the last sync, which presses its key there
-	/// unless [`skip_held`] steps instead.
+	/// A stepper pressed since the last sync, which forwards its key to omp.
 	stepped:           Option<Dir>,
 	/// The pad in the bar.
 	pad:               Option<Pad>,
@@ -177,7 +173,7 @@ pub fn slide(from: usize, to: usize) -> Vec<Key> {
 /// Keeps the pad and the pills in step with the page; true when the DOM
 /// changed.
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let page = cx.surface.role() == Some(PAGE);
+	let page = is_page(cx.surface);
 	let on = cx.env.phone && page;
 	let doc = cx.doc();
 	let fork = doc
@@ -218,11 +214,8 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.and_then(|dock| find(doc, dock, &|n: &Node| role(n) == Some(BAR)));
 	if let Some(dir) = cx.st.chrome.rewind.stepped.take() {
 		let key = step(dir, cx.st.chrome.rewind.every, cx.st.chrome.rewind.fork);
-		// A skip's pick plays its own tick ([`crate::hold::feel`]).
-		if !(matches!(key, Key::Up | Key::Down) && skip_held(cx.st, cx.surface, key == Key::Up)) {
-			cx.st.out.push(Output::Press(vec![key]));
-			cx.st.out.push(Output::Haptic(Haptic::Selection));
-		}
+		cx.st.out.push(Output::Press(vec![key]));
+		cx.st.out.push(Output::Haptic(Haptic::Selection));
 	}
 	sync_forks(cx, page);
 	sync_pad(cx, bar) | sync_pills(cx, strip) | sync_deck(cx, fork)
@@ -235,7 +228,7 @@ fn sync_forks<A: HasUi>(cx: &mut Cx<'_, A>, page: bool) {
 	let Some(main) = doc.get("main").filter(|_| page) else {
 		return;
 	};
-	for mark in doc.children(main).filter(|n| is_fork(n)) {
+	for mark in doc.children(main).filter(|n| role(n) == Some(FORK)) {
 		let Some(el) = cx.st.nodes.get(mark.id()).map(|m| m.el) else {
 			continue;
 		};
@@ -593,72 +586,10 @@ fn role(n: &Node) -> Option<&str> {
 	Props(n.props()).str("role")
 }
 
-/// Whether `block` is the page's caption over the turn it continues from
-/// ([`HERE`]): it annotates the block after it, which the work fold
-/// ([`crate::fold`]) reads through to when that block answers a run.
-pub fn is_caption(block: &Node) -> bool {
-	role(block) == Some(HERE)
-}
-
-/// Whether `block` is the page's mark beside a turn where the conversation
-/// branches ([`FORK`]): it draws in the gutter, so the work fold
-/// ([`crate::fold`]) passes over it.
-pub fn is_fork(block: &Node) -> bool {
-	role(block) == Some(FORK)
-}
-
-/// Where ↑ (`up`) or ↓ takes the page while its pick is among the steps a
-/// work fold holds in one line (`+58`): the node whose click picks the item
-/// past the line ([`fold::past_held`]), where omp would step through every
-/// step it holds, a press each. `None` off the page or elsewhere on it: the
-/// key is omp's.
-pub fn past_held<'d>(st: &State, surface: &'d Surface, up: bool) -> Option<&'d Node> {
-	if surface.role() != Some(PAGE) {
-		return None;
-	}
-	fold::past_held(st, surface.doc(), up)
-}
-
-/// Takes ↑ (`up`) or ↓ where [`past_held`] has a node: picks it on the next
-/// sync. False when the key is omp's.
-pub fn skip_held(st: &mut State, surface: &Surface, up: bool) -> bool {
-	let Some(node) = past_held(st, surface, up) else {
-		return false;
-	};
-	queue_act(st, node.id(), None, PICK, Modifiers::default());
-	true
-}
-
-/// The node whose click picks the item right before `node`: the nearest
-/// earlier sibling taking a pick ([`item`], its last part), of `node` or of
-/// its nearest ancestor under `main` that has one.
-pub fn before<'d>(doc: &'d Document, mut node: &'d Node) -> Option<&'d Node> {
-	while node.id() != "main" {
-		let parent = doc.get(node.parent()?)?;
-		let kids: Vec<&Node> = doc.children(parent).collect();
-		let at = kids.iter().position(|k| k.id() == node.id())?;
-		if let Some(found) = kids[..at].iter().rev().find_map(|k| item(doc, k, false)) {
-			return Some(found);
-		}
-		node = parent;
-	}
-	None
-}
-
-/// The node of `node` whose click picks its first item (`first`) or its
-/// last: that part of a reply taking a pick, else `node` when it takes one.
-pub fn item<'d>(doc: &'d Document, node: &'d Node, first: bool) -> Option<&'d Node> {
-	let mut parts = doc.children(node).filter(|k| picks(k));
-	let part = if first { parts.next() } else { parts.last() };
-	part.or_else(|| picks(node).then_some(node))
-}
-
-/// Whether a click on `node` moves the page's pick ([`PICK`]).
-fn picks(node: &Node) -> bool {
-	Props(node.props())
-		.obj("actions")
-		.and_then(|a| a.str("click"))
-		== Some(PICK)
+/// Rewind shows the individual transcript items that omp can select, not folded
+/// summaries.
+pub(crate) fn is_page(surface: &Surface) -> bool {
+	surface.role() == Some(PAGE)
 }
 
 fn picked(node: &Node) -> bool {

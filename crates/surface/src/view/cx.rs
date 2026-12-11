@@ -190,7 +190,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	/// one only when its thinking is hidden (Ctrl+T), which Tern's setting
 	/// must not undo.
 	pub fn held_open(&self, node: &Node) -> bool {
-		self.env.expand_thoughts
+		self.st.look.expand_thoughts
 			&& node.kind() == Kind::Section
 			&& is_thought(node)
 			&& !hidden_thought(node)

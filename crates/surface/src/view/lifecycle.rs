@@ -284,15 +284,16 @@ impl View {
 		}
 		// `main` heads and folds its runs while rendering: a new choice
 		// redraws it and measures it again.
-		if st.look.fold_work != env.fold_work {
-			st.look.fold_work = env.fold_work;
+		let (fold_work, expand_thoughts) = env.transcript_folds(surface);
+		if st.look.fold_work != fold_work {
+			st.look.fold_work = fold_work;
 			st.look.force = true;
 			changed = true;
 		}
 		// Thoughts take their foldability while rendering: a new choice
 		// redraws them.
-		if st.look.expand_thoughts != env.expand_thoughts {
-			st.look.expand_thoughts = env.expand_thoughts;
+		if st.look.expand_thoughts != expand_thoughts {
+			st.look.expand_thoughts = expand_thoughts;
 			st.look.force = true;
 			changed = true;
 		}
@@ -359,7 +360,7 @@ impl View {
 			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-md-theme", env.theme_markdown);
-			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
+			ui.toggle_class(el, "sf-thoughts-open", expand_thoughts);
 			ui.toggle_class(el, "sf-wrap-code", env.wrap_code);
 			ui.toggle_class(el, "sf-fresh", st.composer.fresh);
 			ui.toggle_class(el, "sf-compact", env.compact);

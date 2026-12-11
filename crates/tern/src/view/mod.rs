@@ -1788,7 +1788,6 @@ impl TermHost for Tern {
 			|| keys::kept(self, press)
 			|| keys::closes_popover(self, press)
 			|| surface::leaves_agent(self, press)
-			|| surface::skips_held(self, press)
 			// A chat's web page has the keyboard: no key is the program's.
 			|| surface::web_focused(self)
 	}

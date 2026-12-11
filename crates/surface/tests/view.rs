@@ -14069,177 +14069,66 @@ fn opening_a_step_keeps_a_tools_preview_and_folding_it_back_closes_what_its_butt
 }
 
 #[test]
-fn the_rewind_caption_over_a_runs_answer_leaves_its_time_and_over_a_step_splits_it() {
-	let caption = json!({"id": "here", "k": "text", "p": {"role": "omp.rewind.here",
-		"spans": [{"t": "Continue from here"}]}});
-	let answer = json!({"id": "a", "k": "col", "p": {"role": "omp.assistant", "at": 9_500}, "c": [
-		{"id": "a.md", "k": "md", "p": {"text": "Done."}},
-	]});
-	let mut first = bash("t0", "Build it", "done");
-	first["p"]["at"] = json!(1_000);
+fn rewind_opens_work_and_picks_its_items_individually() {
 	let mut pane = Pane::new();
 	pane.work = true;
-	pane.main(&[
-		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
-		first.clone(),
-		bash("t1", "Test it", "done"),
-		caption.clone(),
-		answer.clone(),
-	]);
-	let heads = with_class(&pane, "sf-work-head");
-	assert_eq!(heads.len(), 1);
-	let label = pane.child_text(heads[0], "sf-work-label");
-	assert!(label.ends_with("8.5s"), "timed to the answer under the caption: {label}");
-	let mut pane = Pane::new();
-	pane.work = true;
-	pane.main(&[
-		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
-		first,
-		bash("t1", "Test it", "done"),
-		caption,
-		bash("t2", "Ship it", "done"),
-		bash("t3", "Tag it", "done"),
-		answer,
-	]);
-	assert_eq!(with_class(&pane, "sf-work-head").len(), 2, "the picked step starts a run");
-}
-
-#[test]
-fn rewind_marks_reach_the_folded_work_without_regrouping_it() {
-	let marked = |mut block: Value, mark: &str| {
-		block["p"]["mark"] = json!(mark);
-		block
-	};
-	// The heads' and lines' marks, in the order they stand.
-	let marks = |pane: &Pane, class: &str| -> Vec<Option<String>> {
-		let ui = &pane.app.ui;
-		ui.children(pane.region())
-			.iter()
-			.filter(|&&c| ui.has_class(c, class))
-			.map(|&c| attr(pane, c, "data-mark"))
-			.collect()
-	};
-	let pick = Some("pick".to_owned());
-	let drop = Some("drop".to_owned());
-	// A thought-only reply: omp marks its thought section, not the reply.
-	let thinking = |id: &str, mark: Option<&str>| {
-		let mut t = thought(&format!("{id}.t"), "omp.thinking", "Weighing it.");
-		if let Some(m) = mark {
-			t["p"]["mark"] = json!(m);
-		}
-		json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": [t]})
-	};
-	let mut pane = Pane::new();
-	pane.work = true;
-	pane.main(&[
-		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
-		bash("t0", "Build it", "done"),
-		thinking("r1", Some("pick")),
-		marked(bash("t1", "Test it", "done"), "drop"),
-		marked(bash("t2", "Ship it", "done"), "drop"),
-		marked(answer("a"), "drop"),
-	]);
-	assert_eq!(marks(&pane, "sf-work-head"), [None], "one run, its head no mark's");
-	assert_eq!(work_lines(&pane).len(), 4);
-	assert_eq!(marks(&pane, "sf-work-line"), [None, pick.clone(), drop.clone(), drop.clone()]);
-	// omp moves the pick up onto the first call: the lines stay, their marks
-	// move, and a run whose every step is dropped dims its head too.
-	pane.frame(json!([
-		["set", "t0", {"mark": "pick"}],
-		["set", "r1.t", {"mark": "drop"}],
-	]));
-	pane.sync();
-	assert_eq!(work_lines(&pane).len(), 4);
-	assert_eq!(marks(&pane, "sf-work-line"), [
-		pick.clone(),
-		drop.clone(),
-		drop.clone(),
-		drop.clone()
-	]);
-	pane.frame(json!([["set", "t0", {"mark": "drop"}], ["set", "q", {"mark": "pick"}]]));
-	pane.sync();
-	assert_eq!(marks(&pane, "sf-work-head"), std::slice::from_ref(&drop));
-
-	// A run holding steps behind its head: the held steps' line wears the
-	// pick when it holds the picked one.
-	let mut pane = Pane::new();
-	pane.work = true;
-	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
-	for i in 0..8 {
-		let mark = match i {
-			1 => Some("pick"),
-			0 => None,
-			_ => Some("drop"),
-		};
-		let call = bash(&format!("t{i}"), &format!("Step {i}"), "done");
-		blocks.push(match mark {
-			Some(m) => marked(call, m),
-			None => call,
-		});
-	}
-	blocks.push(marked(answer("a"), "drop"));
+	pane.thoughts = false;
+	let mut blocks: Vec<_> = (0..8)
+		.map(|i| {
+			let mut call = bash(&format!("t{i}"), &format!("Step {i}"), "done");
+			call["p"]["actions"] = json!({"click":"rewind-pick"});
+			call
+		})
+		.collect();
+	let mut thinking =
+		thought("thought", "omp.thinking", "**First**\n\nSome detail.\n\n**Second**\n\nMore detail.");
+	thinking["p"]["mark"] = json!("pick");
+	thinking["p"]["actions"] = json!({"click":"rewind-pick"});
+	blocks.push(json!({"id":"reply","k":"col","p":{"role":"omp.assistant"},"c":[thinking,
+		{"id":"answer","k":"md","p":{"text":"Done."}}]}));
 	pane.main(&blocks);
-	assert_eq!(marks(&pane, "sf-work-more"), [pick]);
-	assert!(marks(&pane, "sf-work-line").iter().all(|m| *m == drop), "the lines shown are dropped");
-}
+	assert!(!all(&pane, ".sf-work-more").is_empty(), "the live chat groups its work");
 
-#[test]
-fn rewind_steps_past_the_held_steps_line_in_one_press() {
-	let pickable = |mut block: Value, mark: Option<&str>| {
-		block["p"]["actions"] = json!({"click": "rewind-pick"});
-		if let Some(m) = mark {
-			block["p"]["mark"] = json!(m);
-		}
-		block
-	};
-	let mut pane = Pane::new();
-	pane.work = true;
 	pane
 		.screen
-		.feed(&apc("o", &json!({"id": "s2", "mode": "screen", "role": "omp.rewind"})));
-	// Eight calls: the head holds the first three in one line, the pick on
-	// the second of them.
-	let mut blocks = vec![pickable(json!({"id": "q", "k": "md", "p": {"text": "Why?"}}), None)];
-	for i in 0..8 {
-		let mark = match i {
-			0 => None,
-			1 => Some("pick"),
-			_ => Some("drop"),
-		};
-		blocks.push(pickable(bash(&format!("t{i}"), &format!("Step {i}"), "done"), mark));
-	}
-	blocks.push(pickable(answer("a"), Some("drop")));
+		.feed(&apc("o", &json!({"id":"s2","mode":"screen","role":"omp.rewind"})));
 	pane.screen.feed(&apc(
 		"f",
-		&json!({"sf": "s2", "s": 1, "ops": [["add", "main", "s2", null,
-			{"id": "main", "k": "col", "c": blocks}]]}),
-	));
-	pane.sync();
-	assert_eq!(pane.child_text(all(&pane, ".sf-work-more")[0], "sf-work-more-count"), "+3");
-	let picked = |pane: &mut Pane, up: bool| -> Option<String> {
-		let surface = pane.screen.surfaces().live().expect("the page");
-		if !pane.view.skip_held(surface, up) {
-			return None;
-		}
-		pane.sync();
-		let events = pane.events();
-		assert_eq!(events.len(), 1, "{events:?}");
-		assert_eq!(events[0]["act"], "rewind-pick");
-		events[0]["id"].as_str().map(str::to_owned)
-	};
-	assert_eq!(picked(&mut pane, true).as_deref(), Some("q"), "↑ picks the prompt above the line");
-	assert_eq!(picked(&mut pane, false).as_deref(), Some("t3"), "↓ picks the first step shown");
-	// On a step the run shows, the keys are omp's.
-	pane.screen.feed(&apc(
-		"f",
-		&json!({"sf": "s2", "s": 2, "ops": [
-			["set", "t1", {"mark": null}],
-			["set", "t3", {"mark": "pick"}],
+		&json!({"sf":"s2","s":1,"ops":[
+			["add","main","s2",null,{"id":"main","k":"col","c":blocks}]
 		]}),
 	));
 	pane.sync();
-	assert_eq!(picked(&mut pane, true), None);
-	assert_eq!(picked(&mut pane, false), None);
+	assert!(all(&pane, ".sf-work-more, .sf-work-head").is_empty());
+	let picks = |pane: &Pane| all(pane, "[data-mark='pick']");
+	assert_eq!(picks(&pane), [pane.el("thought").unwrap()]);
+	let body = pane.el("thought/body").unwrap();
+	assert!(pane.app.ui.rect(body).h > 0.0, "the recorded thought reads open");
+	pane.click(body);
+	pane.sync();
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|e| e["act"] == "rewind-pick" && e["id"] == "thought")
+	);
+
+	// A call that the live chat hid behind +N is a pickable target in rewind.
+	pane.click_id("t1");
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|e| e["act"] == "rewind-pick" && e["id"] == "t1")
+	);
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf":"s2","s":2,"ops":[
+			["set","thought",{"mark":"drop"}],["set","t1",{"mark":"pick"}]
+		]}),
+	));
+	pane.sync();
+	assert_eq!(picks(&pane), [pane.el("t1").unwrap()]);
 }
 
 #[test]

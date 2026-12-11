@@ -195,21 +195,6 @@ impl View {
 		self.pop(surface, 1)
 	}
 
-	/// Whether ↑ (`up`) or ↓ is [`View::skip_held`]'s rather than the
-	/// program's: omp's rewind page has its pick among the steps a work fold
-	/// holds in one line (`+58`).
-	pub fn skips_held(&self, surface: &Surface, up: bool) -> bool {
-		crate::rewind::past_held(&self.st.borrow(), surface, up).is_some()
-	}
-
-	/// Takes ↑ (`up`) or ↓ when [`View::skips_held`] says so: picks the item
-	/// past the held steps' line on the next sync, one press passing every
-	/// step it holds where omp steps them one a press. Whether it took the
-	/// key.
-	pub fn skip_held(&mut self, surface: &Surface, up: bool) -> bool {
-		crate::rewind::skip_held(&mut self.st.borrow_mut(), surface, up)
-	}
-
 	/// Whether a plain Escape, or a second ← in a row, takes omp from the
 	/// subagent it shows back to its main session, as its viewing row offers
 	/// (`esc main`) and omp's own Esc and ←← do on an empty draft: omp shows

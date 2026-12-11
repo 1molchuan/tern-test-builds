@@ -521,6 +521,16 @@ pub struct Env<'a, A: 'static> {
 }
 
 impl<A: 'static> Env<'_, A> {
+	/// Effective work folding and thought expansion: rewind exposes every
+	/// selectable item.
+	fn transcript_folds(&self, surface: &Surface) -> (bool, bool) {
+		if crate::rewind::is_page(surface) {
+			(false, true)
+		} else {
+			(self.fold_work, self.expand_thoughts)
+		}
+	}
+
 	/// The regions' CSS `zoom`: the interface's font size over
 	/// [`DESIGN_FONT`].
 	pub fn zoom(&self) -> f32 {
@@ -1598,40 +1608,40 @@ pub struct Host {
 pub(crate) struct Look {
 	/// Font, interface font, cell and advance (1/100 px) the DOM was drawn
 	/// with.
-	metrics:              (u32, u32, u32, u32, u32),
+	metrics: (u32, u32, u32, u32, u32),
 	/// Whether the next pass re-renders every node (look changed).
-	pub(crate) force:     bool,
+	pub(crate) force: bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
-	split_diffs:          bool,
+	split_diffs: bool,
 	/// [`Env::tab_width`] the DOM was drawn with.
 	pub(crate) tab_width: u8,
-	/// [`Env::fold_work`] the DOM was drawn with.
-	fold_work:            bool,
-	/// [`Env::expand_thoughts`] the DOM was drawn with.
-	expand_thoughts:      bool,
+	/// The effective work and thought policies for this surface
+	/// ([`Env::transcript_folds`]).
+	pub(crate) fold_work: bool,
+	pub(crate) expand_thoughts: bool,
 	/// [`Env::thought_lines`] the regions carry (`--sf-step-lines`).
-	thought_lines:        u8,
+	thought_lines: u8,
 	/// [`Env::wrap_code`] the DOM was drawn with.
-	wrap_code:            bool,
+	wrap_code: bool,
 	/// [`Env::markdown_composer`] the DOM was drawn with.
-	markdown:             bool,
+	markdown: bool,
 	/// [`Env::chat`] the DOM was drawn with.
-	chat:                 Chat,
+	chat: Chat,
 	/// The chat style the regions carry: [`Env::chat`] while the surface is
 	/// chat-styled ([`Surface::chat_styled`]), else none.
-	skin:                 Option<Chat>,
+	skin: Option<Chat>,
 	/// [`Env::chat_width`] the DOM was drawn with.
-	chat_width:           ChatWidth,
+	chat_width: ChatWidth,
 	/// [`Env::intro`] the DOM was drawn with.
-	intro:                Intro,
+	intro: Intro,
 	/// [`Env::settings_window`] the DOM was drawn with.
-	settings_window:      bool,
+	settings_window: bool,
 	/// [`Env::compact`] the DOM was drawn with.
-	compact:              bool,
+	compact: bool,
 	/// [`Env::run_code`] the DOM was drawn with.
-	run_code:             bool,
+	run_code: bool,
 	/// [`Env::native_output`] the DOM was drawn with.
-	native_output:        bool,
+	native_output: bool,
 }
 
 /// What the last sync drew from besides the look: the surface's identity
@@ -1862,8 +1872,7 @@ enum Pin {
 }
 
 impl Scrolling {
-	/// Bring the new rewind outline into view after the work fold and virtual
-	/// window settle.
+	/// Bring the new rewind outline into view once its block is mounted.
 	pub(crate) fn follow_pick(&mut self) {
 		self.pin = Some(Pin::RewindPick);
 	}

@@ -214,7 +214,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Draws a spinner (see the module docs).
 fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Mounted) {
-	let style = indicator_style(cx.doc(), node, p, cx.env.fold_work);
+	let style = indicator_style(cx.doc(), node, p, cx.st.look.fold_work);
 	let spans = p.text("label");
 	let ui = &mut *cx.ui;
 	let el = m.el;

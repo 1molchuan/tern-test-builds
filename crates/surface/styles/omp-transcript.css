@@ -2964,8 +2964,8 @@
 
 /* ---------- the rewind page (esc esc): omp's replayed transcript as a screen surface (`o` role omp.rewind),
    read like the live one. The item Enter continues from (a prompt, a thought, a tool call, a reply's text) is
-   `pick`: a dashed outline drawn around it, taking no room; what the rewind drops is `drop`, dimmed (the work
-   fold's lines wear their steps' marks). A turn where the conversation branches carries a ⑂ mark in the
+   `pick`: a dashed outline drawn around it, taking no room; what the rewind drops is `drop`, dimmed.
+   A turn where the conversation branches carries a ⑂ mark in the
    gutter; at the outlined fork the branches spread as a deck of cards in depth, the active one in front. */
 .sf-main[data-surface='omp.rewind'] {
 	padding: 18px 0 32px;
@@ -3008,22 +3008,9 @@
 		outline-offset: 3px;
 	}
 }
-/* a reply's text spans the reply as a tool's line spans the transcript; the work fold's lines stack flush
-   under their head, so theirs keeps inside the line */
+/* A picked reply part spans its reply. */
 .sf-region.sf-main[data-surface='omp.rewind'] [data-role='omp.assistant'] > [data-mark='pick'] {
 	align-self: stretch;
-}
-.sf-region.sf-main[data-surface='omp.rewind'] .sf-deco[data-mark='pick'] {
-	position: relative;
-	outline: none;
-	&::after {
-		content: '';
-		position: absolute;
-		inset: 1px -6px;
-		border: 1.5px dashed rgb(from var(--accent) r g b / 80%);
-		border-radius: var(--row-r);
-		pointer-events: none;
-	}
 }
 [data-role='omp.rewind.earlier'] {
 	align-self: center;

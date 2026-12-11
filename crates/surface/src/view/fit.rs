@@ -226,18 +226,16 @@ pub(super) fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let Some(pin) = cx.st.scrolling.pin.take() else {
 		return;
 	};
-	let node = |id: &str| cx.st.nodes.get(id).map(|m| m.el);
-	let (id, el, block) = match &pin {
-		Pin::Node(id, block) => (id.as_str(), node(id), *block),
+	let (id, block) = match &pin {
+		Pin::Node(id, block) => (id.as_str(), *block),
 		Pin::RewindPick => {
 			let Some(id) = cx.st.chrome.rewind.picked.as_deref() else {
 				return;
 			};
-			let (id, el) = fold::picked_line(cx.st).unwrap_or_else(|| (id, node(id)));
-			(id, el.filter(|&el| cx.ui.is_attached(el)), ScrollBlock::Nearest)
+			(id, ScrollBlock::Nearest)
 		},
 	};
-	if let Some(el) = el {
+	if let Some(el) = cx.st.nodes.get(id).map(|m| m.el) {
 		cx.ui.scroll_into_view(el, block);
 		return;
 	}
