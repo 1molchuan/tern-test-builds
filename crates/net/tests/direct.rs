@@ -242,9 +242,10 @@ async fn a_node_without_a_direct_path_stays_relayed() {
 fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey, candidates: Candidates) -> punch::Bound {
 	let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
 	let relaying = Relaying {
-		identity: RelayIdentity::of(key).with_legacy_until(u64::MAX),
-		target:   RelayTarget::new(relay.url()),
-		proxy:    ProxyMode::Off,
+		identity:   RelayIdentity::of(key).with_legacy_until(u64::MAX),
+		target:     RelayTarget::new(relay.url()),
+		proxy:      ProxyMode::Off,
+		user_agent: None,
 	};
 	let punch =
 		PunchConfig { stun_servers: Some(Vec::new()), portmap: false, ..PunchConfig::for_client() };

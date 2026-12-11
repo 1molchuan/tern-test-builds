@@ -70,6 +70,7 @@ use super::{
 	DEFAULT_PORT,
 	access::{self, Forward},
 	install, profile,
+	relay::user_agent,
 	service::Service,
 };
 use crate::daemon::identity::{self, sanitize};
@@ -724,6 +725,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			identity: RelayIdentity::of(&host),
 			target,
 			proxy: args.relay.proxy.clone(),
+			user_agent: Some(user_agent()),
 		});
 		// The link lives as long as the endpoint: until the service stops.
 		let punch::Bound { endpoint, link, direct, punch } = match gate::bind_dual_stack(

@@ -1853,6 +1853,7 @@ async fn probe_punch(args: ProbePunch) -> Result<ExitCode, Error> {
 		identity: RelayIdentity::of(&key),
 		target: relay.expect("probe-punch always selects a relay"),
 		proxy,
+		user_agent: None,
 	};
 	let opts = TlsOpts {
 		alpns:           vec![BENCH],

@@ -35,6 +35,7 @@ use std::{
 	time::Duration,
 };
 
+use http::HeaderValue;
 pub(crate) use link::Relayed;
 pub use link::{IncomingSignal, Reaching, RelayLink, SignalReject, SignalRejectKind, Stages};
 pub use proto::ProtoError;
@@ -192,17 +193,19 @@ impl fmt::Debug for RelayIdentity {
 	}
 }
 
-/// What an endpoint needs to be reachable through a relay: who it is, the
-/// relay, and the proxy to reach it through
+/// How an endpoint identifies itself and reaches its relay
 /// ([`crate::punch::bind`]).
 #[derive(Clone, Debug)]
 pub struct Relaying {
 	/// Who the endpoint's node is to the relay.
-	pub identity: RelayIdentity,
+	pub identity:   RelayIdentity,
 	/// The relay.
-	pub target:   RelayTarget,
+	pub target:     RelayTarget,
 	/// The proxy the relay is reached through.
-	pub proxy:    ProxyMode,
+	pub proxy:      ProxyMode,
+	/// The application's `User-Agent` on WebSocket upgrades, if it identifies
+	/// itself.
+	pub user_agent: Option<HeaderValue>,
 }
 
 /// The first three groups of the IPv6 ULA prefix relayed peers' synthetic

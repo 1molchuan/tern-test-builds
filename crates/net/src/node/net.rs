@@ -263,6 +263,7 @@ impl Net {
 			identity: RelayIdentity::of(&key).with_legacy_until(cfg.legacy_until),
 			target,
 			proxy,
+			user_agent: None,
 		});
 		let punch::Bound { endpoint, link: relay, direct, punch } =
 			bind_endpoint(server, cfg.direct, relaying, cfg.candidates, cfg.punch)?;

@@ -163,9 +163,7 @@ pub fn bind(
 ) -> io::Result<Bound> {
 	let local = socket.local_addr()?;
 	let link = relaying
-		.map(|Relaying { identity, target, proxy }| {
-			RelayLink::start(identity, target, proxy, local.is_ipv6())
-		})
+		.map(|relaying| RelayLink::start(relaying, local.is_ipv6()))
 		.transpose()
 		.map_err(io::Error::other)?;
 	let serving = server.is_some();

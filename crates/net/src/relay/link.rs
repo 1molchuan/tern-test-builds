@@ -44,7 +44,10 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use http::{HeaderValue, header::SEC_WEBSOCKET_PROTOCOL};
+use http::{
+	HeaderValue,
+	header::{SEC_WEBSOCKET_PROTOCOL, USER_AGENT},
+};
 use parking_lot::Mutex;
 use rustls::pki_types::ServerName;
 use stencil_cache::Lru;
@@ -59,7 +62,7 @@ use tokio_websockets::{ClientBuilder, Limits, MaybeTlsStream, Message, WebSocket
 use url::{Host, Url};
 
 use super::{
-	RelayError, RelayIdentity, RelayTarget,
+	RelayError, RelayIdentity, RelayTarget, Relaying,
 	proto::{
 		self, Frame, MAX_DATAGRAM, MAX_MESSAGE, MAX_SIGNAL, OFFER, PATH, PROTOCOL, PROTOCOL_V2,
 		PROTOCOL_V3, PROTOCOL_V4, max_send_to,
@@ -224,6 +227,8 @@ struct Shared {
 	target:     RelayTarget,
 	/// The proxy to reach it through.
 	proxy:      ProxyMode,
+	/// The caller's identification on WebSocket upgrades.
+	user_agent: Option<HeaderValue>,
 	/// Whether peers get IPv6 synthetic addresses (the endpoint is IPv6).
 	v6:         bool,
 	/// The TLS client configuration for the relay (`None`: an `http://`
@@ -607,8 +612,8 @@ impl Out {
 }
 
 impl RelayLink {
-	/// Starts the link of the node `identity` proves to `target`, through
-	/// `proxy`, for an endpoint of the IPv6 family when `v6` (its peers'
+	/// Starts the node's relay link with `relaying` for an endpoint of the
+	/// IPv6 family when `v6` (its peers'
 	/// synthetic addresses are of the same family). Runs on the current
 	/// tokio runtime; what [`crate::punch::bind`] starts for its endpoint.
 	///
@@ -616,12 +621,8 @@ impl RelayLink {
 	/// When the URL is not `https://host[:port]` (or `http://`), or no TLS
 	/// configuration can be made for it (no OS trust store, an unusable
 	/// certificate).
-	pub(crate) fn start(
-		identity: RelayIdentity,
-		target: RelayTarget,
-		proxy: ProxyMode,
-		v6: bool,
-	) -> Result<Self, RelayError> {
+	pub(crate) fn start(relaying: Relaying, v6: bool) -> Result<Self, RelayError> {
+		let Relaying { identity, target, proxy, user_agent } = relaying;
 		let tls = client_tls(&target)?;
 		let (inbound_tx, inbound_rx) = flume::bounded(INBOUND);
 		let (signals_tx, signals_rx) = flume::bounded(INBOUND_SIGNALS);
@@ -629,6 +630,7 @@ impl RelayLink {
 			identity,
 			target,
 			proxy,
+			user_agent,
 			v6,
 			tls,
 			table: Mutex::default(),
@@ -1337,15 +1339,18 @@ async fn link_up(
 	let bad = || RelayError::BadUrl(shared.target.url.clone());
 	let upgrade = |error| RelayError::Upgrade(Arc::new(error));
 	let scheme = if shared.tls.is_some() { "wss" } else { "ws" };
-	let (mut link, response) = ClientBuilder::new()
+	let mut request = ClientBuilder::new()
 		.uri(&format!("{scheme}://{authority}{PATH}"))
 		.map_err(|_| bad())?
 		.limits(Limits::default().max_payload_len(Some(MAX_MESSAGE)))
 		.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(OFFER))
-		.map_err(upgrade)?
-		.connect_on(stream)
-		.await
 		.map_err(upgrade)?;
+	if let Some(agent) = &shared.user_agent {
+		request = request
+			.add_header(USER_AGENT, agent.clone())
+			.map_err(upgrade)?;
+	}
+	let (mut link, response) = request.connect_on(stream).await.map_err(upgrade)?;
 	let chosen = response
 		.headers()
 		.get(SEC_WEBSOCKET_PROTOCOL)
@@ -1617,6 +1622,33 @@ pub(super) fn client_tls(
 mod tests {
 	use super::*;
 
+	#[tokio::test]
+	async fn a_node_identifies_its_application_only_when_configured() {
+		use tokio::net::TcpListener;
+		use tokio_websockets::ServerBuilder;
+
+		for user_agent in [Some(HeaderValue::from_static("test-client/1.2.3")), None] {
+			let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+			let url = format!("http://{}", listener.local_addr().expect("address"));
+			let relaying = Relaying {
+				identity:   RelayIdentity::ephemeral().expect("identity"),
+				target:     RelayTarget::new(url.parse().expect("relay URL")),
+				proxy:      ProxyMode::Off,
+				user_agent: user_agent.clone(),
+			};
+			let _link = RelayLink::start(relaying, false).expect("relay link");
+			let request = tokio::time::timeout(Duration::from_secs(5), async {
+				let (stream, _) = listener.accept().await.expect("connection");
+				let (request, _socket) = ServerBuilder::new().accept(stream).await.expect("upgrade");
+				request
+			})
+			.await
+			.expect("a relay upgrade");
+			assert_eq!(request.uri().path(), PATH);
+			assert_eq!(request.headers().get(USER_AGENT), user_agent.as_ref());
+		}
+	}
+
 	#[test]
 	fn failed_dials_back_off_to_about_a_minute_and_a_waiting_caller_to_the_quick_step() {
 		let secs = Duration::from_secs_f64;
@@ -1728,8 +1760,17 @@ mod tests {
 			let relay = LoopbackRelay::with(behaviour).await.expect("relay");
 			let identity = || RelayIdentity::ephemeral_until(u64::MAX).expect("key");
 			let (a_id, b_id) = (identity(), identity());
-			let a = RelayLink::start(a_id.clone(), relay.target(), ProxyMode::Off, false).expect("a");
-			let b = RelayLink::start(b_id, relay.target(), ProxyMode::Off, false).expect("b");
+			let start = |identity| {
+				let relaying = Relaying {
+					identity,
+					target: relay.target(),
+					proxy: ProxyMode::Off,
+					user_agent: None,
+				};
+				RelayLink::start(relaying, false).expect("relay link")
+			};
+			let a = start(a_id.clone());
+			let b = start(b_id);
 			a.wait_up(WITHIN).await.expect("a up");
 			b.wait_up(WITHIN).await.expect("b up");
 			while relay.registrations() < 2 {

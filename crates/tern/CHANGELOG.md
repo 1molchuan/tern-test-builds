@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Added a `Tern/<version>` User-Agent header to relay WebSocket upgrades
+
 ## 0.9.52
 
 ### Added

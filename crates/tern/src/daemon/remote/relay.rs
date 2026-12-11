@@ -30,6 +30,7 @@ use stencil_net::{
 	relay::{RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
 	tls,
 };
+use ureq::http::HeaderValue;
 
 use super::addresses;
 
@@ -124,6 +125,11 @@ pub(super) fn infra() -> Infra {
 	OVERRIDE.lock().clone().unwrap_or_else(Infra::stencil)
 }
 
+/// Identifies both Tern dialers and `tern remote serve` on node upgrades.
+pub(super) fn user_agent() -> HeaderValue {
+	HeaderValue::try_from(format!("Tern/{}", crate::VERSION)).expect("a valid Tern version header")
+}
+
 /// The process's client: made on first use (a fresh identity, no server
 /// role), on a thread and runtime of its own; later links and reconnects
 /// share it. Blocks until it is bound.
@@ -156,7 +162,12 @@ pub(super) fn client() -> Result<Client, String> {
 				return;
 			};
 			runtime.block_on(async move {
-				let relaying = Relaying { identity, target, proxy: infra.proxy.clone() };
+				let relaying = Relaying {
+					identity,
+					target,
+					proxy: infra.proxy.clone(),
+					user_agent: Some(user_agent()),
+				};
 				let made = bind(relaying).map(|(link, direct, punch)| Client {
 					runtime: tokio::runtime::Handle::current(),
 					link,
