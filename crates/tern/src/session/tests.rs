@@ -31,6 +31,26 @@ fn an_agent_guards_closing_only_mid_turn() {
 }
 
 #[test]
+fn a_starting_omp_holds_typing_until_it_shows_a_surface_or_draws_in_the_cells() {
+	let output = |bytes: &str| {
+		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+		let mut screen = stencil_term::Screen::with_config(80, 24, config);
+		screen.feed(bytes.as_bytes());
+		Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
+	};
+	let mut omp = Pane::new(1, PathBuf::from("/tmp"), None);
+	omp.commands.running = Some(Running { line: "omp".into(), started: Instant::now() });
+	omp.term = output("\x1b]133;C\x07");
+	assert!(omp.starting_chat(), "launched, nothing shown yet");
+	omp.term = output("\x1b]133;C\x07\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\"}\x1b\\");
+	assert!(!omp.starting_chat(), "its surface shows");
+	omp.term = output("\x1b]133;C\x07\x1b[?2026h\x1b[H> \x1b[?2026l");
+	assert!(!omp.starting_chat(), "its terminal interface draws in the cells");
+	omp.term = output("\x1b[?2026h$ \x1b[?2026l\x1b]133;C\x07");
+	assert!(omp.starting_chat(), "a frame the shell drew before the command started");
+}
+
+#[test]
 fn a_plugin_block_is_an_agent_only_as_a_chat_and_guards_closing_only_mid_work() {
 	let shown = |frames: &[&str]| {
 		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };

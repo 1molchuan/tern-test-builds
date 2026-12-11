@@ -460,9 +460,10 @@ pub fn send_kept(app: &mut Tern, id: u64) {
 }
 
 /// Whether pane `id`'s chat agent, starting, is not ready for `input`
-/// (`TermHost::grid_holds`): for nothing until it shows its surface
-/// ([`Pane::starting_chat`]), then for no Return until its prompt composer
-/// takes submissions ([`unsendable`]), as omp's drops one while it loads.
+/// (`TermHost::grid_holds`): for nothing until it shows its surface or draws
+/// in the cells instead ([`Pane::starting_chat`]), then for no Return until
+/// its prompt composer takes submissions ([`unsendable`]), as omp's drops one
+/// while it loads.
 /// Its grid holds what is typed after it too, so a Return goes after the
 /// text before it.
 pub fn holds(app: &mut Tern, id: u64, input: Sending<'_>) -> bool {

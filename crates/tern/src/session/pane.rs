@@ -547,8 +547,10 @@ impl Pane {
 
 	/// Whether a chat agent is starting in it: an agent block, or a command
 	/// line running omp or Hermes ([`program::Program::launches_chat`]),
-	/// whose program is alive and shows no surface yet. Its grid holds the
-	/// typing meanwhile (`view::composer::holds`).
+	/// whose program is alive, shows no surface yet and draws no frames in
+	/// the cells either: one drawing them (omp's terminal interface) reads
+	/// its keys from the pty and never shows the surface that would end the
+	/// hold. Its grid holds the typing meanwhile (`view::composer::holds`).
 	pub fn starting_chat(&self) -> bool {
 		if !self.body.is_program()
 			|| self.plugin.is_some()
@@ -567,7 +569,7 @@ impl Pane {
 			.map(|r| r.line.as_str())
 			.or(self.agent.command.as_deref())
 			.is_some_and(program::Program::launches_chat)
-			&& term.with_screen_summary(|summary| !summary.live)
+			&& term.with_screen_summary(|summary| !summary.live && !summary.drew)
 	}
 
 	/// Whether its live surface is a chat session
