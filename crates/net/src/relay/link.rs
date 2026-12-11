@@ -3,10 +3,12 @@
 //! and the routes to relayed peers.
 //!
 //! The link's task dials, carries the link until it breaks, and dials
-//! again ([`live::backoff`]; at once after a link that lived, after the
+//! again ([`redial_after`]: at once after a link that lived, after the
 //! wait the relay asked for when it closed a link that lived; a link the
 //! relay closed before its welcome, as for a refused proof, did not live
-//! and backs off as a failed dial does). While it is up, the
+//! and backs off as a failed dial does, [`live::backoff`]'s quick steps and
+//! then doubling to about a minute while dials keep failing, cut back to
+//! the quick step for a caller waiting for the link). While it is up, the
 //! node's endpoint sends relayed datagrams through it ([`RelayLink::send`])
 //! and receives what peers sent ([`RelayLink::inbound`]). Each relayed peer
 //! has a synthetic address for the life of the process, so a route that
@@ -81,6 +83,14 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// round trips, the rest take 244–537 ms and see 250–700 ms. With three, a
 /// link is slow about one dial in five rather than three in five.
 const DIAL_RACE: usize = 3;
+
+/// How many failed dials in a row [`live::backoff`]'s own steps cover (none,
+/// then 250 ms doubling to 2 s); the waits after them double.
+const QUICK_STEPS: u32 = 5;
+
+/// How many times the 2 s wait doubles while dials keep failing: to about a
+/// minute (51–64 s, after [`live::backoff`]'s jitter).
+const REDIAL_DOUBLINGS: u32 = 5;
 /// How often an idle link pings the relay.
 const PING_EVERY: Duration = Duration::from_secs(15);
 /// How long a ping may go unanswered before the link counts as dead.
@@ -781,7 +791,8 @@ impl RelayLink {
 	}
 
 	/// Waits until `deadline` (`within` from the call) for the link to be
-	/// up: its number, and a receiver of its changes.
+	/// up: its number, and a receiver of its changes. A link that is down
+	/// is asked to dial at its soonest rather than after a long backoff.
 	async fn up_by(
 		&self,
 		deadline: tokio::time::Instant,
@@ -789,6 +800,9 @@ impl RelayLink {
 	) -> Result<(u64, watch::Receiver<LinkState>), RelayError> {
 		let shared = &self.shared;
 		let mut up = shared.up.subscribe();
+		if !up.borrow().up {
+			shared.check.notify_one();
+		}
 		let link = tokio::time::timeout_at(deadline, up.wait_for(|state| state.up))
 			.await
 			.ok()
@@ -882,7 +896,8 @@ impl RelayLink {
 	}
 
 	/// Asks the link to prove itself now (a relayed connection stalled): a
-	/// ping that, unanswered within a second, has the link redialed.
+	/// ping that, unanswered within a second, has the link redialed. A link
+	/// that is down dials at its soonest rather than after a long backoff.
 	pub fn check(&self) {
 		self.shared.check.notify_one();
 	}
@@ -1143,14 +1158,15 @@ impl Drop for Lookup<'_> {
 }
 
 /// The link's task: dials, carries the link while it lasts, waits, dials
-/// again, until aborted.
+/// again, until aborted. A caller waiting for the link ([`RelayLink::check`],
+/// [`RelayLink::reaching`]) cuts a long wait to its soonest.
 async fn run(shared: Arc<Shared>) {
 	let mut failures: u32 = 0;
 	loop {
 		let dialed = tokio::time::timeout(DIAL_TIMEOUT, dial(&shared))
 			.await
 			.unwrap_or(Err(RelayError::Timeout(DIAL_TIMEOUT)));
-		let wait = match dialed {
+		let (wait, soonest) = match dialed {
 			Ok((link, version)) => {
 				shared.status.lock().last_error = None;
 				let began = Instant::now();
@@ -1175,22 +1191,38 @@ async fn run(shared: Arc<Shared>) {
 				wait
 			},
 		};
-		tokio::time::sleep(wait).await;
+		tokio::select! {
+			() = tokio::time::sleep(wait) => {},
+			() = async {
+				tokio::time::sleep(soonest).await;
+				shared.check.notified().await;
+			} => {},
+		}
 	}
 }
 
 /// How long to wait before dialing again after `error`, the `failures`th
-/// in a row, on a link that lived (the relay welcomed it) or not: what the
-/// relay asked for when it closed a link that lived, else
-/// [`live::backoff`], or longer when the relay asked for longer. A relay
-/// that refuses the node's proof (retry 0) is redialed with backoff, not
-/// in a loop.
-fn redial_after(error: &RelayError, failures: u32, lived: bool) -> Duration {
-	let backoff = live::backoff(failures + 1);
+/// in a row, on a link that lived (the relay welcomed it) or not, and the
+/// soonest a caller waiting for the link cuts that to. What the relay asked
+/// for when it closed a link that lived; else the backoff, or longer when
+/// the relay asked for longer: [`live::backoff`]'s quick steps up to 2 s,
+/// then doubling up to [`REDIAL_DOUBLINGS`] times while dials keep failing,
+/// so a node its relay refuses, or one long offline, does not dial every two
+/// seconds; a caller cuts it to the quick step, never below what the relay
+/// asked. A relay that refuses the node's proof (retry 0) is redialed with
+/// backoff, not in a loop.
+fn redial_after(error: &RelayError, failures: u32, lived: bool) -> (Duration, Duration) {
+	let quick = live::backoff(failures + 1);
+	let doublings = (failures + 1)
+		.saturating_sub(QUICK_STEPS)
+		.min(REDIAL_DOUBLINGS);
+	let backoff = quick.saturating_mul(1 << doublings);
 	match error {
-		RelayError::Closed { retry_after, .. } if lived => *retry_after,
-		RelayError::Closed { retry_after, .. } => (*retry_after).max(backoff),
-		_ => backoff,
+		RelayError::Closed { retry_after, .. } if lived => (*retry_after, *retry_after),
+		RelayError::Closed { retry_after, .. } => {
+			((*retry_after).max(backoff), (*retry_after).max(quick))
+		},
+		_ => (backoff, quick),
 	}
 }
 
@@ -1584,6 +1616,33 @@ pub(super) fn client_tls(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn failed_dials_back_off_to_about_a_minute_and_a_waiting_caller_to_the_quick_step() {
+		let secs = Duration::from_secs_f64;
+		// The quick steps: at once, then up to 2 s.
+		for failures in 0..QUICK_STEPS {
+			let (wait, soonest) = redial_after(&RelayError::Ended, failures, false);
+			assert_eq!(wait, soonest, "{failures}");
+			assert!(wait <= secs(2.0), "{failures}: {wait:?}");
+		}
+		// Then doubling, jittered by up to a fifth.
+		let (wait, soonest) = redial_after(&RelayError::Ended, QUICK_STEPS, false);
+		assert!((secs(3.2)..=secs(4.0)).contains(&wait), "{wait:?}");
+		assert!(soonest <= secs(2.0), "{soonest:?}");
+		for failures in [QUICK_STEPS + REDIAL_DOUBLINGS, 1000, u32::MAX - 1] {
+			let (wait, soonest) = redial_after(&RelayError::Ended, failures, false);
+			assert!((secs(51.2)..=secs(64.0)).contains(&wait), "{failures}: {wait:?}");
+			assert!(soonest <= secs(2.0), "{failures}: {soonest:?}");
+		}
+		// What the relay asked for holds, for a waiting caller too.
+		let closed = |retry_after| RelayError::Closed { reason: "limited", retry_after };
+		let asked = Duration::from_mins(2);
+		assert_eq!(redial_after(&closed(asked), 0, true), (asked, asked));
+		assert_eq!(redial_after(&closed(asked), 40, false), (asked, asked));
+		let (wait, soonest) = redial_after(&closed(Duration::ZERO), 40, false);
+		assert!(wait >= secs(51.2) && soonest <= secs(2.0), "a refused proof backs off: {wait:?}");
+	}
 
 	/// The queue of a link that is up and speaks v3.
 	fn live() -> Out {
