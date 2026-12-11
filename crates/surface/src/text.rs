@@ -315,6 +315,34 @@ pub const fn is_icon(c: char) -> bool {
 	matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
 }
 
+/// Whether `text` already opens with an inline icon glyph (a Nerd PUA
+/// codepoint or a non-ASCII symbol/emoji such as `📷`, `🎬`, `🎵`, `📄`, `✦`)
+/// rather than a filename or prose word, so [`crate::files`] does not stamp a
+/// duplicate muted file icon in front of it.
+fn has_leading_icon(text: &str) -> bool {
+	let Some(first) = text.trim_start().chars().next() else {
+		return false;
+	};
+	is_icon(first)
+		|| (!first.is_ascii()
+			&& !first.is_alphanumeric()
+			&& !matches!(
+				first,
+				'…' | '‘' | '’' | '“' | '”' | '«' | '»' | '「' | '」' | '『' | '』' | '（' | '）' | '【' | '】'
+			))
+}
+
+/// Whether `spans[i]` is already represented by a preceding `icon` span
+/// carrying the same `href` (split by [`icon_runs`] or omp's
+/// `normalizeIconSpans`).
+fn follows_linked_icon(spans: &[Span], i: usize, href: &str) -> bool {
+	spans[..i]
+		.iter()
+		.rev()
+		.find(|s| !s.t.is_empty())
+		.is_some_and(|prev| prev.has("icon") && prev.href.as_deref() == Some(href))
+}
+
 /// `spans` with every run of Nerd codepoints outside an `icon` span moved
 /// into its own span, keeping the style and adding `icon`; `None` when there
 /// is none.
@@ -419,7 +447,11 @@ pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) 
 			ui.add_class(el, "sf-link");
 			ui.set_attr(el, "data-href", href.clone());
 			ui.set_attr(el, "title", link_title(href));
-			if crate::files::names_path(href) {
+			if crate::files::names_path(href)
+				&& !classes.contains(&"icon")
+				&& !has_leading_icon(&span.t)
+				&& !follows_linked_icon(spans, i, href)
+			{
 				crate::files::note(ui, el);
 			}
 		}

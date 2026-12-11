@@ -12739,6 +12739,43 @@ fn a_tool_file_row_links_the_whole_path_with_one_leading_icon() {
 }
 
 #[test]
+fn icon_bearing_chip_links_do_not_get_duplicate_file_icons() {
+	let href = "file:///tmp/pasted-image.png";
+	let audio_href = "file:///tmp/clip.mp3";
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "doc", "s1", null, {"id": "doc", "k": "col", "c": [
+			// Unsplit Nerd-icon mark (as UserMessage's <md marks> sends it).
+			{"id": "msg", "k": "md", "p": {
+				"text": "\u{f03e} #1 and 📷 #2 and 🎵 #3",
+				"marks": [
+					{"t": "\u{f03e} #1", "from": 0, "to": 4, "s": "accent strong", "href": href},
+					{"t": "📷 #2", "from": 9, "to": 14, "s": "accent strong", "href": href},
+					{"t": "🎵 #3", "from": 19, "to": 24, "s": "accent strong", "href": audio_href},
+				]
+			}},
+			// Pre-split Nerd-icon spans (as omp's normalizeIconSpans sends a chip head).
+			{"id": "head", "k": "text", "p": {"spans": [
+				{"t": "\u{f03e}", "s": "strong icon", "href": href},
+				{"t": "#1", "s": "strong", "href": href},
+			]}},
+		]}],
+	]));
+	pane.sync();
+	for (id, _) in stats(&mut pane) {
+		pane.view.file_stat(id, stencil_surface::FileKind::File);
+	}
+	pane.sync();
+	let file_icons = pane
+		.app
+		.ui
+		.query_all(".sf-file-ic")
+		.expect("selector")
+		.len();
+	assert_eq!(file_icons, 0, "attachment chip links already carry their own icon");
+}
+
+#[test]
 fn generic_icons_of_list_tree_and_table_rows_give_way_to_found_file_icons() {
 	let link =
 		|name: &str| json!([{"t": name, "s": "path", "href": format!("file:///work/x/{name}")}]);
