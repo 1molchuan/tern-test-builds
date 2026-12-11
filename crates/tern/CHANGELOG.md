@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - In omp chats, the thought before an answer no longer sits a blank line below "Working" while the answer is written
+- In omp chats, the tag at the start of the composer (such as Spotlight or skips ask) no longer loses its top border, and uses the same font as the model pill
 
 ### Removed
 
