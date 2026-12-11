@@ -9,6 +9,7 @@
 
 use std::{
 	ffi::c_void,
+	ops::Deref,
 	os::windows::ffi::OsStrExt,
 	path::{Path, PathBuf},
 	ptr,
@@ -434,6 +435,44 @@ impl MfLibs {
 	}
 }
 
+/// Media Foundation started on its [`MfLibs`]: shuts it down when dropped,
+/// then unloads the DLLs, so whatever is declared before it in
+/// [`MfContext`] is released first.
+struct MfSession(MfLibs);
+
+impl MfSession {
+	/// Runs `MFStartup` on `libs`.
+	///
+	/// # Errors
+	///
+	/// [`AvError::Backend`] when `MFStartup` fails.
+	fn start(libs: MfLibs) -> Result<Self> {
+		// SAFETY: initializing Media Foundation for this worker.
+		let hr = unsafe { (libs.startup)(MF_VERSION, MFSTARTUP_LITE) };
+		if hr < 0 {
+			return Err(AvError::Backend(format!("MFStartup failed (HRESULT {hr:#x})")));
+		}
+		Ok(Self(libs))
+	}
+}
+
+impl Deref for MfSession {
+	type Target = MfLibs;
+
+	fn deref(&self) -> &MfLibs {
+		&self.0
+	}
+}
+
+impl Drop for MfSession {
+	fn drop(&mut self) {
+		// SAFETY: balanced with the successful `MFStartup` in `start`.
+		unsafe {
+			(self.0.shutdown)();
+		}
+	}
+}
+
 /// Returns whether Media Foundation should be attempted for `source`.
 pub fn should_try(source: &MediaSource) -> bool {
 	if let Some(ext) = source.extension()
@@ -613,7 +652,6 @@ impl VideoBackend for WindowsVideoBackend {
 
 /// Active Media Foundation reader context owned by the worker thread.
 struct MfContext {
-	libs:           MfLibs,
 	reader:         ComPtr,
 	video_stream:   u32,
 	audio_stream:   Option<u32>,
@@ -622,192 +660,166 @@ struct MfContext {
 	default_stride: i32,
 	info:           VideoInfo,
 	audio_sink:     Option<Box<dyn AudioSink>>,
-}
-
-impl Drop for MfContext {
-	fn drop(&mut self) {
-		// Release audio sink before shutting down Media Foundation.
-		self.audio_sink = None;
-		// SAFETY: balanced with the successful `MFStartup` call in `setup_mf`.
-		unsafe {
-			(self.libs.shutdown)();
-		}
-	}
+	/// Last: Media Foundation shuts down once the reader and the audio sink
+	/// are released.
+	_mf:            MfSession,
 }
 
 /// Initializes Media Foundation, opens `path` in `IMFSourceReader`, configures
 /// RGB32 video and optional float PCM audio, and decodes the initial video
 /// frame.
 fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameData>)> {
-	let libs = MfLibs::load()?;
-	// SAFETY: initializing Media Foundation for this worker.
-	let hr = unsafe { (libs.startup)(MF_VERSION, MFSTARTUP_LITE) };
-	if hr < 0 {
-		return Err(AvError::Backend(format!("MFStartup failed (HRESULT {hr:#x})")));
+	// Moved into the context, or dropped (shutting down) when a step fails.
+	let libs = MfSession::start(MfLibs::load()?)?;
+	let mut attrs_ptr: *mut c_void = ptr::null_mut();
+	// SAFETY: creating an `IMFAttributes` container for source reader
+	// configuration.
+	let hr = unsafe { (libs.create_attrs)(&raw mut attrs_ptr, 1) };
+	let attrs = if hr >= 0 {
+		ComPtr::new(attrs_ptr)
+	} else {
+		None
+	};
+	if let Some(a) = &attrs {
+		a.attr_set_u32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
 	}
 
-	let res = (|| -> Result<(MfContext, Option<RgbaFrameData>)> {
-		let mut attrs_ptr: *mut c_void = ptr::null_mut();
-		// SAFETY: creating an `IMFAttributes` container for source reader
-		// configuration.
-		let hr = unsafe { (libs.create_attrs)(&raw mut attrs_ptr, 1) };
-		let attrs = if hr >= 0 {
-			ComPtr::new(attrs_ptr)
-		} else {
-			None
-		};
-		if let Some(a) = &attrs {
-			a.attr_set_u32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
-		}
+	let wide: Vec<u16> = path
+		.as_os_str()
+		.encode_wide()
+		.chain(std::iter::once(0))
+		.collect();
+	let mut reader_ptr: *mut c_void = ptr::null_mut();
+	// SAFETY: `wide` is null-terminated UTF-16, `attrs` is valid or null,
+	// `reader_ptr` is writable.
+	let hr = unsafe {
+		(libs.create_rdr)(
+			wide.as_ptr(),
+			attrs.as_ref().map_or(ptr::null_mut(), ComPtr::as_ptr),
+			&raw mut reader_ptr,
+		)
+	};
+	let reader = if hr >= 0 {
+		ComPtr::new(reader_ptr)
+	} else {
+		None
+	}
+	.ok_or_else(|| {
+		AvError::Backend(format!("MFCreateSourceReaderFromURL failed (HRESULT {hr:#x})"))
+	})?;
 
-		let wide: Vec<u16> = path
-			.as_os_str()
-			.encode_wide()
-			.chain(std::iter::once(0))
-			.collect();
-		let mut reader_ptr: *mut c_void = ptr::null_mut();
-		// SAFETY: `wide` is null-terminated UTF-16, `attrs` is valid or null,
-		// `reader_ptr` is writable.
-		let hr = unsafe {
-			(libs.create_rdr)(
-				wide.as_ptr(),
-				attrs.as_ref().map_or(ptr::null_mut(), ComPtr::as_ptr),
-				&raw mut reader_ptr,
-			)
-		};
-		let reader = if hr >= 0 {
-			ComPtr::new(reader_ptr)
-		} else {
-			None
-		}
-		.ok_or_else(|| {
-			AvError::Backend(format!("MFCreateSourceReaderFromURL failed (HRESULT {hr:#x})"))
-		})?;
+	// Inspect native video type to read codec name and verify a video stream
+	// exists.
+	let native_video = reader
+		.reader_get_native_media_type(FIRST_VIDEO_STREAM, 0)
+		.ok_or(AvError::NoVideoTrack)?;
+	let video_codec = native_video
+		.attr_get_guid(&MF_MT_SUBTYPE)
+		.map(mf_guid_codec_name)
+		.unwrap_or_else(|| "Video".to_string());
 
-		// Inspect native video type to read codec name and verify a video stream
-		// exists.
-		let native_video = reader
-			.reader_get_native_media_type(FIRST_VIDEO_STREAM, 0)
-			.ok_or(AvError::NoVideoTrack)?;
-		let video_codec = native_video
+	// Request RGB32 output on the video stream.
+	let mut rgb_type_ptr: *mut c_void = ptr::null_mut();
+	// SAFETY: creating an `IMFMediaType` for RGB32 negotiation.
+	let hr = unsafe { (libs.create_type)(&raw mut rgb_type_ptr) };
+	let rgb_type = if hr >= 0 {
+		ComPtr::new(rgb_type_ptr)
+	} else {
+		None
+	}
+	.ok_or_else(|| AvError::Backend(format!("MFCreateMediaType failed (HRESULT {hr:#x})")))?;
+	rgb_type.attr_set_guid(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO);
+	rgb_type.attr_set_guid(&MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_RGB32);
+	let hr = reader.reader_set_current_media_type(FIRST_VIDEO_STREAM, &rgb_type);
+	if hr < 0 {
+		return Err(AvError::Backend(format!(
+			"Media Foundation RGB32 negotiation failed (HRESULT {hr:#x})"
+		)));
+	}
+	reader.reader_set_stream_selection(FIRST_VIDEO_STREAM, true);
+
+	let current_video = reader
+		.reader_get_current_media_type(FIRST_VIDEO_STREAM)
+		.ok_or_else(|| AvError::Backend("failed to query current video media type".to_string()))?;
+	let (width, height) =
+		unpack_u64_pair(current_video.attr_get_u64(&MF_MT_FRAME_SIZE).unwrap_or(0));
+	if width == 0 || height == 0 {
+		return Err(AvError::Backend("Media Foundation reported zero video dimensions".to_string()));
+	}
+	let (fps_num, fps_den) =
+		unpack_u64_pair(current_video.attr_get_u64(&MF_MT_FRAME_RATE).unwrap_or(0));
+	let fps = if fps_num > 0 && fps_den > 0 {
+		(fps_num as f32 / fps_den as f32).clamp(1.0, 240.0)
+	} else {
+		30.0
+	};
+	let default_stride = current_video
+		.attr_get_u32(&MF_MT_DEFAULT_STRIDE)
+		.map_or((width * 4) as i32, |v| v as i32);
+
+	// Configure optional audio stream to 32-bit float PCM.
+	let mut has_audio = false;
+	let mut audio_codec = None;
+	let mut audio_stream = None;
+	let mut audio_sink = None;
+	if let Some(native_audio) = reader.reader_get_native_media_type(FIRST_AUDIO_STREAM, 0) {
+		audio_codec = native_audio
 			.attr_get_guid(&MF_MT_SUBTYPE)
-			.map(mf_guid_codec_name)
-			.unwrap_or_else(|| "Video".to_string());
-
-		// Request RGB32 output on the video stream.
-		let mut rgb_type_ptr: *mut c_void = ptr::null_mut();
-		// SAFETY: creating an `IMFMediaType` for RGB32 negotiation.
-		let hr = unsafe { (libs.create_type)(&raw mut rgb_type_ptr) };
-		let rgb_type = if hr >= 0 {
-			ComPtr::new(rgb_type_ptr)
-		} else {
-			None
-		}
-		.ok_or_else(|| AvError::Backend(format!("MFCreateMediaType failed (HRESULT {hr:#x})")))?;
-		rgb_type.attr_set_guid(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO);
-		rgb_type.attr_set_guid(&MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_RGB32);
-		let hr = reader.reader_set_current_media_type(FIRST_VIDEO_STREAM, &rgb_type);
-		if hr < 0 {
-			return Err(AvError::Backend(format!(
-				"Media Foundation RGB32 negotiation failed (HRESULT {hr:#x})"
-			)));
-		}
-		reader.reader_set_stream_selection(FIRST_VIDEO_STREAM, true);
-
-		let current_video = reader
-			.reader_get_current_media_type(FIRST_VIDEO_STREAM)
-			.ok_or_else(|| AvError::Backend("failed to query current video media type".to_string()))?;
-		let (width, height) =
-			unpack_u64_pair(current_video.attr_get_u64(&MF_MT_FRAME_SIZE).unwrap_or(0));
-		if width == 0 || height == 0 {
-			return Err(AvError::Backend(
-				"Media Foundation reported zero video dimensions".to_string(),
-			));
-		}
-		let (fps_num, fps_den) =
-			unpack_u64_pair(current_video.attr_get_u64(&MF_MT_FRAME_RATE).unwrap_or(0));
-		let fps = if fps_num > 0 && fps_den > 0 {
-			(fps_num as f32 / fps_den as f32).clamp(1.0, 240.0)
-		} else {
-			30.0
-		};
-		let default_stride = current_video
-			.attr_get_u32(&MF_MT_DEFAULT_STRIDE)
-			.map_or((width * 4) as i32, |v| v as i32);
-
-		// Configure optional audio stream to 32-bit float PCM.
-		let mut has_audio = false;
-		let mut audio_codec = None;
-		let mut audio_stream = None;
-		let mut audio_sink = None;
-		if let Some(native_audio) = reader.reader_get_native_media_type(FIRST_AUDIO_STREAM, 0) {
-			audio_codec = native_audio
-				.attr_get_guid(&MF_MT_SUBTYPE)
-				.map(mf_guid_codec_name);
-			let mut pcm_type_ptr: *mut c_void = ptr::null_mut();
-			// SAFETY: creating `IMFMediaType` for float PCM audio negotiation.
-			if unsafe { (libs.create_type)(&raw mut pcm_type_ptr) } >= 0
-				&& let Some(pcm_type) = ComPtr::new(pcm_type_ptr)
-			{
-				pcm_type.attr_set_guid(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_AUDIO);
-				pcm_type.attr_set_guid(&MF_MT_SUBTYPE, &MF_AUDIO_FORMAT_FLOAT);
-				if reader.reader_set_current_media_type(FIRST_AUDIO_STREAM, &pcm_type) >= 0 {
-					reader.reader_set_stream_selection(FIRST_AUDIO_STREAM, true);
-					if let Some(cur_audio) = reader.reader_get_current_media_type(FIRST_AUDIO_STREAM) {
-						let sample_rate = cur_audio
-							.attr_get_u32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)
-							.unwrap_or(48_000);
-						let channels = cur_audio
-							.attr_get_u32(&MF_MT_AUDIO_NUM_CHANNELS)
-							.unwrap_or(2)
-							.clamp(1, 8) as u16;
-						let sink = open_sink(sample_rate, channels, headless);
-						has_audio = true;
-						audio_sink = Some(sink);
-						audio_stream = Some(FIRST_AUDIO_STREAM);
-					}
+			.map(mf_guid_codec_name);
+		let mut pcm_type_ptr: *mut c_void = ptr::null_mut();
+		// SAFETY: creating `IMFMediaType` for float PCM audio negotiation.
+		if unsafe { (libs.create_type)(&raw mut pcm_type_ptr) } >= 0
+			&& let Some(pcm_type) = ComPtr::new(pcm_type_ptr)
+		{
+			pcm_type.attr_set_guid(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_AUDIO);
+			pcm_type.attr_set_guid(&MF_MT_SUBTYPE, &MF_AUDIO_FORMAT_FLOAT);
+			if reader.reader_set_current_media_type(FIRST_AUDIO_STREAM, &pcm_type) >= 0 {
+				reader.reader_set_stream_selection(FIRST_AUDIO_STREAM, true);
+				if let Some(cur_audio) = reader.reader_get_current_media_type(FIRST_AUDIO_STREAM) {
+					let sample_rate = cur_audio
+						.attr_get_u32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)
+						.unwrap_or(48_000);
+					let channels = cur_audio
+						.attr_get_u32(&MF_MT_AUDIO_NUM_CHANNELS)
+						.unwrap_or(2)
+						.clamp(1, 8) as u16;
+					let sink = open_sink(sample_rate, channels, headless);
+					has_audio = true;
+					audio_sink = Some(sink);
+					audio_stream = Some(FIRST_AUDIO_STREAM);
 				}
 			}
 		}
-
-		let duration_secs = reader.reader_get_presentation_duration_secs();
-		let info = VideoInfo {
-			width,
-			height,
-			fps,
-			duration_secs,
-			codec: video_codec,
-			audio_codec,
-			has_audio,
-			backend: "Media Foundation",
-		};
-
-		let mut ctx = MfContext {
-			libs,
-			reader,
-			video_stream: FIRST_VIDEO_STREAM,
-			audio_stream,
-			width,
-			height,
-			default_stride,
-			info,
-			audio_sink,
-		};
-
-		// Decode frame 0 immediately so the viewer shows a crisp first frame
-		// while paused.
-		let first_frame = ctx.read_next_video_frame()?;
-		Ok((ctx, first_frame))
-	})();
-
-	if res.is_err() {
-		// SAFETY: balance `MFStartup` when initialization fails before
-		// `MfContext` takes ownership.
-		unsafe {
-			(libs.shutdown)();
-		}
 	}
-	res
+
+	let duration_secs = reader.reader_get_presentation_duration_secs();
+	let info = VideoInfo {
+		width,
+		height,
+		fps,
+		duration_secs,
+		codec: video_codec,
+		audio_codec,
+		has_audio,
+		backend: "Media Foundation",
+	};
+
+	let mut ctx = MfContext {
+		_mf: libs,
+		reader,
+		video_stream: FIRST_VIDEO_STREAM,
+		audio_stream,
+		width,
+		height,
+		default_stride,
+		info,
+		audio_sink,
+	};
+
+	// Decode frame 0 immediately so the viewer shows a crisp first frame
+	// while paused.
+	let first_frame = ctx.read_next_video_frame()?;
+	Ok((ctx, first_frame))
 }
 
 impl MfContext {
