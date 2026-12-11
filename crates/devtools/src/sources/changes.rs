@@ -114,9 +114,9 @@ pub(super) fn render(dt: &mut Front) {
 	let mut kept = Vec::with_capacity(sheets.len());
 	let mut old = std::mem::take(&mut d.sections);
 	for (name, original, source) in sheets {
-		let reuse = old.iter().position(|s| {
-			s.name == name && s.original == original && s.source == source
-		});
+		let reuse = old
+			.iter()
+			.position(|s| s.name == name && s.original == original && s.source == source);
 		let section = if let Some(at) = reuse {
 			old.remove(at)
 		} else {

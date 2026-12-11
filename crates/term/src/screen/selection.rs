@@ -380,7 +380,9 @@ impl Screen {
 		let selection = self.selection.range()?;
 		let top = self.abs_row(0).cast_signed();
 		let end = |p: Point, left: bool| {
-			let span = self.line_at_abs(p.line).and_then(|line| OutputTab::span(line.cells(), p.col));
+			let span = self
+				.line_at_abs(p.line)
+				.and_then(|line| OutputTab::span(line.cells(), p.col));
 			let col = span.map_or(p.col, |span| if left { span.start } else { span.end - 1 });
 			(p.line.cast_signed() - top, u16::try_from(col.min(self.cols - 1)).unwrap_or(u16::MAX))
 		};
@@ -881,7 +883,9 @@ mod tests {
 			s.feed(b"z\r\n");
 		}
 		let mut restored = output_screen(12, 1, 4, b"");
-		restored.restore_history(&s.save_history()).expect("packed rows");
+		restored
+			.restore_history(&s.save_history())
+			.expect("packed rows");
 		restored.scroll_display(i32::MAX);
 		restored.select((0, 2), (0, 6));
 		assert_eq!(restored.selection_text().as_deref(), Some("\t \t"));

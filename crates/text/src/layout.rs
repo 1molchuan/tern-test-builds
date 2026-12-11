@@ -1502,12 +1502,17 @@ impl Prepared {
 				} else {
 					self.distribute_rtl(&shaped, k..end, base, run_end);
 				}
-				// Paint and hit testing still address each item's own span and bytes.
+				// Paint and hit testing still address each item's own span and
+				// bytes.
 				let mut start = k;
 				while start < end {
-					let stop = item_clusters[self.clusters[start].item as usize].end.min(end);
+					let stop = item_clusters[self.clusters[start].item as usize]
+						.end
+						.min(end);
 					let run = self.runs.len() as u32;
-					self.runs.push(Run { end: stop, font, above, below, upright, baseline_shift });
+					self
+						.runs
+						.push(Run { end: stop, font, above, below, upright, baseline_shift });
 					for cluster in &mut self.clusters[start..stop] {
 						cluster.run = run;
 						cluster.width += style.letter_spacing;

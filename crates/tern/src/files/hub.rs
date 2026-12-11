@@ -931,7 +931,7 @@ struct Entry {
 	/// found, so they know when it is done).
 	git_known:  bool,
 	/// The repository files watched for it ([`super::git::Read::files`]).
-	probes:  Vec<PathBuf>,
+	probes:     Vec<PathBuf>,
 	/// A read of its stored versions runs.
 	git_busy:   bool,
 	/// Another read is due when it lands.

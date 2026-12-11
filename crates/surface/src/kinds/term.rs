@@ -15,8 +15,8 @@
 //!   way. With its own max height (`max.h`) the block scrolls, and `follow`
 //!   keeps the tail in view until the user scrolls away from it. ⌘-click on an
 //!   OSC 8 link opens it.
-//! - `rows`: pre-rendered rows at exactly `cols` columns and eight-column
-//!   tab stops, every line shown, with a dim `fallback` marker for debugging.
+//! - `rows`: pre-rendered rows at exactly `cols` columns and eight-column tab
+//!   stops, every line shown, with a dim `fallback` marker for debugging.
 //!
 //! Either way the block is as tall as its output, but only the lines inside
 //! the host viewport (plus an overscan) are extracted and painted; [`fit`]
@@ -157,11 +157,13 @@ impl Panel {
 		source: &[u8],
 	) -> bool {
 		if self.wraps {
-			let cols = self.mini.cols_for(ui.box_size(self.clip).w).map_or_else(
-				|| self.mini.cols(),
-				|fits| self.cap.map_or(fits, |cap| fits.min(cap)),
-			);
-			self.mini.fit(cols, tab_width, |mini| mini.feed(&crlf(source)));
+			let cols = self
+				.mini
+				.cols_for(ui.box_size(self.clip).w)
+				.map_or_else(|| self.mini.cols(), |fits| self.cap.map_or(fits, |cap| fits.min(cap)));
+			self
+				.mini
+				.fit(cols, tab_width, |mini| mini.feed(&crlf(source)));
 		}
 		let (lines, h) = (self.mini.lines(), self.mini.line_height());
 		if h <= 0.0 {
@@ -285,7 +287,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let cols = p
 			.count("cols")
 			.map_or(80, |c| u16::try_from(c.max(1)).unwrap_or(u16::MAX));
-		panel.mini.fit(cols, ROW_TAB_WIDTH, |mini| mini.feed(t.fed.as_bytes()));
+		panel
+			.mini
+			.fit(cols, ROW_TAB_WIDTH, |mini| mini.feed(t.fed.as_bytes()));
 		refeed(panel, &mut t.fed, &lines.join("\r\n"), false);
 		if let Some(mark) = t.mark
 			&& t.marked != lines.len()
@@ -328,7 +332,16 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		ui.append(el, mark);
 		t.mark = Some(mark);
 	}
-	let mut panel = Panel::mount(ui, el, !rows, if rows { ROW_TAB_WIDTH } else { cx.env.tab_width });
+	let mut panel = Panel::mount(
+		ui,
+		el,
+		!rows,
+		if rows {
+			ROW_TAB_WIDTH
+		} else {
+			cx.env.tab_width
+		},
+	);
 	panel.wraps = !rows;
 	if let Some(more) = panel.more {
 		let key = id.to_owned();

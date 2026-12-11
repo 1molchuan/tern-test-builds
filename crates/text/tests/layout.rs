@@ -1085,7 +1085,11 @@ fn a_span_boundary_in_a_kerned_word_preserves_wrap_and_caret_positions() {
 		assert_eq!(divided.lines.len(), 1);
 		assert_eq!(divided.lines[0].width, whole.lines[0].width);
 		for offset in 0..=value.len() {
-			let (span, local) = if offset < split { (7, offset) } else { (8, offset - split) };
+			let (span, local) = if offset < split {
+				(7, offset)
+			} else {
+				(8, offset - split)
+			};
 			assert_eq!(divided.caret(span, local), whole.caret(7, offset));
 		}
 	}

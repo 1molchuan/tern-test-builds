@@ -183,7 +183,9 @@ impl<'a, O: Output> Reflow<'a, O> {
 			let run = source.cells()[src..src + room]
 				.iter()
 				.take_while(|cell| {
-					cell.width() != Width::Wide && cell.multicell().is_none() && cell.output_tab().is_none()
+					cell.width() != Width::Wide
+						&& cell.multicell().is_none()
+						&& cell.output_tab().is_none()
 				})
 				.count();
 			if run > 0 {

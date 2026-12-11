@@ -27,8 +27,8 @@ use stencil_color::Rgb8;
 
 use crate::{
 	cell::{
-		Attrs, Cell, Color, Line, Multicell, OutputTab, Pen, Prompt, Style, Underline, Width, ascii_segment,
-		push_utf8, segment_len, utf8_len,
+		Attrs, Cell, Color, Line, Multicell, OutputTab, Pen, Prompt, Style, Underline, Width,
+		ascii_segment, push_utf8, segment_len, utf8_len,
 	},
 	pb::term as pb,
 	prompt_bar::{BarState, PromptBar, RowBar},
@@ -440,9 +440,11 @@ impl<'a> Reader<'a> {
 					Some(OutputTab::Tail(_)) => return Err(Corrupt),
 					Some(OutputTab::Head(len)) => {
 						let (tails, next) = rest.split_at_checked(usize::from(len) - 1).ok_or(Corrupt)?;
-						if !tails.iter().enumerate().all(|(i, cell)| {
-							cell.output_tab() == Some(OutputTab::Tail((i + 1) as u16))
-						}) {
+						if !tails
+							.iter()
+							.enumerate()
+							.all(|(i, cell)| cell.output_tab() == Some(OutputTab::Tail((i + 1) as u16)))
+						{
 							return Err(Corrupt);
 						}
 						cells = next;

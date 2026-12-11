@@ -57,13 +57,13 @@ const HISTORY: usize = 100_000;
 pub struct Mini {
 	/// The output and its painted window, shared with the pointer handlers
 	/// and with the document while it holds this terminal's selection.
-	inner: Rc<RefCell<Inner>>,
+	inner:     Rc<RefCell<Inner>>,
 	/// `.tv-mini`: as tall as the output.
-	root:  NodeId,
+	root:      NodeId,
 	/// Default tab stop interval of this output screen.
 	tab_width: NonZeroU8,
 	/// Resizing output that contained HT must parse it at the new stops.
-	has_tabs: bool,
+	has_tabs:  bool,
 }
 
 /// What a [`Mini`] shares with its handlers and its [`Claim`].
@@ -91,11 +91,8 @@ struct Inner {
 struct Claim(Rc<RefCell<Inner>>);
 
 fn screen(cols: u16, tab_width: NonZeroU8) -> Screen {
-	let config = Config {
-		output_tab_width: Some(tab_width),
-		scrollback_lines: HISTORY,
-		..Config::default()
-	};
+	let config =
+		Config { output_tab_width: Some(tab_width), scrollback_lines: HISTORY, ..Config::default() };
 	Screen::with_config(cols, SCREEN_ROWS, config)
 }
 

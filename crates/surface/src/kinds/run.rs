@@ -709,7 +709,9 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {
 		.filter(|run| run.spot.node == node)
 	{
 		if let Some(shown) = run.shown.as_mut().filter(|s| cx.ui.contains(s.el)) {
-			moved |= shown.panel.fit(cx.ui, false, zoom, cx.env.tab_width, &run.out);
+			moved |= shown
+				.panel
+				.fit(cx.ui, false, zoom, cx.env.tab_width, &run.out);
 		}
 	}
 	moved

@@ -502,7 +502,9 @@ impl OutputTab {
 			Self::Head(len) => (col, len),
 			Self::Tail(back) => {
 				let start = col - usize::from(back);
-				let Self::Head(len) = cells[start].output_tab()? else { return None };
+				let Self::Head(len) = cells[start].output_tab()? else {
+					return None;
+				};
 				(start, len)
 			},
 		};
@@ -523,9 +525,10 @@ impl OutputTab {
 #[repr(C, align(8))]
 pub struct Cell {
 	/// Character (21 bits), width role (2: [`Width`] or [`OutputTab`]) and
-	/// mark group (2). The character is `'\0'` for a cell nothing was printed into (erased or never
-	/// written), which reads as a space but, like kitty, is not text: trailing
-	/// blanks are trimmed on copy and reflow, printed spaces are kept.
+	/// mark group (2). The character is `'\0'` for a cell nothing was printed
+	/// into (erased or never written), which reads as a space but, like kitty,
+	/// is not text: trailing blanks are trimmed on copy and reflow, printed
+	/// spaces are kept.
 	bits:  u32,
 	/// Colors and attributes.
 	style: Style,
