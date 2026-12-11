@@ -107,7 +107,12 @@ impl GridModel for Demo {
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
 		if !self.loaded.contains(&row) {
-			return Cell::LOADING;
+			return Cell::loading(match col {
+				1..=3 | 5 => CellKind::Plain,
+				6 => CellKind::Binary,
+				7 => CellKind::Formatted,
+				_ => CellKind::Number,
+			});
 		}
 		let h = mix(row, col);
 		match col {

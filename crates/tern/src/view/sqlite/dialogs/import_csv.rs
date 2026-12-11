@@ -625,7 +625,7 @@ impl GridModel for Model<'_> {
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
 		let Some(p) = self.preview else {
-			return Cell::LOADING;
+			return Cell::loading(CellKind::Plain);
 		};
 		let number = p
 			.fields

@@ -13,7 +13,7 @@
 //! ordinal, underline/italic emphasis, title) and body cells ([`Cell`]:
 //! display text the app already truncated, a [`CellKind`] class, an
 //! optional [`CellStyle`] override, thumbnail and title). Rows the model
-//! has not loaded answer [`CellKind::Loading`] (a skeleton bar);
+//! has not loaded answer [`Cell::loading`] (a skeleton bar);
 //! [`GridModel::need`] tells it which rows are mounted, so it can load
 //! pages lazily and call [`Grid::refresh_rows`] when they arrive.
 //!
@@ -136,8 +136,6 @@ pub enum CellKind {
 	Absent,
 	/// Binary data: dim mono.
 	Binary,
-	/// Not loaded yet: a skeleton bar, no text.
-	Loading,
 	/// A value shown through a display format: tinted.
 	Formatted,
 }
@@ -180,31 +178,29 @@ pub struct CellStyle {
 pub struct Cell<'a> {
 	/// Display text, already truncated by the app (newlines show as
 	/// spaces unless the grid wraps).
-	pub text:  Cow<'a, str>,
-	/// How it reads.
-	pub kind:  CellKind,
+	pub text:    Cow<'a, str>,
+	/// How it reads, independent of whether the value has arrived.
+	pub kind:    CellKind,
+	/// Paint a skeleton instead of the value and its decorations.
+	pub loading: bool,
 	/// Forced look.
-	pub style: Option<CellStyle>,
+	pub style:   Option<CellStyle>,
 	/// A small thumbnail (registered with `Document::add_image`) shown
 	/// before the text.
-	pub image: Option<ImageKey>,
+	pub image:   Option<ImageKey>,
 	/// Tooltip.
-	pub title: Option<Cow<'a, str>>,
+	pub title:   Option<Cow<'a, str>>,
 }
 
 impl<'a> Cell<'a> {
-	/// A not-yet-loaded cell (skeleton).
-	pub const LOADING: Self = Self {
-		text:  Cow::Borrowed(""),
-		kind:  CellKind::Loading,
-		style: None,
-		image: None,
-		title: None,
-	};
+	/// A skeleton with the column's expected text class (plain if unknown).
+	pub const fn loading(kind: CellKind) -> Self {
+		Self { text: Cow::Borrowed(""), kind, loading: true, style: None, image: None, title: None }
+	}
 
 	/// A cell showing `text` as `kind`.
 	pub fn new(text: impl Into<Cow<'a, str>>, kind: CellKind) -> Self {
-		Self { text: text.into(), kind, style: None, image: None, title: None }
+		Self { text: text.into(), kind, loading: false, style: None, image: None, title: None }
 	}
 
 	/// With a forced look.
@@ -311,7 +307,7 @@ pub trait GridModel {
 	fn columns(&self) -> usize;
 	/// Header cell of model column `col`.
 	fn header(&self, col: usize) -> Header<'_>;
-	/// Body cell (`row`, `col`); [`Cell::LOADING`] while not loaded.
+	/// Body cell (`row`, `col`); [`Cell::loading`] while not loaded.
 	fn cell(&self, row: usize, col: usize) -> Cell<'_>;
 	/// The rows the view wants mounted (the view plus overscan), on every
 	/// refresh and whenever they change: start loading only what is missing

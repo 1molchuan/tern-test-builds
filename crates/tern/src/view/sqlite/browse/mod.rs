@@ -747,8 +747,13 @@ impl<'a> Look<'a> {
 			.meta
 			.column(col)
 			.is_some_and(|c| self.query.formats.contains_key(&c.name));
+		if cell.loading {
+			if formatted {
+				cell.kind = CellKind::Formatted;
+			}
+			return cell;
+		}
 		let tone = match cell.kind {
-			CellKind::Loading => return cell,
 			CellKind::Absent => 1,
 			CellKind::Binary => 2,
 			_ if formatted => {
@@ -815,12 +820,16 @@ impl GridModel for Cells<'_> {
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
 		if col == 0 {
-			return match self.model.lead(row, 0) {
-				Some(Value::Null) | None if self.model.row(row).is_some() => {
-					Cell::new("", CellKind::Absent)
-				},
+			let Some(values) = self.model.row(row) else {
+				return Cell::loading(if self.query.is_editable() {
+					CellKind::Number
+				} else {
+					CellKind::Absent
+				});
+			};
+			return match values.first() {
+				None | Some(Value::Null) => Cell::new("", CellKind::Absent),
 				Some(v) => Cell::new(v.text(), CellKind::Number),
-				None => Cell::LOADING,
 			};
 		}
 		let look = Look {
@@ -832,8 +841,10 @@ impl GridModel for Cells<'_> {
 			colors:  self.colors,
 		};
 		let mut cell = look.cell(row, col);
-		if let (Some(tint), Some(meta), Some(key)) =
-			(self.tint, self.meta.column(col), self.model.lead(row, 0))
+		if !cell.loading
+			&& let Some(tint) = self.tint
+			&& let Some(meta) = self.meta.column(col)
+			&& let Some(key) = self.model.lead(row, 0)
 			&& tint.has(&self.query.table, &meta.name, key)
 		{
 			cell.style = Some(tint.style.clone());

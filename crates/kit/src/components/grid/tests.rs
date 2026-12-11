@@ -51,14 +51,14 @@ impl GridModel for Model {
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
 		self.cell_reads.borrow_mut().push((row, col));
-		if !self.loaded.contains(&row) {
-			return Cell::LOADING;
-		}
 		let kind = if col == 2 {
 			CellKind::Number
 		} else {
 			CellKind::Plain
 		};
+		if !self.loaded.contains(&row) {
+			return Cell::loading(kind);
+		}
 		if col == 0 && self.wide == Some(row) {
 			return Cell::new(Cow::Borrowed(WIDE), kind);
 		}
@@ -354,6 +354,8 @@ fn page_refresh_reads_only_intersecting_rows_even_when_one_is_pinned() {
 	// Evict the held row and deliver two mounted rows. Overlapping ranges
 	// must not format the same cell twice.
 	let start = window.start;
+	let number = grid.cell_node(Pos::new(start, 2)).expect("numeric column");
+	assert!(ui.has_class(number, "num") && ui.text_content(number).is_empty());
 	model.loaded = start..start + 2;
 	grid.refresh_rows(ui, model, &[2..3, start..start + 2, start + 1..start + 2]);
 	let expected: Vec<_> = [2, start, start + 1]
@@ -366,6 +368,8 @@ fn page_refresh_reads_only_intersecting_rows_even_when_one_is_pinned() {
 	assert_eq!(model.header_reads.get(), 0);
 	let held = grid.cell_node(Pos::new(2, 0)).expect("pinned");
 	assert!(ui.text_content(held).is_empty());
+	assert!(ui.has_class(number, "num"));
+	assert_eq!(ui.text_content(number), format!("r{start}c2"));
 	for row in start..start + 2 {
 		let cell = grid.cell_node(Pos::new(row, 1)).expect("loaded row");
 		assert_eq!(ui.text_content(cell), format!("r{row}c1"));

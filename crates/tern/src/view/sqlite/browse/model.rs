@@ -765,15 +765,20 @@ impl QueryModel {
 	}
 
 	/// Cell (`r`, `c`) as the grid shows it (see the module docs).
-	pub fn cell(&self, display: &Display, r: usize, c: usize) -> Cell<'_> {
-		let Some(value) = self.value(r, c) else {
-			return Cell::LOADING;
+	pub fn cell<'a>(&'a self, display: &'a Display, r: usize, c: usize) -> Cell<'a> {
+		let value = self.value(r, c);
+		let ordinary_kind = || match self.affinity(c).or_else(|| value.map(Value::class)) {
+			Some(Class::Integer | Class::Real) => CellKind::Number,
+			_ => CellKind::Plain,
+		};
+		let Some(value) = value else {
+			return Cell::loading(ordinary_kind());
 		};
 		let encoding = self.source.as_ref().and_then(|s| s.encoding);
 		match value {
-			Value::Null => Cell::new(display.null_text.clone(), CellKind::Absent),
+			Value::Null => Cell::new(display.null_text.as_str(), CellKind::Absent),
 			v if data::value_is_binary(v, encoding) => {
-				let mut cell = Cell::new(display.blob_text.clone(), CellKind::Binary);
+				let mut cell = Cell::new(display.blob_text.as_str(), CellKind::Binary);
 				if display.image_preview {
 					let at = self.offset() + c;
 					cell.image = self
@@ -785,18 +790,7 @@ impl QueryModel {
 				}
 				cell
 			},
-			v => {
-				let numeric = match self.affinity(c) {
-					Some(class) => matches!(class, Class::Integer | Class::Real),
-					None => matches!(v, Value::Integer(_) | Value::Real(_)),
-				};
-				let kind = if numeric {
-					CellKind::Number
-				} else {
-					CellKind::Plain
-				};
-				Cell::new(truncated(v.display_text(), display.symbol_limit), kind)
-			},
+			v => Cell::new(truncated(v.display_text(), display.symbol_limit), ordinary_kind()),
 		}
 	}
 
@@ -858,9 +852,9 @@ impl GridModel for Plain<'_> {
 
 #[cfg(test)]
 mod tests {
-	use stencil_db::sqlite::{Db, Value};
+	use stencil_db::sqlite::{Class, Db, Value};
 
-	use super::{QueryModel, RowCount, Source, truncated};
+	use super::{CellKind, Display, QueryModel, RowCount, Source, truncated};
 	use crate::view::sqlite::{Inbox, memory_db};
 
 	/// A memory database with `n` rows in `t(a)`.
@@ -894,6 +888,35 @@ mod tests {
 			m.poll(&mut inbox);
 			m.follow_up(db);
 		}
+	}
+
+	#[test]
+	fn missing_cells_use_column_affinity_but_loaded_exceptions_keep_their_ink() {
+		use CellKind::{Absent, Binary, Number, Plain};
+
+		let mut model = QueryModel::new();
+		model.source = Some(Source {
+			offset: 0,
+			affinity: vec![Some(Class::Integer), None, Some(Class::Integer), Some(Class::Real)],
+			..source(1)
+		});
+		let display = Display::default();
+		let kinds = |model: &QueryModel, loading| {
+			[0, 1, 2, 3].map(|c| {
+				let cell = model.cell(&display, 0, c);
+				assert_eq!(cell.loading, loading);
+				cell.kind
+			})
+		};
+		assert_eq!(kinds(&model, true), [Number, Plain, Number, Number]);
+
+		model.cache.set(0, vec![
+			Value::Integer(1),
+			Value::Real(2.5),
+			Value::Null,
+			Value::Blob(vec![0]),
+		]);
+		assert_eq!(kinds(&model, false), [Number, Number, Absent, Binary]);
 	}
 
 	#[test]

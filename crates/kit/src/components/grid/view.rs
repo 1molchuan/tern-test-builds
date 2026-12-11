@@ -174,7 +174,7 @@ fn set_hidden<A: 'static>(ui: &mut Ui<A>, node: NodeId, last: &mut bool, hidden:
 /// temporary text style that would cascade to every cell on page delivery.
 const fn kind_class(kind: CellKind) -> Option<&'static str> {
 	match kind {
-		CellKind::Plain | CellKind::Loading => None,
+		CellKind::Plain => None,
 		CellKind::Number => Some("num"),
 		CellKind::Absent => Some("absent"),
 		CellKind::Binary => Some("binary"),
@@ -301,8 +301,12 @@ impl CellSlot {
 			self.col = col;
 			ui.set_attr(self.node, "aria-colindex", float(col + 1));
 		}
-		let loading = cell.kind == CellKind::Loading;
-		ui.set_text(self.text, if loading { "" } else { &cell.text });
+		let (text, style, image, title) = if cell.loading {
+			("", None, None, None)
+		} else {
+			(cell.text.as_ref(), cell.style, cell.image, cell.title)
+		};
+		ui.set_text(self.text, text);
 		if self.kind != cell.kind {
 			if let Some(old) = kind_class(self.kind) {
 				ui.remove_class(self.node, old);
@@ -312,7 +316,7 @@ impl CellSlot {
 			}
 			self.kind = cell.kind;
 		}
-		let shade = if loading {
+		let shade = if cell.loading {
 			1 + u8::try_from(row % 3).expect("< 3")
 		} else {
 			0
@@ -330,13 +334,13 @@ impl CellSlot {
 			}
 			self.shade = shade;
 		}
-		if self.style != cell.style {
-			apply_style(ui, self.node, self.style.as_ref(), cell.style.as_ref());
-			self.style = cell.style;
+		if self.style != style {
+			apply_style(ui, self.node, self.style.as_ref(), style.as_ref());
+			self.style = style;
 		}
-		if self.image != cell.image {
-			self.image = cell.image;
-			match (cell.image, self.thumb) {
+		if self.image != image {
+			self.image = image;
+			match (image, self.thumb) {
 				(Some(key), thumb) => {
 					let media = thumb.unwrap_or_else(|| {
 						ui.add_class(self.node, "media");
@@ -361,7 +365,7 @@ impl CellSlot {
 				(None, None) => {},
 			}
 		}
-		match cell.title {
+		match title {
 			Some(t) if self.title.as_deref() != Some(&*t) => {
 				ui.set_attr(self.node, "title", t.to_string());
 				self.title = Some(t.into_owned());
@@ -542,7 +546,7 @@ impl RowSlot {
 				cell.col = NONE;
 			} else {
 				cell.fill(ui, model, self.row, cell.col);
-				busy |= cell.kind == CellKind::Loading;
+				busy |= cell.shade != 0;
 			}
 		}
 		self.set_busy(ui, busy);
@@ -1075,7 +1079,7 @@ impl Grid {
 				cell.fill(ui, model, row, col);
 			}
 			cell.mark_at(ui, row, sel, *drop);
-			busy |= cell.kind == CellKind::Loading;
+			busy |= cell.shade != 0;
 		}
 		let q = *q;
 		while slot.cells.len() < q {
@@ -1101,7 +1105,7 @@ impl Grid {
 				cell.fill(ui, model, row, col);
 			}
 			cell.mark_at(ui, row, sel, *drop);
-			busy |= cell.kind == CellKind::Loading;
+			busy |= cell.shade != 0;
 		}
 		slot.set_busy(ui, busy);
 	}
@@ -1387,7 +1391,7 @@ impl Grid {
 			longest.clear();
 			longest.extend(rows.clone().filter_map(|row| {
 				let cell = model.cell(row, col);
-				(cell.kind != CellKind::Loading && !cell.text.is_empty())
+				(!cell.loading && !cell.text.is_empty())
 					.then(|| (cell.text.chars().count() + 2 * usize::from(cell.image.is_some()), row))
 			}));
 			if longest.len() > FIT_CELLS {
