@@ -22,6 +22,12 @@ versions (`src/changelog.rs`).
 - Plugin style sheets support `repeat(auto-fill, …)` and `repeat(auto-fit, …)` in `grid-template-columns` and `grid-template-rows`
 - Plugin style sheets support `resize`: text areas and other scrolling elements get a grip in the corner to drag them bigger or smaller
 
+### Fixed
+
+#### omp & agent chats
+
+- Hovering a file or picture link in a chat no longer opens a second copy of its preview in another chat split beside it
+
 ## 0.9.52
 
 ### Added

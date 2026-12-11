@@ -217,20 +217,26 @@ impl Hover {
 
 	/// The host whose card the pointer is over: the nearest host (or link to
 	/// a picture or a file) at or above the hovered element, or the drawn
-	/// card's when it is over that.
-	fn over<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
+	/// card's when it is over that. A host in another view's `regions` (a
+	/// chat in another pane of the document) is that view's to show.
+	fn over<A: 'static>(&self, ui: &Ui<A>, regions: &[NodeId; 3]) -> Option<NodeId> {
 		let hovered = ui
 			.input()
 			.hovered()
 			.filter(|&n| ui.contains(n) && ui.is_attached(n))?;
-		ui.inclusive_ancestors(hovered)
+		let host = ui
+			.inclusive_ancestors(hovered)
 			.find_map(|a| match &self.card {
 				Some(card) if card.el == a => Some(card.host_el),
 				_ => (self.hosts.contains_key(&a)
 					|| (self.pictures && picture_link(ui, a).is_some())
 					|| ui.has_class(a, "sf-file"))
 				.then_some(a),
-			})
+			})?;
+		ui.inclusive_ancestors(host)
+			.find(|&a| ui.has_class(a, "sf-region"))
+			.is_some_and(|r| regions.contains(&r))
+			.then_some(host)
 	}
 }
 
@@ -360,7 +366,7 @@ pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f
 		.dismissals
 		.replace(dismissals)
 		.is_some_and(|d| d != dismissals);
-	let over = h.over(ui);
+	let over = h.over(ui, &st.regions);
 	if dismissed {
 		h.watch.dismiss(over, now, 0.0);
 	}

@@ -18,6 +18,17 @@ use stencil_ui::{
 	css::{Keyword, Property},
 };
 
+/// Regions for a view: three hosts appended to the body.
+fn body_hosts(ui: &mut Ui<App>) -> Hosts {
+	let body = ui.body();
+	let mut host = || {
+		let el = ui.create(Tag::Div);
+		ui.append(body, el);
+		el
+	};
+	Hosts { main: host(), dock: host(), layer: host() }
+}
+
 /// A finger.
 pub const FINGER: Pointer =
 	Pointer { kind: PointerType::Touch, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE };
@@ -37,6 +48,9 @@ pub struct Pane {
 	pub app:             App,
 	pub screen:          Screen,
 	pub view:            View,
+	/// A second view of the same surfaces in the same document, as another
+	/// pane's chat beside this one ([`Pane::mount_beside`]).
+	pub beside:          Option<View>,
 	pub seq:             u64,
 	/// The chat style synced with.
 	pub chat:            Chat,
@@ -124,13 +138,7 @@ impl Pane {
 		// Everything laid out, as a full-content capture: [`Pane::clip`]
 		// makes `main`'s host a scroller its windows follow.
 		ui.set_lazy(false);
-		let body = ui.body();
-		let host = |ui: &mut Ui<App>| {
-			let el = ui.create(Tag::Div);
-			ui.append(body, el);
-			el
-		};
-		let hosts = Hosts { main: host(ui), dock: host(ui), layer: host(ui) };
+		let hosts = body_hosts(ui);
 		let main = hosts.main;
 		let view = View::mount(ui, hosts);
 		let mut screen = Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() });
@@ -141,6 +149,7 @@ impl Pane {
 			app,
 			screen,
 			view,
+			beside: None,
 			seq: 0,
 			chat: Chat::Reader,
 			cell: Size::new(7.2, 17.0),
@@ -170,6 +179,12 @@ impl Pane {
 			images: None,
 			images_version: 0,
 		}
+	}
+
+	/// Mounts [`Self::beside`] below this view's regions.
+	pub fn mount_beside(&mut self) {
+		let hosts = body_hosts(&mut self.app.ui);
+		self.beside = Some(View::mount(&mut self.app.ui, hosts));
 	}
 
 	/// Makes `main`'s host a scroller `height` px tall that its windows
@@ -325,12 +340,17 @@ impl Pane {
 			web:               None,
 		};
 		self.app.ui.begin_layout_batch();
-		let synced = sync && self.view.sync(&mut self.app.ui, surface, &env);
+		let mut synced = false;
+		for view in std::iter::once(&mut self.view).chain(&mut self.beside) {
+			synced |= sync && view.sync(&mut self.app.ui, surface, &env);
+		}
 		self.app.ui.update(self.now);
-		let view = &mut self.view;
+		let (view, beside) = (&mut self.view, &mut self.beside);
 		let mut fitted = false;
 		stencil_ui::finish_layout(&mut self.app, |app| {
-			fitted |= view.fit(&mut app.ui, surface, &env);
+			for view in std::iter::once(&mut *view).chain(beside.as_mut()) {
+				fitted |= view.fit(&mut app.ui, surface, &env);
+			}
 		});
 		synced || fitted
 	}

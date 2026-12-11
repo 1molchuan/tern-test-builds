@@ -10871,6 +10871,9 @@ fn elapse(pane: &mut Pane, ms: f64) {
 	pane.now += ms;
 	pane.app.ui.update(pane.now);
 	pane.view.tick(&mut pane.app.ui, pane.now);
+	if let Some(beside) = &mut pane.beside {
+		beside.tick(&mut pane.app.ui, pane.now);
+	}
 	pane.app.ui.flush();
 }
 
@@ -12675,6 +12678,28 @@ fn a_link_to_a_file_previews_its_lines_around_the_linked_one() {
 			.any(|out| matches!(out, Output::ReadFile { .. })),
 		"read once"
 	);
+}
+
+#[test]
+fn a_link_previews_once_with_another_panes_chat_in_the_document() {
+	let mut pane = Pane::new();
+	pane.mount_beside();
+	pane
+		.main(&[json!({"id": "a", "k": "md", "p": {"text": "See [the parser](src/parse.rs#L20)."}})]);
+	for (id, _) in stats(&mut pane) {
+		pane.view.file_stat(id, stencil_surface::FileKind::File);
+	}
+	let beside = pane.beside.as_mut().expect("mounted");
+	for out in beside.take() {
+		if let Output::StatFile { id, .. } = out {
+			beside.file_stat(id, stencil_surface::FileKind::File);
+		}
+	}
+	pane.sync();
+	let link = link_text(&pane, "the parser");
+	point_at_el(&mut pane, link);
+	wait(&mut pane, 400.0);
+	assert_eq!(with_class(&pane, "sf-hovercard").len(), 1, "the link's own pane's card alone");
 }
 
 #[test]
