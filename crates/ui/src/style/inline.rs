@@ -188,6 +188,17 @@ impl InlineStyle {
 		self.slots.get(property).cloned().map(SlotValue::into_value)
 	}
 
+	/// Whether an inline declaration could set this longhand before cascade.
+	pub(super) fn may_declare(&self, property: Property) -> bool {
+		self.slots.get(property).is_some()
+			|| (property == Property::Transform && self.transform.is_some())
+			|| self.rest.iter().any(|d| {
+				d.property == property
+					|| d.property == Property::All
+					|| d.property.longhands().contains(&property)
+			})
+	}
+
 	/// The longhands held typed: slots, then `transform`.
 	pub(crate) fn slotted(&self) -> impl Iterator<Item = Property> + '_ {
 		self

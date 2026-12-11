@@ -480,21 +480,68 @@ pub struct Reload<E> {
 	pub outcome: Result<Vec<css::ParseError>, E>,
 }
 
+/// Selectors filed under one key. Pending-style probes repeatedly ask the
+/// same longhand of the same few buckets (e.g. text effects on plain rows).
+/// Remember just that answer; filing a rule never needs to parse its body.
+#[derive(Debug, Default)]
+struct Bucket {
+	entries:       Vec<Entry>,
+	last_property: Cell<Option<(Property, bool)>>,
+}
+
+impl Bucket {
+	fn push(&mut self, entry: Entry) {
+		self.last_property.set(None);
+		self.entries.push(entry);
+	}
+
+	/// Returns whether any entries were removed.
+	fn retain(&mut self, keep: &mut impl FnMut(&Entry) -> bool) -> bool {
+		let before = self.entries.len();
+		self.entries.retain(keep);
+		let removed = self.entries.len() != before;
+		if removed {
+			self.last_property.set(None);
+		}
+		removed
+	}
+
+	fn is_empty(&self) -> bool {
+		self.entries.is_empty()
+	}
+
+	fn may_declare(&self, property: Property) -> bool {
+		if let Some((cached, found)) = self.last_property.get()
+			&& cached == property
+		{
+			return found;
+		}
+		let found = self.entries.iter().any(|entry| {
+			entry.rule.selectors[usize::from(entry.selector)]
+				.pseudo_element
+				.is_none()
+				&& has_longhand(&entry.rule.parsed().properties, property)
+		});
+		self.last_property.set(Some((property, found)));
+		found
+	}
+}
+
 /// Entries filed by the features of one element ([`BucketKey`]).
 #[derive(Debug, Default)]
 struct Buckets {
 	/// By `#id`.
-	ids:     HashMap<Box<str>, Vec<Entry>>,
+	ids:     HashMap<Box<str>, Bucket>,
 	/// By `.class`.
-	classes: HashMap<Atom, Vec<Entry>>,
+	classes: HashMap<Atom, Bucket>,
 	/// By type selector.
-	tags:    HashMap<Tag, Vec<Entry>>,
+	tags:    HashMap<Tag, Bucket>,
 	/// By attribute name, then exact value (`[name=value]`).
-	values:  HashMap<Atom, HashMap<Box<str>, Vec<Entry>>>,
+	values:  HashMap<Atom, HashMap<Box<str>, Bucket>>,
 	/// By attribute name.
-	attrs:   HashMap<Atom, Vec<Entry>>,
+	attrs:   HashMap<Atom, Bucket>,
 	/// `:root`.
-	root:    Vec<Entry>,
+	root:    Bucket,
 }
 
 impl Buckets {
@@ -527,11 +574,9 @@ impl Buckets {
 			.chain(self.values.values_mut().flat_map(HashMap::values_mut))
 			.chain(self.attrs.values_mut())
 		{
-			let before = entries.len();
-			entries.retain(&mut *keep);
-			removed |= entries.len() != before;
+			removed |= entries.retain(keep);
 		}
-		self.root.retain(&mut *keep);
+		self.root.retain(keep);
 		if removed {
 			self.ids.retain(|_, v| !v.is_empty());
 			self.classes.retain(|_, v| !v.is_empty());
@@ -545,7 +590,7 @@ impl Buckets {
 	}
 
 	/// Calls `consider` with every bucket element `node` is in.
-	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&[Entry])) {
+	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&Bucket)) {
 		let n = &doc.nodes[node];
 		if !self.ids.is_empty() && !n.attrs.is_empty() {
 			with_attribute_text(n.attr(Atom::ID), |id| {
@@ -598,7 +643,7 @@ pub(super) struct RuleIndex {
 	/// compound's features: tested on the children of elements having one.
 	parent:    Buckets,
 	/// Everything else.
-	universal: Vec<Entry>,
+	universal: Bucket,
 }
 
 impl RuleIndex {
@@ -630,7 +675,7 @@ impl RuleIndex {
 		let mut keep = |entry: &Entry| !rules.iter().any(|rule| Rc::ptr_eq(rule, &entry.rule));
 		self.own.retain(&mut keep);
 		self.parent.retain(&mut keep);
-		self.universal.retain(keep);
+		self.universal.retain(&mut keep);
 	}
 }
 
@@ -1230,24 +1275,16 @@ impl Document {
 		if n.tag().is_none() {
 			return false;
 		}
-		if n.inline.as_ref().is_some_and(|inline| {
-			inline.slotted().any(|p| p == property)
-				|| inline.rest().iter().any(|d| {
-					d.property == property
-						|| d.property == Property::All
-						|| d.property.longhands().contains(&property)
-				})
-		}) {
+		if n
+			.inline
+			.as_ref()
+			.is_some_and(|inline| inline.may_declare(property))
+		{
 			return true;
 		}
 		let mut found = false;
-		let mut consider = |entries: &[Entry]| {
-			found |= entries.iter().any(|entry| {
-				entry.rule.selectors[usize::from(entry.selector)]
-					.pseudo_element
-					.is_none()
-					&& has_longhand(&entry.rule.parsed().properties, property)
-			});
+		let mut consider = |bucket: &Bucket| {
+			found = found || bucket.may_declare(property);
 		};
 		let index = &self.styles.index;
 		index.own.each(self, node, &mut consider);
@@ -1276,8 +1313,8 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 		return;
 	}
 	let env = doc.media_env();
-	let mut consider = |entries: &[Entry]| {
-		for entry in entries {
+	let mut consider = |bucket: &Bucket| {
+		for entry in &bucket.entries {
 			if !n.element_state.contains(entry.state) || !entry.filter.admits(bloom) {
 				continue;
 			}
@@ -1342,6 +1379,45 @@ mod tests {
 	use std::rc::Rc;
 
 	use crate::{Document, ElementState, Tag, style::restyle};
+
+	#[test]
+	fn candidate_buckets_follow_rule_changes_and_live_parent_keys() {
+		use crate::css::Property;
+
+		let mut doc = Document::new();
+		doc.remove_sheet("ua.css");
+		let parent = doc.create(Tag::Div);
+		let child = doc.create(Tag::Div);
+		doc.append(doc.body(), parent);
+		doc.append(parent, child);
+		doc.add_class(parent, "pane");
+		assert!(
+			doc.add_sheet(
+				"base.css",
+				"* { color: red } .pane > * { color: blue } div::before { margin: 0 }"
+			)
+			.is_empty()
+		);
+		let property = Property::MarginLeft;
+		assert!(!doc.may_declare_style(child, property), "a pseudo is not its host");
+
+		assert!(
+			doc.add_sheet("child.css", ".pane > * { margin: 0 }")
+				.is_empty()
+		);
+		assert!(doc.may_declare_style(child, property));
+		doc.remove_class(parent, "pane");
+		assert!(!doc.may_declare_style(child, property));
+		doc.add_class(parent, "pane");
+		doc.remove_sheet("child.css");
+		assert!(!doc.may_declare_style(child, property), "the base parent bucket survives");
+
+		assert!(doc.add_sheet("all.css", "* { margin: 0 }").is_empty());
+		assert!(!doc.may_declare_style(child, Property::Opacity));
+		assert!(doc.may_declare_style(child, property));
+		doc.remove_sheet("all.css");
+		assert!(!doc.may_declare_style(child, property), "the base universal bucket survives");
+	}
 
 	#[test]
 	fn indexed_numeric_attributes_use_their_decimal_spelling() {

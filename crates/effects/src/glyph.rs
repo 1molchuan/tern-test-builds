@@ -2487,6 +2487,32 @@ mod tests {
 	}
 
 	#[test]
+	fn reloaded_numeric_rule_intercepts_a_previously_plain_label() {
+		let (mut doc, node) = label("19");
+		doc.add_class(node, "counter");
+		// Keep the bucket alive throughout the reload. The first query caches
+		// a negative even though the same live class will later select numeric.
+		assert!(
+			doc.add_sheet("base.css", ".counter { color: red }")
+				.is_empty()
+		);
+		let file = std::path::Path::new("counter.css");
+		assert!(
+			doc.load_sheet("counter.css", ".counter { opacity: .8 }", file.into())
+				.is_empty()
+		);
+		doc.flush();
+		assert!(!doc.may_declare_style(node, properties().effect));
+		let _ = doc.reload_sheets(|path| {
+			(path == file)
+				.then(|| ".counter { -stencil-text-effect: numeric }".to_owned())
+				.ok_or(())
+		});
+		doc.set_text(node, "20");
+		assert!(doc.glyph_effects_active(node), "the reloaded rule intercepts before a flush");
+	}
+
+	#[test]
 	fn pending_parent_class_creates_css_morph_owner() {
 		let (mut doc, parent) = label("");
 		assert!(
