@@ -89,11 +89,7 @@ pub fn effects(app: &mut Tern) {
 	for (pane, effect) in effects {
 		match effect {
 			Effect::Toast { level, text, sub } => {
-				let level = match level.as_str() {
-					"success" => ToastLevel::Success,
-					"error" | "warn" | "warning" => ToastLevel::Error,
-					_ => ToastLevel::Info,
-				};
+				let level = ToastLevel::named(&level).unwrap_or(ToastLevel::Info);
 				stencil_kit::toast_level(&mut app.ui, level, &text, sub.as_deref().unwrap_or_default());
 			},
 			Effect::Copy(text) => app.ui.copy(text),

@@ -22,6 +22,8 @@ versions (`src/changelog.rs`).
 - **Native prompt and input**: the prompt bar stays in place across commands. Tern’s editor has syntax highlighting, multiline editing, history (↑/↓, Ctrl+R) and a Tab completion menu, including in bash 3.2 on macOS and zsh with Powerlevel10k
 - `?` questions for omp run inside the pane and put the proposed command in the editor
 - Turn Native prompt off to use your shell's own prompt and line editor
+- Short confirmations take less space and no longer replace Undo buttons, warnings or errors
+- On phones, code runs finish in place. Peek appears only when the result is out of sight
 
 ### Removed
 

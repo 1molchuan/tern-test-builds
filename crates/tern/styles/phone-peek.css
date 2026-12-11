@@ -6,37 +6,6 @@
    foot copies or quotes its last output. */
 
 html.tn-phone {
-	/* ---------- a code block run's toast (kit .toast, phone.css drops it under
-	   the top bar): one row the screen's width, Peek a 44px pill at its end */
-	body > .toast.pe-ran {
-		width: calc(100vw - 16px);
-		max-width: none;
-		grid-template-columns: auto minmax(0, 1fr) auto;
-		align-items: center;
-		padding: 6px 6px 6px 14px;
-		.ico {
-			align-self: center;
-			margin-top: 0;
-		}
-		.toast-act {
-			grid-column: 3;
-			grid-row: 1 / span 2;
-			align-self: center;
-			height: var(--tp-ctl);
-			margin: 0;
-			padding: 0 20px;
-			border-radius: var(--ctl-r-touch);
-			background: rgb(from var(--accent) r g b / 14%);
-			color: var(--accent-ink);
-			font-size: 15px;
-			transition: transform 0.3s var(--out);
-			&:active {
-				transform: scale(0.97);
-				transition: none;
-			}
-		}
-	}
-
 	/* a pane pill's status: settled, or live while it runs a command */
 	.pe-dot {
 		flex: none;

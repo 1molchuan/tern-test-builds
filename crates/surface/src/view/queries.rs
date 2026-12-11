@@ -534,6 +534,18 @@ impl View {
 		st.estimate(ui, surface.doc(), id)
 	}
 
+	/// Whether the run's status is in sight, or `None` if the run has gone.
+	/// A mounted block can be scrolled away or its footer behind the composer.
+	pub fn run_status_visible<A: 'static>(&self, ui: &mut Ui<A>, id: RunId) -> Option<bool> {
+		let st = self.st.borrow();
+		let (shown, _) = kinds::run::place(&st, ui, id)?;
+		Some(shown.is_some_and(|shown| {
+			let at = ui.rect(shown.state).center();
+			ui.hit_test(at.x, at.y)
+				.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|n| n == shown.state))
+		}))
+	}
+
 	/// Where the output of run `id` ([`Output::Run`]) is in `main`'s px
 	/// (top and height), for a host scrolling to it: its output panel while
 	/// its code block is drawn, else its `md` node as [`View::offset`] has
@@ -547,9 +559,9 @@ impl View {
 		let node = {
 			let st = self.st.borrow();
 			let main = st.regions[0];
-			let (el, node) = kinds::run::place(&st, ui, id)?;
-			if let Some(el) = el.filter(|&el| ui.ancestors(el).any(|a| a == main)) {
-				return Some(laid_out(ui, el, main));
+			let (shown, node) = kinds::run::place(&st, ui, id)?;
+			if let Some(shown) = shown.filter(|s| ui.ancestors(s.el).any(|a| a == main)) {
+				return Some(laid_out(ui, shown.el, main));
 			}
 			node.to_owned()
 		};

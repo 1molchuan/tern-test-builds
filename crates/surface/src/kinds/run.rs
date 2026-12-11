@@ -212,21 +212,21 @@ struct Run {
 }
 
 /// A run's DOM in its drawn code block.
-struct Shown {
+pub(crate) struct Shown {
 	/// `div.code`.
-	card:   NodeId,
+	card:             NodeId,
 	/// The Run button (none where the block offers no Run).
-	button: Option<NodeId>,
+	button:           Option<NodeId>,
 	/// `div.code-out`.
-	el:     NodeId,
+	pub(crate) el:    NodeId,
 	/// The output.
-	panel:  Panel,
+	panel:            Panel,
 	/// `span.code-out-state`.
-	state:  NodeId,
+	pub(crate) state: NodeId,
 	/// `span.code-out-time`.
-	time:   NodeId,
+	time:             NodeId,
 	/// `button.code-out-clear`.
-	clear:  NodeId,
+	clear:            NodeId,
 }
 
 /// The runs of a view, whether their code blocks are drawn or not
@@ -683,16 +683,15 @@ pub(crate) fn ran<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: RunId, ran: Ra
 	refit(st, node);
 }
 
-/// Where run `id` shows: its output panel (`div.code-out`) while its code
-/// block is drawn, and its `md` node; `None` for a run the view no longer
-/// keeps.
+/// The mounted output (if drawn) and owning `md` node, or `None` for a
+/// run the view no longer keeps.
 pub(crate) fn place<'a, A: 'static>(
 	st: &'a State,
 	ui: &Ui<A>,
 	id: RunId,
-) -> Option<(Option<NodeId>, &'a str)> {
+) -> Option<(Option<&'a Shown>, &'a str)> {
 	let run = st.resources.runs.list.iter().find(|run| run.id == id)?;
-	Some((run.live(ui).map(|s| s.el), run.spot.node.as_str()))
+	Some((run.live(ui), run.spot.node.as_str()))
 }
 
 /// Fits the output panels drawn in `md` node `node` to their width and

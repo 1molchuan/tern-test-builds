@@ -1731,6 +1731,54 @@ html.tn-phone {
 		&:not(.swap, .closing) {
 			animation-name: phToastIn;
 		}
+		/* Peek and program actions share one compact, content-sized row. Only a
+		   second line of detail needs a second grid track. */
+		&:has(> .toast-act):not(.ps-undo) {
+			zoom: 1;
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			align-items: center;
+			max-width: calc(100vw - 32px);
+			gap: 0 8px;
+			padding: 0 0 0 14px;
+			border-radius: var(--r-panel);
+			font-size: var(--fs-copy);
+			.ico {
+				position: static;
+				margin: 0;
+			}
+			> span {
+				grid-column: 2;
+				min-width: 0;
+			}
+			> span:not(.toast-sub) {
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				-stencil-ellipsis-at: middle;
+			}
+			.toast-act {
+				grid-column: 3;
+				grid-row: 1;
+				height: var(--tp-ctl);
+				min-width: var(--tp-ctl);
+				margin: 0;
+				padding: 0 14px 0 8px;
+				background: transparent;
+				color: var(--accent-ink);
+				font-size: var(--fs-copy);
+				&:active {
+					background: var(--l1);
+				}
+			}
+			&:has(> .toast-sub) {
+				padding-block: 8px;
+				.ico,
+				.toast-act {
+					grid-row: 1 / span 2;
+				}
+			}
+		}
 	}
 }
 /* ---------- the right safe-area inset (iPhone Duo's side bar): the surface

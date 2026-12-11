@@ -1,8 +1,7 @@
 # A chat's shell code block full screen on an iPhone (chat-actions-07): held, its Open full screen
 # shows the code edge to edge with Find, Run, Copy in the thumb zone
 # (`phone-chat-actions-page-run`). Run closes the page and runs the block as its own Run in the
-# chat does (chat-actions-04): the output streams in under the code and the "Ran snippet" toast
-# with Peek drops in when it ends (`phone-chat-actions-page-ran`).
+# chat does: output and completion stay under the code (`phone-chat-actions-page-ran`).
 size 390 844 3
 phone
 home-indicator 34

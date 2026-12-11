@@ -550,7 +550,7 @@ target, so it may be kept and used later.
 
 | Method | Behavior |
 | --- | --- |
-| `cx:toast(level, text, sub?)` | Shows a toast. `"success"` is success; `"error"`, `"warn"` and `"warning"` show as errors; any other level shows as info |
+| `cx:toast(level, text, sub?)` | Shows a toast. `"success"` shows a check, `"warn"` and `"warning"` show a warning, `"error"` shows an error; other levels show as info |
 | `cx:open(target, opts?)` | Opens a path or URL in each receiving window as a link clicked in the pane would open, so that window's `tern.route.link` and `tern.route.open` handlers apply. Called while handling a block's or lens's event or key, it goes only to the window that sent it, so a tap on a phone client acts on the phone. `opts.window` names a window key: every window of that key receives it instead |
 | `cx:copy(text)` | Puts `text` on each receiving window's clipboard |
 

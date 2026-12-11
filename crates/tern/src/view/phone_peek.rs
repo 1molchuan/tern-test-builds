@@ -1,5 +1,5 @@
-//! Peeking at a split tab's other panes on the phone, and the toast a code
-//! block's run ends with there (`styles/phone-peek.css`).
+//! Peeking at a split tab's other panes and returning to a code block's
+//! offscreen output on the phone (`styles/phone-peek.css`).
 //!
 //! The phone shows a split tab a pane at a time ([`super::phone`]), its title
 //! counting them (`2/2`). A long press on that title ([`title_hold`]; a tap
@@ -21,9 +21,8 @@
 //! fenced block when the chat is an agent's (omp).
 //!
 //! **Runs.** A shell code block's Run ([`super::runs`]) taps a medium impact
-//! as it starts; when it ends, a toast under the top bar says how (`Ran
-//! snippet in stencil · zsh`, `Snippet failed · exit 1`) with a success or
-//! error haptic, and its Peek scrolls the chat to the block's output.
+//! as it starts and a result haptic when it finishes. Only an offscreen
+//! result needs a Peek action to bring the output back into view.
 
 use stencil_i18n::tr;
 use stencil_kit::{
@@ -503,32 +502,42 @@ pub fn run_started(app: &mut Tern) {
 	touch::haptic(app, Haptic::Medium);
 }
 
-/// A code block's run ended: on the phone, a toast says how, with Peek, and
-/// a success, warning (stopped) or error haptic.
+/// After the last output has been laid out, offer Peek only when the status
+/// isn't already readable. A cleared or replaced run has no Peek target.
 pub fn run_ended(app: &mut Tern, end: RunEnd) {
-	if !phone::on(app) {
-		return;
-	}
 	let RunEnd { pane, surface, id, shell, dir, how } = end;
-	let place = format!("{dir} · {}", shell.program());
-	let (level, text, sub, feel) = match how {
-		RunHow::Exited(Some(0)) => (
-			ToastLevel::Success,
-			tr!("phone.peek.ran_snippet", place = &place),
-			String::new(),
-			Haptic::Success,
-		),
-		RunHow::Exited(Some(code)) => {
-			(ToastLevel::Error, tr!("phone.peek.snippet_exit", code = code), place, Haptic::Error)
-		},
-		RunHow::Exited(None) => {
-			(ToastLevel::Info, tr!("phone.peek.snippet_stopped").into_owned(), place, Haptic::Warning)
-		},
-		RunHow::Failed(why) => {
-			(ToastLevel::Error, tr!("phone.peek.snippet_failed").into_owned(), why, Haptic::Error)
-		},
+	let Some(visible) = app
+		.stage
+		.surfaces(pane)
+		.and_then(|views| views.uncovered(surface))
+		.and_then(|view| view.run_status_visible(&mut app.ui, id))
+	else {
+		return;
+	};
+	let feel = match how {
+		RunHow::Exited(Some(0)) => Haptic::Success,
+		RunHow::Exited(None) => Haptic::Warning,
+		RunHow::Exited(Some(_)) | RunHow::Failed(_) => Haptic::Error,
 	};
 	touch::haptic(app, feel);
+	if visible {
+		return;
+	}
+	let place = format!("{dir} · {}", shell.program());
+	let (level, text, sub) = match how {
+		RunHow::Exited(Some(0)) => {
+			(ToastLevel::Success, tr!("phone.peek.ran_snippet", place = &place), String::new())
+		},
+		RunHow::Exited(Some(code)) => {
+			(ToastLevel::Error, tr!("phone.peek.snippet_exit", code = code), place)
+		},
+		RunHow::Exited(None) => {
+			(ToastLevel::Info, tr!("phone.peek.snippet_stopped").into_owned(), place)
+		},
+		RunHow::Failed(why) => {
+			(ToastLevel::Error, tr!("phone.peek.snippet_failed").into_owned(), why)
+		},
+	};
 	stencil_kit::toast_action(
 		&mut app.ui,
 		level,
@@ -540,16 +549,6 @@ pub fn run_ended(app: &mut Tern, end: RunEnd) {
 			reveal_run(app, pane, surface, id);
 		},
 	);
-	// One row under the top bar, Peek a thumb's target at its end.
-	if let Some(&toast) = app
-		.ui
-		.query_all("body > .toast")
-		.ok()
-		.as_deref()
-		.and_then(<[NodeId]>::last)
-	{
-		app.ui.add_class(toast, "pe-ran");
-	}
 }
 
 /// Peek on a run's toast: the chat scrolls to the code block's output.

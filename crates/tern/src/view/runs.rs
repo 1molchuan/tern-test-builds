@@ -13,6 +13,9 @@
 //! surface's view or its code block ([`forget`]); Stop interrupts it
 //! ([`stop`]). Windows, iOS and the browser run nothing: Run reports why.
 
+#[cfg(all(unix, hosts))]
+use std::mem;
+
 use stencil_i18n::tr;
 use stencil_surface::{Ran, RunId, Shell};
 use stencil_term::SurfaceId;
@@ -186,10 +189,10 @@ pub fn poll(app: &mut Tern) -> bool {
 		if app.runs.jobs.is_empty() {
 			return false;
 		}
+		let phone = super::phone::on(app);
 		let Tern { ui, stage, runs, .. } = app;
 		let mut shown = false;
-		let mut ended = Vec::new();
-		runs.jobs.retain(|job| {
+		runs.jobs.retain_mut(|job| {
 			let Some((_, views)) = stage
 				.surfaces_mut(job.pane)
 				.filter(|(_, v)| v.mounts(job.surface))
@@ -211,22 +214,24 @@ pub fn poll(app: &mut Tern) -> bool {
 				End::Failed(why) => Ran::Failed(why),
 			};
 			shown |= views.ran(ui, job.surface, job.id, ran);
-			ended.push(super::phone_peek::RunEnd {
-				pane:    job.pane,
-				surface: job.surface,
-				id:      job.id,
-				shell:   job.shell,
-				dir:     job.dir.clone(),
-				how:     match end {
-					End::Exited { code, .. } => super::phone_peek::RunHow::Exited(code),
-					End::Failed(why) => super::phone_peek::RunHow::Failed(why),
-				},
-			});
+			if phone {
+				let end = super::phone_peek::RunEnd {
+					pane:    job.pane,
+					surface: job.surface,
+					id:      job.id,
+					shell:   job.shell,
+					dir:     mem::take(&mut job.dir),
+					how:     match end {
+						End::Exited { code, .. } => super::phone_peek::RunHow::Exited(code),
+						End::Failed(why) => super::phone_peek::RunHow::Failed(why),
+					},
+				};
+				// This drain can add enough output to push the footer behind the
+				// dock.
+				ui.after(0.0, move |app| super::phone_peek::run_ended(app, end));
+			}
 			false
 		});
-		for end in ended {
-			super::phone_peek::run_ended(app, end);
-		}
 		shown
 	}
 	#[cfg(not(all(unix, hosts)))]

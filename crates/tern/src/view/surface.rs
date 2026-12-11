@@ -1702,6 +1702,15 @@ impl Views {
 		true
 	}
 
+	/// The surface itself, never a cover drawn in its place.
+	pub fn uncovered(&self, key: SurfaceId) -> Option<&View> {
+		self
+			.mounted
+			.iter()
+			.find(|m| m.key == key && !m.cover)
+			.map(|m| &m.view)
+	}
+
 	/// Where run `id`'s output is in surface `key`'s block (top and height,
 	/// px; [`View::run_offset`]), for the pane to scroll to.
 	pub fn run_offset(
@@ -1711,9 +1720,8 @@ impl Views {
 		key: SurfaceId,
 		id: RunId,
 	) -> Option<(f32, f32)> {
-		let m = self.mounted.iter().find(|m| m.key == key && !m.cover)?;
 		let surface = term.screen().surfaces().get(key)?;
-		m.view.run_offset(ui, surface, id)
+		self.uncovered(key)?.run_offset(ui, surface, id)
 	}
 
 	/// Shows `hit` in surface `key`'s view as the find's current match
@@ -1731,23 +1739,13 @@ impl Views {
 	/// Where the find's current match is in surface `key`'s block (top and
 	/// height, px), once its view measured it ([`View::hit_offset`]).
 	pub fn hit_offset(&self, key: SurfaceId) -> Option<(f32, f32)> {
-		self
-			.mounted
-			.iter()
-			.find(|m| m.key == key && !m.cover)?
-			.view
-			.hit_offset()
+		self.uncovered(key)?.hit_offset()
 	}
 
 	/// The viewport rectangle of the find's current match in surface `key`,
 	/// once its view measured it.
 	pub fn hit_rect(&self, ui: &mut Ui<Tern>, key: SurfaceId) -> Option<stencil_ui::gfx::Rect> {
-		self
-			.mounted
-			.iter()
-			.find(|m| m.key == key && !m.cover)?
-			.view
-			.hit_rect(ui)
+		self.uncovered(key)?.hit_rect(ui)
 	}
 
 	/// The viewport rectangle of node `id` of surface `key`, when mounted.
@@ -1773,12 +1771,7 @@ impl Views {
 		surface: &'s stencil_term::Surface,
 		block: &str,
 	) -> Option<&'s str> {
-		self
-			.mounted
-			.iter()
-			.find(|m| m.key == key && !m.cover)?
-			.view
-			.block_native(surface, block)
+		self.uncovered(key)?.block_native(surface, block)
 	}
 
 	/// The rendered markdown block under viewport point `at` in any of the

@@ -229,17 +229,14 @@ fn resolve_spec(session: &crate::session::Session, spec: &str) -> Option<u64> {
 		.or_else(|| session.resolve(spec))
 }
 
-/// A toast level named `success`, `info` or `error`.
+/// Resolve the same toast levels as surface and host plugins.
 fn level(name: &str) -> mlua::Result<ToastLevel> {
-	match name {
-		"success" => Ok(ToastLevel::Success),
-		"info" => Ok(ToastLevel::Info),
-		"error" => Ok(ToastLevel::Error),
-		_ => Err(mlua::Error::runtime(stencil_i18n::tr!(
+	ToastLevel::named(name).ok_or_else(|| {
+		mlua::Error::runtime(stencil_i18n::tr!(
 			"cli.plugins_cx_mod.unknown_toast_level_success_info_or_error",
 			name = stencil_i18n::Arg::display(&name),
-		))),
-	}
+		))
+	})
 }
 
 /// What `cx` is: the window's actions, with its namespaces ([`SPACES`])

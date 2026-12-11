@@ -156,7 +156,7 @@
 	position: fixed;
 	left: 50%;
 	/* a host lifts it over its own chrome (stencil-surface's dock) */
-	bottom: var(--toast-bottom, 28px);
+	bottom: var(--toast-raised, var(--toast-bottom, 28px));
 	/* raised over a modal sheet and lowered after it (toast.rs clear_sheet): it glides, never jumps */
 	transition: bottom 0.35s var(--out);
 	z-index: 99;

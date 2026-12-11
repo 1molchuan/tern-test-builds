@@ -538,39 +538,6 @@ html.tn-phone {
 	}
 }
 
-/* a program's toast with a button (omp's Undo after a rewind): one row under the top bar, the
-   button a flat 36px chip */
-html.tn-phone body > .toast.sf-toast-act {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-height: 52px;
-	padding: 4px 4px 4px 16px;
-	border-radius: 26px;
-	/* sized by its text (a 0 basis gives the max-content toast no room
-	   for it); it ellipsizes only at the toast's max-width */
-	> span:not(.toast-sub) {
-		flex: 0 1 auto;
-		min-width: 0;
-		overflow: hidden;
-		font-weight: 500;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.ico {
-		align-self: center;
-		margin-top: 0;
-	}
-	.toast-act {
-		flex: none;
-		height: 36px;
-		margin: 0;
-		padding: 0 14px;
-		border-radius: var(--ctl-r-touch);
-		font-size: 15px;
-	}
-}
-
 @keyframes sfHoldIn {
 	from {
 		opacity: 0;

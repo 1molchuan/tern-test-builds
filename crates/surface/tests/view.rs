@@ -10607,6 +10607,59 @@ fn a_toast_scrolled_back_into_the_window_does_not_show_again() {
 }
 
 #[test]
+fn a_passive_receipt_cannot_displace_or_dismiss_a_toast_action() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id":"undo","k":"toast","p":{"text":"Moved","action":"undo"}})]);
+	pane.frame(json!([["add","receipt","main",null,
+		{"id":"receipt","k":"toast","p":{"text":"Copied","ttl":50}}]]));
+	pane.sync();
+	pane.frame(json!([["del", "receipt"]]));
+	pane.pass(500.0);
+	let button = pane.child(toasts(&pane)[0], "toast-act");
+	pane.click(button);
+	pane.sync();
+	assert_eq!(pane.events(), [json!({"ev":"action","id":"undo","act":"undo","sf":"s1"})]);
+}
+
+#[test]
+fn changing_only_a_toast_action_never_dispatches_the_old_action() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id":"n","k":"toast","p":{"text":"Moved","action":"undo=1"}})]);
+	pane.frame(json!([["set","n",{"action":"undo=2"}]]));
+	pane.sync();
+	pane.pass(500.0);
+	let button = pane.child(toasts(&pane)[0], "toast-act");
+	pane.click(button);
+	pane.sync();
+	assert_eq!(pane.events(), [json!({"ev":"action","id":"n","act":"undo","value":"2","sf":"s1"})]);
+}
+
+#[test]
+fn a_toast_uses_its_remaining_lifetime_and_protects_a_warning_until_then() {
+	let mut pane = Pane::new();
+	pane.screen.set_surface_clock(1000);
+	pane.main(&[json!({"id":"a","k":"text","p":{"text":"hello"}})]);
+	pane.frame(json!([["add","warning","main",null,
+		{"id":"warning","k":"toast","p":{"text":"Low space","tone":"warning","ttl":2000}}]]));
+	pane.screen.set_surface_clock(2500);
+	pane.sync();
+	pane.frame(json!([["add","copy","main",null,{"id":"copy","k":"toast","p":{"text":"Copied"}}]]));
+	pane.sync();
+	assert!(
+		pane
+			.app
+			.ui
+			.text_content(toasts(&pane)[0])
+			.contains("Low space")
+	);
+	pane.pass(550.0);
+	stencil_ui::run_callbacks(&mut pane.app);
+	pane.pass(400.0);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert!(toasts(&pane).is_empty());
+}
+
+#[test]
 fn toasts_rise_above_the_dock_and_update_in_place() {
 	let mut pane = Pane::new();
 	pane.frame(json!([
@@ -12023,6 +12076,26 @@ fn a_run_streams_its_output_under_the_code_and_says_how_it_ended() {
 }
 
 #[test]
+fn run_status_follows_the_footer_not_the_visible_code_header() {
+	let mut pane = Pane::new();
+	pane.run = true;
+	markdown(&mut pane, "```sh\necho ok\n```\n");
+	let (id, ..) = press_run(&mut pane);
+	pane.view.ran(&mut pane.app.ui, id, Ran::Output(b"ok\n"));
+	pane
+		.view
+		.ran(&mut pane.app.ui, id, Ran::Exited { code: Some(0), ms: 10.0 });
+	pane.sync();
+	assert_eq!(pane.view.run_status_visible(&mut pane.app.ui, id), Some(true));
+	let foot = all(&pane, ".code-out-foot")[0];
+	let height = pane.app.ui.rect(foot).y - pane.app.ui.rect(pane.host).y;
+	pane.clip(height);
+	assert_eq!(pane.view.run_status_visible(&mut pane.app.ui, id), Some(false));
+	pane.scroll_end();
+	assert_eq!(pane.view.run_status_visible(&mut pane.app.ui, id), Some(true));
+}
+
+#[test]
 fn stop_interrupts_a_run_and_clear_takes_its_output_away() {
 	let mut pane = Pane::new();
 	pane.run = true;
@@ -12046,6 +12119,7 @@ fn stop_interrupts_a_run_and_clear_takes_its_output_away() {
 	pane.click(clear);
 	pane.sync();
 	assert!(all(&pane, ".code-out").is_empty(), "Clear takes the output away");
+	assert_eq!(pane.view.run_status_visible(&mut pane.app.ui, id), None);
 	assert_eq!(only_text(&pane, ".code-run"), "Run");
 	pane.view.ran(&mut pane.app.ui, id, Ran::Output(b"late"));
 	pane.sync();

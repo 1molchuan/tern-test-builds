@@ -168,8 +168,8 @@ past 560 px (or the window width less 32 px), under `<body>` rather than in
 your surface. While your dock holds something on screen (a composer), the
 toast rises to 12 px above it instead, so it never covers your input. On a
 phone, toasts drop in under the top bar instead. It shows when the node is
-first drawn and again whenever its `text`, `sub`,
-`tone` or `ttl` changes; other prop changes don't re-show it, and neither
+first drawn and again whenever its message, tone, lifetime or action
+changes; other prop changes don't re-show it, and neither
 does the node scrolling out of a long transcript and back. A toast is news
 only while it is new, so these stay quiet until they change: a toast already
 in your tree when a window attaches (Tern starting, a phone opening or
@@ -177,11 +177,11 @@ reconnecting), one that arrives while your pane is out of sight (another tab,
 a thumbnail, the phone's watch card), and one your pane draws only after its
 stay ended (its tab shown again a minute later). Each window decides for
 itself, by when the toast reached it. One toast shows at
-a time in the whole window, so a new one (yours or Tern's) replaces the one
-up, in place: a toast updated in quick succession changes its text without
-animating in again. It stays 2.2 s (success) or 5.2 s (info, error), or
-6 s with an `action`, then fades over 260 ms; `ttl` takes it down earlier
-(fading over 200 ms). Removing the node removes
+a time in the whole window. A new toast replaces the previous one in place,
+except that a passive success or info notice won't interrupt a button,
+warning or error. Suppressed notices don't queue up. A toast stays 2.2 s
+(success), 5.2 s (info, warning, error) or 6 s (with an `action`) from
+arrival, then fades. `ttl` can shorten this time. Removing the node removes
 a toast still showing,
 scrolled out of the transcript or not, and a node added later under the same
 id is a new toast: it shows even with the same props.
@@ -189,8 +189,7 @@ id is a new toast: it shows even with the same props.
 With `action`, the toast shows one button after its text (kit's action
 toast), labeled `label` or else the action's name labeled as menu strings
 are (`undo` reads Undo). Clicking it takes the toast down and sends an
-`action` event for the toast node. Changing `action` or `label` alone
-doesn't re-show the toast.
+`action` event for the toast node. Changing `action` or `label` updates the button.
 
 To show a notice from a handler without keeping a node, use `cx:toast` (see
 [Host API](../reference/api-host.md)).
@@ -201,7 +200,7 @@ To show a notice from a handler without keeping a node, use `cx:toast` (see
 | --- | --- | --- | --- |
 | `text` | string | `""` | The message |
 | `sub` | string | `""` | A detail after it: first line only, at most 120 characters, hidden when empty |
-| `tone` | string | success | `error` → error toast (warn icon, `--bad` ring, `role="alert"`); `info` or `accent` → info toast (info icon, accent); anything else → success (check icon) |
+| `tone` | string | success | `error` announces an alert, `warning` or `warn` shows an amber warning, `info`, `accent`, `neutral`, `pending` or `muted` shows an info icon, `success` a check |
 | `ttl` | number (ms) | none | Take it down after this many ms (truncated; negative is ignored). It can only shorten the stay; past 2.2 s / 5.2 s the toast is already gone |
 | `action` | string | none | An action name (`name=value` allowed): one button after the text, and the toast stays 6 s |
 | `label` | string | the action's name, labeled | The button's text |

@@ -1,12 +1,11 @@
-//! Transient toasts (`.toast`): a check for successes, and info and error
-//! toasts that stay longer with their own icon and tint.
+//! One transient notice per window. App commands and hosted surfaces share
+//! the same priority, lifetime, sheet avoidance and dismissal policy.
 
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui, css::Length};
 
-/// How long a success toast stays before fading, in ms (the page's
-/// `setTimeout`).
+/// How long a success toast stays before fading, in ms.
 const TOAST_MS: f64 = 2200.0;
-/// How long an info or error toast stays, in ms.
+/// How long an informational, warning or error toast stays, in ms.
 const LONG_TOAST_MS: f64 = 5200.0;
 /// How long a toast with an action button stays, in ms.
 const ACTION_TOAST_MS: f64 = 6000.0;
@@ -29,11 +28,25 @@ pub enum ToastLevel {
 	Success,
 	/// Worth knowing (`.toast.info`, info icon, 5.2 s).
 	Info,
-	/// Something failed (`.toast.err`, warn icon, `--bad` ring, 5.2 s).
+	/// Something needs attention (amber warning icon).
+	Warning,
+	/// Something failed (red warning icon, assertive announcement).
 	Error,
 }
 
 impl ToastLevel {
+	/// Resolve the tone names used by surface programs and plugins.
+	#[must_use]
+	pub fn named(name: &str) -> Option<Self> {
+		match name {
+			"success" => Some(Self::Success),
+			"info" | "accent" | "neutral" | "pending" | "muted" => Some(Self::Info),
+			"warn" | "warning" => Some(Self::Warning),
+			"error" => Some(Self::Error),
+			_ => None,
+		}
+	}
+
 	/// How long a toast of this level stays before fading, in ms: 6 s with
 	/// an action button ([`toast_action`]).
 	#[must_use]
@@ -41,9 +54,27 @@ impl ToastLevel {
 		match (self, action) {
 			(_, true) => ACTION_TOAST_MS,
 			(Self::Success, false) => TOAST_MS,
-			(Self::Info | Self::Error, false) => LONG_TOAST_MS,
+			(Self::Info | Self::Warning | Self::Error, false) => LONG_TOAST_MS,
 		}
 	}
+}
+
+/// A toast ready to present. A host replaying a live notice can supply its age,
+/// a shorter lifetime, and the previous element of that same notice.
+#[derive(Default)]
+pub struct ToastSpec<'a> {
+	/// The notice's importance and visual treatment.
+	pub level:    ToastLevel,
+	/// Main message.
+	pub text:     &'a str,
+	/// Optional detail; only its first line is shown.
+	pub sub:      &'a str,
+	/// Maximum lifetime from arrival, in milliseconds.
+	pub ttl_ms:   Option<f64>,
+	/// Milliseconds since the notice arrived in this window.
+	pub age_ms:   f64,
+	/// An update may replace its own previous action with an ordinary result.
+	pub previous: Option<NodeId>,
 }
 
 /// Shows a success toast: [`toast_level`] with [`ToastLevel::Success`].
@@ -51,19 +82,20 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 	toast_level(ui, ToastLevel::Success, text, sub);
 }
 
-/// Shows a toast under `<body>`, replacing any previous one.
+/// Shows a toast under `<body>`. Passive updates never displace a live
+/// action, warning or error. There is no backlog of stale confirmations.
 ///
-/// DOM: `<div class="toast [info|err] [swap]" role="status|alert" aria-live=
-/// "polite|assertive"><svg class="ico" aria-hidden="true"/><span>text</span>
-/// <span class="toast-sub">sub</span></div>`; `sub` keeps its first line (at
-/// most 120 characters, an ellipsis where it is cut). In a window at most 600px
-/// wide the text stands over `sub`, both wrapping, `sub` at body size.
-/// Errors are alerts, the others polite status messages. It
-/// leaves after 2.2 s (successes) or 5.2 s with the exit its stylesheet
-/// gives it ([`crate::motion::leave`]) and is then removed. Replacing a
-/// toast still up swaps it in place (`.swap`: no second entrance), so a
-/// notice updated in quick succession reads as one toast changing its text.
-/// A host raises it over chrome at the window's bottom by setting
+/// DOM: `<div class="toast [info|warn|err] [swap]" role="status|alert"
+/// aria-live= "polite|assertive"><svg class="ico"
+/// aria-hidden="true"/><span>text</span> <span class="toast-sub">sub</span></
+/// div>`; `sub` keeps its first line (at most 120 characters, an ellipsis where
+/// it is cut). In a window at most 600px wide the text stands over `sub`, both
+/// wrapping, `sub` at body size. Errors are alerts, the others polite status
+/// messages. It leaves after 2.2 s (successes) or 5.2 s with the exit its
+/// stylesheet gives it ([`crate::motion::leave`]) and is then removed.
+/// Replacing a toast still up swaps it in place (`.swap`: no second entrance),
+/// so a notice updated in quick succession reads as one toast changing its
+/// text. A host raises it over chrome at the window's bottom by setting
 /// `--toast-bottom` on it; a sheet placing toasts at the top ignores that.
 /// While a modal sheet (`[aria-modal=true]`, a kit dialog) covers where it
 /// would land, it rises to sit 12px above the topmost one, never over its
@@ -72,7 +104,7 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 /// ([`clear_sheet`], checked again while the toast is up, so a sheet opening
 /// over a toast already shown lifts it too).
 pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str) {
-	show(ui, level, text, sub, None);
+	let _ = ToastSpec { level, text, sub, ..ToastSpec::default() }.show(ui);
 }
 
 /// Shows a toast with one action button (e.g. **Undo ⌘Z**) that stays 6 s.
@@ -89,22 +121,43 @@ pub fn toast_action<A: HasUi>(
 	keys: &str,
 	on_click: impl Fn(&mut A) + 'static,
 ) {
-	let root = show(ui, level, text, sub, Some(level.stay(true)));
-	let btn = ui.create(Tag::Button);
-	ui.add_class(btn, "toast-act");
-	ui.set_attr(btn, "type", "button");
-	ui.append_text(btn, label);
-	if !keys.is_empty() {
-		let kbd = ui.create(Tag::Kbd);
-		ui.append_text(kbd, keys);
-		ui.append(btn, kbd);
+	let _ = ToastSpec { level, text, sub, ..ToastSpec::default() }.action(ui, label, keys, on_click);
+}
+
+impl ToastSpec<'_> {
+	/// Show a passive notice, returning its element unless expired or
+	/// superseded.
+	pub fn show<A: HasUi>(self, ui: &mut Ui<A>) -> Option<NodeId> {
+		self.mount(ui, Interaction::Passive)
 	}
-	ui.append(root, btn);
-	ui.on(btn, EventKind::Click, move |app: &mut A, _| {
-		go(app.ui(), root);
-		on_click(app);
-	});
-	clear_sheet(ui, root);
+
+	/// Show a notice with a button, returning its element unless already
+	/// expired.
+	pub fn action<A: HasUi>(
+		self,
+		ui: &mut Ui<A>,
+		label: &str,
+		keys: &str,
+		on_click: impl Fn(&mut A) + 'static,
+	) -> Option<NodeId> {
+		let root = self.mount(ui, Interaction::Button)?;
+		let btn = ui.create(Tag::Button);
+		ui.add_class(btn, "toast-act");
+		ui.set_attr(btn, "type", "button");
+		ui.append_text(btn, label);
+		if !keys.is_empty() {
+			let kbd = ui.create(Tag::Kbd);
+			ui.append_text(kbd, keys);
+			ui.append(btn, kbd);
+		}
+		ui.append(root, btn);
+		ui.on(btn, EventKind::Click, move |app: &mut A, _| {
+			go(app.ui(), root);
+			on_click(app);
+		});
+		clear_sheet(ui, root);
+		Some(root)
+	}
 }
 
 /// Takes toast `root` away with its exit ([`crate::motion::leave`]),
@@ -126,7 +179,7 @@ fn go<A: HasUi>(ui: &mut Ui<A>, root: NodeId) {
 /// row hides the buttons it reports on. Only ever raises it from there, so
 /// a host's `--toast-bottom` (clearing a status bar) holds; stays at the
 /// bottom when the sheet leaves no room above it ([`TOP_EDGE`]). The raise
-/// is the toast's own inline `--toast-bottom` (`.raised`), cleared first.
+/// uses `--toast-raised` so it never overwrites the host's dock offset.
 ///
 /// A sheet too tall to clear (less than [`TOP_EDGE`] above it) holds the
 /// toast instead (`.held`: hidden, its time not running, [`expire`]) until
@@ -134,7 +187,7 @@ fn go<A: HasUi>(ui: &mut Ui<A>, root: NodeId) {
 fn clear_sheet<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 	if ui.has_class(root, "raised") {
 		ui.remove_class(root, "raised");
-		ui.style(root).clear_var("--toast-bottom");
+		ui.style(root).clear_var("--toast-raised");
 	}
 	ui.remove_class(root, "held");
 	let Ok(modals) = ui.query_all("[aria-modal=\"true\"]") else {
@@ -169,8 +222,8 @@ fn clear_sheet<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 	let vh = ui.viewport.h;
 	let bottom = vh - (sheet.y - SHEET_GAP);
 	let zoom = ui.current_zoom(root);
-	let css = format!("{:.2}px", bottom / zoom);
-	ui.style(root).var("--toast-bottom", css.as_str());
+	ui.style(root)
+		.var("--toast-raised", Length::Px(bottom / zoom));
 	ui.add_class(root, "raised");
 }
 
@@ -226,7 +279,10 @@ pub fn toast_click<A: HasUi>(
 	sub: &str,
 	on_click: impl Fn(&mut A) + 'static,
 ) {
-	let root = show(ui, level, text, sub, None);
+	let spec = ToastSpec { level, text, sub, ..ToastSpec::default() };
+	let Some(root) = spec.mount(ui, Interaction::Click) else {
+		return;
+	};
 	ui.add_class(root, "click");
 	ui.on(root, EventKind::Click, move |app: &mut A, _| {
 		go(app.ui(), root);
@@ -234,61 +290,82 @@ pub fn toast_click<A: HasUi>(
 	});
 }
 
-/// Builds and shows a toast (see [`toast_level`]), staying `stay` ms when
-/// given; returns its root.
-fn show<A: HasUi>(
-	ui: &mut Ui<A>,
-	level: ToastLevel,
-	text: &str,
-	sub: &str,
-	stay: Option<f64>,
-) -> NodeId {
-	let body = ui.body();
-	let old: Vec<NodeId> = ui
-		.children(body)
-		.iter()
-		.copied()
-		.filter(|&n| ui.has_class(n, "toast"))
-		.collect();
-	let swap = old.iter().any(|&n| !crate::motion::leaving(ui, n));
-	for n in old {
-		ui.remove(n);
+#[derive(PartialEq, Eq)]
+enum Interaction {
+	Passive,
+	Click,
+	Button,
+}
+
+impl ToastSpec<'_> {
+	fn mount<A: HasUi>(self, ui: &mut Ui<A>, interaction: Interaction) -> Option<NodeId> {
+		let Self { level, text, sub, ttl_ms, age_ms, previous } = self;
+		let limit = level.stay(interaction == Interaction::Button);
+		let stay = ttl_ms.map_or(limit, |ttl| ttl.min(limit)) - age_ms;
+		if stay <= 0.0 {
+			return None;
+		}
+		let body = ui.body();
+		let old = ui
+			.children(body)
+			.iter()
+			.rev()
+			.copied()
+			.find(|&n| ui.has_class(n, "toast"));
+		let swap = old.is_some_and(|n| !crate::motion::leaving(ui, n));
+		let protected = interaction == Interaction::Button
+			|| matches!(level, ToastLevel::Warning | ToastLevel::Error);
+		if let Some(n) = old {
+			if swap && !protected && Some(n) != previous && ui.has_class(n, "protected") {
+				return None;
+			}
+			ui.remove(n);
+		}
+		let glyphs = crate::Glyphs::of(ui);
+		let (icon, class) = match level {
+			ToastLevel::Success => (glyphs.check, None),
+			ToastLevel::Info => (glyphs.info, Some("info")),
+			ToastLevel::Warning => (glyphs.warn, Some("warn")),
+			ToastLevel::Error => (glyphs.warn, Some("err")),
+		};
+		let (role, live) = match level {
+			ToastLevel::Success | ToastLevel::Info | ToastLevel::Warning => ("status", "polite"),
+			ToastLevel::Error => ("alert", "assertive"),
+		};
+		let root = ui.create(Tag::Div);
+		ui.add_class(root, "toast");
+		ui.toggle_class(root, "protected", protected);
+		ui.toggle_class(
+			root,
+			"receipt",
+			!protected && interaction == Interaction::Passive && sub.is_empty(),
+		);
+		ui.toggle_class(root, "swap", swap);
+		if let Some(class) = class {
+			ui.add_class(root, class);
+		}
+		ui.set_attr(root, "role", role);
+		ui.set_attr(root, "aria-live", live);
+		ui.set_attr(root, "aria-atomic", "true");
+		super::decorative_icon(ui, icon, root);
+		let main = ui.create(Tag::Span);
+		ui.append_text(main, text);
+		ui.append(root, main);
+		if let Some(line) = sub.lines().next().filter(|line| !line.is_empty()) {
+			let detail = ui.create(Tag::Span);
+			ui.add_class(detail, "toast-sub");
+			if let Some((cut, _)) = line.char_indices().nth(SUB_MAX) {
+				ui.append_text(detail, line[..cut].trim_end());
+				ui.append_text(detail, "…");
+			} else {
+				ui.append_text(detail, line);
+			}
+			ui.append(root, detail);
+		}
+		ui.append(body, root);
+		clear_sheet(ui, root);
+		watch_sheets(ui, root);
+		expire(ui, root, stay);
+		Some(root)
 	}
-	let glyphs = crate::Glyphs::of(ui);
-	let (icon, class) = match level {
-		ToastLevel::Success => (glyphs.check, None),
-		ToastLevel::Info => (glyphs.info, Some("info")),
-		ToastLevel::Error => (glyphs.warn, Some("err")),
-	};
-	let (role, live) = match level {
-		ToastLevel::Success | ToastLevel::Info => ("status", "polite"),
-		ToastLevel::Error => ("alert", "assertive"),
-	};
-	let stay = stay.unwrap_or_else(|| level.stay(false));
-	let root = ui.create(Tag::Div);
-	ui.add_class(root, "toast");
-	ui.toggle_class(root, "swap", swap);
-	if let Some(class) = class {
-		ui.add_class(root, class);
-	}
-	ui.set_attr(root, "role", role);
-	ui.set_attr(root, "aria-live", live);
-	super::decorative_icon(ui, icon, root);
-	let main = ui.create(Tag::Span);
-	ui.append_text(main, text);
-	ui.append(root, main);
-	let detail = ui.create(Tag::Span);
-	ui.add_class(detail, "toast-sub");
-	let line = sub.lines().next().unwrap_or_default();
-	let sub = match line.char_indices().nth(SUB_MAX) {
-		Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
-		None => line.to_owned(),
-	};
-	ui.append_text(detail, &sub);
-	ui.append(root, detail);
-	ui.append(body, root);
-	clear_sheet(ui, root);
-	watch_sheets(ui, root);
-	expire(ui, root, stay);
-	root
 }

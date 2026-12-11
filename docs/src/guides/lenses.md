@@ -228,7 +228,7 @@ the windows showing the pane, not to the pane itself:
 
 | Method | Effect |
 | --- | --- |
-| `cx:toast(level, text, sub?)` | A toast; `level` is `"success"`, `"info"` or `"error"` |
+| `cx:toast(level, text, sub?)` | A toast; `level` is `"success"`, `"info"`, `"warning"` or `"error"` |
 | `cx:open(target)` | Opens a path or URL as a link clicked in the pane would, so the window's routes apply |
 | `cx:copy(text)` | Puts `text` on the clipboard |
 

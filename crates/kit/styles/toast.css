@@ -3,6 +3,9 @@
 	&.info .ico {
 		color: var(--accent);
 	}
+	&.warn .ico {
+		color: var(--warn);
+	}
 	/* the level colors the icon only; the glass edge stays neutral */
 	&.err .ico {
 		color: var(--bad);
@@ -50,6 +53,20 @@
 		flex-wrap: nowrap;
 		.toast-sub {
 			flex: 1 1 0;
+		}
+	}
+	/* Short, passive receipts sit lightly above the work. Actions and alerts keep
+	   the full-size surface; phone notices use the stacked layout below. */
+	&.receipt {
+		min-height: 32px;
+		padding: 6px 12px 6px 34px;
+		border-radius: 10px;
+		.ico {
+			left: 10px;
+			top: 8px;
+		}
+		&:not(.closing, .swap, .held) {
+			animation: glassIn 0.16s var(--out);
 		}
 	}
 	/* replacing a toast still up (toast.rs show): it changes in place */
@@ -111,6 +128,10 @@
 		align-items: start;
 		gap: 2px 10px;
 		padding-left: 12px;
+		&.receipt {
+			min-height: 40px;
+			padding: 10px 16px 10px 12px;
+		}
 		.ico {
 			position: static;
 			margin-top: 2px;

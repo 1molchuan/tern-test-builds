@@ -937,7 +937,7 @@ declare extern type WindowCx with
 	function window_key(self): string
 end
 
-type ToastLevel = "success" | "info" | "error"
+type ToastLevel = "success" | "info" | "warning" | "error"
 type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
 ```
 
@@ -974,7 +974,7 @@ running raises `cx is already in use`.
 | `cx:ask_carly(text)` | Opens Carly and asks a shown question from any window-plugin context, including callbacks, exports and Carly itself | Empty question |
 | `cx:pick(opts)` | [Asks the user](#asking-the-user) to choose one of `opts.items` in a picker over the focused pane; resolves with the chosen item, `nil` when dismissed | `cx:pick: items is missing`, `cx:pick: items is empty`, `cx:pick: item <n> is not a table`, `cx:pick: item <n> has no label` |
 | `cx:prompt(opts?)` | [Asks the user](#asking-the-user) to type a line in a field over the focused pane; resolves with the text, `nil` when dismissed | |
-| `cx:toast(level, text, sub?)` | Shows a toast in this window; `sub` is a second line | ``unknown toast level `<level>` (success, info or error)`` |
+| `cx:toast(level, text, sub?)` | Shows a toast in this window; `sub` is a second line | ``unknown toast level `<level>` (success, info, warning or error)`` |
 | `cx:copy(text)` | Puts `text` on the clipboard | |
 | `cx:window_key()` | This window's key: what `tern … --window KEY` takes and `tern inspect` lists beside each client's `conn` (`""` for the first window, `"2"`, `"3"`, … for the others). Processes started with `tern.process.run` from the window context get it as `TERN_WINDOW_KEY`, so `tern …` commands they run reach this window without `--window` | |
 

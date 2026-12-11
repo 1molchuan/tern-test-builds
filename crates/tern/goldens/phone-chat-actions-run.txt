@@ -1,8 +1,5 @@
-# Running a chat's shell code block on an iPhone (chat-actions-04): Run starts it at once (a medium
-# impact) and its output streams in under the code. When it ends, a toast drops in under the top
-# bar, one row the screen's width: `Ran snippet in <folder> · <shell>` with a Peek pill, and a
-# success notification plays (`phone-chat-actions-run-done`). Scrolled away from the block, Peek on
-# the toast scrolls the chat back to the block's output (`phone-chat-actions-run-peek`).
+# Run finishes in place while Done is visible. Run it again near the bottom: the
+# composer now covers the footer, so Peek offers to bring the output into view.
 size 390 844 3
 phone
 home-indicator 34
@@ -15,8 +12,14 @@ click .code-run
 wait 1000
 wait 1000
 shot phone-chat-actions-run-done
-scroll 40
+scroll 23
 wait 300
+click .code-run
+wait 1000
+wait 1000
+# Peek enters after the last output frame places the footer.
+wait 500
+shot phone-chat-actions-run-away
 click .toast-act
 wait 600
 shot phone-chat-actions-run-peek

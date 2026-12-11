@@ -11,9 +11,8 @@
 //! **Seg.** An icon, spans and a tone; `actions` are common props (the view
 //! handles the clicks). A `seg` outside a status renders as one segment.
 //!
-//! **Toast.** Shown through kit's toast layer ([`stencil_kit::toast_level`]:
-//! `error` → error, `info`/`accent` → info, else success) when first drawn
-//! and whenever its props change; `ttl` (ms) takes it down early. A toast
+//! **Toast.** Shown through kit's [`ToastSpec`] when first drawn and whenever
+//! its content or action changes; `ttl` (ms) can shorten the stay. A toast
 //! that came with a restored snapshot (a cold start, a window attaching or
 //! reconnecting: [`Document::restored`]) happened before the user was there
 //! and counts as shown until it changes. What a
@@ -39,12 +38,11 @@
 //! `div.sf-toast` (empty) plus kit's `div.toast` under `<body>`.
 
 use stencil_i18n::tr;
-use stencil_kit::ToastLevel;
+use stencil_kit::{ToastLevel, ToastSpec};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, InlineStyle, Modifiers, NodeId, Tag, Ui,
-	anim::{Fill, KeyframeSpec, Timing},
+	HasUi, Modifiers, NodeId, Tag, Ui,
 	css::{Length, Property},
 };
 
@@ -56,8 +54,6 @@ use crate::{
 	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
 };
 
-/// Fade of a toast taken down by `ttl`, in ms.
-const TOAST_FADE_MS: f64 = 200.0;
 /// Room between a toast and the dock it rises above, in window px.
 const TOAST_GAP: f32 = 12.0;
 
@@ -131,8 +127,16 @@ struct Seg {
 	spans: Option<Vec<Span>>,
 }
 
-/// What a toast showed: text, sub, tone, ttl.
-type Shown = (String, String, String, Option<usize>);
+/// Include the action as well as the visible text: the button must never
+/// send an action from a superseded revision of this node.
+#[derive(PartialEq, Eq)]
+struct Shown {
+	text:   String,
+	sub:    String,
+	level:  ToastLevel,
+	ttl:    Option<usize>,
+	action: Option<(String, String)>,
+}
 
 /// A shown toast, kept by node id in
 /// [`Chrome::toasts`](crate::view::Chrome::toasts) whether or not a window has
@@ -274,79 +278,65 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	if cx.st.host.copy {
 		return;
 	}
-	let text = p.str("text").unwrap_or_default().to_owned();
-	let sub = p.str("sub").unwrap_or_default().to_owned();
-	let tone = p.tone().unwrap_or_default().to_owned();
-	let ttl = p.count("ttl");
-	let next = (text, sub, tone, ttl);
-	let restored = node.version() <= cx.surface.doc().restored();
-	let action = p.str("action").filter(|a| !a.is_empty()).map(|act| {
-		let label = p
-			.str("label")
-			.map_or_else(|| view::label(act), str::to_owned);
-		(act.to_owned(), label)
-	});
-	let level = match next.2.as_str() {
-		"error" => ToastLevel::Error,
-		"info" | "accent" => ToastLevel::Info,
-		_ => ToastLevel::Success,
+	let next = Shown {
+		text:   p.str("text").unwrap_or_default().to_owned(),
+		sub:    p.str("sub").unwrap_or_default().to_owned(),
+		level:  p.tone().and_then(ToastLevel::named).unwrap_or_default(),
+		ttl:    p.count("ttl"),
+		action: p.str("action").filter(|a| !a.is_empty()).map(|act| {
+			let label = p
+				.str("label")
+				.map_or_else(|| view::label(act), str::to_owned);
+			(act.to_owned(), label)
+		}),
 	};
-	let has_button = action.is_some();
-	#[expect(clippy::cast_precision_loss, reason = "ms, far below 2^52")]
-	let (stay, since) = (
-		ttl.map_or_else(|| level.stay(has_button), |ttl| (ttl as f64).min(level.stay(has_button))),
-		cx.env.surfaces.clock().saturating_sub(node.arrived()) as f64,
-	);
-	let quiet = restored || cx.st.out_of_sight() || since >= stay;
+	let quiet = node.version() <= cx.surface.doc().restored() || cx.st.out_of_sight();
 	let t = cx.st.chrome.toasts.entry(node.id().to_owned()).or_default();
 	if t.shown.as_ref() == Some(&next) {
 		return;
 	}
-	if quiet {
-		t.shown = Some(next);
-		return;
-	}
-	let rc = std::rc::Rc::clone(cx.rc);
 	let ui = &mut *cx.ui;
-	match action {
-		Some((act, label)) => {
-			let id = node.id().to_owned();
-			stencil_kit::toast_action(ui, level, &next.0, &next.1, &label, "", move |_: &mut A| {
-				let Ok(mut st) = rc.try_borrow_mut() else {
-					return;
-				};
-				view::queue_act(&mut st, &id, None, &act, Modifiers::default());
-				if st.host.phone {
-					let feel = if act == "undo" {
-						Haptic::Success
-					} else {
-						Haptic::Light
-					};
-					st.out.push(Output::Haptic(feel));
-				}
-			});
-		},
-		None => stencil_kit::toast_level(ui, level, &next.0, &next.1),
-	}
-	let body = ui.body();
-	let shown = ui
-		.children(body)
-		.iter()
-		.rev()
-		.copied()
-		.find(|&n| ui.has_class(n, "toast"));
-	// One row with a button a thumb can hit on a phone (`omp-chat-touch.css`).
-	if let Some(shown) = shown {
-		ui.toggle_class(shown, "sf-toast-act", has_button);
-	}
-	if let (Some(shown), Some(ttl)) = (shown, ttl) {
-		#[expect(clippy::cast_precision_loss, reason = "ttl in ms, far below 2^52")]
-		let ms = ttl as f64;
-		ui.after(ms, move |app: &mut A| take_down(app.ui(), shown));
-	}
-	t.el = shown;
+	let previous = t.el.take();
 	t.lifted = None;
-	t.shown = Some(next);
+	let next = t.shown.insert(next);
+	#[expect(clippy::cast_precision_loss, reason = "ms, far below 2^52")]
+	let spec = ToastSpec {
+		level: next.level,
+		text: &next.text,
+		sub: &next.sub,
+		ttl_ms: next.ttl.map(|ttl| ttl as f64),
+		age_ms: cx.env.surfaces.clock().saturating_sub(node.arrived()) as f64,
+		previous,
+	};
+	t.el = if quiet {
+		None
+	} else if let Some((act, label)) = &next.action {
+		let id = node.id().to_owned();
+		let rc = std::rc::Rc::clone(cx.rc);
+		let act = act.clone();
+		spec.action(ui, label, "", move |_: &mut A| {
+			let Ok(mut st) = rc.try_borrow_mut() else {
+				return;
+			};
+			view::queue_act(&mut st, &id, None, &act, Modifiers::default());
+			if st.host.phone {
+				let feel = if act == "undo" {
+					Haptic::Success
+				} else {
+					Haptic::Light
+				};
+				st.out.push(Output::Haptic(feel));
+			}
+		})
+	} else {
+		spec.show(ui)
+	};
+	if t.el.is_none()
+		&& let Some(old) = previous
+		&& ui.contains(old)
+	{
+		ui.remove(old);
+	}
 }
 
 /// Keeps the view's toast notices still up over the surface's dock, their
@@ -388,12 +378,13 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			// of `bottom` (raised over a modal sheet) would show a new
 			// notice over the composer and leave it there while the
 			// composer grows.
-			let style = InlineStyle::new().with_text(Property::TransitionProperty, "none");
-			let style = match bottom {
-				Some(b) => style.with_var("--toast-bottom", Length::Px(b)),
-				None => style,
-			};
-			ui.set_style(el, style);
+			let mut style = ui.style(el);
+			style.text(Property::TransitionProperty, "none");
+			if let Some(bottom) = bottom {
+				style.var("--toast-bottom", Length::Px(bottom));
+			} else {
+				style.clear_var("--toast-bottom");
+			}
 			moved = true;
 		}
 	}
@@ -414,39 +405,6 @@ pub fn prune<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document) {
 			ui.remove(el);
 		}
 		live
-	});
-}
-
-/// Fades toast `el` out and removes it.
-fn take_down<A: HasUi>(ui: &mut Ui<A>, el: NodeId) {
-	if !ui.contains(el) {
-		return;
-	}
-	let frames = vec![
-		KeyframeSpec {
-			offset: None,
-			easing: None,
-			props:  vec![(Property::Opacity, "1".to_owned())],
-		},
-		KeyframeSpec {
-			offset: None,
-			easing: None,
-			props:  vec![
-				(Property::Opacity, "0".to_owned()),
-				(Property::Transform, "translate(-50%,6px)".to_owned()),
-			],
-		},
-	];
-	let anim = ui.animate(el, frames, Timing {
-		duration: TOAST_FADE_MS,
-		fill: Fill::Forwards,
-		..Timing::default()
-	});
-	ui.on_finish(anim, move |app: &mut A| {
-		let ui = app.ui();
-		if ui.contains(el) {
-			ui.remove(el);
-		}
 	});
 }
 
