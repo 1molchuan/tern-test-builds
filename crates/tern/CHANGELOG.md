@@ -63,6 +63,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Branches on omp's rewind page (Esc Esc)**: a turn where the conversation branches carries a ringed branch mark with the number of branches; at that turn the branches spread out as cards in depth, the one you're on in front and the others further back on either side, and ← → (or a click on a card) slide them. The Branches box and the bar along the bottom are gone
 - Compaction dividers show the expand arrow inside the pill, after the label and token counts. Dividers without details show no arrow.
 - Thought details fold when the next tool call or reply appears; click a thought step to reopen it
 - Tabs in command output follow Tab width in replies and copy as tabs, even when a selection starts or ends inside one
@@ -90,6 +91,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Pasting a large screenshot into a chat keeps its pixels instead of switching to JPEG
+- omp's rewind page (Esc Esc) outlines exactly what you're on, even a tool call or thought folded under "Worked for", and dims the folded work a rewind would drop
 - Moving the caret through a word in a chat draft no longer pushes the last word onto an extra line
 - The answers in an agent chat's question and sign-in sheets no longer draw their radio or icon over their label
 - A choice's menu in omp's settings sheet or window no longer opens under the settings below it: it draws as glass over them and takes clicks and scrolling

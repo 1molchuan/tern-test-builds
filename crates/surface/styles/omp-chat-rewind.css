@@ -173,8 +173,9 @@ html.tn-phone {
 		}
 	}
 
-	/* a fork: the branch track, then the active branch alone at full width */
+	/* a fork: the branch track, then the active branch alone at full width (no deck of cards) */
 	.sf-row[data-role='omp.rewind.strip'] {
+		--kit-stack-w: 100%;
 		flex-direction: column;
 		align-items: stretch;
 		gap: 14px;
@@ -194,9 +195,6 @@ html.tn-phone {
 		> [data-role='omp.rewind.branch.head'] {
 			display: none;
 		}
-	}
-	[data-role='omp.rewind.branch'] [data-mark='pick']::after {
-		left: -14px;
 	}
 	/* the branches as a joined track: words on one --l1 track, the active one on a flat plate */
 	.sf-rw-pills {

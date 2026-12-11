@@ -48,6 +48,7 @@ pub mod banners;
 mod breadcrumbs;
 pub mod browser;
 mod button;
+pub mod card_stack;
 mod checkbox;
 mod color;
 mod completion;

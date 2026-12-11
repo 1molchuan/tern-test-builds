@@ -45,6 +45,8 @@ pub const TABLE: Sheet = sheet!("table.css", "../styles/table.css");
 pub const METER: Sheet = sheet!("meter.css", "../styles/meter.css");
 /// JSON value trees.
 pub const JSON_TREE: Sheet = sheet!("json-tree.css", "../styles/json-tree.css");
+/// Decks of cards stacked in depth.
+pub const CARD_STACK: Sheet = sheet!("card-stack.css", "../styles/card-stack.css");
 
 /// The widget sheets in cascade order, after a theme's skins
 /// ([`crate::install`]).
@@ -64,6 +66,7 @@ pub const SHEETS: &[Sheet] = &[
 	TABLE,
 	METER,
 	JSON_TREE,
+	CARD_STACK,
 ];
 
 /// Adds `sheets` to `ui` in order, after every sheet so far, kit's

@@ -1,9 +1,11 @@
 //! omp's rewind page (`o` role `omp.rewind`, Esc Esc) on a phone
 //! ([`Env::phone`]): the keyboard's bar becomes a panel for the thumb, and a
-//! fork's half-width branch columns become pills over one full-width column.
+//! fork's stack of branch cards becomes pills over the active branch.
 //!
 //! omp drives the page by keys: ↑/↓ step every target, ←/→ step user turns
-//! (at a fork they slide between branches), Enter rewinds, Escape cancels.
+//! (at a fork they only slide between branches), Enter rewinds, Escape
+//! cancels. A turn where the conversation branches carries omp's mark
+//! (`omp.rewind.fork`, [`is_fork`]), drawn in the gutter beside it.
 //! The phone presses those keys for it ([`Output::Press`]) from two decos:
 //!
 //! - The pad, `div.sf-deco.sf-rw-pad` leading the dock's `omp.rewind.bar`: ⌃ ⌄
@@ -32,9 +34,14 @@
 //! Each step and branch switch plays a selection haptic, Rewind here a
 //! success. Neither deco exists off the phone or on another page.
 //!
+//! On every platform a fork's branch columns stack in depth as a deck
+//! ([`stencil_kit::card_stack`]), the active branch in front; a click on a
+//! card behind slides omp to it as the pills do ([`Deck`]).
+//!
 //! [`Env::phone`]: crate::Env::phone
 
 use stencil_i18n::tr;
+use stencil_kit::card_stack;
 use stencil_term::{
 	Document, Key, Kind, Node,
 	surface::part::{self, Chat},
@@ -63,6 +70,9 @@ const HEAD: &str = "omp.rewind.branch.head";
 /// The caption over the turn the page continues from ("Continue from
 /// here · …"), in `main`.
 const HERE: &str = "omp.rewind.here";
+/// The mark beside a turn where the conversation branches (`⑂₃`), in
+/// `main` right before the turn's first block.
+const FORK: &str = "omp.rewind.fork";
 
 /// The phone's rewind controls while drawn ([`crate::view::State`]).
 #[derive(Default)]
@@ -78,6 +88,17 @@ pub struct Rewind {
 	pad:   Option<Pad>,
 	/// The pills over the strip.
 	pills: Option<Pills>,
+	/// The strip stacked as a deck.
+	deck:  Option<Deck>,
+}
+
+/// A fork's strip stacked as a deck of its branch columns.
+#[derive(Clone, Copy)]
+struct Deck {
+	/// The strip's element.
+	el:    NodeId,
+	/// The column in front: omp's active branch.
+	front: usize,
 }
 
 /// The drawn pad.
@@ -123,16 +144,14 @@ pub enum Dir {
 }
 
 /// The arrow a stepper presses. Every step: ↑/↓. Prompts: ←/→, omp's
-/// user-turn steps, except where those slide between branches — at a fork
-/// (`fork`, the active branch) ⌄ steps down instead (→ would slide to the
-/// next branch), and inside an alternate branch (`fork > 0`) ⌃ steps up
-/// its column (← would slide back).
+/// user-turn steps, except at a fork (`fork`, the active branch), where
+/// ←/→ only slide between branches: there both step ↑/↓.
 pub const fn step(dir: Dir, every: bool, fork: Option<usize>) -> Key {
-	match (dir, every, fork) {
-		(Dir::Up, true, _) | (Dir::Up, false, Some(1..)) => Key::Up,
-		(Dir::Down, true, _) | (Dir::Down, false, Some(_)) => Key::Down,
-		(Dir::Up, false, _) => Key::Left,
-		(Dir::Down, false, None) => Key::Right,
+	match (dir, every || fork.is_some()) {
+		(Dir::Up, true) => Key::Up,
+		(Dir::Down, true) => Key::Down,
+		(Dir::Up, false) => Key::Left,
+		(Dir::Down, false) => Key::Right,
 	}
 }
 
@@ -149,12 +168,14 @@ pub fn slide(from: usize, to: usize) -> Vec<Key> {
 /// Keeps the pad and the pills in step with the page; true when the DOM
 /// changed.
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let on = cx.env.phone && cx.surface.role() == Some(PAGE);
+	let page = cx.surface.role() == Some(PAGE);
+	let on = cx.env.phone && page;
 	let doc = cx.doc();
-	let strip = doc
+	let fork = doc
 		.get("main")
-		.filter(|_| on)
+		.filter(|_| page)
 		.and_then(|main| doc.children(main).find(|n| role(n) == Some(STRIP)));
+	let strip = fork.filter(|_| on);
 	if doc.version() != cx.st.chrome.rewind.seen
 		|| cx.st.chrome.rewind.fork.is_some() != strip.is_some()
 	{
@@ -170,7 +191,76 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.get("dock")
 		.filter(|_| on)
 		.and_then(|dock| find(doc, dock, &|n: &Node| role(n) == Some(BAR)));
-	sync_pad(cx, bar) | sync_pills(cx, strip)
+	sync_forks(cx, page);
+	sync_pad(cx, bar) | sync_pills(cx, strip) | sync_deck(cx, fork)
+}
+
+/// Gives each fork mark in `main` its branch count (its last span) as
+/// `data-count`, which the sheet draws on the mark's badge.
+fn sync_forks<A: HasUi>(cx: &mut Cx<'_, A>, page: bool) {
+	let doc = cx.doc();
+	let Some(main) = doc.get("main").filter(|_| page) else {
+		return;
+	};
+	for mark in doc.children(main).filter(|n| is_fork(n)) {
+		let Some(el) = cx.st.nodes.get(mark.id()).map(|m| m.el) else {
+			continue;
+		};
+		let spans = Props(mark.props()).spans_or_text();
+		let count = spans.last().map_or_default(|s| s.t.trim().to_owned());
+		cx.ui.set_attr(el, "data-count", count);
+	}
+}
+
+/// Stacks `strip`'s branch columns as a deck, omp's active branch in front
+/// (`None`: forgets the deck); a click on a card behind presses the ←/→
+/// that slide omp to it.
+fn sync_deck<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
+	let el = strip.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
+	let (Some(strip), Some(el)) = (strip, el) else {
+		cx.st.chrome.rewind.deck = None;
+		return false;
+	};
+	let doc = cx.doc();
+	let columns: Vec<&Node> = doc
+		.children(strip)
+		.filter(|n| role(n) == Some(BRANCH))
+		.collect();
+	let front = columns
+		.iter()
+		.position(|n| Props(n.props()).tone() == Some("accent"))
+		.unwrap_or_default();
+	let cards: Vec<NodeId> = columns
+		.iter()
+		.filter_map(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el)
+		.collect();
+	if cards.len() != columns.len() {
+		return false;
+	}
+	card_stack::arrange(cx.ui, el, &cards, front);
+	// Once per element: it may stack again after omp drops the strip.
+	if !cx.ui.has_class(el, "sf-rw-deck") {
+		cx.ui.add_class(el, "sf-rw-deck");
+		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+			let Some(deck) = st.chrome.rewind.deck.filter(|d| d.el == el) else {
+				return;
+			};
+			let Some(to) = card_stack::card_at(ui, el, ev.target).filter(|&i| i != deck.front) else {
+				return;
+			};
+			ev.stop();
+			st.out.push(Output::Press(slide(deck.front, to)));
+		});
+	}
+	let changed = cx
+		.st
+		.chrome
+		.rewind
+		.deck
+		.is_none_or(|d| d.el != el || d.front != front);
+	cx.st.chrome.rewind.deck = Some(Deck { el, front });
+	changed
 }
 
 /// Draws the pad leading `bar` (`None`: drops it).
@@ -478,6 +568,13 @@ pub fn is_caption(block: &Node) -> bool {
 	role(block) == Some(HERE)
 }
 
+/// Whether `block` is the page's mark beside a turn where the conversation
+/// branches ([`FORK`]): it draws in the gutter, so the work fold
+/// ([`crate::fold`]) passes over it.
+pub fn is_fork(block: &Node) -> bool {
+	role(block) == Some(FORK)
+}
+
 /// The first node under `root` (itself included), depth first, that `want`s.
 fn find<'d>(doc: &'d Document, root: &'d Node, want: &dyn Fn(&Node) -> bool) -> Option<&'d Node> {
 	if want(root) {
@@ -502,11 +599,9 @@ mod tests {
 
 	#[test]
 	fn rewind_steppers_at_a_fork_never_press_the_arrows_that_slide_branches() {
-		// On the current path at a fork, ← still steps back a prompt; → would
-		// slide to the next branch, so ⌄ steps down.
-		assert_eq!(step(Dir::Up, false, Some(0)), Key::Left);
+		// At a fork ←/→ only slide between branches: both steppers step.
+		assert_eq!(step(Dir::Up, false, Some(0)), Key::Up);
 		assert_eq!(step(Dir::Down, false, Some(0)), Key::Down);
-		// Inside an alternate branch ← would slide back: both step its column.
 		assert_eq!(step(Dir::Up, false, Some(1)), Key::Up);
 		assert_eq!(step(Dir::Down, false, Some(2)), Key::Down);
 		assert_eq!(step(Dir::Up, true, Some(1)), Key::Up);

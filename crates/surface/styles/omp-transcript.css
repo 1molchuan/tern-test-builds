@@ -2948,9 +2948,10 @@
 }
 
 /* ---------- the rewind page (esc esc): omp's replayed transcript as a screen surface (`o` role omp.rewind),
-   read like the live one. The turn Enter continues from is `pick`: its blocks on the neutral selection plate,
-   one run across the gaps, under the omp.rewind.here caption the page scrolls to; what the rewind drops is
-   `drop`, dimmed. At a fork the rest is a strip of branch columns, the current path first. */
+   read like the live one. The item Enter continues from (a prompt, a thought, a tool call, a reply's text) is
+   `pick`: a dashed outline drawn around it, taking no room; what the rewind drops is `drop`, dimmed (the work
+   fold's lines wear their steps' marks). A turn where the conversation branches carries a ⑂ mark in the
+   gutter; at the outlined fork the branches spread as a deck of cards in depth, the active one in front. */
 .sf-main[data-surface='omp.rewind'] {
 	padding: 18px 0 32px;
 	scroll-padding-top: 24%;
@@ -2976,10 +2977,38 @@
 	background: var(--row-cur-idle);
 	box-shadow: 0 0 0 calc(var(--sf-block-gap) / 2 + 1px) var(--row-cur-idle);
 }
-[data-role='omp.rewind.here'] {
-	margin-bottom: calc(6px - var(--sf-block-gap));
-	font: 500 12px/18px var(--sans);
-	color: var(--t2);
+/* on the rewind page the picked item is a dashed outline instead: an outline takes no room, so stepping
+   moves nothing; a prompt's rings its bubble */
+.sf-region.sf-main[data-surface='omp.rewind'] [data-mark='pick'] {
+	background: none;
+	box-shadow: none;
+	border-radius: var(--row-r);
+	outline: 1.5px dashed rgb(from var(--accent) r g b / 80%);
+	outline-offset: 3px;
+}
+.sf-region.sf-main[data-surface='omp.rewind'] .sf-card[data-role='omp.user'][data-mark='pick'] {
+	outline: none;
+	> .sf-card-body {
+		outline: 1.5px dashed rgb(from var(--accent) r g b / 80%);
+		outline-offset: 3px;
+	}
+}
+/* a reply's text spans the reply as a tool's line spans the transcript; the work fold's lines stack flush
+   under their head, so theirs keeps inside the line */
+.sf-region.sf-main[data-surface='omp.rewind'] [data-role='omp.assistant'] > [data-mark='pick'] {
+	align-self: stretch;
+}
+.sf-region.sf-main[data-surface='omp.rewind'] .sf-deco[data-mark='pick'] {
+	position: relative;
+	outline: none;
+	&::after {
+		content: '';
+		position: absolute;
+		inset: 1px -6px;
+		border: 1.5px dashed rgb(from var(--accent) r g b / 80%);
+		border-radius: var(--row-r);
+		pointer-events: none;
+	}
 }
 [data-role='omp.rewind.earlier'] {
 	align-self: center;
@@ -2992,35 +3021,102 @@
 	padding: 48px 0;
 	font: 13px/1.4 var(--sans);
 }
-/* the branch strip: half-width columns side by side, scrolled sideways to the active one */
+/* omp's mark beside a turn where the conversation branches: the branch glyph in a dim blue ring, the
+   number of branches on a badge at its edge, in the gutter right of the transcript level with the turn,
+   taking no room in it (it gives main's gap back, --sf-work-gap being each chat sheet's own). The ring
+   and badge stay inside the element's box (its right padding): a one-line text whose box something
+   overflows reads as text too long for it and is cut to "…" (kinds/text.rs `fit`). */
+.sf-main[data-surface='omp.rewind'] > [data-role='omp.rewind.fork'] {
+	--rw-fork: light-dark(#4f7fd1, #6e9bd8);
+	position: relative;
+	height: 0;
+	margin-top: 0;
+	margin-bottom: calc(0px - var(--sf-work-gap));
+	overflow: visible;
+	padding-right: 20px;
+	text-align: right;
+	transform: translate(66px, 5px);
+	font: 15px/30px var(--sans);
+	color: var(--rw-fork);
+	cursor: pointer;
+	/* the glyph alone on the line, centered in the ring: the count is the badge's (rewind.rs:
+	   `data-count`) */
+	> :first-child {
+		display: inline-block;
+		width: 30px;
+		margin: 0;
+		text-align: center;
+	}
+	> :last-child:not(:first-child) {
+		display: none;
+	}
+	/* the ring around the glyph */
+	&::before {
+		content: '';
+		position: absolute;
+		top: 0;
+		right: 20px;
+		width: 30px;
+		height: 30px;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1.5px rgb(from var(--rw-fork) r g b / 75%);
+		transition: background-color 0.15s var(--ease);
+	}
+	&:hover::before {
+		background: rgb(from var(--rw-fork) r g b / 14%);
+	}
+	/* the count on a badge over the ring's lower right, cut out of it by a ring of the page */
+	&::after {
+		content: attr(data-count);
+		position: absolute;
+		top: 18px;
+		right: 14px;
+		min-width: 16px;
+		height: 16px;
+		padding: 0 4px;
+		border-radius: 8px;
+		background: var(--rw-fork);
+		box-shadow: 0 0 0 2px var(--tv-bg, var(--panel));
+		color: var(--tv-bg, var(--panel));
+		font: 700 9.5px/16px var(--sans);
+		font-variant-numeric: tabular-nums;
+		text-align: center;
+	}
+}
+/* the branches at a fork as a deck of cards in depth (rewind.rs on the kit's card stack): the active branch
+   in front, half the transcript's width, the others spreading out on their sides, further back; ←/→ slide
+   the deck. Here only the cards' width and faces: opaque, so a card out shows only past the one before it. */
 .sf-row[data-role='omp.rewind.strip'] {
+	--kit-stack-w: 50%;
 	align-items: flex-start;
-	gap: 16px;
-	overflow-x: auto;
-	padding: 4px 2px 8px;
+	padding: 0;
+	overflow: visible;
 }
 .sf-col[data-role='omp.rewind.branch'] {
-	flex: 0 0 calc(50% - 8px);
+	flex: none;
 	min-width: 0;
 	gap: var(--sf-block-gap);
 	padding: 12px 14px 14px 18px;
-	border-radius: 12px;
-	box-shadow: inset 0 0 0 1px var(--l1);
-	opacity: 0.55;
-	transition:
-		opacity 0.18s var(--ease),
-		box-shadow 0.18s var(--ease);
-}
-.sf-col[data-role='omp.rewind.branch'][data-tone='accent'] {
-	opacity: 1;
-	background: var(--row-cur-idle);
-	box-shadow: inset 0 0 0 1px var(--l2);
+	border-radius: 14px;
+	background: var(--tv-bg, var(--panel));
+	box-shadow:
+		inset 0 0 0 1px var(--l2),
+		0 1px 2px rgb(0 0 0 / 0.08),
+		0 16px 40px -12px rgb(0 0 0 / 0.32);
+	/* its blocks span it as main's span the measure: a prompt's bubble keeps to the right */
+	> * {
+		align-self: stretch;
+	}
 }
 [data-role='omp.rewind.branch.head'] {
 	font: 500 12px/1.4 var(--sans);
 	color: var(--t3);
 }
-/* the bar docked under the page */
+/* the bar docked under the page stays out of sight, the keys doing its work; it shows while omp's filter
+   field is up, and on a phone as the touch controls (omp-chat-rewind.css) */
+html:not(.tn-phone) .sf-row[data-role='omp.rewind.bar']:not(:has(> .sf-input)) {
+	display: none;
+}
 .sf-row[data-role='omp.rewind.bar'] {
 	align-items: center;
 	gap: 6px 14px;

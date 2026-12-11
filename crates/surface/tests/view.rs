@@ -13964,6 +13964,85 @@ fn the_rewind_caption_over_a_runs_answer_leaves_its_time_and_over_a_step_splits_
 }
 
 #[test]
+fn rewind_marks_reach_the_folded_work_without_regrouping_it() {
+	let marked = |mut block: Value, mark: &str| {
+		block["p"]["mark"] = json!(mark);
+		block
+	};
+	// The heads' and lines' marks, in the order they stand.
+	let marks = |pane: &Pane, class: &str| -> Vec<Option<String>> {
+		let ui = &pane.app.ui;
+		ui.children(pane.region())
+			.iter()
+			.filter(|&&c| ui.has_class(c, class))
+			.map(|&c| attr(pane, c, "data-mark"))
+			.collect()
+	};
+	let pick = Some("pick".to_owned());
+	let drop = Some("drop".to_owned());
+	// A thought-only reply: omp marks its thought section, not the reply.
+	let thinking = |id: &str, mark: Option<&str>| {
+		let mut t = thought(&format!("{id}.t"), "omp.thinking", "Weighing it.");
+		if let Some(m) = mark {
+			t["p"]["mark"] = json!(m);
+		}
+		json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": [t]})
+	};
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		thinking("r1", Some("pick")),
+		marked(bash("t1", "Test it", "done"), "drop"),
+		marked(bash("t2", "Ship it", "done"), "drop"),
+		marked(answer("a"), "drop"),
+	]);
+	assert_eq!(marks(&pane, "sf-work-head"), [None], "one run, its head no mark's");
+	assert_eq!(work_lines(&pane).len(), 4);
+	assert_eq!(marks(&pane, "sf-work-line"), [None, pick.clone(), drop.clone(), drop.clone()]);
+	// omp moves the pick up onto the first call: the lines stay, their marks
+	// move, and a run whose every step is dropped dims its head too.
+	pane.frame(json!([
+		["set", "t0", {"mark": "pick"}],
+		["set", "r1.t", {"mark": "drop"}],
+	]));
+	pane.sync();
+	assert_eq!(work_lines(&pane).len(), 4);
+	assert_eq!(marks(&pane, "sf-work-line"), [
+		pick.clone(),
+		drop.clone(),
+		drop.clone(),
+		drop.clone()
+	]);
+	pane.frame(json!([["set", "t0", {"mark": "drop"}], ["set", "q", {"mark": "pick"}]]));
+	pane.sync();
+	assert_eq!(marks(&pane, "sf-work-head"), std::slice::from_ref(&drop));
+
+	// A run holding steps behind its head: the held steps' line wears the
+	// pick when it holds the picked one.
+	let mut pane = Pane::new();
+	pane.work = true;
+	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
+	for i in 0..8 {
+		let mark = match i {
+			1 => Some("pick"),
+			0 => None,
+			_ => Some("drop"),
+		};
+		let call = bash(&format!("t{i}"), &format!("Step {i}"), "done");
+		blocks.push(match mark {
+			Some(m) => marked(call, m),
+			None => call,
+		});
+	}
+	blocks.push(marked(answer("a"), "drop"));
+	pane.main(&blocks);
+	assert_eq!(marks(&pane, "sf-work-more"), [pick]);
+	assert!(marks(&pane, "sf-work-line").iter().all(|m| *m == drop), "the lines shown are dropped");
+}
+
+#[test]
 fn a_cancelled_run_folds_its_last_step_at_once() {
 	let mut pane = Pane::new();
 	pane.work = true;

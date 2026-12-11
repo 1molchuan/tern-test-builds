@@ -154,8 +154,9 @@ pub(super) fn is_prompt(block: &Node) -> bool {
 }
 
 /// What the work fold ([`fold`]) and thought rails and chains ([`thoughts`])
-/// read of `main`'s block `block`, hashed: its kind, role, chat part and
-/// whether it is hidden; a tool's or card's `title`, `name`, `status`, `access`
+/// read of `main`'s block `block`, hashed: its kind, role, chat part,
+/// whether it is hidden and its `mark`; a tool's or card's `title`, `name`,
+/// `status`, `access`
 /// and `took`; a
 /// note's props (a Spotlight figure); a reply's `interrupted`, its children's
 /// kinds, whether they think or stream, and the thinking ones' props. Text
@@ -168,6 +169,8 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 	p.str("role").unwrap_or_default().hash(&mut h);
 	p.str("chatPart").hash(&mut h);
 	p.flag("hidden").hash(&mut h);
+	// omp's rewind page splits the work fold's runs by it.
+	p.str("mark").hash(&mut h);
 	match block.kind() {
 		_ if is_thought(block) => block.version().hash(&mut h),
 		Kind::Tool | Kind::Card => {
