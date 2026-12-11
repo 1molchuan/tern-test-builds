@@ -241,7 +241,7 @@ impl<'a> Parser<'a> {
 				} else if let Some(width) = self.space(cs)? {
 					nodes.push(Node::Space(width));
 				} else {
-					nodes.push(Node::Error(cs.raw));
+					nodes.push(self.unknown(cs.raw));
 				}
 			},
 		}
@@ -273,7 +273,7 @@ impl<'a> Parser<'a> {
 			Some(name) => {
 				let Some(ch) = symbols::text_symbol(name) else {
 					run.flush(src, font, nodes);
-					nodes.push(Node::Error(arg));
+					nodes.push(self.unknown(arg));
 					return Ok(());
 				};
 				Cow::Owned(ch.to_string())

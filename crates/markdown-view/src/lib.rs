@@ -79,8 +79,12 @@
 //!   shows its source as `code.math-err`, titled with the error. The wrapper
 //!   holds the TeX in `data-tex`; the svg copies as `$tex$` / `$$tex$$` in a
 //!   text selection (its copy text, `Document::set_copy_text`).
-//! - Streaming ([`MarkdownView::streaming`]): a mermaid fence the source ends
-//!   inside is a `mermaid` code block, so a half-written diagram is not laid
+//! - Fences of math and pictures ([`Drawing`]): ```` ```math ```` fences, and
+//!   ```` ```latex ```` / ```` ```tex ```` ones that read as math, typeset as
+//!   display math; ```` ```tikz ```` fences, and LaTeX ones holding a
+//!   `tikzpicture`, are drawn by [`stencil_tikz`] as SVG figures.
+//! - Streaming ([`MarkdownView::streaming`]): a mermaid, math or TikZ fence the
+//!   source ends inside is a code block, so a half-written diagram is not laid
 //!   out on every append; it becomes a figure once its closing fence arrives or
 //!   streaming stops.
 //!
@@ -101,8 +105,9 @@
 //! A host drawing its own document tree (the rich editor's node views)
 //! builds single pieces the same way through the builder's piece methods:
 //! [`Builder::math_block`], [`Builder::inline_math`], [`Builder::mermaid`],
-//! [`Builder::svg`], [`Builder::embed`], [`Builder::image`],
-//! [`Builder::markup`], [`Builder::callout_icon`] and [`Builder::icon`].
+//! [`Builder::svg`], [`Builder::drawing`], [`Builder::embed`],
+//! [`Builder::image`], [`Builder::markup`], [`Builder::callout_icon`] and
+//! [`Builder::icon`].
 //!
 //! With a [`Sink`] (an editor), the builder walks the parse's
 //! [`SourceMap`] alongside the tree and records which element renders each
@@ -113,6 +118,7 @@ mod i18n;
 
 use std::{any::Any, borrow::Cow, cell::RefCell, fmt, ops::Range, rc::Rc, sync::Arc};
 
+mod drawing;
 mod embed;
 mod estimate;
 mod figure;
@@ -137,7 +143,10 @@ use stencil_ui::{
 	gfx, sheet,
 };
 
-pub use self::embed::{Embed, EmbedFence, is_embed, register_embed};
+pub use self::{
+	drawing::Drawing,
+	embed::{Embed, EmbedFence, is_embed, register_embed},
+};
 
 /// Markdown views beyond the theme's `.md` prose skin: math, h5/h6, breaks,
 /// loose items, swatches, images, raw HTML, figures.
@@ -1191,6 +1200,7 @@ enum LocalText {
 		figure: NodeId,
 	},
 	SvgLabel,
+	TikzLabel,
 }
 
 /// Where a button shows its word.
@@ -1253,6 +1263,9 @@ fn update_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
 			ui.set_attr(node, "title", title);
 		},
 		Some(LocalText::SvgLabel) => ui.set_attr(node, "aria-label", stencil_i18n::tr!("figure.svg")),
+		Some(LocalText::TikzLabel) => {
+			ui.set_attr(node, "aria-label", stencil_i18n::tr!("figure.tikz"));
+		},
 		None => {},
 	}
 }
@@ -2240,16 +2253,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			Block::Code { lang, text, closed } if embed::embed::<A>(lang).is_some() => {
 				self.embed(parent, index, lang, text, *closed)
 			},
-			Block::Code { lang, text, .. } => {
-				let hooked = self
-					.hooks
-					.on_code
-					.clone()
-					.and_then(|f| f(self.ui, &CodeBlock { block: index, lang, text }, parent));
-				let el = hooked.unwrap_or_else(|| self.code(parent, lang, text, true));
-				self.fence += 1;
-				el
+			Block::Code { lang, text, closed } if let Some(drawing) = Drawing::of(lang, text) => {
+				self.drawing(parent, index, drawing, lang, text, *closed)
 			},
+			Block::Code { lang, text, .. } => self.code_block(parent, index, lang, text),
 			Block::Svg { source, closed } => self.svg(parent, index, source, *closed),
 			Block::Mermaid { source, closed: false, .. } if self.streaming => {
 				self.out.held = true;
@@ -2551,6 +2558,19 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			Some(Align::Left) | None => {},
 		}
 		cell
+	}
+
+	/// Code block `text` in language `lang`, the source map's block
+	/// `index`: the host's view of it ([`Hooks::on_code`]), else kit's.
+	fn code_block(&mut self, parent: NodeId, index: Option<u32>, lang: &str, text: &str) -> NodeId {
+		let hooked = self
+			.hooks
+			.on_code
+			.clone()
+			.and_then(|f| f(self.ui, &CodeBlock { block: index, lang, text }, parent));
+		let el = hooked.unwrap_or_else(|| self.code(parent, lang, text, true));
+		self.fence += 1;
+		el
 	}
 
 	/// `div.code > div.code-head (lang + Copy) + pre > code`, one `span` per

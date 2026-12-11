@@ -348,7 +348,7 @@ impl<'a> Parser<'a> {
 				} else if let Some(mark) = symbols::text_accent(name) {
 					self.accented_text(cs, mark)?
 				} else {
-					Node::Error(cs.raw)
+					self.unknown(cs.raw)
 				}
 			},
 		})

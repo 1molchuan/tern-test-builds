@@ -73,6 +73,7 @@ LEAF = [
 	"stencil-diff",
 	"stencil-markdown",
 	"stencil-tex",
+	"stencil-tikz",
 	"stencil-mesh",
 	"stencil-diagram",
 	"stencil-io",

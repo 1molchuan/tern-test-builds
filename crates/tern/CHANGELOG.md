@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Math and TikZ in Markdown**: ```` ```math ```` fences, and ```` ```latex ```` fences holding formulas, show as typeset math; ```` ```tikz ```` fences and LaTeX fences holding a `tikzpicture` show as drawn pictures, in Markdown files and chats
 - Added a `Tern/<version>` User-Agent header to relay WebSocket upgrades
 
 #### Plugins

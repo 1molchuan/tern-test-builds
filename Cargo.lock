@@ -8576,6 +8576,7 @@ dependencies = [
  "serde_json",
  "stencil-color",
  "stencil-diagram-view",
+ "stencil-hash",
  "stencil-highlight",
  "stencil-i18n",
  "stencil-icons",
@@ -8585,6 +8586,7 @@ dependencies = [
  "stencil-media",
  "stencil-tex",
  "stencil-theme-geist",
+ "stencil-tikz",
  "stencil-ui",
  "tracing",
  "xutf",
@@ -9541,6 +9543,18 @@ dependencies = [
  "stencil-cfg",
  "tracing",
  "ureq",
+]
+
+[[package]]
+name = "stencil-tikz"
+version = "0.1.0"
+dependencies = [
+ "stencil-color",
+ "stencil-hash",
+ "stencil-math",
+ "stencil-tex",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

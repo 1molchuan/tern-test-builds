@@ -4,7 +4,7 @@
 
 use stencil_markdown::{Block, ListItem};
 
-use super::{EmbedFence, detail_columns, embed::embed};
+use super::{Drawing, EmbedFence, detail_columns, drawing::picture, embed::embed};
 
 /// A code line's height (px).
 pub const CODE_LINE: f32 = 21.25;
@@ -16,6 +16,8 @@ const TABLE_HEAD: f32 = 38.0;
 const LIST_LINE: f32 = 31.66;
 /// A table row (px).
 const TABLE_LINE: f32 = 39.25;
+/// A display formula, or any other block of one line (px).
+const BLOCK: f32 = 42.0;
 /// A list item's estimated extent (app type `A`'s embed fences sized by
 /// their renderers).
 pub fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streaming: bool) -> f32 {
@@ -52,6 +54,17 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 			let under = detail_columns(head, rows).map_or(0, |d| d.iter().filter(|&&p| p).count());
 			TABLE_HEAD + (rows.len() * (1 + under)) as f32 * TABLE_LINE + 26.0
 		},
+		Block::Code { lang, text, closed }
+			if (!streaming || *closed)
+				&& let Some(drawing) = Drawing::of(lang, text) =>
+		{
+			match drawing {
+				Drawing::Math => BLOCK,
+				Drawing::Tikz => picture(text)
+					.and_then(|svg| stencil_diagram_view::figure::root_size(&svg))
+					.map_or_else(|| code_height(text), |size| CODE_HEAD + size.h + 24.0),
+			}
+		},
 		Block::Code { lang, text, closed } => {
 			let fence = EmbedFence { index: None, lang, source: text, partial: streaming && !closed };
 			embed::<A>(lang)
@@ -73,7 +86,7 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 		},
 		Block::Heading { .. } => 56.0,
 		Block::Rule => 20.0,
-		_ => 42.0,
+		_ => BLOCK,
 	}
 }
 

@@ -672,6 +672,69 @@ fn figures_open_only_when_handled_and_wait_for_their_closing_fence() {
 }
 
 #[test]
+fn math_and_tikz_fences_draw_and_other_latex_stays_code() {
+	let src = r"```math
+a^2+b^2
+```
+
+```latex
+d(x,x) = 0 \\
+d(x,y) = d(y,x)
+```
+
+```latex
+\documentclass{article}
+\section{Intro}
+```
+
+```tikz
+\draw[->] (0,0) -- (1,1) node[right] {$x$};
+```
+
+```tikz
+\begin{axis}\addplot {x};\end{axis}
+```";
+	let (app, md) = mount(src);
+	let ui = &app.ui;
+	assert_eq!(
+		with_class(ui, md, "math-display").len(),
+		2,
+		"the math fence and the LaTeX one of math"
+	);
+	let heads: Vec<String> = with_class(ui, md, "code")
+		.into_iter()
+		.map(|code| {
+			ui.text_content(with_class(ui, code, "code-head")[0])
+				.trim_end_matches("Copy")
+				.to_owned()
+		})
+		.collect();
+	assert_eq!(heads, ["latex", "tikz"], "document LaTeX and an axis picture stay code");
+	let [fig] = with_class(ui, md, "sfig")[..] else {
+		panic!("one TikZ figure")
+	};
+	assert_eq!(ui.text_content(with_class(ui, fig, "mfig-head")[0]), "tikz");
+	let body = with_class(ui, fig, "sfig-body")[0];
+	assert!(elements(ui, body).iter().any(|&(tag, _)| tag == "svg"), "the picture is drawn");
+
+	// A fence still arriving is its code until it closes.
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
+	let body = app.ui.body();
+	let open = "```tikz\n\\draw (0,0) -- (1,1);";
+	let view = MarkdownView::default().source(open).streaming(true);
+	let mut handle = Component::mount(view, &mut app.ui, body);
+	assert!(with_class(&app.ui, handle.root, "sfig").is_empty());
+	assert_eq!(with_class(&app.ui, handle.root, "code").len(), 1);
+	assert!(handle.holds_diagram());
+	handle.set_streaming(false);
+	handle.set_source(&mut app.ui, &format!("{open}\n```"));
+	assert_eq!(with_class(&app.ui, handle.root, "sfig").len(), 1, "closed: a figure");
+}
+
+#[test]
 fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);

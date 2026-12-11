@@ -513,3 +513,15 @@ fn deep_nesting_is_rejected_not_overflowed() {
 	let tex = "{".repeat(10_000);
 	assert_eq!(fails(&tex).0, "formula nested too deeply");
 }
+
+#[test]
+fn is_math_tells_math_from_document_latex() {
+	use super::is_math;
+	assert!(is_math(r"d(x,z) \le d(x,y) + d(y,z)"));
+	assert!(is_math(r"a \\ b"));
+	assert!(is_math(r"\begin{align} a &= b \end{align}"));
+	assert!(!is_math(r"\section{Intro} text"));
+	assert!(!is_math(r"\text{\foo}"));
+	assert!(!is_math(r"\documentclass{article}\begin{document}x\end{document}"));
+	assert!(!is_math("{"));
+}

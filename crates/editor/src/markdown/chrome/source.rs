@@ -1,7 +1,7 @@
 //! Atom source popovers: a click on (or ⏎ at) a typeset formula, a diagram,
-//! SVG or 3D-model figure, an image or drawn README HTML opens its source in
-//! a text area under it, edited live (raw HTML the view shows as source is
-//! edited in place).
+//! SVG, TikZ or 3D-model figure, a math fence, an image or drawn README HTML
+//! opens its source in a text area under it, edited live (raw HTML the view
+//! shows as source is edited in place).
 //!
 //! Every keystroke rewrites the atom (its attributes, or the figure's code
 //! block text) so the typeset formula or figure follows the source as it is
@@ -23,6 +23,7 @@ use stencil_markdown::edit::{
 	Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, commands::core::set_node_selection,
 	source,
 };
+use stencil_markdown_view::Drawing;
 use stencil_ui::{
 	Event, EventKind, Key, KeyPress, NodeId, Ui,
 	css::Property as P,
@@ -52,7 +53,8 @@ enum Kind {
 	Math(stencil_tex::Style),
 	/// An image, as `![alt](src "title")`.
 	Image,
-	/// A mermaid, SVG or model fence: its code block's text.
+	/// A figure fence (mermaid, SVG, math, TikZ, model): its code block's
+	/// text.
 	Figure,
 	/// An HTML block drawn as README HTML: its text.
 	Html,
@@ -94,10 +96,12 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 			(kind, Kind::Math(stencil_tex::Style::Inline), t.to_string())
 		},
 		(NodeType::Image, Attrs::Image(img)) => (kind, Kind::Image, image_source(img)),
-		(NodeType::CodeBlock, attrs)
-			if attrs.language().is_some_and(is_figure) && (!unit || ed.editor.view().is_unit(pos)) =>
-		{
-			(kind, Kind::Figure, node.text_content())
+		(NodeType::CodeBlock, attrs) if !unit || ed.editor.view().is_unit(pos) => {
+			let text = node.text_content();
+			if !attrs.language().is_some_and(|lang| is_figure(lang, &text)) {
+				return None;
+			}
+			(kind, Kind::Figure, text)
 		},
 		(NodeType::HtmlBlock, _) if ed.editor.view().is_unit(pos) => {
 			(kind, Kind::Html, node.text_content())
@@ -106,12 +110,13 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 	})
 }
 
-/// Whether fence language `lang` draws a figure (mermaid, SVG, a registered
-/// renderer's: a model).
-fn is_figure(lang: &str) -> bool {
+/// Whether fence `text` of language `lang` draws a figure (mermaid, SVG,
+/// math, TikZ, a registered renderer's: a model).
+fn is_figure(lang: &str, text: &str) -> bool {
 	lang.eq_ignore_ascii_case("mermaid")
 		|| lang.eq_ignore_ascii_case("svg")
 		|| stencil_markdown_view::is_embed(lang)
+		|| Drawing::of(lang, text).is_some()
 }
 
 /// Image `img` as written: its `<img>` tag, else Markdown.
@@ -153,7 +158,12 @@ fn labels_of(kind: Kind, node: &Node) -> (&'static str, &'static str) {
 			Some(l) if l.eq_ignore_ascii_case("svg") => {
 				("markdown_block.svg", "markdown_source.svg_source")
 			},
-			_ => ("markdown_block.model", "markdown_source.model_source"),
+			Some(l) => match Drawing::of(l, &node.text_content()) {
+				Some(Drawing::Math) => ("markdown_block.math", "markdown_source.math_source"),
+				Some(Drawing::Tikz) => ("markdown_block.tikz", "markdown_source.tikz_source"),
+				None => ("markdown_block.model", "markdown_source.model_source"),
+			},
+			None => ("markdown_block.model", "markdown_source.model_source"),
 		},
 	}
 }

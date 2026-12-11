@@ -12,6 +12,9 @@
 //! as it comes ([`stencil_diagram_view::figure`]); a finished one whose
 //! SVG does not parse shows as an `svg` code block. A mapped render (an
 //! editor) shows every SVG fence as the code block it edits as.
+//!
+//! TikZ fences draw through the same figure ([`Builder::svg_figure`]), the
+//! picture [`stencil_tikz`] made of them in place of the fence's SVG.
 
 use stencil_diagram_view::figure::{self, Fence as FigureFence};
 
@@ -30,29 +33,47 @@ impl<A: HasUi> Builder<'_, A> {
 				.and_then(|f| f(self.ui, &block, parent));
 			return hooked.unwrap_or_else(|| self.code(parent, "svg", source, true));
 		}
+		let partial = self.streaming && !closed;
+		self.svg_figure(parent, "svg", Icon::Image, LocalText::SvgLabel, source, source, partial)
+	}
+
+	/// `figure.mfig.sfig` drawing SVG document `svg` for fence `source` of
+	/// language `lang` (`partial` while still being written): headed by
+	/// `icon` and `lang`, its tools showing `source`, named by the root's
+	/// `aria-label` or else `label`; the fence's code block when `svg`
+	/// does not parse.
+	pub(crate) fn svg_figure(
+		&mut self,
+		parent: NodeId,
+		lang: &str,
+		icon: Icon,
+		label: LocalText,
+		source: &str,
+		svg: &str,
+		partial: bool,
+	) -> NodeId {
 		let root = self.ui.closest(parent, ".md").unwrap_or(parent);
 		let at = self.fence_at(source, root);
-		let partial = self.streaming && !closed;
-		let (state, size) = match figure::fence(self.ui, root, at, source, partial) {
+		let (state, size) = match figure::fence(self.ui, root, at, svg, partial) {
 			FigureFence::Figure { state, size } => (state, size),
-			FigureFence::Code => return self.code(parent, "svg", source, true),
+			FigureFence::Code => return self.code(parent, lang, source, true),
 		};
 		let fig = self.el(parent, Tag::Figure, &["mfig", "sfig"]);
 		figure::bind(&state, fig);
 		let head = self.el(fig, Tag::Div, &["mfig-head"]);
-		self.icon(head, Icon::Image, &[]);
+		self.icon(head, icon, &[]);
 		let kind = self.el(head, Tag::Span, &[]);
-		self.text(kind, "svg");
+		self.text(kind, lang);
 		if !partial && self.hooks.sources {
 			self.el(head, Tag::Span, &["grow"]);
-			self.figure_tools(fig, head, "svg", source);
+			self.figure_tools(fig, head, lang, source);
 		}
 		let body = self.el(fig, Tag::Div, &["mfig-body", "sfig-body"]);
 		self.ui.set_attr(body, "role", "img");
-		if let Some(label) = figure::label(source) {
-			self.ui.set_attr(body, "aria-label", label);
+		if let Some(name) = figure::label(svg) {
+			self.ui.set_attr(body, "aria-label", name);
 		} else {
-			set_local_text(self.ui, body, LocalText::SvgLabel);
+			set_local_text(self.ui, body, label);
 		}
 		if !partial && let Some(f) = self.hooks.on_zoom.clone() {
 			self.ui.add_class(body, "mfig-zoom");

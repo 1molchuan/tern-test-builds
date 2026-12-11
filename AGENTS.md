@@ -95,6 +95,7 @@ Test fixtures, reference images and the docs' figures are not stored in Git: `ju
 │   ├── markdown/ markdown-view/   # CommonMark/GFM parser; its DOM view
 │   ├── diagram/ diagram-view/     # Native Mermaid layout and SVG figures; their view
 │   ├── tex/ math/          # TeX math typesetting; vectors, matrices, rects on std::simd
+│   ├── tikz/               # TikZ pictures interpreted into SVG
 │   ├── svg/ svg-gfx/ path/ media/ xml/   # SVG model, its renderer, outlines, SVG loading, XML
 │   ├── image/ mesh/ model/ # Raster codecs; 3D model parsers; 3D model elements
 │   ├── canvas/ board/      # Infinite canvas; Markdown task board

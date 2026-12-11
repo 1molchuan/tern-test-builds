@@ -116,6 +116,7 @@ stencil-text = { path = "crates/text" }
 stencil-textbuf = { path = "crates/textbuf" }
 stencil-theme-geist = { path = "crates/theme-geist" }
 stencil-thread = { path = "crates/thread" }
+stencil-tikz = { path = "crates/tikz" }
 stencil-time = { path = "crates/time" }
 stencil-trace = { path = "crates/trace" }
 stencil-ui = { path = "crates/ui" }

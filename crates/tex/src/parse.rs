@@ -43,14 +43,15 @@ const MAX_DEPTH: usize = 96;
 /// missing a required argument, a double superscript or subscript, an
 /// invalid color, dimension, delimiter or array column specification.
 pub fn parse(tex: &str) -> Result<List<'_>, Error> {
-	Parser {
-		src:        tex,
-		pos:        0,
-		alphabet:   Alphabet::Math,
-		depth:      0,
-		left_depth: 0,
-	}
-	.document()
+	Parser::new(tex).document()
+}
+
+/// Whether `tex` reads as TeX math: it parses ([`parse`]) and names no
+/// unknown control sequence (no [`Node::Error`]), as math does and LaTeX
+/// document source (`\documentclass`, `\section`, prose) does not.
+pub fn is_math(tex: &str) -> bool {
+	let mut parser = Parser::new(tex);
+	parser.document().is_ok() && !parser.unknown
 }
 
 /// Builds an [`Error`].
@@ -69,6 +70,21 @@ struct Parser<'a> {
 	depth:      usize,
 	/// Open `\left`s.
 	left_depth: usize,
+	/// An unknown control sequence was read ([`Node::Error`]).
+	unknown:    bool,
+}
+
+impl<'a> Parser<'a> {
+	/// A parser at the start of `src`.
+	const fn new(src: &'a str) -> Self {
+		Self { src, pos: 0, alphabet: Alphabet::Math, depth: 0, left_depth: 0, unknown: false }
+	}
+
+	/// An unknown control sequence `raw`, noted.
+	const fn unknown(&mut self, raw: &'a str) -> Node<'a> {
+		self.unknown = true;
+		Node::Error(raw)
+	}
 }
 
 /// A control sequence as scanned.

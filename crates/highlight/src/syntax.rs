@@ -205,6 +205,8 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["toml"], "TOML"),
 	(&["xml"], "XML"),
 	(&["md", "markdown"], "Markdown"),
+	// TikZ is TeX: LaTeX's grammar reads it.
+	(&["tikz"], "LaTeX"),
 	(&["sql"], "SQL"),
 	// Luau (Roblox, app plugins) is Lua plus types: Lua's grammar reads it.
 	(&["lua", "luau"], "Lua"),

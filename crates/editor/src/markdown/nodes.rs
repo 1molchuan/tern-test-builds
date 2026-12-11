@@ -8,11 +8,12 @@
 //!
 //! - **Units** (one caret stop each, built by kit's [`Builder`]): math blocks
 //!   (`div.math-display`) and inline math (`span.math`) typeset; mermaid fences
-//!   as `figure.mfig`, SVG fences as `figure.mfig.sfig`, 3D model fences as
-//!   `figure.mfig.m3d`; images as `span.md-img` (an `<img>` tag's sized as its
-//!   `width` / `height` ask, its source the tag). An SVG or model fence that
-//!   draws no figure (its source does not parse) is its code block, edited in
-//!   place; it becomes the figure once it parses.
+//!   as `figure.mfig`, SVG and TikZ fences as `figure.mfig.sfig`, math fences
+//!   ([`Drawing`]) as `div.math-display`, 3D model fences as `figure.mfig.m3d`;
+//!   images as `span.md-img` (an `<img>` tag's sized as its `width` / `height`
+//!   ask, its source the tag). An SVG, TikZ, math or model fence that draws no
+//!   figure (its source does not parse or typeset) is its code block, edited in
+//!   place; it becomes the figure once it draws.
 //! - **Code** is highlighted by kit's highlighter (the grammar the info string
 //!   names; front matter as YAML) on background jobs, as [`Highlight`] ranges.
 //!   A block whose text has no highlighting yet shows the colors of the lines
@@ -56,7 +57,7 @@ use stencil_markdown::edit::{
 	Attrs, Image, Node, NodeType,
 	view::{DocView, Highlight, NodeView, NodeViews},
 };
-use stencil_markdown_view::{Builder, Hooks, is_embed};
+use stencil_markdown_view::{Builder, Drawing, Hooks, is_embed};
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, NodeId, Tag, Ui, text::FontSystem};
 
@@ -72,8 +73,9 @@ enum Drawn {
 	Math(Arc<str>),
 	/// An image.
 	Image(Arc<Image>),
-	/// A mermaid, SVG or model fence of language `lang` and source `text`:
-	/// its figure, or (`code`) its code block, the node's text in it.
+	/// A figure fence (mermaid, SVG, math, TikZ, model) of language `lang`
+	/// and source `text`: its figure, or (`code`) its code block, the node's
+	/// text in it.
 	Fence {
 		/// The fence language as written.
 		lang: Box<str>,
@@ -98,6 +100,8 @@ enum Figure {
 	/// A language a registered renderer draws (`stencil-model`'s
 	/// ```` ```obj ```` and the other model languages).
 	Embed,
+	/// Math or a TikZ picture ([`Drawing`]).
+	Drawn(Drawing),
 }
 
 /// The figure code block `node` draws as, with its language.
@@ -113,7 +117,7 @@ fn figure_of(node: &Node) -> Option<(Figure, &str)> {
 	} else if is_embed(lang) {
 		Figure::Embed
 	} else {
-		return None;
+		Figure::Drawn(Drawing::of(lang, &code_text(node))?)
 	};
 	Some((figure, lang))
 }
@@ -533,8 +537,12 @@ impl<A: HasUi> KitNodeViews<'_, A> {
 			Figure::Mermaid => b.mermaid(holder, 0, &text),
 			Figure::Svg => b.svg(holder, None, &text, true),
 			Figure::Embed => b.embed(holder, None, lang, &text, true),
+			Figure::Drawn(drawing) => b.drawing(holder, None, drawing, lang, &text, true),
 		});
-		let view = if ui.has_class(el, "mfig") {
+		// A formula that does not typeset shows its error: edit its code.
+		let drawn = ui.has_class(el, "mfig")
+			|| (ui.has_class(el, "math-display") && descendants_with(ui, el, "math-err").is_empty());
+		let view = if drawn {
 			NodeView { dom: el, content_dom: None }
 		} else {
 			// Kit drew its code block: the view's own, editable one instead.

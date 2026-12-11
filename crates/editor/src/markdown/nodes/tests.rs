@@ -40,6 +40,19 @@ A-->B
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10"/></svg>
 ```
 
+```math
+a^2 + b^2
+```
+
+```latex
+d(x,x) = 0 \\
+d(x,y) = d(y,x)
+```
+
+```tikz
+\draw[->] (0,0) -- (1,0) node[right] {$x$};
+```
+
 ```obj
 v 0 0 0
 v 1 0 0
@@ -253,9 +266,9 @@ fn nodes_draw_as_kits_renderer_draws_them() {
 			assert_eq!(shape(ui, *o), shape(ui, *t), "{class}");
 		}
 	};
-	same("math-display", 1);
+	same("math-display", 3);
 	same("math", 1);
-	same("mfig", 3);
+	same("mfig", 4);
 	same("md-img", 2);
 	same("callout", 5);
 	same("cb", 2);
@@ -312,6 +325,9 @@ fn atoms_are_one_caret_stop_and_positions_round_trip_around_them() {
 		NodeType::InlineMath,
 		NodeType::Image,
 		NodeType::Image,
+		NodeType::CodeBlock,
+		NodeType::CodeBlock,
+		NodeType::CodeBlock,
 		NodeType::CodeBlock,
 		NodeType::CodeBlock,
 		NodeType::CodeBlock,
@@ -446,6 +462,24 @@ fn an_svg_fence_that_does_not_parse_is_its_editable_code_block() {
 	view.update(&mut app.ui, &fixed, &mut views.views(&hooks()));
 	assert!(view.is_unit(0));
 	assert_eq!(with_class(&app.ui, view.root(), "sfig").len(), 1);
+}
+
+#[test]
+fn math_that_does_not_typeset_and_latex_that_is_not_math_are_editable_code() {
+	let mut app = app();
+	let (mut view, mut views, _) = editor(&mut app, "```math\n\\frac{1}\n```\n");
+	settle(&mut app, &mut view, &mut views);
+	assert!(!view.is_unit(0), "edited in place");
+	assert!(app.ui.has_class(view.node_dom(0).expect("drawn"), "code"));
+
+	// Fixed, it is the formula.
+	let fixed = parse("```math\n\\frac{1}{2}\n```\n").doc;
+	view.update(&mut app.ui, &fixed, &mut views.views(&hooks()));
+	assert!(view.is_unit(0));
+	assert_eq!(with_class(&app.ui, view.root(), "math-display").len(), 1);
+
+	let (view, ..) = editor(&mut app, "```latex\n\\section{Intro}\nSome text.\n```\n");
+	assert!(!view.is_unit(0), "a LaTeX document is code");
 }
 
 #[test]
