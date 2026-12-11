@@ -52,12 +52,13 @@ its direction and zero leaves the highlight in place. Stepping wraps around
 the rows. `picker` fails if no picker is open; choosing with no matching row
 does nothing.
 
-In a path query, slash-separated segments descend as typing `/` would;
-the final segment is the fuzzy query. An omitted query starts with an empty
-filter. `goto` lists directories; choosing opens a new tab on the focused
-pane's host, or a split with `picker split`. `insert-path` also lists files
-and inserts the chosen path into the original pane at its cursor. Choosing
-the parent row goes up instead of closing the picker.
+In a path query, slash-separated segments descend as typing `/` would, and
+a leading `/` starts at the root; the final segment is the fuzzy query. An
+omitted query starts with an empty filter. `goto` lists directories;
+choosing opens a new tab on the focused pane's host, or a split with
+`picker split`. `insert-path` also lists files and inserts the chosen path
+into the original pane at its cursor. Choosing the parent row goes up
+instead of closing the picker.
 
 Both path commands fail if no pane has focus. They wait in real time for
 the directory listing and background walk, then settle for 450 ms. The

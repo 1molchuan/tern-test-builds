@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 - `tern acp --effort <level>` selects the agent's reasoning effort for the session it opens, by id or by name
 - **Mac and PC shortcuts in Screen tabs**: translate shortcuts like ⌘C and Ctrl+C in both directions. Use **Keys** to send them as pressed instead.
 - **Sound in Screen tabs**: hear the other computer’s sound by turning on **Sound** in the toolbar.
+- Type `/` first in Go to directory, Insert path or the folder picker of an agent's composer bar to browse from the root (or `C:/` for a drive on Windows); a pasted full path goes straight to its folder
 
 #### omp & agent chats
 

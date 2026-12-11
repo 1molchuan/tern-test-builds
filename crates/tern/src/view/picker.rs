@@ -12,13 +12,16 @@
 //!   fuzzy-matches across the tree under it (walked in the background, bounded,
 //!   `.gitignore`-aware) with the hits marked by tint. `/` or ⇥ descends into
 //!   the highlighted directory, `..` or ⌫ on an empty query goes up, `~` goes
-//!   home. Go to directory lists directories and ↵ opens a tab whose shell
-//!   starts there (⌘↵ a split). Insert path lists files too, opens under the
-//!   terminal cursor without dimming the window, and ↵ types the shell-quoted
-//!   path at the cursor (bracketed paste when the program asked for it),
-//!   relative to the pane's directory when it is inside it. In a pane on a
-//!   remote host both browse that host's files through its daemon
-//!   ([`browse::Source`]) and name the host in the field and the path line.
+//!   home. `/` on an empty query goes to the root, and on Windows `C:/` (or
+//!   `C:\`) to that drive; a pasted absolute path goes to its directory, the
+//!   name after its last `/` left as the query. Go to directory lists
+//!   directories and ↵ opens a tab whose shell starts there (⌘↵ a split).
+//!   Insert path lists files too, opens under the terminal cursor without
+//!   dimming the window, and ↵ types the shell-quoted path at the cursor
+//!   (bracketed paste when the program asked for it), relative to the pane's
+//!   directory when it is inside it. In a pane on a remote host both browse
+//!   that host's files through its daemon ([`browse::Source`]) and name the
+//!   host in the field and the path line.
 //! - **Move agent to directory** (a click on the directory in an agent's
 //!   composer bar): the same file browser over directories, from the pane's
 //!   directory; ↵ moves the pane's agent session there (omp's `/move`,
@@ -61,6 +64,7 @@
 use std::{
 	borrow::Cow,
 	cell::RefCell,
+	mem,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
@@ -363,6 +367,9 @@ pub struct Picker {
 	walked:   Vec<Entry>,
 	/// The walk still runs.
 	walking:  bool,
+	/// The browser went where a typed `..` or `~` leads: the `/` that
+	/// usually follows only ends it ([`slash`]).
+	owed:     bool,
 	/// Where focus was before it opened ([`super::stage::return_focus`]).
 	restore:  Option<NodeId>,
 	/// The window has glass (`html.glass`, set at boot outside headless
@@ -1035,7 +1042,8 @@ fn answer(app: &mut Tern, answer: Answer) {
 }
 
 /// Types `query` into the open picker (automation): `/`-separated
-/// segments descend like typing `/` after each, the rest is the query.
+/// segments go where typing each then `/` would ([`slash`]: a leading `/`
+/// goes to the root), the rest is the query.
 ///
 /// A segment waits for the listing it picks from ([`settled`]; another
 /// host's lands in the background): what is left to type once it landed,
@@ -1050,12 +1058,10 @@ pub fn set_query<'q>(app: &mut Tern, query: &'q str) -> Option<&'q str> {
 		if !settled(app) {
 			return Some(query);
 		}
-		if !segment.is_empty() {
-			let input = app.picker.input;
-			app.ui.set_input_value(input, segment);
-			query_changed(app);
-			descend(app);
-		}
+		let input = app.picker.input;
+		app.ui.set_input_value(input, segment);
+		query_changed(app);
+		slash(app);
 		query = rest;
 	}
 	let input = app.picker.input;
@@ -1245,6 +1251,7 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 		*dir = to;
 	}
 	let (kind, dir) = (*kind, dir.clone());
+	app.picker.owed = false;
 	let dirs_only = matches!(kind, Browse::Goto | Browse::MoveSession);
 	let saving = saving_name(&app.picker).map(str::to_owned);
 	if let Some(ask) = &mut app.picker.asked {
@@ -1307,6 +1314,101 @@ fn descend(app: &mut Tern) -> bool {
 	true
 }
 
+/// `/` (also `\` in a Windows tree): on an empty query the root, unless it
+/// ends a `..` or `~` just typed ([`Picker::owed`]); after a drive (`C:`)
+/// in a Windows tree, that drive's root; else descends into the highlighted
+/// directory.
+fn slash(app: &mut Tern) {
+	let p = &mut app.picker;
+	let Some(Mode::Browse { dir, .. }) = &p.mode else {
+		return;
+	};
+	let query = app.ui.input_value(p.input);
+	let windows = windows_tree(&p.source, dir);
+	let to = if query.is_empty() {
+		if mem::take(&mut p.owed) {
+			return;
+		}
+		tree_root(dir, windows)
+	} else if windows
+		&& query.len() == 2
+		&& let Some(letter) = drive(query)
+	{
+		format!("{letter}:\\")
+	} else {
+		descend(app);
+		return;
+	};
+	enter_dir(app, Some(PathBuf::from(to)));
+}
+
+/// Whether the browsed tree is Windows': drives (`C:`) start its absolute
+/// paths and `\` separates like `/`. This machine's on Windows; a remote
+/// host's when `dir` is on a drive.
+fn windows_tree(source: &Source, dir: &Path) -> bool {
+	match source {
+		Source::Local => cfg!(windows),
+		Source::Remote(_) => drive_of(dir).is_some(),
+	}
+}
+
+/// The drive letter `text` starts with (`c:` → `C`).
+fn drive(text: &str) -> Option<char> {
+	match text.as_bytes() {
+		[letter, b':', ..] if letter.is_ascii_alphabetic() => {
+			Some(char::from(letter.to_ascii_uppercase()))
+		},
+		_ => None,
+	}
+}
+
+/// The drive directory `dir` is on (`C:\…`, verbatim `\\?\C:\…`).
+fn drive_of(dir: &Path) -> Option<char> {
+	let text = dir.to_string_lossy();
+	drive(text.strip_prefix(r"\\?\").unwrap_or(&text))
+}
+
+/// The root of the tree `dir` is in: its drive's (`C:\`) in a Windows tree,
+/// else the top of `dir` (`/`, a UNC share), or `/` for a remote `~` its
+/// host has not resolved yet.
+fn tree_root(dir: &Path, windows: bool) -> String {
+	if windows && let Some(letter) = drive_of(dir) {
+		return format!("{letter}:\\");
+	}
+	dir.ancestors()
+		.last()
+		.filter(|top| top.has_root())
+		.map_or_else(|| String::from("/"), |top| top.to_string_lossy().into_owned())
+}
+
+/// `query` as an absolute path typed or pasted into the browser over `dir`:
+/// the directory up to its last separator and the name after it, left to
+/// filter by (`/usr/lo` → `/usr`, `lo`); `None` when it is no absolute path.
+/// A Windows tree (`windows`) also takes drives (`c:/win` → `C:\`, `win`)
+/// and `\`, and a lone leading separator starts at the root of `dir`'s
+/// drive; UNC paths (`\\server\share`) stay a query.
+fn absolute<'q>(query: &'q str, dir: &Path, windows: bool) -> Option<(PathBuf, &'q str)> {
+	let sep = |c: char| c == '/' || (windows && c == '\\');
+	let (mut path, rest) = match drive(query) {
+		Some(letter) if windows && query[2..].starts_with(sep) => {
+			(format!("{letter}:\\"), &query[3..])
+		},
+		_ if query.starts_with(sep) && !(windows && query[1..].starts_with(sep)) => {
+			(tree_root(dir, windows), &query[1..])
+		},
+		_ => return None,
+	};
+	let (parents, name) = rest.rsplit_once(sep).unwrap_or(("", rest));
+	let separator = if windows { '\\' } else { '/' };
+	for part in parents.split(sep).filter(|part| !part.is_empty()) {
+		if !path.ends_with(sep) {
+			path.push(separator);
+		}
+		path.push_str(part);
+	}
+	Some((PathBuf::from(path), name))
+}
+
 /// Goes up to the browsed directory's parent.
 fn up(app: &mut Tern) {
 	let parent = match &app.picker.mode {
@@ -1318,13 +1420,35 @@ fn up(app: &mut Tern) {
 	}
 }
 
-/// The input changed: `..` goes up, `~` goes home, else re-list.
+/// The input changed: `..` goes up, `~` goes home, an absolute path
+/// (pasted) goes to its directory with the name after it as the query,
+/// else re-list.
 fn query_changed(app: &mut Tern) {
-	let query = app.ui.input_value(app.picker.input).to_owned();
-	if matches!(app.picker.mode, Some(Mode::Browse { .. })) {
+	let input = app.picker.input;
+	let query = app.ui.input_value(input).to_owned();
+	app.picker.owed = false;
+	if let Some(Mode::Browse { dir, .. }) = &app.picker.mode {
 		match query.as_str() {
-			".." | "../" => return up(app),
-			"~" | "~/" => return enter_dir(app, Some(app.picker.source.home())),
+			".." | "../" => {
+				up(app);
+				app.picker.owed = query == "..";
+				return;
+			},
+			"~" | "~/" => {
+				enter_dir(app, Some(app.picker.source.home()));
+				app.picker.owed = query == "~";
+				return;
+			},
+			_ if let Some((to, name)) =
+				absolute(&query, dir, windows_tree(&app.picker.source, dir)) =>
+			{
+				enter_dir(app, Some(to));
+				if app.ui.input_value(input) != name {
+					app.ui.set_input_value(input, name);
+					render(app);
+				}
+				return;
+			},
 			_ => {},
 		}
 	}
@@ -2298,8 +2422,9 @@ fn move_session(app: &mut Tern, pane: u64, dir: &Path) {
 
 /// The field's keys: ↑/↓ (⌃P/⌃N) move, ⇞/⇟ page, Home/End (empty query)
 /// go to the ends, ↵ chooses (⌘↵ splits), Esc cancels (focus goes back
-/// where it was); in the browser `/` and ⇥ descend, ⌫ on an empty query
-/// goes up and `~` goes home; elsewhere ⇥ stays in the picker.
+/// where it was); in the browser ⇥ descends, `/` too ([`slash`]: on an
+/// empty query it goes to the root; `\` in a Windows tree), ⌫ on an empty
+/// query goes up and `~` goes home; elsewhere ⇥ stays in the picker.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let browsing = matches!(app.picker.mode, Some(Mode::Browse { .. }));
 	let empty = app.ui.input_value(app.picker.input).is_empty();
@@ -2331,11 +2456,21 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				cancel(app);
 			}
 		},
-		Some(Key::Char('/') | Key::Tab) if browsing => {
+		Some(Key::Char('/')) if browsing => slash(app),
+		Some(Key::Char('\\'))
+			if matches!(&app.picker.mode, Some(Mode::Browse { dir, .. })
+				if windows_tree(&app.picker.source, dir)) =>
+		{
+			slash(app);
+		},
+		Some(Key::Tab) if browsing => {
 			descend(app);
 		},
 		Some(Key::Backspace) if browsing && empty => up(app),
-		Some(Key::Char('~')) if browsing && empty => enter_dir(app, Some(app.picker.source.home())),
+		Some(Key::Char('~')) if browsing && empty => {
+			enter_dir(app, Some(app.picker.source.home()));
+			app.picker.owed = true;
+		},
 		_ => return,
 	}
 	ev.prevent();
@@ -2350,9 +2485,34 @@ mod tests {
 	use stencil_kit::SelectOption;
 
 	use super::{
-		Browse, Entry, PathKind, PathPick, Pick, Picker, browse_rows, fixed_language_choice,
-		glass_alpha, language_rows, path_line, save_name,
+		Browse, Entry, PathKind, PathPick, Pick, Picker, absolute, browse_rows,
+		fixed_language_choice, glass_alpha, language_rows, path_line, save_name, tree_root,
 	};
+
+	#[test]
+	fn absolute_queries_go_to_their_directory_and_keep_the_name() {
+		let at = |query, dir, windows| absolute(query, Path::new(dir), windows);
+		let to = |dir: &str, name| Some((PathBuf::from(dir), name));
+		assert_eq!(at("/", "/work/pi", false), to("/", ""));
+		assert_eq!(at("/usr/lo", "/work/pi", false), to("/usr", "lo"));
+		assert_eq!(at("/usr//local/", "/work/pi", false), to("/usr/local", ""));
+		assert_eq!(at("src/view", "/work/pi", false), None);
+		assert_eq!(at(r"\usr", "/work/pi", false), None, "`\\` names a file off Windows");
+		assert_eq!(at("C:/Users", "/work/pi", false), None, "drives are Windows'");
+		assert_eq!(at("c:/Users/ca", r"D:\work", true), to(r"C:\Users", "ca"));
+		assert_eq!(at(r"D:\", r"C:\work", true), to(r"D:\", ""));
+		assert_eq!(at("C:", r"D:\work", true), None, "a drive waits for its separator");
+		assert_eq!(at(r"\Windows\Sys", r"D:\work", true), to(r"D:\Windows", "Sys"));
+		assert_eq!(at(r"\\server\share", r"D:\work", true), None);
+	}
+
+	#[test]
+	fn the_root_is_the_drive_on_windows_and_slash_elsewhere() {
+		assert_eq!(tree_root(Path::new("/work/pi"), false), "/");
+		assert_eq!(tree_root(Path::new("~"), false), "/", "a remote home not resolved yet");
+		assert_eq!(tree_root(Path::new(r"c:\Users\can"), true), r"C:\");
+		assert_eq!(tree_root(Path::new(r"\\?\D:\work"), true), r"D:\");
+	}
 
 	#[test]
 	fn language_rows_match_native_and_english_names_and_prioritize_tags() {
