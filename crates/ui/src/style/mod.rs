@@ -855,8 +855,8 @@ impl Styles {
 	}
 
 	/// Whether filling or emptying this element can change a selector match.
-	pub(crate) fn tests_empty(&self, node: &Node) -> bool {
-		self.deps.tests_empty(node)
+	pub(crate) fn tests_empty(&self, doc: &Document, node: NodeId) -> bool {
+		self.deps.tests_empty(doc, node)
 	}
 
 	/// The element extensions owning a longhand some rule, keyframe or

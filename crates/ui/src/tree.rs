@@ -1747,7 +1747,7 @@ impl Document {
 				}
 			});
 		// Content landing in an empty parent flips its `:empty`.
-		let filled = self.styles.tests_empty(&self.nodes[parent])
+		let filled = self.styles.tests_empty(self, parent)
 			&& style::has_content(self, child)
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
@@ -1831,7 +1831,7 @@ impl Document {
 		}
 		style::children_changed(self, parent, index.unwrap_or(0));
 		// The last content leaving flips the parent's `:empty`.
-		if self.styles.tests_empty(&self.nodes[parent])
+		if self.styles.tests_empty(self, parent)
 			&& style::has_content(self, id)
 			&& style::is_empty(self, parent)
 		{
@@ -1969,7 +1969,7 @@ impl Document {
 			}
 		}
 		// Its content gone, it turns `:empty`.
-		if emptied && self.styles.tests_empty(&self.nodes[id]) {
+		if emptied && self.styles.tests_empty(self, id) {
 			self.mark_style(id);
 		}
 		// Emptying an empty element (`set_text(id, "")` every frame) changes
@@ -2030,7 +2030,7 @@ impl Document {
 				crate::extension::text_changed(self, id);
 				if flips
 					&& let Some(parent) = self.nodes[id].parent
-					&& self.styles.tests_empty(&self.nodes[parent])
+					&& self.styles.tests_empty(self, parent)
 					&& self.nodes[parent]
 						.children
 						.iter()

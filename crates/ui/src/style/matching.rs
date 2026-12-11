@@ -618,6 +618,14 @@ impl Relaxed {
 	}
 }
 
+/// An unqualified `:empty` behind `>` tests children of its parent
+/// compound, not every text holder in the document.
+#[derive(Debug, Default)]
+struct EmptyTests {
+	subjects: RelaxedSet,
+	parents:  RelaxedSet,
+}
+
 /// Relaxed compounds, indexed by their first class.
 #[derive(Debug, Default)]
 struct RelaxedSet {
@@ -1261,7 +1269,7 @@ const fn reach_bit(reach: HasReach) -> u8 {
 
 pub(super) struct AncestorDeps {
 	/// Compounds whose own contents are tested by `:empty`.
-	empty:               RelaxedSet,
+	empty:               EmptyTests,
 	/// Descendant invalidation entries by class.
 	descendant_classes:  HashMap<Atom, Vec<DescendantEntry>>,
 	/// Descendant invalidation entries by attribute name (`id` included).
@@ -1342,8 +1350,12 @@ impl AncestorDeps {
 	}
 
 	/// Whether filling or emptying `node` can flip a selector.
-	pub(crate) fn tests_empty(&self, node: &Node) -> bool {
-		!self.empty.is_empty() && self.empty.matches_node(node)
+	pub(crate) fn tests_empty(&self, doc: &Document, node: NodeId) -> bool {
+		self.empty.subjects.matches_node(&doc.nodes[node])
+			|| (!self.empty.parents.is_empty()
+				&& doc.nodes[node]
+					.parent
+					.is_some_and(|p| self.empty.parents.matches_node(&doc.nodes[p])))
 	}
 
 	/// Keep a cached negative sibling-anchor lookup sound across a new or
@@ -1993,7 +2005,6 @@ impl CompiledSelector {
 			.map(|(combinator, compound)| {
 				let compiled = CompiledCompound::new(compound);
 				compiled.record_names(&compiled, deps);
-				compiled.record_empty(&Relaxed::default(), &mut deps.empty);
 				compiled.each_state(&Relaxed::default(), &mut |i, source| {
 					deps.state_compounds[i].insert(source);
 				});
@@ -2016,6 +2027,8 @@ impl CompiledSelector {
 			}
 		}
 		for (i, (combinator, compound)) in parts.iter().enumerate() {
+			let parent = (i > 0 && *combinator == Combinator::Child).then(|| &parts[i - 1].1);
+			compound.record_empty(&Relaxed::default(), parent, &mut deps.empty);
 			if combinator.is_sibling() && i > 0 {
 				parts[i - 1].1.record_sibling(deps);
 			}
@@ -2452,34 +2465,59 @@ impl CompiledCompound {
 	/// Record the requirements of the element whose content `:empty` tests.
 	/// An alternative's subject is its host; a context, relative-selector
 	/// compound, or `of S` filter can test a different element.
-	fn record_empty(&self, outer: &Relaxed, tests: &mut RelaxedSet) {
+	fn record_empty(&self, outer: &Relaxed, parent: Option<&Self>, tests: &mut EmptyTests) {
 		if self.never || self.pseudo.is_empty() {
 			return;
 		}
 		let own = outer.with(self);
 		for pseudo in &self.pseudo {
 			match pseudo {
-				CompiledPseudo::Empty => tests.insert(own.clone()),
+				CompiledPseudo::Empty => self.each_alternative(&own, |source| {
+					if source == Relaxed::default()
+						&& let Some(parent) = parent
+					{
+						parent.each_alternative(&Relaxed::default().with(parent), |p| {
+							tests.parents.insert(p)
+						});
+					} else {
+						tests.subjects.insert(source);
+					}
+				}),
 				CompiledPseudo::Is(list) | CompiledPseudo::Not(list) => {
 					for alt in list.iter().filter(|a| !a.never()) {
 						for (_, context) in &alt.0[..alt.0.len() - 1] {
-							context.record_empty(&Relaxed::default(), tests);
+							context.record_empty(&Relaxed::default(), None, tests);
 						}
-						alt.own().record_empty(&own, tests);
+						alt.own().record_empty(&own, parent, tests);
 					}
 				},
 				CompiledPseudo::Has(list) => {
 					for c in list.iter().flat_map(Relative::compounds) {
-						c.record_empty(&Relaxed::default(), tests);
+						c.record_empty(&Relaxed::default(), None, tests);
 					}
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					for c in list {
-						c.record_empty(&Relaxed::default(), tests);
+						c.record_empty(&Relaxed::default(), None, tests);
 					}
 				},
 				_ => {},
 			}
+		}
+	}
+
+	/// A match also meets one alternative of its first positive `:is()` or
+	/// `:where()`. A negation never adds positive requirements.
+	fn each_alternative(&self, own: &Relaxed, mut visit: impl FnMut(Relaxed)) {
+		if let Some(list) = self.pseudo.iter().find_map(|p| match p {
+			CompiledPseudo::Is(list) => Some(list),
+			_ => None,
+		}) {
+			for alt in list.iter().filter(|alt| !alt.never()) {
+				visit(own.with(alt.own()));
+			}
+		} else {
+			visit(own.clone());
 		}
 	}
 
@@ -2492,26 +2530,13 @@ impl CompiledCompound {
 			return;
 		}
 		let relaxed = outer.with(self);
-		// An element matching this compound meets one alternative of its first
-		// `:is()` too: the state is tested only on elements meeting one.
-		let alternatives = self.pseudo.iter().find_map(|p| match p {
-			CompiledPseudo::Is(list) => Some(list),
-			_ => None,
-		});
 		for pseudo in &self.pseudo {
 			match pseudo {
 				CompiledPseudo::State(state) => {
 					let Some(i) = state_index(*state) else {
 						continue;
 					};
-					match alternatives {
-						Some(list) => {
-							for alt in list.iter().filter(|alt| !alt.never()) {
-								visit(i, relaxed.with(alt.own()));
-							}
-						},
-						None => visit(i, relaxed.clone()),
-					}
+					self.each_alternative(&relaxed, |source| visit(i, source));
 				},
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
 					for alt in list.iter().filter(|alt| !alt.never()) {

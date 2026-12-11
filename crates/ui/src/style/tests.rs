@@ -2517,6 +2517,30 @@ fn deep_trees_restyle_in_constant_stack() {
 }
 
 #[test]
+fn empty_tests_only_watch_their_alternatives_and_direct_parents() {
+	let mut doc = doc_with(":is(.meta,.end):empty,.card > :not(:empty){margin-left:7px}");
+	let body = doc.body();
+	let cell = el(&mut doc, body, Tag::Div, "");
+	let text = doc.append_text(cell, "cached");
+	let meta = el(&mut doc, body, Tag::Div, "end");
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let child = el(&mut doc, card, Tag::Span, "");
+	assert!(restyled_by(&mut doc, |doc| doc.set_text(text, "")).is_empty());
+	for value in ["full", ""] {
+		doc.set_text(meta, value);
+		doc.set_text(child, value);
+		assert_eq!(
+			px(&style(&mut doc, meta), Property::MarginLeft),
+			if value.is_empty() { 7.0 } else { 0.0 }
+		);
+		assert_eq!(
+			px(&style(&mut doc, child), Property::MarginLeft),
+			if value.is_empty() { 0.0 } else { 7.0 }
+		);
+	}
+}
+
+#[test]
 fn empty_follows_the_text_filling_and_emptying() {
 	let mut doc = doc_with(".f{display:block} .f:empty{display:none}");
 	let body = doc.body();
