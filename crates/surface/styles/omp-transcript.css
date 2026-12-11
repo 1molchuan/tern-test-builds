@@ -431,8 +431,8 @@
 	display: none;
 }
 /* the thoughts opening the reply that ends a run are its last step: folded inside the reply
-   (`.sf-region` outranks the chat sheets' section display); opened, the reply takes back the gap
-   to their line */
+   (`.sf-region` outranks the chat sheets' section display); shown (opened, inline, or whole while
+   the run grows), the reply takes back the gap to the run above it */
 .sf-region.sf-main > * > .sf-work.sf-folded {
 	display: none;
 }

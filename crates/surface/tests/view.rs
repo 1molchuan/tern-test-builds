@@ -15098,6 +15098,13 @@ fn thoughts_opening_an_answer_with_no_work_before_get_a_head_and_fold_once_it_en
 	assert_eq!(heads.len(), 1, "the thought is a run of its own");
 	let section = pane.el("a.k0").expect("drawn");
 	assert!(!pane.app.ui.has_class(section, "sf-folded"), "it shows while the answer is written");
+	let reply = pane.el("a").expect("drawn");
+	let head = pane.app.ui.rect(heads[0]);
+	assert_eq!(
+		pane.app.ui.rect(reply).y,
+		head.y + head.h,
+		"the reply sits right under the head, as a step shown whole does"
+	);
 	pane.frame(json!([["set", "a.md", {"text": "Because.", "stream": null}]]));
 	pane.sync();
 	pane.pass(FOLDED_MS);

@@ -25,6 +25,10 @@ versions (`src/changelog.rs`).
 - Short confirmations take less space and no longer replace Undo buttons, warnings or errors
 - On phones, code runs finish in place. Peek appears only when the result is out of sight
 
+### Fixed
+
+- In omp chats, the thought before an answer no longer sits a blank line below "Working" while the answer is written
+
 ### Removed
 
 - The powerline prompt styles and shapes, and **Your p10k config**: Settings › Terminal › Prompt now picks the segments Tern shows (a style you picked before goes back to the default)

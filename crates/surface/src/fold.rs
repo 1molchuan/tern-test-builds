@@ -2254,13 +2254,14 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 				ui.toggle_class(el, "sf-work-inline", inline);
 			}
 		}
-		// A reply whose opening thoughts show under their line takes back
-		// the gap to it, easing up as the user opens them and back down as
-		// they close.
+		// A reply whose opening thoughts show (opened under their line, read
+		// inline, or whole as the growing run's last step) takes back the gap
+		// to what sits above it, as a step shown whole in `main` does, easing
+		// up as the user opens them and back down as they close.
 		if step.at != step.ids[0]
 			&& let Some(m) = st.nodes.get(&step.at)
 		{
-			let lead = matches!(show, Show::Open | Show::Inline);
+			let lead = show.blocks();
 			let led = ui.has_class(m.el, "sf-work-lead");
 			if let Some(ms) = ms.filter(|_| lead != led && (led || hand) && shown(ui, m.el)) {
 				ease_top(ui, m.el, top_margin(ui, m.el, zoom), ms);
