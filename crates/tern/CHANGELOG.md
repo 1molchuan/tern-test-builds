@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 - Short confirmations take less space and no longer replace Undo buttons, warnings or errors
 - On phones, code runs finish in place. Peek appears only when the result is out of sight
 - Browser blocks have a roomier toolbar with larger buttons and a rounded address field, and the website data button shows a round avatar: a guest for Shared, a mask for Private, else the profile's first letter
+- In omp chats, a message that runs past one line wraps under the tag at the start of the composer (such as Spotlight or btw) instead of in a column beside it
 - On phones, browser blocks work like Safari: back, the address and Tabs float at the bottom; Tabs shows your tabs as tiles, and swiping along the address switches between them
 
 ### Fixed

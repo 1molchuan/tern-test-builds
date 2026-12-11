@@ -22,20 +22,20 @@
 //! splits the run and shows them as typed.
 //!
 //! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
-//! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
-//! span.sf-ed-ahead?, [span.sf-ed-preedit, span.sf-caret, span.sf-ed-preedit] |
-//! [span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph], runs…, span.sf-ed-eol?]`,
-//! then `span.sf-ed-mode[data-mode]` and `span.sf-ed-thumb` (a capped
-//! field's resting scrollbar thumb, [`place_thumb`]). A run is bare text or a
-//! token span ([`crate::text::append`]), inside a `span.tk-*` where the
-//! highlighter colored it; selected runs sit in `span.sf-ed-sel`;
-//! `span.sf-ed-eol` holds open the empty line a trailing `\n` ends the text on.
-//! The caret is one retained element ([`Mounted::caret`]): it blinks while the
-//! node has the document's focus and dims otherwise. It sits among the runs
-//! but draws over the text, out of its lines
-//! ([`place_caret`]): a box in a line is a place for the line to break, and
-//! a caret moved through a word would wrap the word at it.
-//! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
+//! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-lead?, span.sf-ed-prompt,
+//! runs…, span.sf-ed-ahead?, [span.sf-ed-preedit, span.sf-caret,
+//! span.sf-ed-preedit] | [span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph],
+//! runs…, span.sf-ed-eol?]`, then `span.sf-ed-mode[data-mode]` and
+//! `span.sf-ed-thumb` (a capped field's resting scrollbar thumb,
+//! [`place_thumb`]). A run is bare text or a token span
+//! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
+//! colored it; selected runs sit in `span.sf-ed-sel`; `span.sf-ed-eol` holds
+//! open the empty line a trailing `\n` ends the text on. The caret is one
+//! retained element ([`Mounted::caret`]): it blinks while the node has the
+//! document's focus and dims otherwise. It sits among the runs but draws over
+//! the text, out of its lines ([`place_caret`]): a box in a line is a place for
+//! the line to break, and a caret moved through a word would wrap the word at
+//! it. `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
 //! itself; `nowrap` clips a long line like a terminal row instead. Its
 //! `gutter` spans draw at each line's start (line numbers, signs) and its
 //! `virt` spans at each line's end (inlay hints, diagnostics); neither is
@@ -148,7 +148,7 @@ use stencil_textbuf::segment;
 use stencil_ui::{
 	EditCommand, Event, EventKind, FieldLine, HasUi, HostText, InlineStyle, NodeId, NodeKind,
 	PointerButton, ScrollbarPolicy, SvgElement, Tag, TextPos, Ui,
-	css::{Length, Property as P, TransformFn},
+	css::{Keyword, Length, Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
 };
@@ -531,6 +531,11 @@ struct Ed {
 	/// Gutter padding applied to `text` (`PaddingLeft` in CSS px), when
 	/// non-zero.
 	gutter_pad: Option<f32>,
+	/// `span.sf-ed-lead`, first in `text` while an element laid over the
+	/// first line takes its start ([`fit_lead`]).
+	lead:       Option<NodeId>,
+	/// The lead's width applied (CSS px).
+	lead_w:     f32,
 	/// The addons drawn.
 	addons:     Option<Addons>,
 	/// Their elements, removed when the addons change.
@@ -1126,6 +1131,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if pass.first || m.get::<Ed>().is_none_or(|ed| ed.text.is_none()) {
 		build(cx.ui, m);
 		hook_scroll(cx, node.id(), m);
+	}
+	// The composer's mode chip laid over the first line ([`fit_lead`])
+	// changes size without the field changing: refit as the dock lays out.
+	if let Some(fit) = &mut m.fit {
+		fit.regions = prompt;
 	}
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
@@ -2942,6 +2952,7 @@ fn hook_scroll<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &Mounted) {
 			&& let Some(ed) = m.get::<Ed>()
 		{
 			place_thumb(ui, m.el, ed, zoom);
+			mark_scrolled(ui, m.el, ed);
 		}
 	});
 }
@@ -2980,7 +2991,19 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 	if ui.parent(caret).is_some() {
 		ui.detach(caret);
 	}
+	// The lead ([`fit_lead`]) stays first in the flow.
+	let lead = ui
+		.children(flow)
+		.first()
+		.copied()
+		.filter(|&n| ui.has_class(n, "sf-ed-lead"));
+	if let Some(lead) = lead {
+		ui.detach(lead);
+	}
 	ui.clear_children(flow);
+	if let Some(lead) = lead {
+		ui.append(flow, lead);
+	}
 	if !d.prompt.is_empty() {
 		let prompt = ui.create(Tag::Span);
 		ui.add_class(prompt, "sf-ed-prompt");
@@ -3304,8 +3327,10 @@ fn preedit_caret(p: &Preedit) -> usize {
 /// Reserves a shared gutter column and puts the caret at its place
 /// ([`place_caret`]).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let el = m.el;
 	let ed = m.state::<Ed>();
 	if let Some(flow) = ed.text {
+		fit_lead(cx, el, flow, ed);
 		let width = cx
 			.ui
 			.children(flow)
@@ -3327,12 +3352,84 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	place_caret(cx.ui, ed, cx.st.zoom);
 }
 
+/// Leaves the start of the text's first line to the element just before
+/// field `el` in its row when a style lays that element over the line, out
+/// of flow (Reader's composer mode chip, `position: absolute` at the row's
+/// start): `span.sf-ed-lead`, first in `flow`, reaches to the element's
+/// right edge and its `margin-right` (the stylesheet's) keeps the gap, so
+/// the text starts after the element and its later lines run under it.
+fn fit_lead<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, flow: NodeId, ed: &mut Ed) {
+	let Some(width) = lead_width(cx.ui, el, flow) else {
+		if let Some(lead) = ed.lead.take() {
+			cx.ui.remove(lead);
+			ed.lead_w = 0.0;
+		}
+		return;
+	};
+	let width = cx.st.css(width);
+	let ui = &mut *cx.ui;
+	let lead = *ed.lead.get_or_insert_with(|| {
+		let lead = ui.create(Tag::Span);
+		ui.add_class(lead, "sf-ed-lead");
+		ui.set_attr(lead, "aria-hidden", "true");
+		lead
+	});
+	if ui.parent(lead) != Some(flow) {
+		let first = ui.children(flow).first().copied();
+		ui.insert_before(flow, lead, first);
+	}
+	if ed.lead_w != width {
+		ed.lead_w = width;
+		ui.style(lead).set(P::Width, width);
+	}
+}
+
+/// How far into text flow `flow` (from its content box's left edge, layout
+/// px) the element before field `el` reaches when it is laid over the
+/// field ([`fit_lead`]): positioned absolutely in the row both share.
+fn lead_width<A: 'static>(ui: &Ui<A>, el: NodeId, flow: NodeId) -> Option<f32> {
+	let row = ui.parent(el)?;
+	let kids = ui.children(row);
+	let over = *kids[..kids.iter().position(|&n| n == el)?].last()?;
+	let node = ui.node(over);
+	if !node.layout().has_box || !node.style().computed.is(P::Position, Keyword::Absolute) {
+		return None;
+	}
+	let l = ui.node(flow).layout();
+	let mut start = l.border.left + l.padding.left;
+	let mut n = flow;
+	while n != row {
+		start += ui.node(n).layout().x;
+		n = ui.parent(n)?;
+	}
+	let l = node.layout();
+	Some((l.x + l.width - start).max(0.0))
+}
+
+/// Where the text starts after lead `lead` ([`fit_lead`]) in `flow`: past
+/// its gap, at the top of the first line (from the flow's border box).
+fn lead_end<A: 'static>(ui: &Ui<A>, flow: NodeId, lead: NodeId) -> Option<Vec2> {
+	(ui.parent(lead) == Some(flow)).then(|| {
+		let l = ui.node(lead).layout();
+		Vec2::new(l.x + l.width + l.margin.right, l.y)
+	})
+}
+
+/// Marks field `el` `.scrolled` while it has a lead ([`fit_lead`]) and its
+/// text is scrolled past the top: the element laid over the first line
+/// steps aside (`omp-chat-reader.css`) rather than cover the lines below.
+fn mark_scrolled<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &Ed) {
+	let on = ed.lead.is_some() && ed.scroll.is_some_and(|s| ui.node(s).scroll.y > 0.0);
+	ui.toggle_class(el, "scrolled", on);
+}
+
 /// Applies program-owned scrolling, otherwise reveals the caret when
 /// enabled; then draws the resting scrollbar thumb ([`place_thumb`]).
 pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	scroll_to(cx, node, m);
 	if let Some(ed) = m.get::<Ed>() {
 		place_thumb(cx.ui, m.el, ed, cx.st.zoom);
+		mark_scrolled(cx.ui, m.el, ed);
 	}
 }
 
@@ -3478,8 +3575,8 @@ fn line_start_byte(text: &str, line: usize) -> usize {
 
 /// Moves editor `ed`'s caret, drawn out of the text's lines at its flow's
 /// padding-box origin (`input.css`), to its place in the text
-/// ([`caret_place`]), else to the start of the flow's content. `zoom` is
-/// the region's ([`State::zoom`]).
+/// ([`caret_place`]), else after its lead ([`lead_end`]), else to the start
+/// of the flow's content. `zoom` is the region's ([`State::zoom`]).
 ///
 /// [`State::zoom`]: crate::view::State::zoom
 fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
@@ -3496,6 +3593,7 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 	);
 	let p = caret_place(ui, flow, caret)
 		.and_then(|r| ui.to_local(flow, r.x, r.y))
+		.or_else(|| lead_end(ui, flow, ed.lead?))
 		.unwrap_or(border + padding);
 	let at = p - border;
 	if at != ed.at {

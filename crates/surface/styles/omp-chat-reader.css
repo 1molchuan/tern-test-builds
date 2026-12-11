@@ -1317,6 +1317,32 @@
 	font: 500 13px/1 var(--sans);
 	letter-spacing: -0.003em;
 }
+/* and stands at the start of the draft's first line, laid over it: the draft leaves it that room
+   (kinds/editor.rs `fit_lead`) and its later lines run under it. A draft scrolled past its top
+   (`.scrolled`) fades it rather than run under it. A compact host's capsule keeps it beside. */
+.sf-chat-reader:not(.sf-compact) {
+	[data-role='omp.composer.line'] {
+		position: relative;
+	}
+	[data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
+		position: absolute;
+		top: 0;
+		left: 0;
+		transition:
+			background-color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease),
+			opacity 0.15s var(--ease),
+			visibility 0.15s;
+	}
+	[data-role='omp.composer.line'] .sf-ed-lead {
+		margin-right: 10px;
+	}
+	.sf-row[data-role='omp.composer.line']:has(> .sf-editor.scrolled)
+		> [data-role='omp.composer.mode'] {
+		opacity: 0;
+		visibility: hidden;
+	}
+}
 /* the tail wraps under the text as a toolbar: thinking chip left, send/stop right */
 .sf-chat-reader [data-role='omp.composer.line'] {
 	flex-wrap: wrap;

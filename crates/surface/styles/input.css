@@ -126,6 +126,12 @@
 .sf-ed-prompt {
 	color: var(--t3);
 }
+/* room at the first line's start for an element a style lays over it (kinds/editor.rs `fit_lead`):
+   its width from the element, the gap its margin-right */
+.sf-ed-lead {
+	display: inline-block;
+	vertical-align: top;
+}
 .sf-ed-ghost,
 .sf-ed-ph {
 	color: var(--t4);
