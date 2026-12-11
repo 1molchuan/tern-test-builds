@@ -15,103 +15,90 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Needs-you cards**: what waits on you or failed (approvals, questions, plan reviews, sign-ins, failed commands) stays as a stack of cards at the window's top right until it's resolved, with a timer of how long it has waited; answer it in the card, peek at its pane, snooze it or put it off for later. A pane left waiting 30 seconds keeps a ring round its edge. Finished work still passes by as a banner
-- **Notification Center**: the bell opens a column with what needs you, what's working right now with its progress, and past notifications grouped per tab; a tab that keeps ringing the bell offers to mute it. ⇧⌘I (Ctrl+Shift+I) moves to the needs-you cards, and again opens the Notification Center; everything in both works from the keyboard
-- **Peek next waiting** (⇧⌘U, Ctrl+Alt+U): brings up the pane that has waited on you longest over the current tab; press again for the next one
-- `tern acp --effort <level>` selects the agent's reasoning effort for the session it opens, by id or by name
-- **Mac and PC shortcuts in Screen tabs**: translate shortcuts like ⌘C and Ctrl+C in both directions. Use **Keys** to send them as pressed instead.
-- **Sound in Screen tabs**: hear the other computer’s sound by turning on **Sound** in the toolbar.
-- Type `/` first in Go to directory, Insert path or the folder picker of an agent's composer bar to browse from the root (or `C:/` for a drive on Windows); a pasted full path goes straight to its folder
+- **Needs-you cards**: approvals, questions, sign-ins and failed commands wait at the top right until you handle them; answer, peek or snooze from the card
+- **Notification Center**: the bell lists what needs you, what's running and past notifications; ⇧⌘I (Ctrl+Shift+I) reaches both from the keyboard
+- **Peek next waiting** (⇧⌘U, Ctrl+Alt+U): brings up the pane that has waited on you longest; press again for the next
+- **Screen tabs**: Mac and PC shortcuts translate both ways (⌘C ↔ Ctrl+C), and **Sound** plays the other computer's audio
+- Type `/` in Go to directory, Insert path and folder pickers to browse from the root
+- `tern acp --effort <level>` sets the agent's reasoning effort
 
 #### omp & agent chats
 
-- **Live tangents**: omp's `/tan` tangents show as a card at the end of the chat while they run (the call in flight, or the last lines they think or write), then with their report in full; click a card's header to message the tangent from the composer
-- **Edit a prompt in agent chats**: the pencil under one of your messages, or Esc Esc with an empty composer (also `/rewind`), takes the chat back to just before it with its text in the composer to change and send again; earlier messages in Claude and Codex chats, the first message in any agent's
-- Click the folder in omp's composer bar to move the session to another directory, browsed like Go to directory
-- Hover the change count beside Working or Worked to see affected files; click it to review just the edits recorded in that run
-- Links to files and folders in a chat wear the file's icon, as in Files; hover one to preview it instead of seeing its address: an image's picture, any other file's first lines (or those around the line it links to). A path written short (`view/peek.rs`) leads to the file the chat named in full. A picture beside Working or Worked previews larger too
+- **Edit a prompt**: the pencil under your message, or Esc Esc, rewinds the chat to it so you can change and resend it
+- **Live tangents**: omp's `/tan` tangents run as cards in the chat; click one to message it
+- Hover a run's change count to see the files it touched; click it to review just those edits
+- File links show the file's icon and preview it on hover
+- Click the folder in omp's composer bar to move the session to another directory
 
 #### Files & viewer
 
-- **Structured data files**: JSON, JSONC, JSON5, JSON Lines, TOML, YAML, INI, `.properties` and `.env` files get an editable outline next to the source view (⌘E / Ctrl+E switches); string previews show line breaks and how much text is hidden, long values open in Tern’s text editor, and edits keep comments, key order and formatting
-- JSON Lines (`.jsonl`, `.ndjson`) opens one record per row. Expand a record, filter by text or field, or use a jq-style query such as `select(.retry) | .request.path`
-- **Package forms**: `package.json` and `Cargo.toml` open as a form of their scripts, dependencies and features; run a script in a pane beside it, pick a version, and see what the lockfile pins. A workspace root lists its members, a member links to its root, and npm, pnpm, Yarn and Bun dependencies read as what they are: `workspace:` and `catalog:` (opening where they're set), `npm:` aliases, git and GitHub shorthands, local paths, tarballs, JSR and dist-tags
-- **Lockfile explorer**: `Cargo.lock`, `bun.lock`, `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock` show what changed since the last commit, why each package is there, and the ones locked at several versions; a Workspace tab lists the members with what each depends on and pulls in
-- **JSON Schema**: data files check against their declared schema or the one SchemaStore has for their name, with value pickers, descriptions and typo fixes; Settings › Files & Editor › Look up package versions and schemas online turns lookups off
-- **Justfiles**: a `justfile` opens as its list of recipes; run one in a pane beside it
-- **Ignore and attributes files**: `.gitignore`, `.gitattributes` and other ignore files (`.dockerignore`, `.npmignore`, …) open as a list of their rules showing what each one matches and how much space it takes; check why a path is ignored, spot tracked files a rule can't reach and rules that never apply, and move large files to Git LFS
-- **GitHub workflows**: files in `.github/workflows` open as a form of their triggers, jobs and steps, with the latest runs and each step's result, the failed step's log, outdated actions to update or pin, and **Run workflow**
-- Settings › Files & Editor › Open data files in structured views: turn it off to open JSON, YAML, TOML, manifests, lockfiles, justfiles and ignore files as plain text
-- BSON, MessagePack and CBOR files open as a read-only outline of their values
-- **TLA+ highlighting**: `.tla` files, and `tla` code blocks in Markdown, are highlighted
-- **Broader image support**: open BMP, ICO, CUR, animated ANI, ICNS, multi-page TIFF (with page navigation), TGA, DDS, KTX/KTX2, Basis, AVIF, PSD/PSB, HDR, OpenEXR, JPEG XL (stills and animations), JPEG 2000, Netpbm/PFM, QOI, farbfeld, PCX, SGI, Sun Raster, XBM, XPM, WBMP, `.svgz`, HEIC/HEIF (on Apple devices) and camera RAW previews (DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF) with EXIF metadata
-- **Slides**: open PowerPoint presentations (`.pptx`) with text, shapes, pictures, tables, speaker notes and a slide navigator
-- **Archives**: browse ZIP, tar, RAR, 7z, CAB, ASAR, ISO, CPIO, RPM, AR/DEB, LZH, ARJ, XAR (`.pkg`), Apple asset catalogs (`.car`), single compressed files and package archives (`.jar`, `.whl`, `.apk`, `.ipa`, `.crate`, `.nupkg`, `.vsix`, `.crx`, `.aar`, `.egg`, `.kmz`), including password-protected archives, and click any entry to open it
-- **Fonts**: inspect TTF, OTF, TTC/OTC, WOFF and WOFF2 fonts with metrics, a glyph grid, editable specimen text, variable-axis sliders and a collection face picker
-- **Diagrams**: preview Mermaid (`.mmd`, `.mermaid`) and Graphviz (`.dot`, `.gv`) diagrams natively alongside their source
-- **Documents & markup**: read ODT, RTF, EPUB (with table of contents), email (`.eml`, `.mbox`, with openable attachments), Org-mode, reStructuredText, AsciiDoc, MediaWiki (`.mediawiki`, `.wiki`) and man pages (including gzipped `.1.gz`–`.9.gz`)
-- **Spreadsheets & data tables**: open XLSX, XLSM, XLS, ODS (one table per sheet), JSON object arrays, HAR logs, Arrow IPC, Feather, Avro, packet captures (`.pcap`, `.pcapng`) and subtitles (`.srt`, `.vtt`) in the table view
-- **More 3D models & point clouds**: view 3MF, AMF, Collada (`.dae`), X3D XML (`.x3d`, `.x3dz`), OFF, XYZ/PTS, PCD and LAS files
-- **File facts**: inspect video container details (MP4/MOV, MKV/WebM, AVI, WMV/ASF), audio tags and cover art (ID3, FLAC, Ogg/Opus, MP4/M4B, WAV, AIFF, WMA), MIDI (`.mid`, `.midi`), ML weights and tensors (`.safetensors`, `.npy`, `.npz`, `.onnx`, `.gguf`, `.pt`/`.pth`, `.pkl` with safe opcode scanning), Windows shortcuts (`.lnk`), BitTorrent files (`.torrent`), OpenPGP keys and messages (`.gpg`, `.pgp`), calendar invites (`.ics`), contacts (`.vcf`), executables and object files (ELF/CUDA `.cubin`, Mach-O, PE/COFF/`.com`, WebAssembly), certificates, OpenSSH keys, binary plists, `.entitlements` and `.mobileprovision` profiles
-- **More flame graph formats**: open pprof (`.pb.gz`), Chrome trace JSON, speedscope, Firefox profiler and `perf script` captures in the flame graph
-- PDF pages with JPEG 2000 images now render their pictures instead of blank placeholders
+- **Structured data files**: JSON, YAML, TOML, `.env` and more get an editable outline beside the source (⌘E / Ctrl+E) that keeps comments and formatting
+- **Project files**: `package.json`, `Cargo.toml`, justfiles and GitHub workflows open as forms to run scripts, recipes and workflows and update dependencies
+- **Lockfiles**: see what changed since the last commit, why each package is there and what's locked at several versions
+- **JSON Schema**: data files are checked against their schema, with value pickers and typo fixes
+- **Archives**: browse ZIP, tar, 7z, RAR, ISO and app packages, and open any entry
+- **More viewers**: fonts, PowerPoint slides, spreadsheets, EPUB, ODT, RTF, email, Mermaid and Graphviz diagrams, and more 3D models
+- JSON Lines open one record per row, with filters and jq-style queries
+- `.gitignore` and similar files show what each rule matches and why a path is ignored
+- Dozens more image formats, including AVIF, HEIC, JPEG XL, PSD, OpenEXR and camera RAW
+- Details for media files, ML weights, executables, certificates, keys, calendar invites and contacts
+- Flame graphs open pprof, Chrome trace, speedscope, Firefox profiler and `perf script` captures
+- TLA+ syntax highlighting
+- Settings › Files & Editor can open data files as plain text and turn off online version and schema lookups
 
 ### Changed
 
-- Draft editors apply changes when dismissed and have a moving edge light. Choose **Discard** to leave the original unchanged.
-- Selected rows in lists, tables, trees, menus and pickers show a quiet gray highlight instead of a tinted row with a colored bar
-- Typed `claude`, `codex`, `copilot` and `agy` commands carry the session to resume, continue or fork and a first prompt, model and extra directories into the chat
-- PiP cards turn to face their pane again and lean toward the pointer when you hover them, their text as sharp as a flat card's
-- Ctrl+Shift+← and Ctrl+Shift+→ select a word in text fields and editors on Windows, Linux and Macs with Ctrl and ⌘ swapped; elsewhere they still show the previous or next tab
-- Split panes in the Tiles layout and the Islands density meet with square corners; only the corners at the window's edges stay rounded
+- Draft editors save when dismissed; choose **Discard** to keep the original
+- Selected rows use a quiet gray highlight
+- PiP cards tilt toward the pointer on hover
+- Split panes in the Tiles layout and Islands density meet with square corners
+- In text fields, Ctrl+Shift+←/→ select by word on Windows and Linux (and Macs with Ctrl and ⌘ swapped) instead of switching tabs
 
 #### omp & agent chats
 
-- Pictures one after another in an omp reply sit side by side
-- **Branches on omp's rewind page (Esc Esc)**: a turn where the conversation branches carries a ringed branch mark with the number of branches; at that turn the branches spread out as cards in depth, the one you're on in front and the others further back on either side, and ← → (or a click on a card) slide them. The Branches box and the bar along the bottom are gone
-- Compaction dividers show the expand arrow inside the pill, after the label and token counts. Dividers without details show no arrow.
-- Thought details fold when the next tool call or reply appears; click a thought step to reopen it
-- Tabs in command output follow Tab width in replies and copy as tabs, even when a selection starts or ends inside one
-- The session mode in an agent chat is plain text you can click to switch modes; it hides when the composer folds
-- Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
-- An agent chat asks for permission with one button per answer (such as Deny and Allow) instead of a list of answers with Deny and Choose buttons under it
-- Antigravity's tool calls in a chat look like Claude's and Codex's instead of raw arguments: commands with their output and exit code, file reads as code, edits as diffs, web searches, and its step list as the turn's to-do list
-- Replies in agent chats no longer carry a Fork from here button: edit a prompt to go back, or use `/fork` to copy the chat into a new pane
-- ⌥↑ and ⌥↓ in omp's composer move to the start or end of the paragraph, then the one before or after, as in Mac text fields (⇧ selects), with Ctrl and ⌘ swapped too
-- An agent chat's model picker is omp's model switcher, rising from the composer: ← and → set the thinking level, which applies once the model you pick does
-- An agent chat's thinking level shows as a ring in the model chip, as in omp's compact bar; click the ring to step it
-- Each helper call in omp's eval cells reads as one line with its icon, the file, command or call it acted on, and its outcome (sizes, match counts, exit codes, failures in red) instead of raw `key=value` fields; expanded cells list the names a call returned, and the agents a cell waits on show as agent rows
-- omp's `@` mention list names each group under its rows, as the list reads up from the search bar, so the group at the top no longer looks like the whole list's title
+- **Branches on the rewind page** (Esc Esc): turns that branch carry a mark; browse their branches as cards with ← →
+- Typing `claude`, `codex`, `copilot` or `agy` opens Tern's chat with your flags applied (resume, model, prompt, permissions, …)
+- The model picker rises from the composer; ← → set the thinking level, shown as a ring on the model chip
+- Permission requests show one button per answer
+- Antigravity's tool calls read like Claude's and Codex's: commands, diffs, searches and a to-do list
+- omp's eval cells show each call as one readable line
+- Thoughts fold once the agent moves on, and pictures in a row sit side by side
+- ⌥↑/⌥↓ in omp's composer move by paragraph (⇧ selects)
+- Click the session mode to switch it
+- Tabs in command output follow Tab width and copy as tabs
 
 ### Fixed
 
-- Copying an SVG from the image viewer keeps the vector for apps that accept it and gives other apps a sharper image when zoomed in
-- High-density images copied from the viewer keep their original size in apps that read image density
-- Database tables and SQL results scroll more smoothly; on a long jump in a tall window, rows fill in over a few frames without blocking scrolling
-- A busy DevTools window no longer holds up drawing or input in the window it inspects
-- Large `ls` listings return to the prompt faster and show filenames in a scrollable table; Raw still shows every entry
-- Views with many copies of the same icon take less work to draw, including the first time they appear
-- zsh Tab completion no longer lists the same match twice, such as `.` and `..` after a path ending in `/.`
-- Writing about `$$` in a message, the composer or a Markdown file no longer turns the words between two of them into one run-together formula
+- Database tables, SQL results and icon-heavy views scroll more smoothly
+- Large `ls` listings return to the prompt faster and scroll as a table
+- A busy DevTools window no longer slows the window it inspects
+- Images copied from the viewer keep their size, and SVGs stay vector
+- PDF pages with JPEG 2000 images show their pictures
+- zsh Tab completion no longer lists matches twice
+- Mentioning `$$` in messages and Markdown no longer turns nearby text into a formula
 
 #### omp & agent chats
 
-- Pasting a large screenshot into a chat keeps its pixels instead of switching to JPEG
-- omp's rewind page (Esc Esc) outlines exactly what you're on, even a tool call or thought folded under "Worked for", and dims the folded work a rewind would drop
-- Moving the caret through a word in a chat draft no longer pushes the last word onto an extra line
-- The answers in an agent chat's question and sign-in sheets no longer draw their radio or icon over their label
-- A choice's menu in omp's settings sheet or window no longer opens under the settings below it: it draws as glass over them and takes clicks and scrolling
-- `agy`, `claude`, `codex` and `copilot` typed with their session, permission, model, effort and other interactive flags (such as `agy --resume` or `codex --yolo`) open in Tern's chat with them applied instead of the agent's own interface
-- Inline code too long for its line in a reply flows on from the text before it and wraps like the words around it, instead of dropping to a line of its own and filling a block
-- A file mentioned with `@` in a chat (`@src/app.rs`) opens when clicked instead of reporting the file not found
-- A subagent's chat in omp no longer opens at its top, runs edge to edge and stops short of the composer: it reads like the main chat, from its latest message
-- omp's error banner over the composer lines up with the composer instead of stretching across the whole pane
-- In the Console chat style, the key of a failed request's Retry and Switch model buttons (F5, ⌥P) no longer sticks out of the button
-- Typing into omp's terminal interface (`PI_TUI_NATIVE=0`) reaches it again instead of piling up underlined at the cursor
+- Typing into omp's terminal interface (`PI_TUI_NATIVE=0`) works again
+- Math in thoughts renders again
+- `@file` mentions open when clicked
+- Pasted screenshots keep full quality
+- Subagent chats open at their latest message and look like the main chat
+- The rewind page highlights exactly what you're on, even folded tool calls
+- Typing in a draft no longer pushes the last word onto a new line
+- Long inline code wraps with the surrounding text
+- Menus in omp's settings no longer open under the settings below them
+- Question sheets, the error banner and Retry buttons no longer overlap or misalign
 
 #### macOS
 
-- With Settings › Keyboard › Ctrl and ⌘ swapped on, Ctrl+arrows in text fields and editors move by word instead of to the line's ends, and Home and End go to the line's start and end, as on Linux
+- With Ctrl and ⌘ swapped, Ctrl+arrows move by word and Home/End go to the line's start and end
+
+### Removed
+
+#### omp & agent chats
+
+- Fork from here under replies: edit a prompt instead, or use `/fork`
 
 ## 0.9.51
 
