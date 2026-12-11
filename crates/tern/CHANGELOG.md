@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.53
+
 ### Added
 
 - **Math and TikZ in Markdown**: ```` ```math ````, ```` ```latex ```` and ```` ```tikz ```` fences show as typeset math and drawn pictures, in files and chats
