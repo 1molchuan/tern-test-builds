@@ -220,9 +220,8 @@ impl Level {
 		}
 		let heat = (f * HEAT).round() as usize;
 		ui.set_attr(self.el, "data-heat", heat.to_string());
-		// A step named on the ring's ladder (omp's levels; `auto` draws
-		// dashed) is itself; any other takes the rung of its heat.
-		let rung = if id == "auto" || effort::on_ladder(id) {
+		// Unrecognized steps take the rung of their heat.
+		let rung = if effort::known(id) {
 			id
 		} else {
 			RUNGS[heat.min(RUNGS.len() - 1)]

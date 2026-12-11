@@ -164,7 +164,7 @@ pub(crate) struct Phone {
 	/// The row a long press lifted (or `None` for the ⋯ menu).
 	peeked:   Option<String>,
 	/// The composer's effort node and the session's level ([`fit`]).
-	effort:   Option<(String, String)>,
+	effort:   Option<effort::Session>,
 	/// The stop tapped, until the session's level follows.
 	chosen:   Option<String>,
 	/// The stop under a press sliding across the stops.
@@ -438,6 +438,7 @@ pub(super) fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, f: Frame) -> Phone {
 			ui.set_attr(b, "role", "radio");
 			ui.set_attr(b, "data-pk", "stop");
 			ui.set_attr(b, "data-v", *level);
+			ui.set_attr(b, "aria-label", *level);
 			ui.append_text(b, short);
 			b
 		})
@@ -672,21 +673,16 @@ fn draw_footer<A: 'static>(
 /// chip is found ([`fit`]), the session's level (or the stop just tapped)
 /// lit.
 fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &HashMap<&'static str, Value>) {
-	let on = ph.models && !ph.leveled && ph.effort.is_some();
-	ui.toggle_class(ph.think, "sf-hidden", !on);
-	ui.toggle_class(ph.f.root, "ph-think", on);
-	if !on {
-		return;
-	}
-	let level = ph
-		.chosen
-		.clone()
-		.or_else(|| ph.effort.as_ref().map(|(_, l)| l.clone()))
-		.unwrap_or_default();
+	let session = ph.effort.as_ref().filter(|_| ph.models && !ph.leveled);
+	ui.toggle_class(ph.think, "sf-hidden", session.is_none());
+	ui.toggle_class(ph.f.root, "ph-think", session.is_some());
+	let Some(session) = session else { return };
+	let level = ph.chosen.as_deref().unwrap_or(&session.level);
 	let lit = ph
 		.stop_at
 		.or_else(|| effort::LEVELS.iter().position(|(l, _)| *l == level));
 	for (i, &b) in ph.stops.iter().enumerate() {
+		ui.toggle_class(b, "sf-hidden", !session.available[i]);
 		ui.toggle_class(b, "on", Some(i) == lit);
 		ui.set_attr(b, "aria-checked", if Some(i) == lit { "true" } else { "false" });
 	}
@@ -1194,9 +1190,8 @@ pub(super) fn fit<A: 'static>(
 	if effort == ph.effort {
 		return false;
 	}
-	if effort.as_ref().map(|(_, l)| l) != ph.effort.as_ref().map(|(_, l)| l) {
-		ph.chosen = None;
-	}
+	ph.chosen = None;
+	ph.stop_at = None;
 	ph.effort = effort;
 	draw_think(ui, ph, drawn);
 	true
@@ -1465,6 +1460,9 @@ fn pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str)
 				ev.prevent();
 				let x = ev.x;
 				let at = ph.stops.iter().position(|&b| {
+					if ui.has_class(b, "sf-hidden") {
+						return false;
+					}
 					let r = ui.rect(b);
 					x >= r.x && x < r.x + r.w
 				});
@@ -1523,7 +1521,7 @@ fn pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str)
 				let level = effort::LEVELS[at].0;
 				ph.chosen = Some(level.to_owned());
 				draw_think(ui, ph, drawn);
-				let node = ph.effort.as_ref().map(|(n, _)| n.clone());
+				let node = ph.effort.as_ref().map(|session| session.node.clone());
 				st.out.push(Output::Haptic(Haptic::Selection));
 				if let Some(node) = node {
 					view::run_action(st, ui, &node, &effort::set_act(level), ev);

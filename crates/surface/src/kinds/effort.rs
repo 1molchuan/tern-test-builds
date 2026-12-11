@@ -4,14 +4,15 @@
 //! clockwise one rung per level (`off` empty … `xhigh` five sixths), in the
 //! level's `thinking<Level>` color; at `max` it closes and catches fire, a
 //! crown of flames rising off the ring with an ember inside, both flickering.
-//! Any other level (`auto` before it resolves) is a dashed empty ring.
+//! `persistent` has no depth: an infinity loop replaces the ring. Any
+//! other level (`auto` before it resolves) is a dashed empty ring.
 //!
 //! Level changes sweep the arc and cross-fade the fire (CSS transitions);
 //! the first show sweeps from empty. `.sf-paused` holds the fire still.
 //!
 //! DOM: `span.sf-effort[data-level](role=meter) > svg.sf-eff >
 //! [defs > linearGradient#fire, path.crown, circle.track, circle.arc,
-//! circle.blaze, path.ember]`.
+//! circle.blaze, path.ember]`, or `svg.sf-eff > path.arc` for infinity.
 //!
 //! On a phone the composer's effort chip (its `effort` part, or the glyph
 //! folded into its `model` part) no longer cycles the level: a tap, or a
@@ -40,7 +41,7 @@ use crate::{
 
 /// The levels a phone picks from: omp's name and the short label, `auto`
 /// first.
-pub(crate) const LEVELS: [(&str, &str); 7] = [
+pub(crate) const LEVELS: [(&str, &str); 9] = [
 	("auto", "auto"),
 	("off", "off"),
 	("minimal", "min"),
@@ -48,7 +49,27 @@ pub(crate) const LEVELS: [(&str, &str); 7] = [
 	("medium", "med"),
 	("high", "high"),
 	("xhigh", "xhigh"),
+	("max", "max"),
+	("persistent", "∞"),
 ];
+
+/// The phone controls share the choices offered by the live composer.
+/// Without a list, retain the original stops and the current selection.
+fn available(p: Props<'_>) -> [bool; LEVELS.len()] {
+	let choices = p.get("levels").and_then(serde_json::Value::as_array);
+	LEVELS.map(|(level, _)| match choices {
+		Some(levels) => levels.iter().any(|v| v == level),
+		None => !matches!(level, "max" | "persistent") || p.str("level") == Some(level),
+	})
+}
+
+/// The composer's action target, active level and selectable phone stops.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Session {
+	pub node:      String,
+	pub level:     String,
+	pub available: [bool; LEVELS.len()],
+}
 
 /// The action on the effort chip that sets the session's thinking `level`
 /// (`act=value`: omp hears `thinking.set` with the level as `value`).
@@ -59,25 +80,22 @@ pub(crate) fn set_act(level: &str) -> String {
 /// The composer's effort chip and the session's thinking level: the node
 /// whose actions run it (the composer's `effort` part, or the `effort` glyph
 /// folded into its `model` part) and its `level`; `None` without one.
-pub(crate) fn session(st: &State, doc: &Document) -> Option<(String, String)> {
+pub(crate) fn session(st: &State, doc: &Document) -> Option<Session> {
 	let bar = view::composer_bar(st, doc)?;
-	let glyph_level = |n: &Node| Props(n.props()).str("level").map(str::to_owned);
-	for n in doc.children(bar) {
-		match part::composer(n) {
-			Some("effort") => {
-				let level = doc
-					.children(n)
-					.find(|k| k.kind() == Kind::Effort)
-					.and_then(glyph_level)?;
-				return Some((n.id().to_owned(), level));
-			},
-			Some("model") => {
-				if let Some(g) = doc.children(n).find(|k| k.kind() == Kind::Effort) {
-					return Some((g.id().to_owned(), glyph_level(g)?));
-				}
-			},
-			_ => {},
-		}
+	for chip in doc.children(bar) {
+		let Some(part @ ("effort" | "model")) = part::composer(chip) else {
+			continue;
+		};
+		let Some(glyph) = doc.children(chip).find(|n| n.kind() == Kind::Effort) else {
+			continue;
+		};
+		let p = Props(glyph.props());
+		let target = if part == "model" { glyph } else { chip };
+		return Some(Session {
+			node:      target.id().to_owned(),
+			level:     p.str("level")?.to_owned(),
+			available: available(p),
+		});
 	}
 	None
 }
@@ -103,6 +121,9 @@ const CROWN: &str = "M2.8 7.27C1.4 5.4 2 3 3.3 1.3C4.1 .3 4.4-.9 4.1-2.4C6.2-1.2
 /// The flame inside the ring.
 const EMBER: &str = "M8 11.2C6.6 11.2 5.9 10.1 6.2 8.9C6.4 9.4 6.8 9.6 7.2 9.6C7 8.3 7.6 7.1 8.9 \
                      6.5C8.7 7.7 10.1 8.4 9.9 9.8C9.8 10.6 9 11.2 8 11.2Z";
+/// A single closed stroke with a smooth crossing at the center.
+const INFINITY: &str = "M4.4 4.8C7.2 4.8 8.8 11.2 11.6 11.2A3.2 3.2 0 0 0 11.6 4.8C8.8 4.8 7.2 \
+                        11.2 4.4 11.2A3.2 3.2 0 0 1 4.4 4.8Z";
 /// Duration of the first sweep, in ms.
 const SWEEP_MS: f64 = 600.0;
 
@@ -110,12 +131,13 @@ const SWEEP_MS: f64 = 600.0;
 /// draws itself (the composer bar's merged level, [`crate::bar`]).
 #[derive(Default)]
 pub(crate) struct Glyph {
-	/// The level arc.
-	arc:   Option<NodeId>,
+	/// Ring SVG and its level arc. Each shape is built only when first shown.
+	ring:     Option<(NodeId, NodeId)>,
+	infinity: Option<NodeId>,
 	/// The level last drawn.
-	level: Option<String>,
+	level:    Option<String>,
 	/// The phone's pull-down, once hooked to the chip.
-	pull:  Option<Pull>,
+	pull:     Option<Pull>,
 }
 
 /// The phone's level pull-down on the composer's effort chip.
@@ -135,9 +157,10 @@ struct Pull {
 	hover: Option<usize>,
 }
 
-/// Whether `level` is a rung of the ring's ladder (`off` … `max`).
-pub(crate) fn on_ladder(level: &str) -> bool {
-	rung(level).is_some()
+/// Whether a picker step has its own effort glyph rather than a heat-derived
+/// rung.
+pub(crate) fn known(level: &str) -> bool {
+	LEVELS.iter().any(|(name, _)| *name == level)
 }
 
 /// The rung (0–6) and color token of `level`, `None` off the ladder.
@@ -154,18 +177,23 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	}
 	let p = Props(node.props());
+	let level = p.str("level").unwrap_or_default();
 	if p.str("aria").is_none() {
-		cx.ui
-			.set_attr(m.el, "aria-label", tr!("effort.thinking_effort"));
+		let label = tr!("effort.thinking_effort");
+		if level == "persistent" {
+			cx.ui
+				.set_attr(m.el, "aria-label", format!("{label}: {level}"));
+		} else {
+			cx.ui.set_attr(m.el, "aria-label", label);
+		}
 	}
-	paint(cx.ui, m.el, m.state::<Glyph>(), p.str("level").unwrap_or_default(), false);
+	paint(cx.ui, m.el, m.state::<Glyph>(), level, false);
 	if cx.env.phone {
 		// After layout the glyph sits in its chip: [`fit`] hooks the pull-down.
 		m.fit = Some(FitWhen::default());
 		let glyph = m.state::<Glyph>();
-		if let Some(pull) = &glyph.pull {
-			let level = glyph.level.clone().unwrap_or_default();
-			mark(cx.ui, pull, &level);
+		if let Some(pull) = &mut glyph.pull {
+			update_menu(cx.ui, pull, p);
 		}
 	}
 }
@@ -211,13 +239,16 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			ui.set_attr(o, "role", "menuitemradio");
 			ui.set_attr(o, "data-v", *level);
 			let dot = ui.create(Tag::I);
-			let token = rung(level).map_or("thinkingOff", |(_, t)| t);
+			let token = match *level {
+				"persistent" => "thinkingPersistent",
+				_ => rung(level).map_or("thinkingOff", |(_, t)| t),
+			};
 			ui.style(dot)
 				.text(Property::Background, &tokens::fill_color(token).unwrap_or_default());
 			ui.append(o, dot);
 			let l = ui.create(Tag::Span);
 			ui.add_class(l, "l");
-			ui.append_text(l, short);
+			ui.append_text(l, if *level == "persistent" { level } else { short });
 			ui.append(o, l);
 			let ck = ui.create(Tag::Span);
 			ui.add_class(ck, "ck");
@@ -229,7 +260,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.collect();
 	ui.append(m.el, root);
 	let glyph = m.state::<Glyph>();
-	let pull = Pull {
+	let mut pull = Pull {
 		node: chip_node,
 		chip,
 		root,
@@ -239,7 +270,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		held: false,
 		hover: None,
 	};
-	mark(ui, &pull, glyph.level.as_deref().unwrap_or_default());
+	update_menu(ui, &mut pull, Props(node.props()));
 	glyph.pull = Some(pull);
 	let id = node.id().to_owned();
 	for kind in [
@@ -258,6 +289,23 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			press(&mut st, app.ui(), ev, &id);
 		});
 	}
+}
+
+/// The pull-down stays mounted as the session switches models.
+fn update_menu<A: 'static>(ui: &mut Ui<A>, pull: &mut Pull, p: Props<'_>) {
+	for (i, (&o, show)) in pull
+		.opts
+		.iter()
+		.zip(available(p).into_iter().rev())
+		.enumerate()
+	{
+		ui.toggle_class(o, "sf-hidden", !show);
+		if !show && pull.hover == Some(i) {
+			ui.remove_class(o, "hover");
+			pull.hover = None;
+		}
+	}
+	mark(ui, pull, p.str("level").unwrap_or_default());
 }
 
 /// Checks `level`'s option.
@@ -285,6 +333,9 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 	};
 	let at = |ui: &mut Ui<A>, pull: &Pull, ev: &Event| {
 		pull.opts.iter().position(|&o| {
+			if ui.has_class(o, "sf-hidden") {
+				return false;
+			}
 			let r = ui.rect(o);
 			ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h
 		})
@@ -366,21 +417,40 @@ pub(crate) fn paint<A: 'static>(
 	level: &str,
 	still: bool,
 ) {
-	let arc = if let Some(arc) = st.arc {
-		arc
-	} else {
-		let arc = build(ui, el);
-		st.arc = Some(arc);
-		arc
-	};
 	if st.level.as_deref() == Some(level) {
 		return;
 	}
 	let first = st.level.is_none();
 	st.level = Some(level.to_owned());
 	let step = rung(level);
+	let persistent = level == "persistent";
 	ui.set_attr(el, "data-level", level.to_owned());
-	ui.toggle_class(el, "unknown", step.is_none());
+	ui.toggle_class(el, "unknown", !persistent && step.is_none());
+	if let Some((ring, _)) = st.ring {
+		ui.toggle_class(ring, "sf-hidden", persistent);
+	}
+	if let Some(infinity) = st.infinity {
+		ui.toggle_class(infinity, "sf-hidden", !persistent);
+	}
+	if persistent {
+		st.infinity.get_or_insert_with(|| {
+			let svg = glyph_svg(ui);
+			let path = ui.create(Tag::SvgElement(SvgElement::Path));
+			ui.add_class(path, "arc");
+			ui.set_attr(path, "d", INFINITY);
+			ui.style(path)
+				.text(Property::Stroke, &tokens::fill_color("thinkingPersistent").unwrap_or_default());
+			ui.append(svg, path);
+			ui.append(el, svg);
+			svg
+		});
+		ui.set_attr(el, "role", "img");
+		for attr in ["aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-valuetext"] {
+			ui.remove_attr(el, attr);
+		}
+		return;
+	}
+	let arc = st.ring.get_or_insert_with(|| build(ui, el)).1;
 	ui.set_attr(el, "role", "meter");
 	ui.set_attr(el, "aria-valuemin", "0");
 	ui.set_attr(el, "aria-valuemax", (LADDER.len() - 1).to_string());
@@ -388,12 +458,12 @@ pub(crate) fn paint<A: 'static>(
 	let (n, token) = step.unwrap_or((0, "thinkingOff"));
 	ui.set_attr(el, "aria-valuenow", n.to_string());
 	let frac = n as f32 / (LADDER.len() - 1) as f32;
-	let dash = format!("{frac} 1");
 	ui.style(arc)
 		.set(Property::StrokeDasharray, Value::Dashes(vec![Length::Px(frac), Length::Px(1.0)]))
 		.text(Property::Stroke, &tokens::fill_color(token).unwrap_or_default());
 	ui.toggle_class(arc, "sf-hidden", n == 0);
 	if first && !still && n > 0 {
+		let dash = format!("{frac} 1");
 		ui.animate(
 			arc,
 			vec![frame(Property::StrokeDasharray, "0 1"), frame(Property::StrokeDasharray, &dash)],
@@ -402,12 +472,17 @@ pub(crate) fn paint<A: 'static>(
 	}
 }
 
-/// Builds the glyph's SVG into `el` (see the module docs); returns the arc.
-fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> NodeId {
+fn glyph_svg<A: 'static>(ui: &mut Ui<A>) -> NodeId {
 	let svg = ui.create(Tag::Svg);
 	ui.add_class(svg, "sf-eff");
 	ui.set_attr(svg, "viewBox", "0 0 16 16");
 	ui.set_attr(svg, "aria-hidden", "true");
+	svg
+}
+
+/// Builds the ring into `el`; returns its SVG and level arc.
+fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> (NodeId, NodeId) {
+	let svg = glyph_svg(ui);
 	let defs = ui.create(Tag::SvgElement(SvgElement::Defs));
 	let grad = ui.create(Tag::SvgElement(SvgElement::LinearGradient));
 	ui.set_attr(grad, "id", "fire");
@@ -437,7 +512,7 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> NodeId {
 	let ember = path(ui, "ember", EMBER);
 	ui.append(svg, ember);
 	ui.append(el, svg);
-	arc
+	(svg, arc)
 }
 
 /// A ring circle of class `class`.

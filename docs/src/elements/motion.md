@@ -1026,7 +1026,8 @@ return ui.node("chart", {
 
 The thinking-effort glyph of omp's composer chip. It is built for omp, but any plugin can show it. It draws a
 14 px ring that fills clockwise one sixth per level, in that level's color. At `max` the ring closes and
-"catches fire": a crown of flames rises off it with an ember inside, both flickering. Any other level (for example
+"catches fire": a crown of flames rises off it with an ember inside, both flickering. `persistent` replaces the
+ring with an infinity symbol rather than adding a seventh rung. Any other level (for example
 `auto` before it resolves) draws a dashed empty ring and sets class `unknown`.
 
 When the level changes, the arc sweeps to the new fill and the fire cross-fades (CSS transitions). On first show
@@ -1036,7 +1037,8 @@ the arc sweeps from empty over 0.6 s. Under `.sf-paused` the fire holds still.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | `"off"` \| `"minimal"` \| `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` | none | The rung: 0/6 through 6/6. Anything else is unresolved |
+| `level` | `"off"` \| `"minimal"` \| `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` \| `"persistent"` | none | A depth or mode. Other values draw the unresolved ring |
+| `levels` | string[] | optional | Selectable levels for the phone composer, including `auto` and `off` when offered |
 | `aria` | string | `"Thinking effort"` | Accessible name |
 
 | Level | Fill | Arc color |
@@ -1048,10 +1050,11 @@ the arc sweeps from empty over 0.6 s. Under `.sf-paused` the fire holds still.
 | `high` | 4/6 | `warning` |
 | `xhigh` | 5/6 | `error` |
 | `max` | full, on fire | `error` (mixed into the fire) |
+| `persistent` | infinity | `accent` |
 
 The colors are the span token colors (`--sf-c-<token>`). At `max` the track and arc fade out and a ring stroked with the fire
 gradient takes their place. The node has `role="meter"`, `aria-valuemin` 0, `aria-valuemax` 6, `aria-valuenow`
-the rung (0 when unresolved) and `aria-valuetext` the level.
+the rung (0 when unresolved) and `aria-valuetext` the level. `persistent` has `role="img"` instead of a numeric value.
 
 **Children:** none (ignored).
 
@@ -1089,7 +1092,7 @@ alternate), both starting 0.5 s after the level reaches `max`.
 ```lua
 local ui = tern.ui
 
-local levels = { "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto" }
+local levels = { "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto" }
 local cells = {}
 for i, level in levels do
 	cells[i] = ui.node("col", { gap = "xs", align = "center" }, {
@@ -1101,9 +1104,9 @@ return ui.node("row", { gap = "lg" }, cells)
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-effort.light.png" srcset="../figures/elements-motion-effort.light.png 2x" alt="Eight 14 px effort glyphs, each over its level name: off is an empty ring; minimal through xhigh fill one to five sixths in gray, teal, blue, amber and red; max is an orange ring with flames rising off it and an ember inside; auto is a dashed empty ring">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-effort.dark.png" srcset="../figures/elements-motion-effort.dark.png 2x" alt="Eight 14 px effort glyphs, each over its level name: off is an empty ring; minimal through xhigh fill one to five sixths in gray, teal, blue, amber and red; max is an orange ring with flames rising off it and an ember inside; auto is a dashed empty ring">
-<figcaption>Every rung, and <code>auto</code> as an unresolved level.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-effort.light.png" srcset="../figures/elements-motion-effort.light.png 2x" alt="Effort glyphs from the empty ring at off to the fireball at max, an infinity symbol for persistent and a dashed ring for auto">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-effort.dark.png" srcset="../figures/elements-motion-effort.dark.png 2x" alt="Effort glyphs from the empty ring at off to the fireball at max, an infinity symbol for persistent and a dashed ring for auto">
+<figcaption>Every rung, <code>persistent</code> and the unresolved <code>auto</code> level.</figcaption>
 </figure>
 
 ## Related pages

@@ -75,6 +75,51 @@ fn a_model_sheet_stop_sets_the_level_through_the_effort_chip() {
 }
 
 #[test]
+fn persistent_follows_the_live_choices_and_is_not_a_meter_rung() {
+	let mut pane = Pane::phone_composer();
+	let chip = pane.el("fx").unwrap();
+	let glyph = pane.el("fx/g").unwrap();
+	pane
+		.frame(json!([["set", "fx/g", {"level":"max", "levels":["off","high","max","persistent"]}]]));
+	pane.sync();
+	pane.click(chip);
+	pane.sync();
+	// The top row starts outside the menu's scaled hit area while it opens.
+	pane.now += 600.0;
+	pane.sync();
+	let persistent = pane.by_value("sf-eff-opt", "persistent");
+	pane.click(persistent);
+	pane.sync();
+	assert_eq!(pane.events(), [set("persistent")]);
+
+	pane.frame(json!([["set", "fx/g", {"level":"persistent"}]]));
+	pane.sync();
+	assert!(!pane.app.ui.has_class(glyph, "unknown"));
+	assert!(pane.app.ui.attr(glyph, "aria-valuenow").is_none());
+	pane.frame(json!([["set", "fx/g", {"level":"high", "levels":["off","high"]}]]));
+	pane.sync();
+	pane.click(chip);
+	pane.sync();
+	assert!(pane.app.ui.has_class(persistent, "sf-hidden"));
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(pane.by_value("sf-eff-opt", "high"), "sf-hidden")
+	);
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(glyph, "aria-valuenow")
+			.unwrap()
+			.text()
+			.as_deref(),
+		Some("4")
+	);
+}
+
+#[test]
 fn the_composer_pull_down_sets_the_level() {
 	let mut pane = Pane::phone_composer();
 	let chip = pane.el("fx").expect("the effort chip drawn");

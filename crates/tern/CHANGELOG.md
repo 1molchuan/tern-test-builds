@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- omp shows Persistent thinking as an infinity symbol. On phones, the effort menu offers the levels available for the current model.
+
 ### Changed
 
 - **Native prompt and input**: the prompt bar stays in place across commands. Tern’s editor has syntax highlighting, multiline editing, history (↑/↓, Ctrl+R) and a Tab completion menu, including in bash 3.2 on macOS and zsh with Powerlevel10k

@@ -139,7 +139,7 @@ kinds! {
 	Chart = "chart": "Series data: a heatmap, bars or a sparkline.",
 	Meter = "meter": "A value as a bar, ring or block grid (context %, usage).",
 	Block = "block": "A shell command's output: its `native` lens view and its `raw` ANSI bytes.",
-	Effort = "effort": "A thinking-effort glyph: a ring filling with the level, a fireball at `max`.",
+	Effort = "effort": "A thinking-effort glyph: a filling ring, a fireball at `max`, infinity at `persistent`.",
 	Select = "select": "A value picked from a menu: a field or a quiet trigger, optionally searchable.",
 	Switch = "switch": "An on/off switch.",
 	Slider = "slider": "A value, or a range, dragged along a track.",

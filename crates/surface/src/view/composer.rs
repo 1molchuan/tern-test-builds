@@ -1427,7 +1427,7 @@ fn bar_chips(st: &State, doc: &Document, bar: &Node) -> BarChips {
 			_ => {},
 		}
 	}
-	out.level = kinds::effort::session(st, doc).map_or_default(|(_, level)| level);
+	out.level = kinds::effort::session(st, doc).map_or_default(|session| session.level);
 	out
 }
 

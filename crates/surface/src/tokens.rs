@@ -90,6 +90,7 @@ pub const OMP_TOKENS: &[(&str, &str)] = &[
 	("thinkingHigh", "warning"),
 	("thinkingXhigh", "error"),
 	("thinkingMax", "error"),
+	("thinkingPersistent", "accent"),
 	("toolDiffAdded", "ins"),
 	("toolDiffRemoved", "error"),
 	("toolDiffContext", "muted"),

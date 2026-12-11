@@ -1249,9 +1249,24 @@ export interface ChartProps {
    readonly cols?: readonly { readonly at: number; readonly label: string }[];
 }
 
+/** Thinking depth or mode of an effort glyph. */
+export type EffortLevel =
+   | 'auto'
+   | 'off'
+   | 'minimal'
+   | 'low'
+   | 'medium'
+   | 'high'
+   | 'xhigh'
+   | 'max'
+   | 'persistent'
+   | (string & {});
+
 /** Props of `effort`. */
 export interface EffortProps {
-   readonly level?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | (string & {});
+   readonly level?: EffortLevel;
+   /** Selectable levels on a phone's composer chip. */
+   readonly levels?: readonly EffortLevel[];
 }
 
 /** A styled range of an editor's text (UTF-16 offsets). */
