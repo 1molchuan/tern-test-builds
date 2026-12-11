@@ -47,6 +47,8 @@ pub enum AtomKind {
 	Video,
 	/// Pasted text or a file (`--ed-atom-text`).
 	Text,
+	/// An audio clip (`--ed-atom-audio`).
+	Audio,
 }
 
 impl AtomKind {
@@ -56,6 +58,7 @@ impl AtomKind {
 			Self::Image => 0,
 			Self::Video => 1,
 			Self::Text => 2,
+			Self::Audio => 3,
 		}
 	}
 }

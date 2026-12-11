@@ -34,6 +34,8 @@ const WORDS: usize = 10;
 
 /// Video extensions: a pasted file with one shows `chip.video`'s glyph.
 const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "mpg", "mpeg"];
+/// Audio extensions: a pasted file with one shows `chip.audio`'s glyph.
+const AUDIO: &[&str] = &["mp3", "wav", "m4a", "ogg", "oga", "opus", "flac", "aac", "aif", "aiff", "wma"];
 
 /// A pasted attachment (a [`super::Carly`] list), in the question while its
 /// token is in the field it was pasted into.
@@ -233,6 +235,7 @@ fn kind(body: &Attachment) -> (&'static str, &'static str) {
 		Attachment::Text(_) => ("text", "\u{f15c}  "),
 		Attachment::Image(_) => ("image", "\u{f03e}   "),
 		Attachment::File(path) if is_video(path) => ("video", "\u{f008}   "),
+		Attachment::File(path) if is_audio(path) => ("audio", "\u{f001}  "),
 		Attachment::File(_) => ("file", "\u{f15b}  "),
 	}
 }
@@ -243,6 +246,12 @@ fn is_video(path: &Path) -> bool {
 		.extension()
 		.and_then(|ext| ext.to_str())
 		.is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v)))
+}
+
+fn is_audio(path: &Path) -> bool {
+	path.extension()
+		.and_then(|e| e.to_str())
+		.is_some_and(|ext| AUDIO.iter().any(|a| ext.eq_ignore_ascii_case(a)))
 }
 
 /// Whether field `input` still holds `attached`'s token.
@@ -400,6 +409,7 @@ mod tests {
 		});
 		assert_eq!(list, [image_file.clone(), Attachment::File(clip.clone())]);
 		assert_eq!(kind(&list[1]).0, "video");
+		assert_eq!(kind(&Attachment::File(PathBuf::from("/tmp/song.mp3"))), ("audio", "\u{f001}  "));
 		// Here she reads every file by its path.
 		assert_eq!(split(list.clone(), true), (list.clone(), Vec::new()));
 		// A Carly on another machine gets the image's bytes at once and the

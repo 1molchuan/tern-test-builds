@@ -432,6 +432,8 @@ pub struct Attachment {
 	pub kind:      AttachmentKind,
 	/// The picture's blob id (an image's; a video's contact sheet).
 	pub blob:      Option<String>,
+	/// Normalized waveform amplitude peaks (`0..=255`) for audio attachments.
+	pub peaks:     Vec<u8>,
 	/// Pasted text's first lines.
 	pub preview:   Option<String>,
 	/// The card's caption (`800x600`, `+42 lines`).
@@ -447,6 +449,8 @@ pub enum AttachmentKind {
 	Image,
 	/// A video (its contact sheet as the picture).
 	Video,
+	/// An audio recording (its waveform peaks in [`Attachment::peaks`]).
+	Audio,
 	/// Pasted text.
 	Text,
 }
@@ -478,13 +482,34 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 				return None;
 			}
 			let image = doc.children(card).find(|n| n.kind() == Kind::Image);
+			let wave = doc.children(card).find(|n| {
+				n.kind() == Kind::Meter && Props(n.props()).str("style") == Some("wave")
+			});
 			let kind = match props.str("kind") {
 				Some("image") => AttachmentKind::Image,
 				Some("video") => AttachmentKind::Video,
+				Some("audio") => AttachmentKind::Audio,
 				Some("paste") => AttachmentKind::Text,
 				_ if image.is_some() => AttachmentKind::Image,
+				_ if wave.is_some() => AttachmentKind::Audio,
 				_ => AttachmentKind::Text,
 			};
+			let peaks: Vec<u8> = wave.map_or_default(|n| {
+				Props(n.props())
+					.arr("peaks")
+					.iter()
+					.take(512)
+					.filter_map(|v| {
+						let f = v.as_f64()?;
+						#[expect(
+							clippy::cast_possible_truncation,
+							clippy::cast_sign_loss,
+							reason = "clamped 0..=255 waveform peak"
+						)]
+						f.is_finite().then_some((f.clamp(0.0, 1.0) * 255.0).round() as u8)
+					})
+					.collect()
+			});
 			let texts: Vec<String> = doc
 				.children(card)
 				.filter(|n| n.kind() == Kind::Text)
@@ -492,7 +517,9 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 				.collect();
 			let (preview, caption) = match kind {
 				AttachmentKind::Text => (texts.first().cloned(), texts.get(1).cloned()),
-				AttachmentKind::Image | AttachmentKind::Video => (None, texts.last().cloned()),
+				AttachmentKind::Image | AttachmentKind::Video | AttachmentKind::Audio => {
+					(None, texts.last().cloned())
+				},
 			};
 			Some(Attachment {
 				label: label.to_owned(),
@@ -500,6 +527,7 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 				blob: image
 					.and_then(|n| Props(n.props()).str("blob"))
 					.map(str::to_owned),
+				peaks,
 				preview,
 				caption,
 				expansion: props.str("expansion").map(str::to_owned),

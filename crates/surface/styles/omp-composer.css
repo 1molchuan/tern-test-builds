@@ -1118,6 +1118,33 @@
 	color: var(--t3);
 	white-space: pre;
 }
+/* an audio chip: its waveform fills a slightly wider tinted pill beside the label and duration */
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-meter:first-child {
+	display: flex;
+	align-items: center;
+	box-sizing: border-box;
+	width: 48px;
+	height: 36px;
+	padding: 5px 6px;
+	background: color-mix(in srgb, var(--chip, var(--accent)) 14%, var(--l1));
+}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-meter:first-child .sf-mt-wave {
+	flex: 1 1 auto;
+	width: 100%;
+	min-width: 0;
+	height: 100%;
+	color: var(--chip, var(--accent));
+}
+.sf-hovercard .sf-meter[data-style='wave'] {
+	width: 240px;
+	max-width: 100%;
+	padding: 4px 6px;
+	border-radius: 7px;
+	background: var(--l1);
+}
+.sf-hovercard .sf-meter[data-style='wave'] .sf-mt-wave {
+	color: var(--accent);
+}
 
 /* ---------- folded (.sf-folded: the pane isn't the one being typed in and
    the host folds unfocused composers, `Env::fold_unfocused`, or the program

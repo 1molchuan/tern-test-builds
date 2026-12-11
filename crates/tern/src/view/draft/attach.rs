@@ -42,7 +42,7 @@ use stencil_editor::Position;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
-use stencil_surface::{Attachment, AttachmentKind};
+use stencil_surface::{Attachment, AttachmentKind, Wave};
 use stencil_textbuf::{ChangeSet, EditKind, Selection, Selections, Transaction};
 use stencil_ui::{
 	Event, EventKind, ImageKey, NodeId, PaintCx, Painted, TimerId, gfx,
@@ -176,6 +176,7 @@ impl Painted for Pic {
 	}
 }
 
+
 impl Attach {
 	/// The attachments `list` of an editor whose foot is `foot` and strip
 	/// `strip`, before [`start`] shows them.
@@ -238,6 +239,7 @@ pub(super) fn state(ui: &stencil_ui::Ui<Tern>, att: &Attach) -> serde_json::Valu
 				"kind": match a.kind {
 					AttachmentKind::Image => "image",
 					AttachmentKind::Video => "video",
+					AttachmentKind::Audio => "audio",
 					AttachmentKind::Text => "text",
 				},
 				"gone": card.gone,
@@ -254,6 +256,7 @@ const fn atom_kind(kind: AttachmentKind) -> AtomKind {
 	match kind {
 		AttachmentKind::Image => AtomKind::Image,
 		AttachmentKind::Video => AtomKind::Video,
+		AttachmentKind::Audio => AtomKind::Audio,
 		AttachmentKind::Text => AtomKind::Text,
 	}
 }
@@ -407,13 +410,17 @@ fn relist(app: &mut Tern) {
 				</button>
 			</div>
 		);
-		match (&a.blob, &a.preview) {
-			(Some(blob), _) => pics.push((blob.clone(), r.pic)),
-			(None, Some(lines)) => {
+		match (a.kind, &a.blob, &a.preview) {
+			(AttachmentKind::Audio, _, _) => {
+				ui.add_class(r.pic, "wave");
+				ui.set_painted(r.pic, Wave::from_u8_peaks(&a.peaks));
+			},
+			(_, Some(blob), _) => pics.push((blob.clone(), r.pic)),
+			(_, None, Some(lines)) => {
 				ui.add_class(r.pic, "lines");
 				ui.set_text(r.pic, lines);
 			},
-			(None, None) => ui.add_class(r.pic, "none"),
+			(_, None, None) => ui.add_class(r.pic, "none"),
 		}
 		match &a.caption {
 			Some(caption) => ui.set_text(r.cap, caption),
@@ -763,13 +770,17 @@ fn show_peek(app: &mut Tern, label: &str, rect: gfx::Rect) {
 			format!("left:{left:.1}px;top:{:.1}px", rect.y + rect.h - s.y + 6.0)
 		};
 		ui.set_style(r.root, style);
-		match (&a.blob, &a.preview) {
-			(Some(_), _) => {},
-			(None, Some(lines)) => {
+		match (a.kind, &a.blob, &a.preview) {
+			(AttachmentKind::Audio, _, _) => {
+				ui.add_class(r.pic, "wave");
+				ui.set_painted(r.pic, Wave::from_u8_peaks(&a.peaks));
+			},
+			(_, Some(_), _) => {},
+			(_, None, Some(lines)) => {
 				ui.add_class(r.pic, "lines");
 				ui.set_text(r.pic, lines);
 			},
-			(None, None) => ui.add_class(r.pic, "none"),
+			(_, None, None) => ui.add_class(r.pic, "none"),
 		}
 		match &a.caption {
 			Some(caption) => ui.set_text(r.cap, caption),

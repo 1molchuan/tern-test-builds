@@ -64,6 +64,8 @@ const WAVE_EASE_MS: f64 = 90.0;
 const WAVE_REPAINT_MS: f64 = 1000.0 / 30.0;
 /// A drawn level at or below this is silence: dots, and no more frames.
 const WAVE_REST: f32 = 0.002;
+/// Maximum static waveform peaks accepted on a `wave` meter.
+const MAX_WAVE_PEAKS: usize = 512;
 
 /// How a meter is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,8 +136,22 @@ struct Drawn {
 	steps: Option<usize>,
 	parts: Vec<Part>,
 	marks: Vec<Mark>,
+	/// Static normalized 0–1 waveform peaks for `Style::Wave`.
+	peaks: Vec<f32>,
 	label: Vec<Span>,
 	total: Vec<Span>,
+}
+
+/// Normalized 0–1 waveform peaks from a `peaks` array prop.
+fn wave_peaks(raw: &[Value]) -> Vec<f32> {
+	raw.iter()
+		.take(MAX_WAVE_PEAKS)
+		.filter_map(|v| {
+			let n = v.as_f64()?;
+			#[expect(clippy::cast_possible_truncation, reason = "clamped 0–1 waveform amplitude")]
+			n.is_finite().then_some(n.clamp(0.0, 1.0) as f32)
+		})
+		.collect()
 }
 
 /// A drawn meter.
@@ -245,6 +261,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				})
 			})
 			.collect(),
+		peaks: wave_peaks(p.arr("peaks")),
 		label: p.text("label"),
 		total: p.text("total"),
 	};
@@ -339,12 +356,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.append(el, total);
 		st.total = Some(total);
 	}
-	let prev = if rebuild {
-		None
-	} else {
-		st.drawn.as_ref().map(|d| d.parts.clone())
-	};
-	if prev.as_ref() != Some(&next.parts) || rebuild {
+	let prev_parts = (!rebuild).then(|| st.drawn.as_ref().map(|d| d.parts.clone())).flatten();
+	let peaks_changed = rebuild || st.drawn.as_ref().is_none_or(|d| d.peaks != next.peaks);
+	if prev_parts.as_ref() != Some(&next.parts) || peaks_changed {
 		match next.style {
 			Style::Bar => {
 				fill_bar(ui, &st.fills, &next.parts, first);
@@ -357,7 +371,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					#[expect(clippy::cast_possible_truncation, reason = "a level, 0–1")]
 					let level = total as f32;
 					let now = ui.now;
-					ui.update_painted::<Wave, _>(wave, |w| w.send(level, now));
+					let next_peaks = next.peaks.clone();
+					ui.update_painted::<Wave, _>(wave, |w| {
+						w.set_peaks(next_peaks);
+						if w.peaks.is_empty() {
+							w.send(level, now);
+						}
+					});
 				}
 			},
 		}
@@ -626,39 +646,61 @@ fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
 	}
 }
 
+/// Default waveform silhouette used when an audio attachment carries no decoded peaks yet.
+const FALLBACK_PEAKS: [f32; 16] = [
+	0.18, 0.34, 0.56, 0.42, 0.78, 0.94, 0.62, 0.38, 0.72, 0.88, 0.54, 0.32, 0.64, 0.48, 0.28, 0.16,
+];
+
 /// A `wave` meter's bars ([`Style::Wave`]), painted in `currentColor`: a
 /// row of round bars mirrored about the middle whose heights swing with the
-/// level. Two waves cross the row on the document clock (the carrier and
-/// shimmer of the terminal's call spectrum, omp's `omp.app.live` look)
-/// under an envelope that tapers its ends; silence draws a row of dots and
-/// asks for no frames. The drawn level eases toward the sent one from when
-/// it arrived ([`Wave::at`]); `--sf-wave: still` (hidden or covered) holds
-/// the swing at rest and draws the level at once.
+/// level (used by `/live`), or draw static normalized `peaks` for an audio
+/// waveform.
+///
+/// Two waves cross the row on the document clock (the carrier and shimmer of
+/// the terminal's call spectrum, omp's `omp.app.live` look) under an envelope
+/// that tapers its ends; silence draws a row of dots and asks for no frames.
+/// The drawn level eases toward the sent one from when it arrived
+/// ([`Wave::at`]); `--sf-wave: still` (hidden or covered) holds the swing at
+/// rest and draws the level at once.
 #[derive(Default)]
-struct Wave {
+pub struct Wave {
 	/// The level sent, 0–1.
 	level: f32,
 	/// The level drawn when `level` arrived.
 	from:  f32,
 	/// When `level` arrived, ms.
 	since: f64,
+	/// Static normalized 0–1 peaks (when non-empty, paints a still audio waveform instead of swinging).
+	peaks: Vec<f32>,
 }
 
 impl Painted for Wave {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let r = cx.content;
+		let Some(row) = WaveRow::fit(r, cx.scale) else {
+			return;
+		};
+		let color = cx.style.color(Property::Color);
+		let mid = r.y + r.h / 2.0;
+		let radii = gfx::Radii::all(row.bar / 2.0);
+		if !self.peaks.is_empty() {
+			for i in 0..row.bars {
+				let amp = sample_peak(&self.peaks, i, row.bars).clamp(0.0, 1.0);
+				let h = (amp * r.h * 0.92).max(row.bar);
+				#[expect(clippy::cast_precision_loss, reason = "a few hundred bars")]
+				let x = (i as f32).mul_add(row.pitch, row.x);
+				let paint = gfx::Paint::Solid(color.fade(0.58f32.mul_add(amp, 0.42)));
+				cx.scene
+					.fill(gfx::Rect::new(x, mid - h / 2.0, row.bar, h), radii, &paint);
+			}
+			return;
+		}
 		let running = cx
 			.style
 			.var("--sf-wave")
 			.is_none_or(|v| v.trim() != "still");
 		let shown = if running { self.at(cx.now) } else { self.level };
-		let Some(row) = WaveRow::fit(r, cx.scale) else {
-			return;
-		};
-		let color = cx.style.color(Property::Color);
 		let t = if running { cx.now / WAVE_FRAME_MS } else { 0.0 };
-		let mid = r.y + r.h / 2.0;
-		let radii = gfx::Radii::all(row.bar / 2.0);
 		for i in 0..row.bars {
 			let (share, envelope) = swing(i, row.bars, t, shown);
 			let h = (share * r.h).max(row.bar);
@@ -689,6 +731,47 @@ impl Wave {
 		self.since = now;
 		self.level = level;
 	}
+
+	/// Replaces the static waveform peaks (empty restores the live swinging wave).
+	fn set_peaks(&mut self, peaks: Vec<f32>) {
+		self.peaks = peaks;
+	}
+
+	/// A static waveform painted from quantized `0..=255` peaks (falling back to
+	/// a neutral acoustic silhouette when `peaks` is empty).
+	#[must_use]
+	pub fn from_u8_peaks(peaks: &[u8]) -> Self {
+		let peaks = if peaks.is_empty() {
+			FALLBACK_PEAKS.to_vec()
+		} else {
+			peaks.iter().map(|&p| f32::from(p) / 255.0).collect()
+		};
+		Self { peaks, ..Self::default() }
+	}
+}
+
+/// Resamples `peaks` onto bar `i` of `bars`: max-pooling when shrinking (so
+/// transients survive into compact chips) and linear interpolation when expanding.
+fn sample_peak(peaks: &[f32], i: usize, bars: usize) -> f32 {
+	if peaks.is_empty() || bars == 0 {
+		return 0.0;
+	}
+	if peaks.len() == 1 || bars == 1 {
+		return peaks.iter().copied().fold(0.0_f32, f32::max);
+	}
+	if bars < peaks.len() {
+		let start = i * peaks.len() / bars;
+		let end = ((i + 1) * peaks.len() / bars).max(start + 1).min(peaks.len());
+		return peaks[start..end].iter().copied().fold(0.0_f32, f32::max);
+	}
+	#[expect(clippy::cast_precision_loss, reason = "a few hundred bars")]
+	let pos = (i as f32) * ((peaks.len() - 1) as f32) / ((bars - 1) as f32);
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "bounded index")]
+	let lo = (pos.floor() as usize).min(peaks.len() - 1);
+	let hi = (lo + 1).min(peaks.len() - 1);
+	#[expect(clippy::cast_precision_loss, reason = "bounded index")]
+	let frac = pos - (lo as f32);
+	peaks[lo].mul_add(1.0 - frac, peaks[hi] * frac)
 }
 
 /// Where a wave's bars sit in its content box: as many as fit, centered,
@@ -797,6 +880,15 @@ mod tests {
 			assert!((device - device.round()).abs() < 1e-3, "{row:?} off the pixel grid");
 		}
 		assert_eq!(WaveRow::fit(gfx::Rect::new(0.0, 0.0, 1.0, 44.0), 1.0), None);
+	}
+
+	#[test]
+	fn wave_peaks_preserve_spikes_when_shrunk_and_interpolate_when_widened() {
+		let peaks = [0.1, 0.9, 0.2, 0.0];
+		assert!((sample_peak(&peaks, 0, 2) - 0.9).abs() < 1e-6);
+		assert!((sample_peak(&peaks, 1, 2) - 0.2).abs() < 1e-6);
+		assert!((sample_peak(&[0.0, 1.0], 1, 3) - 0.5).abs() < 1e-6);
+		assert_eq!(wave_peaks(&[json!(1.5), json!(-0.2), json!(0.4), json!("bad")]), vec![1.0, 0.0, 0.4]);
 	}
 
 	#[test]

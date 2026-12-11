@@ -4785,8 +4785,13 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 						{"id": "c4p", "k": "text", "p": {"text": "hello"}},
 						{"id": "c4t", "k": "text", "p": {"text": "5 chars"}},
 					]},
+					{"id": "c5", "k": "card", "p": {"role": "omp.composer.chip", "kind": "audio",
+						"head": [{"s": "strong", "t": "🎵 #1", "href": "file:///tmp/a.mp3"}]}, "c": [
+						{"id": "c5w", "k": "meter", "p": {"style": "wave", "value": null, "peaks": [0.0, 0.5, 1.0]}},
+						{"id": "c5t", "k": "text", "p": {"spans": [{"s": "dim", "t": "0:12 · MP3"}]}},
+					]},
 				]},
-				{"id": "ed", "k": "editor", "p": {"text": "img #1 txt #1 vid #1 txt #2", "cursor": 0}},
+				{"id": "ed", "k": "editor", "p": {"text": "img #1 txt #1 vid #1 txt #2 🎵 #1", "cursor": 0}},
 			]},
 		]}],
 	]));
@@ -4799,12 +4804,14 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 	let attachment = |label: &str,
 	                  kind,
 	                  blob: Option<&str>,
+	                  peaks: Vec<u8>,
 	                  preview: Option<&str>,
 	                  caption: Option<&str>,
 	                  expansion: Option<&str>| Attachment {
 		label: label.into(),
 		kind,
 		blob: blob.map(Into::into),
+		peaks,
 		preview: preview.map(Into::into),
 		caption: caption.map(Into::into),
 		expansion: expansion.map(Into::into),
@@ -4812,19 +4819,29 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 	assert_eq!(
 		draft.attachments,
 		vec![
-			attachment("img #1", AttachmentKind::Image, Some("b1"), None, Some("800x600"), None),
+			attachment("img #1", AttachmentKind::Image, Some("b1"), Vec::new(), None, Some("800x600"), None),
 			attachment(
 				"txt #1",
 				AttachmentKind::Text,
 				None,
+				Vec::new(),
 				Some("one\ntwo\nthree\nfour"),
 				Some("+5 lines"),
 				Some("one\ntwo\nthree\nfour\nfive"),
 			),
-			attachment("vid #1", AttachmentKind::Image, Some("b3"), None, None, None),
-			attachment("txt #2", AttachmentKind::Text, None, Some("hello"), Some("5 chars"), None),
+			attachment("vid #1", AttachmentKind::Image, Some("b3"), Vec::new(), None, None, None),
+			attachment("txt #2", AttachmentKind::Text, None, Vec::new(), Some("hello"), Some("5 chars"), None),
+			attachment(
+				"🎵 #1",
+				AttachmentKind::Audio,
+				None,
+				vec![0, 128, 255],
+				None,
+				Some("0:12 · MP3"),
+				None,
+			),
 		],
-		"kind from the prop, else from an image child; preview, caption and expansion"
+		"kind from the prop, else from an image/wave child; preview, peaks, caption and expansion"
 	);
 }
 

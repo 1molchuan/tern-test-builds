@@ -22,11 +22,12 @@ const PALETTE: [&str; 6] = ["#ffb366", "#7dcfff", "#bd93f9", "#69dc9e", "#ff8dbc
 
 /// The color of omp's attachment chip `n` of `kind`: [`PALETTE`] at the
 /// chip's number shifted by the kind's offset (image −1, video +1, paste
-/// +2), wrapped. The offsets are written as their positive residues.
+/// +2, audio +3), wrapped. The offsets are written as their positive residues.
 const fn color(kind: &str, n: usize) -> &'static str {
 	let offset = match kind.as_bytes() {
 		b"image" => PALETTE.len() - 1,
 		b"video" => 1,
+		b"audio" => 3,
 		_ => 2,
 	};
 	PALETTE[(n % PALETTE.len() + offset) % PALETTE.len()]
@@ -46,6 +47,11 @@ pub fn ink(doc: &Document, node: &Node) -> Option<&'static str> {
 	let kind = p.str("kind").unwrap_or_else(|| {
 		if doc.children(node).any(|c| c.kind() == Kind::Image) {
 			"image"
+		} else if doc
+			.children(node)
+			.any(|c| c.kind() == Kind::Meter && Props(c.props()).str("style") == Some("wave"))
+		{
+			"audio"
 		} else {
 			"paste"
 		}
@@ -84,6 +90,8 @@ mod tests {
 		for (head, n) in [
 			("📷 #1", 1),
 			("🎬 #2", 2),
+			("🎵 #5", 5),
+			("\u{f001} #6", 6),
 			("📄 #3", 3),
 			("#img42", 42),
 			("img #9", 9),
@@ -98,6 +106,7 @@ mod tests {
 	fn the_palette_shifts_by_kind_and_wraps() {
 		assert_eq!(color("image", 1), "#ffb366", "the palette's first");
 		assert_eq!(color("video", 2), "#69dc9e");
+		assert_eq!(color("audio", 1), "#ff8dbc");
 		assert_eq!(color("paste", 3), "#f0df78");
 		assert_eq!(color("image", 7), "#ffb366", "wrapped");
 	}

@@ -189,10 +189,10 @@ mod fill {
 	pub const FOLD_BG: usize = 23;
 	/// The selection's other occurrences.
 	pub const OCCUR: usize = 24;
-	/// Atom pills: images (then videos, text: by kind code).
+	/// Atom pills: images (then videos, text, audio: by kind code).
 	pub const ATOM: usize = 25;
 	/// Number of fill slots.
-	pub const COUNT: usize = 28;
+	pub const COUNT: usize = 29;
 }
 
 /// Custom properties of the fills, by slot.
@@ -225,6 +225,7 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-atom-image",
 	"--ed-atom-video",
 	"--ed-atom-text",
+	"--ed-atom-audio",
 ];
 
 /// Git marker: added lines.

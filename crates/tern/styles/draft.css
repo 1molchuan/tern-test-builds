@@ -101,6 +101,13 @@
 		white-space: pre;
 		color: var(--t3);
 	}
+	&.wave {
+		box-sizing: border-box;
+		width: 52px;
+		padding: 4px 5px;
+		background: color-mix(in srgb, rgba(255, 141, 188, 1) 16%, var(--l1));
+		color: light-dark(#c94584, #ff8dbc);
+	}
 	&.none {
 		display: none;
 	}
@@ -154,6 +161,15 @@
 		line-height: 1.35;
 		white-space: pre;
 		color: var(--t2);
+	}
+	&.wave {
+		box-sizing: border-box;
+		width: 220px;
+		height: 52px;
+		padding: 6px 8px;
+		border-radius: 6px;
+		background: var(--l1);
+		color: light-dark(#c94584, #ff8dbc);
 	}
 	&.none {
 		display: none;

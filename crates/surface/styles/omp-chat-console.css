@@ -1481,6 +1481,17 @@
 	max-height: calc(4 * var(--sf-lh)) !important;
 	border-radius: 0;
 }
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-meter:first-child {
+	width: auto;
+	height: auto;
+	padding: 0 calc(var(--sf-cw));
+	border-radius: 0;
+	background: none;
+}
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-meter:first-child .sf-mt-wave {
+	height: calc(2.4 * var(--sf-lh));
+	color: var(--chip);
+}
 .sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-text:first-child {
 	place-items: start;
 	font: inherit;
