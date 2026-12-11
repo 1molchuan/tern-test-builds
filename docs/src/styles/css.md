@@ -362,7 +362,9 @@ comma-separated list.
 ¹ Alignment keywords: `normal` `auto` `stretch` `center` `start` `end` `flex-start` `flex-end` `self-start`
 `self-end` `baseline` `space-between` `space-around` `space-evenly` `left` `right` `legacy`.<br>
 ² Track list: `<length-percentage>`, `<n>fr`, `auto`, `min-content`, `max-content`, `minmax(a, b)` (`a` not
-`fr`), `fit-content(<length-percentage>)` and `repeat(<integer>, tracks…)` (the auto lists take no `repeat()`). No `repeat(auto-fill, …)`, no named lines, no `grid-template-areas`.<br>
+`fr`), `fit-content(<length-percentage>)` and `repeat(<integer>, tracks…)`; the template lists also take one
+`repeat(auto-fill, tracks…)` or `repeat(auto-fit, tracks…)` when every track has a fixed length at one end (the auto
+lists take no `repeat()`). No named lines, no `grid-template-areas`.<br>
 ³ See [Images](#images).<br>
 ⁴ See [Transforms](#transforms). ⁵ See [Filters](#filters). ⁶ See [Easing functions](#easing-functions).
 
@@ -899,6 +901,11 @@ fills holes earlier items left), in implicit tracks sized by `grid-auto-rows` / 
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/styles-css-grid.light.png" srcset="../figures/styles-css-grid.light.png 2x" alt="A three-column grid: a fixed 120 px column holding a cell two rows tall, two equal 1fr cells beside it, and a cell spanning both fr columns below them">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/styles-css-grid.dark.png" srcset="../figures/styles-css-grid.dark.png 2x" alt="A three-column grid: a fixed 120 px column holding a cell two rows tall, two equal 1fr cells beside it, and a cell spanning both fr columns below them">
 </figure>
+
+`repeat(auto-fill, …)` repeats its tracks as many times as fit the container, so
+`grid-template-columns: repeat(auto-fill, minmax(200px, 1fr))` makes as many columns at least 200px wide as fit and
+shares the rest between them. `repeat(auto-fit, …)` then collapses the repeated tracks no item fills, so a few items
+stretch across the whole width.
 
 ## Selectors
 

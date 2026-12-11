@@ -1276,7 +1276,7 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 				}
 			}
 		},
-		Value::GridTracks(list) => list.iter_mut().for_each(|t| track(t, cx)),
+		Value::GridTracks(list) => list.tracks.iter_mut().for_each(|t| track(t, cx)),
 		Value::Dashes(list) => list.iter_mut().for_each(|l| length(l, cx)),
 		Value::ClipPath(clip) => {
 			let shape_radius = |radius: &mut ShapeRadius, cx: &mut Units<'_>| {

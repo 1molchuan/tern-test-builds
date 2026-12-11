@@ -33,13 +33,13 @@ use cssparser::{serialize_identifier, serialize_string};
 use stencil_color::Rgba;
 
 use crate::{
-	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound, ConicGradient,
-	ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily,
-	GenericFamily, GradientInterpolation, GridLine, Image, InsetRect, Keyword, Length,
+	AttrOp, AttrSelector, AutoRepeat, BgRepeat, BgSize, ColorStop, Combinator, Compound,
+	ConicGradient, ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget,
+	FontFamily, GenericFamily, GradientInterpolation, GridLine, Image, InsetRect, Keyword, Length,
 	LinearDirection, LinearGradient, MediaQuery, Nth, PaintFallback, Position, Property,
 	PseudoClass, PseudoElement, RadialGradient, RadialShape, RadialSize, RepeatStyle, Scheme,
 	ScrollAxis, Scroller, Selector, Shadow, StepPosition, Syntax, TextFit, Timeline, TimingFunction,
-	TrackSize, TransformFn, TransitionTarget, Value,
+	TrackList, TrackSize, TransformFn, TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------
@@ -684,6 +684,27 @@ impl Display for TrackSize {
 	}
 }
 
+/// The tracks, space-separated (`none` for none), the auto repetition's
+/// inside its `repeat(auto-fill | auto-fit, …)`.
+impl Display for TrackList {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		let Some(AutoRepeat { fit, start, end }) = self.repeat else {
+			return write_list(&self.tracks, " ", f);
+		};
+		let (before, rest) = self.tracks.split_at(usize::from(start));
+		let (repeated, after) = rest.split_at(usize::from(end - start));
+		for track in before {
+			write!(f, "{track} ")?;
+		}
+		let count = if fit { "auto-fit" } else { "auto-fill" };
+		write!(f, "repeat({count}, {})", Sep(repeated, " "))?;
+		for track in after {
+			write!(f, " {track}")?;
+		}
+		Ok(())
+	}
+}
+
 /// `auto`, a line number or `span n`.
 impl Display for GridLine {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -964,7 +985,8 @@ fn write_text_box(trim: &Value, edge: &Value, f: &mut fmt::Formatter<'_>) -> fmt
 fn write_grid(values: [&Value; 5], f: &mut Formatter<'_>) -> fmt::Result {
 	let [rows, columns, flow, auto_rows, auto_columns] = values;
 	let none = |v: &Value| matches!(v, Value::Keyword(Keyword::None));
-	let auto = |v: &Value| matches!(v, Value::GridTracks(list) if list[..] == [TrackSize::Auto]);
+	let auto =
+		|v: &Value| matches!(v, Value::GridTracks(list) if list.tracks[..] == [TrackSize::Auto]);
 	let tracks = |v: &Value, p| v.css(p).to_string();
 	let (column, dense) = match flow {
 		Value::Keyword(Keyword::Row) => (false, false),
@@ -1131,7 +1153,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 			}
 			Ok(())
 		},
-		Value::GridTracks(list) => write_list(list, " ", f),
+		Value::GridTracks(list) => write!(f, "{list}"),
 		Value::GridPlacement(start, GridLine::Auto) => write!(f, "{start}"),
 		Value::GridPlacement(start, end) => write!(f, "{start} / {end}"),
 		Value::FontFamilies(list) => write!(f, "{}", Sep(list, ", ")),
@@ -2170,6 +2192,31 @@ mod tests {
 		for bad in ["minmax(1fr, 10px)", "-10px", "minmax(10px, minmax(1px, 2px))"] {
 			assert!(parse_value(Property::GridTemplateRows, bad).is_err(), "{bad}");
 		}
+		// One `repeat(auto-fill | auto-fit, …)` among `<fixed-size>`s, the
+		// template lists' alone.
+		for (text, serialized) in [
+			("repeat(auto-fill, minmax(210px, 1fr))", "repeat(auto-fill, minmax(210px, 1fr))"),
+			(
+				"10px repeat(auto-fit, 20% minmax(min-content, 5px)) 30px",
+				"10px repeat(auto-fit, 20% minmax(min-content, 5px)) 30px",
+			),
+			("repeat(auto-fill, minmax(auto, 10px))", "repeat(auto-fill, minmax(auto, 10px))"),
+			("repeat(2, 5px) repeat(auto-fit, 10px)", "5px 5px repeat(auto-fit, 10px)"),
+		] {
+			assert_eq!(round_trip(Property::GridTemplateRows, text), serialized);
+			assert!(parse_value(Property::GridAutoRows, text).is_err(), "{text}");
+		}
+		for bad in [
+			"repeat(auto-fill, 1fr)",
+			"auto repeat(auto-fill, 10px)",
+			"repeat(auto-fill, 10px) repeat(auto-fit, 10px)",
+			"repeat(auto-fill, fit-content(10px))",
+			"repeat(2, auto) repeat(auto-fill, 10px)",
+			"repeat(auto-fill)",
+			"repeat(auto, 10px)",
+		] {
+			assert!(parse_value(Property::GridTemplateRows, bad).is_err(), "{bad}");
+		}
 
 		let flow = |text: &str| {
 			parse_value(Property::GridAutoFlow, text)
@@ -2251,6 +2298,15 @@ mod tests {
 		}
 		let blended = crate::interpolate_property(Property::GridTemplateRows, &a, &b, 0.25);
 		assert_eq!(blended, Some(tracks("15px 25px")));
+		// Auto repetitions blend only with the same kind in the same place.
+		let (a, b) = (tracks("5px repeat(auto-fill, 10px)"), tracks("15px repeat(auto-fill, 30px)"));
+		let blended = crate::interpolate_property(Property::GridTemplateRows, &a, &b, 0.25);
+		assert_eq!(blended, Some(tracks("7.5px repeat(auto-fill, 15px)")));
+		for other in ["repeat(auto-fit, 10px) 5px", "5px repeat(auto-fit, 10px)", "5px 10px"] {
+			let b = tracks(other);
+			let blended = crate::interpolate_property(Property::GridTemplateRows, &a, &b, 0.25);
+			assert_eq!(blended, None, "{other}");
+		}
 	}
 
 	#[test]

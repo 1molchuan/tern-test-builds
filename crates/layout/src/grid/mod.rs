@@ -1,7 +1,8 @@
 //! Grid layout (<https://www.w3.org/TR/css-grid-1/>).
 //!
-//! Explicit tracks from `grid-template-rows`/`-columns`, implicit tracks
-//! sized by `grid-auto-rows`/`-columns`, placement by line numbers and spans
+//! Explicit tracks from `grid-template-rows`/`-columns` (with `auto-fill` and
+//! `auto-fit` repetitions), implicit tracks sized by
+//! `grid-auto-rows`/`-columns`, placement by line numbers and spans
 //! with `grid-auto-flow` (row or column, sparse or dense), track sizing,
 //! content and self alignment, and the grid areas of absolutely positioned
 //! children. Named lines and areas (`grid-template-areas`) are not
@@ -15,6 +16,7 @@
 )]
 
 mod alignment;
+mod explicit;
 mod item;
 mod placement;
 mod track_sizing;
@@ -28,7 +30,7 @@ use self::{
 		determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes,
 		track_sizing_algorithm,
 	},
-	types::{GridTrack, MAX_GRID_TRACKS, Placement, TrackCounts},
+	types::{GridTrack, Placement, TrackCounts},
 };
 use crate::{
 	absolute::{self, Area, Candidate, StaticPosition},
@@ -36,7 +38,7 @@ use crate::{
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
 	style::{
 		AlignContent, AlignItems, AvailableSpace, BoxSizing, Display, GridPlacement, Length,
-		MaxTrack, MinTrack, OverflowAlignment, Position, TrackSize,
+		MaxTrack, MinTrack, OverflowAlignment, Position, TrackList, TrackSize,
 	},
 	tree::{
 		Baselines, Bfc, LayoutInput, LayoutOutput, LayoutTree, NodeId, RequestedAxis, RunMode,
@@ -244,17 +246,29 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 		}
 	}
 
-	// 2. Resolve the explicit grid, clamped to MAX_GRID_TRACKS tracks in each
-	//    axis (https://www.w3.org/TR/css-grid-1/#overlarge-grids)
+	// 2. Resolve the explicit grid: repeat the auto repetitions to fill the
+	//    container, then clamp to MAX_GRID_TRACKS tracks in each axis
+	//    (https://www.w3.org/TR/css-grid-1/#overlarge-grids)
 	let style = tree.flow_style(node);
-	let explicit_col_count = style
-		.grid_template_columns
-		.len()
-		.min(usize::from(MAX_GRID_TRACKS)) as u16;
-	let explicit_row_count = style
-		.grid_template_rows
-		.len()
-		.min(usize::from(MAX_GRID_TRACKS)) as u16;
+	let calc = |c, b| tree.calc(c, b);
+	let repetitions = Size {
+		width:  style.grid_template_columns.repetitions(
+			inner_node_size.width,
+			inner_min_size.width,
+			inner_max_size.width,
+			style.gap.width,
+			calc,
+		),
+		height: style.grid_template_rows.repetitions(
+			inner_node_size.height,
+			inner_min_size.height,
+			inner_max_size.height,
+			style.gap.height,
+			calc,
+		),
+	};
+	let explicit_col_count = style.grid_template_columns.explicit_len(repetitions.width);
+	let explicit_row_count = style.grid_template_rows.explicit_len(repetitions.height);
 
 	// 3. Create the grid items (in document order). Absolutely positioned and
 	//    `display: none` children do not take part in grid placement and do not
@@ -294,17 +308,21 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 	// 5. Initialize Tracks
 	// Initialize (explicit and implicit) grid tracks (and gutters)
 	// This resolves the min and max track sizing functions for all tracks and
-	// gutters
+	// gutters, and collapses the empty `auto-fit` ones
 	let style = tree.flow_style(node);
 	let mut columns = initialize_grid_tracks(
-		final_col_counts,
+		&cell_occupancy_matrix,
+		AbsoluteAxis::Horizontal,
 		&style.grid_template_columns,
+		repetitions.width,
 		&style.grid_auto_columns,
 		style.gap.width,
 	);
 	let mut rows = initialize_grid_tracks(
-		final_row_counts,
+		&cell_occupancy_matrix,
+		AbsoluteAxis::Vertical,
 		&style.grid_template_rows,
+		repetitions.height,
 		&style.grid_auto_rows,
 		style.gap.height,
 	);
@@ -781,20 +799,25 @@ fn update_min_content_contribution(
 	has_changed
 }
 
-/// The tracks and gutters of one axis of `counts`: leading implicit tracks,
-/// the explicit tracks of `template`, trailing implicit tracks, gutters of
-/// `gap` between them, and the outer gutters collapsed.
+/// The tracks and gutters of `axis` of the placed grid `occupancy`: leading
+/// implicit tracks, the explicit tracks of `template` with its auto
+/// repetition repeated `repetitions` times, trailing implicit tracks, gutters
+/// of `gap` between them, and the outer gutters collapsed. Explicit `auto-fit`
+/// tracks no item occupies collapse with their gutters.
 ///
 /// Implicit tracks repeat `auto_tracks` (`grid-auto-rows`/`-columns`; empty
 /// is `auto`): forward from its first entry after the explicit grid, and
 /// backward from its last entry before it, as the specification and Chrome
 /// size them (fixture `grid-auto-tracks.html`, `rows-before-explicit`).
 fn initialize_grid_tracks(
-	counts: TrackCounts,
-	template: &[TrackSize],
+	occupancy: &CellOccupancyMatrix,
+	axis: AbsoluteAxis,
+	template: &TrackList,
+	repetitions: u16,
 	auto_tracks: &[TrackSize],
 	gap: Length,
 ) -> Vec<GridTrack> {
+	let counts = occupancy.track_counts(axis);
 	let mut tracks = Vec::with_capacity((counts.len() * 2) + 1);
 	tracks.push(GridTrack::gutter(gap));
 
@@ -817,8 +840,18 @@ fn initialize_grid_tracks(
 	for k in (1..=before).rev() {
 		push(&mut tracks, &auto_tracks[n - 1 - (k - 1) % n]);
 	}
-	for track in template.iter().take(usize::from(counts.explicit)) {
+	let mut collapsed = false;
+	for (index, (track, fit)) in template
+		.explicit(repetitions)
+		.take(usize::from(counts.explicit))
+		.enumerate()
+	{
 		push(&mut tracks, track);
+		if fit && occupancy.is_empty_track(axis, before + index) {
+			let at = tracks.len() - 2;
+			tracks[at].collapse();
+			collapsed = true;
+		}
 	}
 	for track in auto_tracks
 		.iter()
@@ -828,6 +861,9 @@ fn initialize_grid_tracks(
 		push(&mut tracks, track);
 	}
 
+	if collapsed {
+		collapse_gutters(&mut tracks);
+	}
 	// Mark first and last grid lines as collapsed
 	if let Some(first) = tracks.first_mut() {
 		first.collapse();
@@ -836,6 +872,21 @@ fn initialize_grid_tracks(
 		last.collapse();
 	}
 	tracks
+}
+
+/// Collapses the gutters beside collapsed tracks: the gutters of a run of
+/// them between two tracks coincide in one, at the grid's edges in none
+/// (<https://www.w3.org/TR/css-grid-1/#gutters>).
+fn collapse_gutters(tracks: &mut [GridTrack]) {
+	// Track k sits at index 2k + 1, the gutter before it at 2k. Walking back,
+	// a gutter stays when the track before it stays and one stays after it.
+	let mut open_after = false;
+	for k in (1..tracks.len() / 2).rev() {
+		open_after |= !tracks[2 * k + 1].is_collapsed;
+		if tracks[2 * k - 1].is_collapsed || !open_after {
+			tracks[2 * k].collapse();
+		}
+	}
 }
 
 /// The track vector indexes of the lines an absolutely positioned box's

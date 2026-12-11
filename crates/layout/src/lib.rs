@@ -36,10 +36,10 @@
 //! It supports what Stencil's CSS needs, in horizontal left-to-right
 //! writing: no `direction: rtl`, `aspect-ratio`, scrollbar gutters,
 //! `contain`, `safe`/`unsafe` alignment, `fit-content`/`stretch` sizes
-//! (the `fit-content()` track size is supported), or grid
-//! `auto-fill`/`auto-fit` repeats, named lines and areas (track lists
-//! arrive with integer `repeat()`s expanded). The algorithms began as Taffy
-//! 0.15's (MIT, see `LICENSE-TAFFY`), narrowed to that subset and owned here.
+//! (the `fit-content()` track size is supported), or grid named lines and
+//! areas (track lists arrive with integer `repeat()`s expanded). The
+//! algorithms began as Taffy 0.15's (MIT, see `LICENSE-TAFFY`), narrowed to
+//! that subset and owned here.
 
 mod absolute;
 mod align;
@@ -63,9 +63,10 @@ pub use self::{
 	geometry::{AbsoluteAxis, Line, Point, Rect, Size},
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
 	style::{
-		AlignContent, AlignItems, AvailableSpace, BoxKind, BoxSizing, Calc, Clear, Dimension,
-		Display, FlexDirection, FlexWrap, Float, GridAutoFlow, GridPlacement, Length, LengthAuto,
-		MaxTrack, MinTrack, Overflow, OverflowAlignment, Position, Style, TrackSize,
+		AlignContent, AlignItems, AutoRepeat, AvailableSpace, BoxKind, BoxSizing, Calc, Clear,
+		Dimension, Display, FlexDirection, FlexWrap, Float, GridAutoFlow, GridPlacement, Length,
+		LengthAuto, MaxTrack, MinTrack, Overflow, OverflowAlignment, Position, Style, TrackList,
+		TrackSize,
 	},
 	tree::{
 		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree,

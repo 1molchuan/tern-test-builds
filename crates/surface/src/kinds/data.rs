@@ -2081,7 +2081,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if template != s.template {
 		ui.set_style(
 			grid,
-			InlineStyle::new().with(P::GridTemplateColumns, CssValue::GridTracks(template.clone())),
+			InlineStyle::new()
+				.with(P::GridTemplateColumns, CssValue::GridTracks(template.clone().into())),
 		);
 		s.template = template;
 	}

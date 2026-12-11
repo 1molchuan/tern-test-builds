@@ -3240,14 +3240,10 @@
 	}
 }
 
-/* as many columns at least 210px wide as fit (stencil-layout has no grid auto-fill) */
 .da-calc-tbl {
-	display: flex;
-	flex-wrap: wrap;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
 	gap: 2px 12px;
-	> .da-calc-item {
-		flex: 1 1 210px;
-	}
 }
 
 .da-calc-item {

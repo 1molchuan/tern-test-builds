@@ -7,8 +7,8 @@ use stencil_math::{DMat4, DQuat, DVec3, DVec4, Mat4, Vec2, Vec3};
 use crate::{
 	Property, Syntax,
 	values::{
-		BgSize, Calc, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackSize,
-		TransformFn, Value, lerp,
+		BgSize, Calc, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackList,
+		TrackSize, TransformFn, Value, lerp,
 	},
 };
 
@@ -92,12 +92,19 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 				shape:     Some(lerp_clip(x.shape.as_ref()?, y.shape.as_ref()?, t)?),
 			}))
 		},
-		(V::GridTracks(x), V::GridTracks(y)) if x.len() == y.len() => V::GridTracks(
-			x.iter()
-				.zip(y)
-				.map(|(p, q)| lerp_track(p, q, t))
-				.collect::<Option<_>>()?,
-		),
+		(V::GridTracks(x), V::GridTracks(y))
+			if x.tracks.len() == y.tracks.len() && x.repeat == y.repeat =>
+		{
+			V::GridTracks(TrackList {
+				tracks: x
+					.tracks
+					.iter()
+					.zip(&y.tracks)
+					.map(|(p, q)| lerp_track(p, q, t))
+					.collect::<Option<_>>()?,
+				repeat: x.repeat,
+			})
+		},
 		(V::Dashes(x), V::Dashes(y)) if !x.is_empty() && !y.is_empty() => {
 			V::Dashes(lerp_dashes(x, y, t))
 		},

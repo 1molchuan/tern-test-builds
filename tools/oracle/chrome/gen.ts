@@ -30,7 +30,7 @@ const VIEWPORT = { width: 800, height: 1200 };
 
 /** Each expected file and the fixtures it records, in order. */
 const OUTPUTS: [string, string[]][] = [
-	['grid-auto.cases.txt', ['grid-auto-tracks.html', 'grid-auto-flow.html']],
+	['grid-auto.cases.txt', ['grid-auto-tracks.html', 'grid-auto-flow.html', 'grid-auto-repeat.html']],
 	['overscroll.expected.txt', ['overscroll-chaining.html']],
 	['cssom.expected.txt', ['cssom.html', 'track-grammar.html', 'animation.html', 'grid-shorthand.html']],
 ];

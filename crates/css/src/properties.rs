@@ -15,7 +15,7 @@ use crate::{
 	registry::Syntax,
 	values::{
 		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length,
-		PaintFallback, Position, RepeatStyle, ScrollAxis, Scroller, Timeline, TrackSize,
+		PaintFallback, Position, RepeatStyle, ScrollAxis, Scroller, Timeline, TrackList, TrackSize,
 		TransitionTarget, Value,
 	},
 };
@@ -3162,14 +3162,14 @@ fn grid_template<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 
 /// Parses `<track-size>+` (`grid-auto-rows` / `-columns`), stopping before a
 /// `/` (the `grid` shorthand's separator).
-fn auto_tracks<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TrackSize>> {
+fn auto_tracks<'i>(input: &mut Parser<'i>) -> ResultAt<'i, TrackList> {
 	let mut tracks = vec![values::track_size(input)?];
 	loop {
 		let state = input.state();
 		let at_end = matches!(input.next(), Err(_) | Ok(Token::Delim('/')));
 		input.reset(&state);
 		if at_end {
-			return Ok(tracks);
+			return Ok(tracks.into());
 		}
 		tracks.push(values::track_size(input)?);
 	}
@@ -3232,7 +3232,7 @@ fn auto_flow_keyword<'i>(input: &mut Parser<'i>) -> ResultAt<'i, bool> {
 /// alone: fixture `grid-shorthand.html`). Named areas are not supported.
 fn grid<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let none = || Value::Keyword(K::None);
-	let auto = || Value::GridTracks(vec![TrackSize::Auto]);
+	let auto = || Value::GridTracks(vec![TrackSize::Auto].into());
 	let expanded = |rows, columns, flow, auto_rows, auto_columns| {
 		vec![
 			(Property::GridTemplateRows, rows),

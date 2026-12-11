@@ -1164,6 +1164,53 @@ pub enum TrackSize {
 	FitContent(Length),
 }
 
+impl TrackSize {
+	/// Whether this is a `<fixed-size>`: a length or percentage, or a
+	/// `minmax()` with one at either end, which is all an auto-repeated track
+	/// list may hold.
+	#[must_use]
+	pub fn is_fixed(&self) -> bool {
+		match self {
+			Self::Length(_) => true,
+			Self::MinMax(min, max) => {
+				matches!(**min, Self::Length(_)) || matches!(**max, Self::Length(_))
+			},
+			_ => false,
+		}
+	}
+}
+
+/// A grid track list: the tracks of `grid-template-rows`/`-columns`
+/// (integer `repeat()`s expanded) with at most one `repeat(auto-fill |
+/// auto-fit, …)` among them, or of `grid-auto-rows`/`-columns` (never one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackList {
+	/// The tracks; an auto repetition's appear once, where it stands.
+	pub tracks: Vec<TrackSize>,
+	/// The auto repetition among `tracks`.
+	pub repeat: Option<AutoRepeat>,
+}
+
+impl From<Vec<TrackSize>> for TrackList {
+	fn from(tracks: Vec<TrackSize>) -> Self {
+		Self { tracks, repeat: None }
+	}
+}
+
+/// `repeat(auto-fill | auto-fit, …)` in a [`TrackList`]: its tracks are
+/// `tracks[start..end]`, which layout repeats as many times as fit the grid
+/// container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoRepeat {
+	/// `auto-fit` (repetitions no item occupies collapse) rather than
+	/// `auto-fill`.
+	pub fit:   bool,
+	/// The first repeated track.
+	pub start: u16,
+	/// The end of the repeated tracks (exclusive).
+	pub end:   u16,
+}
+
 /// A generic font family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GenericFamily {
@@ -1424,7 +1471,7 @@ pub enum Value {
 	/// (`None` is `normal`: the scroll range's start or end).
 	Ranges(Rc<[[Option<Length>; 2]]>),
 	/// Grid track list.
-	GridTracks(Vec<TrackSize>),
+	GridTracks(TrackList),
 	/// A `grid-column` / `grid-row` placement: the start and end `<grid-line>`.
 	GridPlacement(GridLine, GridLine),
 	/// `font-family` list.
@@ -3437,9 +3484,19 @@ pub fn non_negative_length<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 	Ok(length)
 }
 
-/// Parses a grid track list (`repeat(<integer>, ...)` expands).
-pub fn track_list<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TrackSize>> {
-	let mut tracks = Vec::new();
+/// The count of a `repeat()`: a positive integer, `auto-fill` or `auto-fit`.
+enum RepeatCount {
+	/// `<integer [1,∞]>`.
+	Times(usize),
+	/// `auto-fill` (`false`) or `auto-fit` (`true`).
+	Auto { fit: bool },
+}
+
+/// Parses a grid track list, `<track-list>` or `<auto-track-list>`:
+/// `repeat(<integer>, …)` expands; one `repeat(auto-fill | auto-fit, …)`
+/// may stand among tracks that are all `<fixed-size>`s, its own included.
+pub fn track_list<'i>(input: &mut Parser<'i>) -> ResultAt<'i, TrackList> {
+	let mut list = TrackList { tracks: Vec::new(), repeat: None };
 	loop {
 		let state = input.state();
 		let at_end = matches!(input.next(), Err(_) | Ok(Token::Delim('/')));
@@ -3450,32 +3507,50 @@ pub fn track_list<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TrackSize>> {
 		let is_repeat = input
 			.try_parse(|i| i.expect_function_matching("repeat"))
 			.is_ok();
-		if is_repeat {
-			let (count, inner) =
-				input.parse_nested_block(|i| -> ResultAt<'i, (i32, Vec<TrackSize>)> {
-					let count = integer(i)?;
-					i.expect_comma()?;
-					let mut inner = Vec::new();
-					while !i.is_exhausted() {
-						inner.push(track_size(i)?);
-					}
-					Ok((count, inner))
-				})?;
-			let count = usize::try_from(count).unwrap_or(0);
-			if count == 0 || inner.is_empty() {
-				return reject!("error.invalid_repeat");
-			}
-			for _ in 0..count {
-				tracks.extend(inner.iter().cloned());
-			}
-		} else {
-			tracks.push(track_size(input)?);
+		if !is_repeat {
+			list.tracks.push(track_size(input)?);
+			continue;
+		}
+		let (count, inner) =
+			input.parse_nested_block(|i| -> ResultAt<'i, (RepeatCount, Vec<TrackSize>)> {
+				let count = match i.try_parse(ident_lower) {
+					Ok(name) if name == "auto-fill" => RepeatCount::Auto { fit: false },
+					Ok(name) if name == "auto-fit" => RepeatCount::Auto { fit: true },
+					Ok(_) => return reject!("error.invalid_repeat"),
+					Err(_) => RepeatCount::Times(usize::try_from(integer(i)?).unwrap_or(0)),
+				};
+				i.expect_comma()?;
+				let mut inner = Vec::new();
+				while !i.is_exhausted() {
+					inner.push(track_size(i)?);
+				}
+				Ok((count, inner))
+			})?;
+		match count {
+			RepeatCount::Times(count) if count > 0 && !inner.is_empty() => {
+				for _ in 0..count {
+					list.tracks.extend(inner.iter().cloned());
+				}
+			},
+			RepeatCount::Auto { fit } if list.repeat.is_none() && !inner.is_empty() => {
+				let (Ok(start), Ok(end)) =
+					(u16::try_from(list.tracks.len()), u16::try_from(list.tracks.len() + inner.len()))
+				else {
+					return reject!("error.invalid_repeat");
+				};
+				list.repeat = Some(AutoRepeat { fit, start, end });
+				list.tracks.extend(inner);
+			},
+			_ => return reject!("error.invalid_repeat"),
 		}
 	}
-	if tracks.is_empty() {
+	if list.tracks.is_empty() {
 		return reject!("error.expected_a_track_list");
 	}
-	Ok(tracks)
+	if list.repeat.is_some() && !list.tracks.iter().all(TrackSize::is_fixed) {
+		return reject!("error.invalid_repeat");
+	}
+	Ok(list)
 }
 
 /// Maps a generic family name.

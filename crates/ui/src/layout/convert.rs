@@ -195,14 +195,30 @@ impl Converter<'_> {
 		}
 	}
 
-	/// A `grid-template-*` or `grid-auto-*` track list.
+	/// A `grid-auto-*` track list.
 	fn tracks(&mut self, v: &Value) -> Vec<engine::TrackSize> {
 		match v {
 			Value::GridTracks(list) => list
+				.tracks
 				.iter()
 				.map(|t| engine::TrackSize { min: self.min_track(t), max: self.max_track(t) })
 				.collect(),
 			_ => Vec::new(),
+		}
+	}
+
+	/// A `grid-template-*` track list, with its auto repetition.
+	fn track_list(&mut self, v: &Value) -> engine::TrackList {
+		engine::TrackList {
+			tracks: self.tracks(v),
+			repeat: match v {
+				Value::GridTracks(list) => list.repeat.map(|r| engine::AutoRepeat {
+					fit:   r.fit,
+					start: r.start,
+					end:   r.end,
+				}),
+				_ => None,
+			},
 		}
 	}
 
@@ -406,8 +422,8 @@ pub(super) fn style(
 		flex_basis: c.dimension(cs.get(P::FlexBasis)),
 		flex_grow: cs.number(P::FlexGrow).unwrap_or(0.0),
 		flex_shrink: cs.number(P::FlexShrink).unwrap_or(1.0),
-		grid_template_rows: c.tracks(cs.get(P::GridTemplateRows)),
-		grid_template_columns: c.tracks(cs.get(P::GridTemplateColumns)),
+		grid_template_rows: c.track_list(cs.get(P::GridTemplateRows)),
+		grid_template_columns: c.track_list(cs.get(P::GridTemplateColumns)),
 		grid_auto_rows: c.tracks(cs.get(P::GridAutoRows)),
 		grid_auto_columns: c.tracks(cs.get(P::GridAutoColumns)),
 		grid_auto_flow: match cs.get(P::GridAutoFlow) {

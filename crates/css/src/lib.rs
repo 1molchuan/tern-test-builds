@@ -74,12 +74,12 @@ pub use crate::{
 	uncomment::{uncomment, uncommented_len},
 	urls::rewrite_urls,
 	values::{
-		BasicClipGeometry, BgRepeat, BgSize, CH_EM, Calc, ClipBox, ClipPath, ClipShape, ColorStop,
-		ConicGradient, ContentItem, CssWide, FilterFn, FitMode, FitTarget, FontFamily,
+		AutoRepeat, BasicClipGeometry, BgRepeat, BgSize, CH_EM, Calc, ClipBox, ClipPath, ClipShape,
+		ColorStop, ConicGradient, ContentItem, CssWide, FilterFn, FitMode, FitTarget, FontFamily,
 		FontLengthMetrics, GenericFamily, GradientInterpolation, GridLine, Image, InsetRect, Length,
 		LengthContext, LinearDirection, LinearGradient, PaintFallback, Position, RadialGradient,
 		RadialShape, RadialSize, RepeatStyle, ScrollAxis, Scroller, Shadow, ShapeRadius, TextFit,
-		Timeline, TrackSize, TransformFn, TransitionTarget, Unit, Value,
+		Timeline, TrackList, TrackSize, TransformFn, TransitionTarget, Unit, Value,
 	},
 };
 

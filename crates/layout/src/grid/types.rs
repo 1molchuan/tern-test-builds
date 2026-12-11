@@ -417,8 +417,9 @@ impl MaxTrack {
 /// (even indexes) and tracks.
 #[derive(Clone, Debug)]
 pub(super) struct GridTrack {
-	/// Whether the track is collapsed (the grid's outer gutters): it counts as
-	/// absent for content alignment.
+	/// Whether the track is collapsed (the grid's outer gutters, empty
+	/// `auto-fit` tracks and their gutters): it counts as absent for content
+	/// alignment.
 	pub is_collapsed: bool,
 	/// The minimum track sizing function.
 	pub min_track_sizing_function: MinTrack,
@@ -474,8 +475,8 @@ impl GridTrack {
 		Self::new(gap.into(), gap.into())
 	}
 
-	/// Collapses the track (the grid's first and last gutters) to a fixed zero
-	/// size.
+	/// Collapses the track (a gutter, or an empty `auto-fit` track) to a fixed
+	/// zero size.
 	#[inline]
 	pub(super) const fn collapse(&mut self) {
 		self.is_collapsed = true;

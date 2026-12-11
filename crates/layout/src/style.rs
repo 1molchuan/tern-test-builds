@@ -607,6 +607,36 @@ pub struct TrackSize {
 	pub max: MaxTrack,
 }
 
+/// `grid-template-rows` / `grid-template-columns`: the explicit tracks
+/// (integer `repeat()`s expanded, no line names) with at most one
+/// `repeat(auto-fill | auto-fit, …)` among them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackList {
+	/// The tracks; an auto repetition's appear once, where it stands.
+	pub tracks: Vec<TrackSize>,
+	/// The auto repetition among `tracks`.
+	pub repeat: Option<AutoRepeat>,
+}
+
+impl TrackList {
+	/// No explicit tracks (`none`).
+	pub const NONE: Self = Self { tracks: Vec::new(), repeat: None };
+}
+
+/// `repeat(auto-fill | auto-fit, …)` in a [`TrackList`]: `tracks[start..end]`
+/// repeat as many times as fit the grid container
+/// (<https://www.w3.org/TR/css-grid-1/#auto-repeat>).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoRepeat {
+	/// `auto-fit`: repeated tracks no in-flow item occupies collapse. Else
+	/// `auto-fill`, which keeps them.
+	pub fit:   bool,
+	/// The first repeated track.
+	pub start: u16,
+	/// The end of the repeated tracks (exclusive).
+	pub end:   u16,
+}
+
 /// `grid-auto-flow`: the axis auto-placement fills tracks along, and whether
 /// it packs densely.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -716,10 +746,10 @@ pub struct Style {
 	pub flex_grow: f32,
 	/// `flex-shrink`.
 	pub flex_shrink: f32,
-	/// `grid-template-rows`, `repeat()`s expanded (no line names).
-	pub grid_template_rows: Vec<TrackSize>,
+	/// `grid-template-rows`.
+	pub grid_template_rows: TrackList,
 	/// `grid-template-columns`.
-	pub grid_template_columns: Vec<TrackSize>,
+	pub grid_template_columns: TrackList,
 	/// `grid-auto-rows`: the sizes implicit rows repeat (empty: `auto`).
 	pub grid_auto_rows: Vec<TrackSize>,
 	/// `grid-auto-columns`: the sizes implicit columns repeat (empty:
@@ -785,8 +815,8 @@ impl Style {
 		flex_basis: Dimension::Auto,
 		flex_grow: 0.0,
 		flex_shrink: 1.0,
-		grid_template_rows: Vec::new(),
-		grid_template_columns: Vec::new(),
+		grid_template_rows: TrackList::NONE,
+		grid_template_columns: TrackList::NONE,
 		grid_auto_rows: Vec::new(),
 		grid_auto_columns: Vec::new(),
 		grid_auto_flow: GridAutoFlow::Row,

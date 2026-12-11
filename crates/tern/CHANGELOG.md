@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Added a `Tern/<version>` User-Agent header to relay WebSocket upgrades
 
+#### Plugins
+
+- Plugin style sheets support `repeat(auto-fill, …)` and `repeat(auto-fit, …)` in `grid-template-columns` and `grid-template-rows`
+
 ## 0.9.52
 
 ### Added

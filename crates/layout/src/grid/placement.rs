@@ -366,6 +366,12 @@ impl CellOccupancyMatrix {
 		}
 	}
 
+	/// Whether no item occupies the track of `track_axis` (columns for
+	/// horizontal) at cell-occupancy index `index`.
+	pub(super) fn is_empty_track(&self, track_axis: AbsoluteAxis, index: usize) -> bool {
+		self.track_lists(track_axis)[index].is_empty()
+	}
+
 	/// The track counts of `track_type` (columns for horizontal).
 	pub(super) const fn track_counts(&self, track_type: AbsoluteAxis) -> TrackCounts {
 		match track_type {
