@@ -24,9 +24,9 @@
 //! - closure-driven: [`Ui::set_items`] registers how to build and release item
 //!   `i`, and [`settle_items`] (run by [`crate::run_callbacks`]) does the rest.
 //!
-//! A container can opt into [`ItemSelection::Stored`]: a selection then keeps only the items
-//! holding its ends mounted ([`Document::held_items`]) and the app supplies
-//! the text of the selected items between them
+//! A container can opt into [`ItemSelection::Stored`]: a selection then keeps
+//! only the items holding its ends mounted ([`Document::held_items`]) and the
+//! app supplies the text of the selected items between them
 //! ([`Document::missing_item_texts`], [`Document::set_item_text`]), which
 //! copying inserts.
 //!
@@ -218,7 +218,8 @@ pub enum ItemSelection {
 	/// Mount the selected items so document copy can read their text.
 	#[default]
 	Mount,
-	/// Mount the endpoints and copy intervening items through [`Document::set_item_text`].
+	/// Mount the endpoints and copy intervening items through
+	/// [`Document::set_item_text`].
 	Stored,
 	/// Keep the viewport window. The widget owns selection and copy.
 	Widget,
@@ -1443,7 +1444,8 @@ impl Document {
 			.map_or_else(SmallVec::new, Virtual::held_wanted)
 	}
 
-	/// Chooses how a document text selection through `container` affects its virtual items.
+	/// Chooses how a document text selection through `container` affects its
+	/// virtual items.
 	pub fn set_item_selection(&mut self, container: NodeId, selection: ItemSelection) {
 		let Some(v) = self.virtuals.get_mut(&container) else {
 			return;

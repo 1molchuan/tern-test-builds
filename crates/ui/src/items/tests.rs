@@ -1012,8 +1012,8 @@ fn a_copied_container_mounts_only_its_selection_ends_and_copies_the_rest() {
 	assert_eq!(selection_text(&d), expected);
 }
 
-/// With the default selection policy, a selection still wants (and mounts) every
-/// item it covers, as before.
+/// With the default selection policy, a selection still wants (and mounts)
+/// every item it covers, as before.
 #[test]
 fn an_uncopied_container_still_mounts_the_whole_covered_range() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");

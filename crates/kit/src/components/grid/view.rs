@@ -7,7 +7,8 @@ use std::{cmp::Reverse, fmt::NumBuffer, ops::Range};
 
 use stencil_math::{Rect, Vec2};
 use stencil_ui::{
-	ImageKey, InlineStyle, ItemSelection, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
+	ImageKey, InlineStyle, ItemSelection, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag,
+	Ui,
 	css::{FontFamily, Keyword, Property, Value},
 	gfx,
 };

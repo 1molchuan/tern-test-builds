@@ -7196,10 +7196,12 @@ fn terminal_output_selects_a_tab_as_one_character_at_the_configured_stops() {
 		assert!((highlight.x - r.x).abs() < 0.1);
 		assert!((highlight.w - stop * cell.w).abs() < 0.1);
 
-		// Backwards from a real space into the tab: only the tab collapses on copy.
+		// Backwards from a real space into the tab: only the tab collapses on
+		// copy.
 		drag_select(&mut pane, at(stop + 2.0, 0.0), at(1.0, 0.0));
 		assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "\tX  ");
-		// After A, the tab ends at the same stop rather than adding a fixed width.
+		// After A, the tab ends at the same stop rather than adding a fixed
+		// width.
 		drag_select(&mut pane, at(stop - 1.0, 1.0), at(stop, 1.0));
 		assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "\tZ");
 	}
