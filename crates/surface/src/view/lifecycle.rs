@@ -671,7 +671,7 @@ impl View {
 		fit_slot(&mut cx);
 		// A fork's strip mounts as it scrolls into reach: its pills with it.
 		changed |= crate::rewind::sync(&mut cx);
-		reveal(&mut cx);
+		changed |= reveal(&mut cx);
 		changed |= fit_pass(&mut cx);
 		changed |= fit_expand(&mut cx);
 		sweep_orphans(&mut cx);

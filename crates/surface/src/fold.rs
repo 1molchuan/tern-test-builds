@@ -2232,9 +2232,9 @@ fn refold<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 
 /// Shows the step holding a block of `chain` whole; true when it was hidden.
 ///
-/// The host's find shows a match in it ([`crate::find`]): `chain` is the
-/// match's node and its ancestors under `main`. A step the head held lines
-/// up every step.
+/// The host's find shows a match in it ([`crate::find`]), and a `reveal` the
+/// node it scrolls to: `chain` is the node and its ancestors under `main`.
+/// A step the head held lines up every step.
 pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool {
 	let Some((key, i)) = st.transcript.folds.iter().find_map(|(key, head)| {
 		let i = head

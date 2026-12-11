@@ -59,18 +59,24 @@ pub(super) fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// Handles a new `reveal` request: lists scroll their own item; for a
-/// node in `main`, a page scrolls its own `main` and the host scrolls the
-/// pane for the others; a node in `dock` or `layer` (a sheet's section)
-/// scrolls the containers it sits in, the pane staying put.
-pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
+/// node in `main`, the work fold first shows the step holding it
+/// ([`fold::open`]), then a page scrolls its own `main` and the host scrolls
+/// the pane for the others; a node in `dock` or `layer` (a sheet's section)
+/// scrolls the containers it sits in, the pane staying put. True when the
+/// fold changed the DOM.
+pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let surface = cx.surface;
-	let Some(r) = surface.reveal() else { return };
+	let Some(r) = surface.reveal() else {
+		return false;
+	};
 	if r.serial <= cx.st.scrolling.revealed {
-		return;
+		return false;
 	}
 	cx.st.scrolling.revealed = r.serial;
 	let doc = cx.doc();
 	let (mut listed, mut in_main) = (false, false);
+	// The node and its ancestors under `main`.
+	let mut chain = vec![r.id.as_str()];
 	let mut at = doc.get(&r.id).and_then(Node::parent);
 	while let Some(parent) = at {
 		let Some(node) = doc.get(parent) else { break };
@@ -83,8 +89,12 @@ pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 			listed = true;
 		}
 		in_main |= parent == "main";
+		if !in_main {
+			chain.push(parent);
+		}
 		at = node.parent();
 	}
+	let unfolded = in_main && fold::open(cx.ui, cx.st, &chain);
 	let block = match r.at {
 		RevealAt::Start => ScrollBlock::Start,
 		RevealAt::End => ScrollBlock::End,
@@ -94,15 +104,16 @@ pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 		if let Some(el) = cx.st.nodes.get(&r.id).map(|m| m.el) {
 			cx.ui.scroll_into_view(el, block);
 		}
-		return;
+		return false;
 	}
 	if cx.env.surfaces.covers(surface) {
 		cx.st.scrolling.pin = Some((r.id.clone(), block));
-		return;
+	} else {
+		cx.st
+			.out
+			.push(Output::Reveal { id: r.id.clone(), span: None, at: r.at });
 	}
-	cx.st
-		.out
-		.push(Output::Reveal { id: r.id.clone(), span: None, at: r.at });
+	unfolded
 }
 
 /// Brings the node the focus moved to into view, after the fits so heights

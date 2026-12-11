@@ -1,7 +1,8 @@
 //! Views: TSP nodes derived from the model.
 //!
 //! The transcript becomes the `main` region through [`Main`], which caches
-//! each entry's node per revision:
+//! each entry's blocks per revision (a turn lays out as several:
+//! [`transcript::entry`]):
 //!
 //! ```text
 //! let cx = Context { cwd: &cwd, now: now_ms(), terminal: &lookup, name, version, logo, rewind };
@@ -82,11 +83,11 @@ pub struct Context<'a> {
 /// The `main` region's nodes, cached per entry revision.
 #[derive(Default)]
 pub struct Main {
-	/// `(id, rev)` of the entry each of `nodes` was built from, in order.
+	/// `(id, rev)` of the entry each of `blocks` was built from, in order.
 	built:   Vec<(u64, u64)>,
-	/// One node per entry, in transcript order.
-	nodes:   Vec<Node<Msg>>,
-	/// The `main` root over `nodes`, rebuilt only when one of them changes.
+	/// Each entry's blocks, in transcript order.
+	blocks:  Vec<Vec<Node<Msg>>>,
+	/// The `main` root over `blocks`, rebuilt only when one of them changes.
 	root:    Option<Node<Msg>>,
 	/// The [`Context::rewind`] the cached nodes were built with.
 	rewind:  bool,
@@ -103,10 +104,10 @@ impl Main {
 		Self::default()
 	}
 
-	/// The `main` root: a `col` with one node per entry, keyed `e<id>`.
-	/// Entries whose revision didn't move reuse their last node, the welcome
-	/// card while the agent's name, version and logo stay; when no entry
-	/// moved, the last root is returned as is.
+	/// The `main` root: a `col` of every entry's blocks, keyed from `e<id>`.
+	/// Entries whose revision didn't move reuse their last blocks, the
+	/// welcome card while the agent's name, version and logo stay; when no
+	/// entry moved, the last root is returned as is.
 	pub fn nodes(&mut self, transcript: &Transcript, cx: &Context<'_>) -> Node<Msg> {
 		#[cfg(test)]
 		{
@@ -115,7 +116,7 @@ impl Main {
 		if cx.rewind != self.rewind {
 			// Every user card's Edit changes.
 			self.built.clear();
-			self.nodes.clear();
+			self.blocks.clear();
 			self.rewind = cx.rewind;
 		}
 		let relabelled = self.welcome.as_ref().is_none_or(|(name, version, logo)| {
@@ -143,37 +144,37 @@ impl Main {
 					{
 						self.rebuilt += 1;
 					}
-					self.nodes[index] = entry_node(transcript, index, item, cx);
+					self.blocks[index] = entry_blocks(transcript, index, item, cx);
 					self.built[index].1 = item.rev;
 					changed = true;
 				}
 			}
 		} else {
-			let mut old: HashMap<u64, (u64, Node<Msg>)> = self
+			let mut old: HashMap<u64, (u64, Vec<Node<Msg>>)> = self
 				.built
 				.drain(..)
-				.zip(self.nodes.drain(..))
-				.map(|((id, rev), node)| (id, (rev, node)))
+				.zip(self.blocks.drain(..))
+				.map(|((id, rev), blocks)| (id, (rev, blocks)))
 				.collect();
 			for (index, item) in items.iter().enumerate() {
-				let node = match old.remove(&item.id) {
-					Some((rev, node)) if !stale(item, rev) => node,
+				let blocks = match old.remove(&item.id) {
+					Some((rev, blocks)) if !stale(item, rev) => blocks,
 					_ => {
 						#[cfg(test)]
 						{
 							self.rebuilt += 1;
 						}
-						entry_node(transcript, index, item, cx)
+						entry_blocks(transcript, index, item, cx)
 					},
 				};
 				self.built.push((item.id, item.rev));
-				self.nodes.push(node);
+				self.blocks.push(blocks);
 			}
 		}
 		match &self.root {
 			Some(root) if !changed => root.clone(),
 			_ => {
-				let root = Node::from(self.nodes.clone());
+				let root = Node::from(self.blocks.iter().flatten().cloned().collect::<Vec<_>>());
 				self.root = Some(root.clone());
 				root
 			},
@@ -181,13 +182,14 @@ impl Main {
 	}
 }
 
-/// The node of `item`, entry `index`, keyed `e<id>`.
-fn entry_node(transcript: &Transcript, index: usize, item: &Item, cx: &Context<'_>) -> Node<Msg> {
-	let key = format!("e{}", item.id);
-	match item.entry {
-		Entry::Welcome => welcome::node(&key, cx),
-		_ => transcript::entry(transcript, index, item, &key, cx),
-	}
+/// The blocks of `item`, entry `index`, keyed from `e<id>`.
+fn entry_blocks(
+	transcript: &Transcript,
+	index: usize,
+	item: &Item,
+	cx: &Context<'_>,
+) -> Vec<Node<Msg>> {
+	transcript::entry(transcript, index, item, &format!("e{}", item.id), cx)
 }
 
 /// `12s`, `3m 05s`, `1h 02m`: a duration as omp's turn footers write it.

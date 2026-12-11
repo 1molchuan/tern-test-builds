@@ -71,10 +71,9 @@ fn a_claude_subagent_owns_its_session() {
 	);
 
 	let nodes = render(&t);
-	for (id, want) in [
-		("a7f3c2", "main.e1.tool:a7f3c2"),
-		("toolu_02", "main.e1.tool:a7f3c2.a7f3c2/agent.tool:toolu_02"),
-	] {
+	for (id, want) in
+		[("a7f3c2", "main.tool:a7f3c2"), ("toolu_02", "main.tool:a7f3c2.a7f3c2/agent.tool:toolu_02")]
+	{
 		let node = tool_node(&t, id).expect("on screen");
 		assert_eq!(node, want);
 		assert_eq!(at(&nodes, &node).map(Node::kind), Some("tool"), "{node} is the card");
@@ -213,17 +212,17 @@ fn reveal_folds_open_every_enclosing_card() {
 	assert!(t.reveal_folds("nope").is_empty());
 
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9").expect("the grandchild card");
+	let card = at(&nodes, "main.tool:a7f3c2.a7f3c2/agent.tool:b9").expect("the grandchild card");
 	assert_eq!(card.props()["collapsed"], true, "folded by default");
 	for key in &keys {
 		t.toggle(key, false);
 	}
 	let nodes = render(&t);
 	for id in [
-		"main.e1.tool:a7f3c2",
-		"main.e1.tool:a7f3c2.a7f3c2/agent",
-		"main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9",
-		"main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9.b9/agent",
+		"main.tool:a7f3c2",
+		"main.tool:a7f3c2.a7f3c2/agent",
+		"main.tool:a7f3c2.a7f3c2/agent.tool:b9",
+		"main.tool:a7f3c2.a7f3c2/agent.tool:b9.b9/agent",
 	] {
 		let node = at(&nodes, id).unwrap_or_else(|| panic!("{id} on screen"));
 		assert_eq!(node.props()["collapsed"], false, "{id} is open");
@@ -246,7 +245,7 @@ fn reveal_folds_of_a_grouped_read_name_the_group() {
 	apply(&mut t, read("toolu_r1", "/work/app/a.rs"), 1_100);
 	apply(&mut t, read("toolu_r2", "/work/app/b.rs"), 1_200);
 	assert_eq!(t.reveal_folds("toolu_r2")[0], "toolu_r1");
-	assert_eq!(tool_node(&t, "toolu_r2").as_deref(), Some("main.e1.tool:toolu_r1"));
+	assert_eq!(tool_node(&t, "toolu_r2").as_deref(), Some("main.tool:toolu_r1"));
 }
 
 /// A child's own subagent nests under the child's card; a disconnected
@@ -277,9 +276,9 @@ fn a_grandchild_nests_under_its_owner() {
 
 	let nodes = render(&t);
 	let id = tool_node(&t, "toolu_g").expect("on screen");
-	assert_eq!(id, "main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9.b9/agent.tool:toolu_g");
+	assert_eq!(id, "main.tool:a7f3c2.a7f3c2/agent.tool:b9.b9/agent.tool:toolu_g");
 	assert!(at(&nodes, &id).is_some());
-	let card = at(&nodes, "main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9").expect("the grandchild card");
+	let card = at(&nodes, "main.tool:a7f3c2.a7f3c2/agent.tool:b9").expect("the grandchild card");
 	assert_eq!(card.props()["note"], "disconnected");
 
 	t.clear();
@@ -319,14 +318,6 @@ fn mentions(node: &Node<Msg>, needle: &str) -> bool {
 		stack.extend(n.child_nodes());
 	}
 	false
-}
-
-/// The direct child of `parent` keyed `key`.
-fn keyed<'a>(parent: &'a Node<Msg>, key: &str) -> Option<&'a Node<Msg>> {
-	parent
-		.child_nodes()
-		.iter()
-		.find(|n| n.props().get("key").and_then(Value::as_str) == Some(key))
 }
 
 /// The user entry at `index`.
@@ -490,7 +481,7 @@ fn blob_resources_are_chips_and_assistant_only_content_is_hidden() {
 	assert_eq!(t.tool("c1").expect("the call").content.len(), 2);
 	let nodes = render(&t);
 	// The out.zip chip and the call's a.bin chip.
-	assert_eq!(with_role(&nodes[1], "omp.attachment").len(), 2);
+	assert_eq!(with_role_in(&nodes, "omp.attachment").len(), 2);
 }
 
 #[test]
@@ -510,13 +501,17 @@ fn a_single_location_shows_and_links_its_line() {
 		apply(&mut t, update, 1_100);
 	}
 	let nodes = render(&t);
-	let read = at(&nodes, "main.e1.tool:r1").expect("the read");
+	let read = at(&nodes, "main.tool:r1").expect("the read");
 	assert_eq!(read.props()["target"], "src/main.rs:42");
 	assert_eq!(read.props()["href"], "file:///work/app/src/main.rs#L42");
-	let edit = at(&nodes, "main.e1.tool:e1").expect("the edit");
+	let edit = at(&nodes, "main.tool:e1").expect("the edit");
 	assert_eq!(edit.props()["target"], "src/lib.rs:7");
 	assert_eq!(edit.props()["href"], "file:///work/app/src/lib.rs#L7");
-	let find = keyed(&nodes[1], "tool:fuzzyFileSearch.s1").expect("the find");
+	// Its id has a dot of its own, which `at` would split.
+	let find = nodes
+		.iter()
+		.find(|n| n.props()["key"] == "tool:fuzzyFileSearch.s1")
+		.expect("the find");
 	let hits = with_role(find, "omp.tool.file");
 	let hrefs: Vec<String> = hits
 		.iter()
@@ -546,7 +541,10 @@ fn high_priority_plan_entries_are_marked() {
 		1_100,
 	);
 	let nodes = render(&t);
-	let list = find(&nodes[1], "checklist").expect("the checklist");
+	let list = nodes
+		.iter()
+		.find_map(|n| find(n, "checklist"))
+		.expect("the checklist");
 	let items = list.props()["phases"][0]["items"]
 		.as_array()
 		.expect("items")
@@ -603,7 +601,7 @@ fn cursor_todos_merge_by_id_and_replace_otherwise() {
 	);
 	assert_eq!(turn(&t, 1).blocks.len(), 1, "one card for the call");
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.tool:c1").expect("the todo card");
+	let card = at(&nodes, "main.tool:c1").expect("the todo card");
 	assert_eq!(card.props()["role"], "omp.tool.todo");
 	assert_eq!(card.props()["target"], "2/3");
 
@@ -631,7 +629,7 @@ fn a_cursor_task_is_an_agent_card() {
 		("task", ToolStatus::Done, Some(4_200))
 	);
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.tool:c2").expect("the card");
+	let card = at(&nodes, "main.tool:c2").expect("the card");
 	assert_eq!(card.props()["role"], "omp.tool.task");
 	assert_eq!(card.props()["target"], "Explore the repo");
 	let agent = find(card, "agent").expect("the agent node");
@@ -664,12 +662,12 @@ fn a_generated_image_uploads_a_local_file_else_links_its_path() {
 	assert_eq!(t.tool("g1").expect("g1").images, [(0, "cat".to_owned())]);
 	assert!(t.tool("g2").expect("g2").images.is_empty());
 	let nodes = render(&t);
-	let shown = at(&nodes, "main.e1.tool:g1").expect("g1");
+	let shown = at(&nodes, "main.tool:g1").expect("g1");
 	assert_eq!(find(shown, "image").expect("the image").props()["blob"], "cat");
 	assert_eq!(shown.props()["role"], "omp.tool.image", "the image icon");
 	assert_eq!(shown.props()["title"], "Generate image");
 	assert_eq!(shown.props()["target"], "A cat");
-	let linked = at(&nodes, "main.e1.tool:g2").expect("g2");
+	let linked = at(&nodes, "main.tool:g2").expect("g2");
 	assert!(find(linked, "image").is_none());
 	assert!(mentions(linked, "file:///nowhere/cat.png"));
 }
@@ -725,7 +723,7 @@ fn a_cursor_plan_waits_for_its_outcome() {
 	t.cursor_plan(&plan, 1_100);
 	assert_eq!(t.tool("p1").expect("the plan").status, ToolStatus::Pending);
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.tool:p1").expect("the plan card");
+	let card = at(&nodes, "main.tool:p1").expect("the plan card");
 	assert_eq!(card.props()["role"], "omp.tool.plan_mode");
 	assert_eq!(card.props()["target"], "Refactor");
 	let list = find(card, "checklist").expect("the todos");
@@ -735,7 +733,7 @@ fn a_cursor_plan_waits_for_its_outcome() {
 	let tool = t.tool("p1").expect("the plan");
 	assert_eq!((tool.status, tool.took), (ToolStatus::Done, Some(400)));
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.tool:p1").expect("the plan card");
+	let card = at(&nodes, "main.tool:p1").expect("the plan card");
 	assert_eq!(card.props()["badges"][0]["text"], "rejected");
 	assert_eq!(with_role(card, "omp.tool.context").len(), 2, "the overview and the reason");
 
@@ -854,9 +852,9 @@ fn fast_agent_parents_nest_and_status_lines_show() {
 
 	let nodes = render(&t);
 	let id = tool_node(&t, "c").expect("on screen");
-	assert_eq!(id, "main.e1.tool:p.tool:c");
+	assert_eq!(id, "main.tool:p.tool:c");
 	assert!(at(&nodes, &id).is_some());
-	let status = with_role(&nodes[1], "omp.turn.status");
+	let status = with_role_in(&nodes, "omp.turn.status");
 	assert_eq!(status.len(), 1);
 }
 
@@ -918,28 +916,28 @@ fn plan_updates_keep_one_card_per_id_and_removal_hides_it() {
 	);
 
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.p2/plan").expect("the markdown plan");
+	let card = at(&nodes, "main.p2/plan").expect("the markdown plan");
 	assert_eq!(card.props()["role"], "omp.tool.plan_mode");
 	assert_eq!(card.props()["collapsed"], false, "open while the turn runs");
 	assert!(find(card, "md").is_some());
-	let list = at(&nodes, "main.e1.p1/plan").expect("the items plan");
+	let list = at(&nodes, "main.p1/plan").expect("the items plan");
 	assert_eq!(list.props()["target"], "0/1");
 	assert!(find(list, "checklist").is_some());
 
 	apply(&mut t, json!({"sessionUpdate": "plan_removed", "planId": "p2"}), 1_600);
 	assert!(plan_docs(&t, 1)[1].2, "removed");
 	let nodes = render(&t);
-	assert!(at(&nodes, "main.e1.p2/plan").is_none(), "a removed plan isn't drawn");
+	assert!(at(&nodes, "main.p2/plan").is_none(), "a removed plan isn't drawn");
 	apply(&mut t, json!({"sessionUpdate": "plan_removed", "planId": "nope"}), 1_650);
 
 	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
 	let nodes = render(&t);
-	let list = at(&nodes, "main.e1.p1/plan").expect("the items plan");
+	let list = at(&nodes, "main.p1/plan").expect("the items plan");
 	assert_eq!(list.props()["collapsed"], true, "folded once the turn ended");
 	t.toggle("p1/plan", false);
 	assert_eq!(t.fold("p1/plan"), Some(false));
 	let nodes = render(&t);
-	let list = at(&nodes, "main.e1.p1/plan").expect("the items plan");
+	let list = at(&nodes, "main.p1/plan").expect("the items plan");
 	assert_eq!(list.props()["collapsed"], false, "the user's fold wins");
 
 	// A replayed plan lands in a done turn.
@@ -967,7 +965,7 @@ fn a_file_plan_reads_a_local_file_else_links_its_uri() {
 		"{docs:?}"
 	);
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.f/plan").expect("the file plan");
+	let card = at(&nodes, "main.f/plan").expect("the file plan");
 	assert!(
 		card.props()["target"]
 			.as_str()
@@ -989,7 +987,7 @@ fn a_file_plan_reads_a_local_file_else_links_its_uri() {
 		matches!(&docs[0].1, PlanBody::File { text: None, uri } if uri == "https://example.com/plan.md")
 	);
 	let nodes = render(&t);
-	let card = at(&nodes, "main.e1.f/plan").expect("the file plan");
+	let card = at(&nodes, "main.f/plan").expect("the file plan");
 	assert!(mentions(card, "https://example.com/plan.md"), "the URI is a link");
 	assert!(find(card, "md").is_none());
 
@@ -1264,7 +1262,8 @@ fn fork_points_name_the_last_message_with_its_fingerprint_and_occurrence() {
 	let edits = |rewind: bool| {
 		let nodes = render_with(&t, rewind);
 		[0, 2, 4, 10].map(|entry| {
-			with_role(&nodes[entry], "omp.user.tool")
+			let card = at(&nodes, &format!("main.e{}", t.items()[entry].id)).expect("the card");
+			with_role(card, "omp.user.tool")
 				.iter()
 				.any(|b| b.props()["key"] == "edit")
 		})

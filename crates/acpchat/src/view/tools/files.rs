@@ -24,12 +24,6 @@ use crate::{
 	msg::Msg,
 };
 
-/// Lines each grouped read previews while the group is collapsed (omp's
-/// `COLLAPSED_PREVIEW_LINES`).
-const GROUP_PREVIEW_LINES: usize = 3;
-/// The group's collapsed clamp: never cuts the trimmed previews (omp's
-/// `TRIMMED_BODY_PREVIEW`).
-const GROUP_CLAMP: u32 = 1000;
 /// Content lines a URL read shows (omp's `PREVIEW_LIMITS.EXPANDED_LINES`).
 const URL_LINES: usize = 12;
 /// A write's collapsed clamp (omp's `NATIVE_WRITE_PREVIEW`).
@@ -60,39 +54,32 @@ pub(super) fn read(tool: &Tool, cx: &Cx<'_>) -> Card {
 	}
 	card.inline = true;
 	if tool.status == ToolStatus::Done {
-		card.body = read_body(tool, &file, None);
+		card.body = read_body(tool, &file);
 	}
 	card
 }
 
-/// omp's read group (`read-tool-group.ts`, content previews on): inline
-/// `Read`; one file → its `path:range` head, several → their [`file_names`]
-/// over one row per read (role `omp.tool.file`: range, link, status tone, error
-/// detail); a settled read's content previews under its row (`col` role
-/// `omp.tool.read.preview`), its first lines while the group is collapsed.
+/// omp's read group (`read-group.tsx` with its default, content previews
+/// off): inline `Read`; one file → its `path:range` head, the reads' content
+/// folded under it as a lone read's is; several → their [`file_names`] over
+/// one row per read (role `omp.tool.file`: range, link, status tone, error
+/// detail), always shown.
 pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 	let files: Vec<ReadFile> = reads.iter().map(|t| ReadFile::of(t, cx)).collect();
-	let expanded = reads
-		.first()
-		.is_some_and(|first| cx.fold(&first.id) == Some(false));
-	let trim = (!expanded).then_some(GROUP_PREVIEW_LINES);
 	let mut targets: Vec<String> = files.iter().map(ReadFile::target).collect();
 	targets.sort_unstable();
 	targets.dedup();
 	let failed = reads.iter().find(|t| t.status == ToolStatus::Error);
 	let mut card = Card::new(stencil_i18n::tr!("view_tools_files.read").into_owned(), "path");
 	card.inline = true;
-	card.preview = Some(Clamp::Lines(GROUP_CLAMP));
-	let mut previews = 0;
 	if targets.len() <= 1 {
 		if let Some(file) = files.first() {
 			card.target = Some(file.target());
 			card.href.clone_from(&file.href);
 		}
 		for (tool, file) in reads.iter().zip(&files) {
-			let body = settled_body(tool, file, trim);
+			let body = settled_body(tool, file);
 			if !body.is_empty() {
-				previews += 1;
 				card.body.push(
 					ui::col()
 						.key(format!("p{}", tool.id))
@@ -120,45 +107,27 @@ pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 				ToolStatus::Cancelled => Some("warning"),
 				ToolStatus::Done => None,
 			};
-			let body = settled_body(tool, file, trim);
-			let row = |key: String| {
-				file_row(&file.path, FileRow {
-					range: file.range.as_deref(),
-					href: file.href.clone(),
-					icon: error.is_some().then_some("x-circle"),
-					tone,
-					detail: error
-						.as_deref()
-						.map(|e| format!("— {}", e.lines().next().unwrap_or(""))),
-					key: Some(key),
-					..FileRow::default()
-				})
-			};
-			if body.is_empty() {
-				card.body.push(row(tool.id.clone()));
-			} else {
-				previews += 1;
-				card.body.push(
-					ui::col()
-						.key(format!("p{}", tool.id))
-						.role("omp.tool.read.preview")
-						.gap("xs")
-						.child(row("file".to_owned()))
-						.children(body)
-						.into(),
-				);
-			}
+			card.body.push(file_row(&file.path, FileRow {
+				range: file.range.as_deref(),
+				href: file.href.clone(),
+				icon: error.is_some().then_some("x-circle"),
+				tone,
+				detail: error
+					.as_deref()
+					.map(|e| format!("— {}", e.lines().next().unwrap_or(""))),
+				key: Some(tool.id.clone()),
+				..FileRow::default()
+			}));
 		}
+		card.open = true;
 	}
-	// Plain rows always show: only previews make the group fold.
-	card.open = previews == 0;
 	card
 }
 
-/// A grouped read's preview: its content once it settled well.
-fn settled_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>> {
+/// A grouped read's content once it settled well.
+fn settled_body(tool: &Tool, file: &ReadFile) -> Vec<Node<Msg>> {
 	if tool.status == ToolStatus::Done {
-		read_body(tool, file, trim)
+		read_body(tool, file)
 	} else {
 		Vec::new()
 	}
@@ -270,9 +239,8 @@ fn title_path(title: &str) -> Option<&str> {
 }
 
 /// What a settled read shows: its image, notebook cells or text (numbered
-/// `code`, or `md` for Markdown), cut to `trim` lines with a `… N more
-/// lines` count.
-fn read_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>> {
+/// `code`, or `md` for Markdown).
+fn read_body(tool: &Tool, file: &ReadFile) -> Vec<Node<Msg>> {
 	if let Some((_, blob)) = tool.images.first() {
 		let mut image = ui::image()
 			.key("image")
@@ -309,13 +277,12 @@ fn read_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>
 	if text.text.is_empty() {
 		return text.notice.map(notice_text).into_iter().collect();
 	}
-	let lines: Vec<&str> = text.text.split('\n').collect();
-	let shown = trim.map_or(lines.len(), |n| n.min(lines.len()));
 	let mut out = if file.markdown() {
-		vec![ui::md(lines[..shown].join("\n")).key("md").into()]
+		vec![ui::md(text.text.as_str()).key("md").into()]
 	} else {
-		let numbered: Vec<NumLine<'_>> = lines[..shown]
-			.iter()
+		let numbered: Vec<NumLine<'_>> = text
+			.text
+			.split('\n')
 			.enumerate()
 			.map(|(i, line)| NumLine {
 				n:    Some(
@@ -331,10 +298,6 @@ fn read_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>
 			.collect();
 		numbered_code(&numbered, file.lang()).into_iter().collect()
 	};
-	let hidden = lines.len() - shown;
-	if hidden > 0 {
-		out.extend(stats_text(&[stencil_i18n::tr!("counts.more_lines", count = hidden)]));
-	}
 	out.extend(text.notice.map(notice_text));
 	out
 }
@@ -1386,12 +1349,10 @@ mod tests {
 					assert_eq!(p(n, "frame"), "inline");
 					assert_eq!(p(n, "status"), "error");
 					assert_eq!(p(n, "tone"), "error");
-					assert_eq!(p(n, "preview"), &json!({"lines": 1000}));
-					assert_eq!(child_roles(n), ["omp.tool.read.preview", "omp.tool.file"]);
-					let preview = &n.child_nodes()[0];
-					assert_eq!(child_roles(preview), ["omp.tool.file", "", "omp.tool.stats"]);
-					let code = all(preview, "code");
-					assert_eq!(p(code[0], "text"), "1\n2\n3");
+					assert_eq!(p(n, "collapsed"), &json!(false), "its rows always show");
+					// omp's default: a row per read, no content.
+					assert_eq!(child_roles(n), ["omp.tool.file", "omp.tool.file"]);
+					assert!(all(n, "code").is_empty());
 					let rows = all(n, "row");
 					let texts = all(rows[1], "text");
 					assert_eq!(p(texts[0], "spans")[2]["t"], ":10-14");

@@ -98,6 +98,11 @@ fn with_role<'a>(node: &'a Node<Msg>, role: &str) -> Vec<&'a Node<Msg>> {
 	out
 }
 
+/// The nodes among `nodes`' subtrees with role `role`.
+fn with_role_in<'a>(nodes: &'a [Node<Msg>], role: &str) -> Vec<&'a Node<Msg>> {
+	nodes.iter().flat_map(|n| with_role(n, role)).collect()
+}
+
 /// Applies `update` (a `session/update` notification's `update`) at `now`.
 fn apply(t: &mut Transcript, update: Value, now: u64) {
 	let update: acp::SessionUpdate = serde_json::from_value(update).expect("valid update");
@@ -206,7 +211,7 @@ fn an_edit_with_a_diff_carries_clawdis_props() {
 		rewind:   true,
 	};
 	let main = Main::new().nodes(&t, &cx);
-	let tool = find(&main.child_nodes()[1], "tool").expect("a tool node");
+	let tool = find(&main, "tool").expect("a tool node");
 	let props = tool.props();
 	assert_eq!(props["role"], "omp.tool.edit");
 	assert_eq!(props["status"], "done");
@@ -591,13 +596,13 @@ fn a_claude_agents_child_calls_nest_under_it() {
 		rewind:   true,
 	};
 	let main = Main::new().nodes(&t, &cx);
-	let keys = main.child_nodes()[1]
+	let keys = main
 		.child_nodes()
 		.iter()
 		.filter(|n| n.kind() == "tool")
 		.map(|n| n.props()["key"].clone())
 		.collect::<Vec<_>>();
-	assert_eq!(keys, [json!("tool:toolu_09A")]);
+	assert_eq!(keys, [json!("tool:toolu_09A")], "the subagent's calls nest in its card");
 }
 
 #[test]
@@ -728,7 +733,12 @@ fn notices_keep_their_order_and_map_severity_to_tone() {
 		(Some(Tone::Info), "Something new".to_owned(), false),
 	]);
 	let nodes = render(&t);
-	let shown = with_role(&nodes[1], "omp.notice.agent");
+	let keys: stencil_hash::HashSet<&str> = nodes
+		.iter()
+		.filter_map(|n| n.props()["key"].as_str())
+		.collect();
+	assert_eq!(keys.len(), nodes.len(), "a notice opening the turn keys apart from its reply");
+	let shown = with_role_in(&nodes, "omp.notice.agent");
 	assert_eq!(shown.len(), 4);
 	let warning = shown
 		.iter()
@@ -856,7 +866,7 @@ fn compaction_updates_patch_one_block_and_turn_end_cancels_a_running_one() {
 		3_000,
 	);
 	let nodes = render(&t);
-	let done = at(&nodes, "main.e1.cmp_01/compaction").expect("the compaction section");
+	let done = at(&nodes, "main.cmp_01/compaction").expect("the compaction section");
 	assert_eq!(done.props()["role"], "omp.compaction");
 	assert_eq!(
 		(done.props()["collapsible"].clone(), done.props()["collapsed"].clone()),
@@ -867,7 +877,7 @@ fn compaction_updates_patch_one_block_and_turn_end_cancels_a_running_one() {
 	t.toggle("cmp_01/compaction", false);
 	assert!(t.items()[1].rev > rev, "the fold rebuilds the compaction's turn");
 	assert_eq!(t.fold("cmp_01/compaction"), Some(false));
-	let failed = at(&nodes, "main.e1.cmp_02/compaction").expect("the failed compaction");
+	let failed = at(&nodes, "main.cmp_02/compaction").expect("the failed compaction");
 	assert_eq!(failed.props()["tone"], "error");
 	assert!(failed.props().get("collapsible").is_none());
 }
@@ -904,7 +914,7 @@ fn ctrl_o_opens_every_fold_until_pressed_again_and_ctrl_t_folds_the_to_do_list()
 	);
 	let collapsed = |t: &Transcript| {
 		let nodes = render(t);
-		at(&nodes, "main.e1.c1/compaction")
+		at(&nodes, "main.c1/compaction")
 			.expect("the compaction")
 			.props()["collapsed"]
 			.clone()
@@ -939,7 +949,7 @@ fn a_running_compaction_shows_its_summary_only_once_it_streams() {
 		1_100,
 	);
 	let nodes = render(&t);
-	let c = at(&nodes, "main.e1.cmp_s/compaction").expect("the compaction");
+	let c = at(&nodes, "main.cmp_s/compaction").expect("the compaction");
 	assert!(c.props().get("collapsible").is_none() && c.props().get("collapsed").is_none());
 	assert_eq!(c.child_nodes().len(), 1, "only the head");
 
@@ -949,13 +959,13 @@ fn a_running_compaction_shows_its_summary_only_once_it_streams() {
 		1_200,
 	);
 	let nodes = render(&t);
-	let c = at(&nodes, "main.e1.cmp_s/compaction").expect("the compaction");
+	let c = at(&nodes, "main.cmp_s/compaction").expect("the compaction");
 	assert_eq!(
 		(c.props()["collapsible"].clone(), c.props()["collapsed"].clone()),
 		(json!(true), json!(false)),
 		"open while it streams"
 	);
-	let summary = at(&nodes, "main.e1.cmp_s/compaction.summary").expect("the summary");
+	let summary = at(&nodes, "main.cmp_s/compaction.summary").expect("the summary");
 	assert_eq!(
 		(summary.props()["text"].clone(), summary.props()["stream"].clone()),
 		(json!("Goal: ship."), json!(true))
@@ -967,9 +977,9 @@ fn a_running_compaction_shows_its_summary_only_once_it_streams() {
 		1_300,
 	);
 	let nodes = render(&t);
-	let c = at(&nodes, "main.e1.cmp_s/compaction").expect("the compaction");
+	let c = at(&nodes, "main.cmp_s/compaction").expect("the compaction");
 	assert_eq!(c.props()["collapsed"], true, "done folds");
-	let summary = at(&nodes, "main.e1.cmp_s/compaction.summary").expect("the summary");
+	let summary = at(&nodes, "main.cmp_s/compaction.summary").expect("the summary");
 	assert!(summary.props().get("stream").is_none());
 }
 
@@ -1010,12 +1020,58 @@ fn a_steer_splits_the_live_turn_and_earlier_calls_still_update() {
 	assert!(t.get(4).is_none());
 
 	let nodes = render(&t);
-	let footers: usize = nodes
-		.iter()
-		.map(|n| with_role(n, "omp.turn.usage").len())
-		.sum();
-	assert_eq!(footers, 1);
-	assert_eq!(with_role(&nodes[3], "omp.turn.usage").len(), 1);
+	assert_eq!(with_role_in(&nodes, "omp.turn.usage").len(), 1);
+	let last = nodes.last().expect("blocks");
+	assert_eq!(with_role(last, "omp.turn.usage").len(), 1, "the whole turn's, at its end");
+}
+
+/// Tern's work fold reads a turn's steps among `main`'s blocks: a turn lays
+/// out as omp's do, its calls between its replies and stamped with their
+/// start, and the ended turn's footer, which tells the fold its work is
+/// over, closes it in a reply of its own after trailing calls.
+#[test]
+fn a_turns_calls_are_blocks_of_main_between_its_replies() {
+	let mut t = Transcript::new();
+	t.submit("fix the build", 0, 1_000);
+	let thought = json!({"sessionUpdate": "agent_thought_chunk",
+		"content": {"type": "text", "text": "Where does it fail?"}});
+	apply(&mut t, thought, 1_100);
+	apply(&mut t, said("Looking."), 1_200);
+	let bash = |id: &str, command: &str| {
+		claude(id, "Bash", json!({"kind": "execute", "rawInput": {"command": command}}))
+	};
+	apply(&mut t, bash("toolu_A", "cargo build"), 1_300);
+	apply(&mut t, bash("toolu_B", "cargo test"), 1_400);
+	let roles = |nodes: &[Node<Msg>]| -> Vec<String> {
+		nodes
+			.iter()
+			.map(|n| {
+				n.props()
+					.get("role")
+					.and_then(Value::as_str)
+					.unwrap_or_default()
+					.to_owned()
+			})
+			.collect()
+	};
+	let nodes = render(&t);
+	assert_eq!(roles(&nodes), ["omp.user", "omp.assistant", "omp.tool.bash", "omp.tool.bash"]);
+	assert_eq!(nodes[1].props()["at"], 1_100, "the reply began with its thought");
+	assert_eq!(nodes[3].props()["at"], 1_400);
+	let text = at(&nodes, &format!("main.e{}-0.b1", t.items()[1].id)).expect("the text");
+	assert!(text.props().get("stream").is_none(), "the calls after it ended it");
+
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
+	let nodes = render(&t);
+	assert_eq!(roles(&nodes), [
+		"omp.user",
+		"omp.assistant",
+		"omp.tool.bash",
+		"omp.tool.bash",
+		"omp.assistant"
+	]);
+	let end = nodes.last().expect("the turn's end");
+	assert_eq!(roles(end.child_nodes()), ["omp.turn.usage"]);
 }
 
 #[test]

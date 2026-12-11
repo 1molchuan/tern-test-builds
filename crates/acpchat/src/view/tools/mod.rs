@@ -352,7 +352,9 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 	} else {
 		n = n.age(i64::try_from(cx.now.saturating_sub(head.started)).unwrap_or(i64::MAX));
 	}
-	n.children(card.body).into()
+	// When it began, on the clock replies' `at` read: a run of work is timed
+	// from its first step's start to its last one's end.
+	n.prop("at", head.started).children(card.body).into()
 }
 
 // ---------------------------------------------------------------------------

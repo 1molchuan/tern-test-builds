@@ -1,11 +1,13 @@
-//! Transcript entries as nodes of the `main` region, in the roles Tern's
-//! chat styles are written against: `omp.user` cards, `omp.assistant`
-//! columns holding `omp.thinking` sections, streamed `md` and `tool` nodes,
-//! an `omp.turn.usage` footer, agent notices (`omp.notice.agent`) and
-//! compactions (`omp.compaction`), plan documents (`plan_update`), notice
-//! rows (`omp.notice.<tone>`, a turn's warning among them),
-//! `omp.error` cards with `omp.btn` buttons and the `omp.custom` setup
-//! card.
+//! Transcript entries as blocks of the `main` region, in the roles Tern's
+//! chat styles are written against and laid out as omp lays out its turns:
+//! `omp.user` cards; a turn's `omp.assistant` replies holding its
+//! `omp.thinking` sections and streamed `md`, with its `tool` nodes, plan
+//! documents (`plan_update`), agent notices (`omp.notice.agent`) and
+//! compactions (`omp.compaction`) as blocks of their own between them (Tern's
+//! work fold folds the calls and thought-only replies among `main`'s blocks);
+//! the finished turn's `omp.turn.usage` footer, notice rows
+//! (`omp.notice.<tone>`, a turn's warning among them) and `omp.error` cards
+//! with `omp.btn` buttons in its last reply; the `omp.custom` setup card.
 
 use jiff::{Timestamp, tz::TimeZone};
 use tern_sdk::ui::{self, Actions, Node, Span};
@@ -21,9 +23,9 @@ use crate::{
 };
 
 /// The node id of call `id`'s card (for `Session::reveal`), when it is on
-/// screen. A turn's call is `main.e<entry id>.tool:<toolCallId>` (`view::Main`
-/// keys entries `e<id>` under the `main` region); a run of reads draws as
-/// one card keyed by its first read; a subagent's call sits in its parent's
+/// screen. A turn's call is a block of `main`, `main.tool:<toolCallId>`
+/// (call ids are unique in a session); a run of reads draws as one card
+/// keyed by its first read; a subagent's call sits in its parent's
 /// agent node (`<parent>/agent`, or `<parent>/<thread>` for a Codex collab
 /// call with one receiver), a child of any other call (fast-agent's
 /// `parentToolCallId`) directly in its parent's card. `None` for an unknown
@@ -64,13 +66,13 @@ pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 			let run = read_run(&turn.blocks[i..]);
 			if run.len() > 1 {
 				if run.iter().any(|t| t.id == id) {
-					return Some(format!("main.e{}.{}", item.id, tools::key(&run[0].id)));
+					return Some(format!("main.{}", tools::key(&run[0].id)));
 				}
 				i += run.len();
 				continue;
 			}
 			if matches!(&turn.blocks[i], Block::Tool(t) if t.id == id) {
-				return Some(format!("main.e{}.{}", item.id, tools::key(id)));
+				return Some(format!("main.{}", tools::key(id)));
 			}
 			i += 1;
 		}
@@ -90,21 +92,22 @@ fn read_run(blocks: &[Block]) -> Vec<&Tool> {
 		.collect()
 }
 
-/// The node of entry `index` (`item`), keyed `key` (its id is `main.<key>`).
+/// The `main` blocks of entry `index` (`item`): one keyed `key` (its id is
+/// `main.<key>`), or a turn's ([`turn`]).
 pub fn entry(
 	transcript: &Transcript,
 	index: usize,
 	item: &Item,
 	key: &str,
 	cx: &Context<'_>,
-) -> Node<Msg> {
-	match &item.entry {
+) -> Vec<Node<Msg>> {
+	let node = match &item.entry {
+		Entry::Turn(turn) => return self::turn(transcript, turn, item.id, key, cx),
 		Entry::Welcome => super::welcome::node(key, cx),
 		Entry::User(user) => {
 			let edit = cx.rewind || transcript.first_prompt() == Some(index);
 			user_node(user, index, key, edit)
 		},
-		Entry::Turn(turn) => turn_node(transcript, turn, item.id, key, cx),
 		Entry::Notice { tone, text, href } => {
 			let mut span = Span::new(text.as_str());
 			if let Some(href) = href {
@@ -116,7 +119,8 @@ pub fn entry(
 			error_card(key, &format!("main.{key}"), title, code.as_deref(), message, actions, cx.name)
 		},
 		Entry::Setup { name, step, output, state } => setup_card(key, name, step, output, *state),
-	}
+	};
+	vec![node]
 }
 
 /// A prompt's card; `edit` offers Edit (rewinding to it) beside Copy.
@@ -205,26 +209,34 @@ fn user_node(user: &User, index: usize, key: &str, edit: bool) -> Node<Msg> {
 	card.into()
 }
 
-/// An assistant turn, entry id `entry`.
-fn turn_node(
+/// Assistant turn `turn` (entry id `entry`, keyed `key`) as omp lays out its
+/// turns in `main`: replies (`omp.assistant`: thoughts, text, pictures,
+/// attachments), each call, plan, notice and compaction a block of its own
+/// between them, so the work fold folds the calls and thought-only replies.
+/// The turn opens with a reply, empty when a call comes first (the calls
+/// after a reply are its tools to `cx.agents`); its last reply, a new one
+/// after trailing calls, closes it with its error or abort, warning, the
+/// ended turn's footer (which ends its work for the fold) and status line. A
+/// reply is keyed `<key>-<index of its first block>`, the turn's source row
+/// `<key>-source`, a notice `<key>-n<its block index>`.
+fn turn(
 	transcript: &Transcript,
 	turn: &Turn,
 	entry: u64,
 	key: &str,
 	cx: &Context<'_>,
-) -> Node<Msg> {
+) -> Vec<Node<Msg>> {
 	let live = turn.status == TurnStatus::Live;
-	let id = format!("main.{key}");
-	let last_text = turn
-		.blocks
-		.iter()
-		.rposition(|b| matches!(b, Block::Text(..)));
 	let tcx = tools::Cx { view: cx, transcript };
-	let mut children = Vec::with_capacity(turn.blocks.len() + 4);
+	let mut out = Layout {
+		turn:   key,
+		blocks: Vec::with_capacity(turn.blocks.len() + 2),
+		reply:  Some(Reply::new(key, 0)),
+	};
 	if let Some(source) = &turn.source {
-		children.push(
+		out.blocks.push(
 			ui::row()
-				.key("source")
+				.key(format!("{key}-source"))
 				.role("omp.turn.source")
 				.gap("xs")
 				.align("center")
@@ -237,57 +249,69 @@ fn turn_node(
 	let mut i = 0;
 	while i < turn.blocks.len() {
 		let at = i;
-		let block = &turn.blocks[i];
-		let block_key = format!("b{i}");
 		// A run of file reads draws as one group (omp's read group).
 		let run = read_run(&turn.blocks[i..]);
 		if run.len() > 1 {
 			i += run.len();
-			children.push(tools::reads(&run, &tcx));
+			out.block(tools::reads(&run, &tcx));
 			continue;
 		}
 		i += 1;
-		let node: Node<Msg> = match block {
+		let block_key = format!("b{at}");
+		match &turn.blocks[at] {
 			Block::Text(text, _) => {
 				let mut md = ui::md(text.as_str()).key(block_key);
-				if live && last_text == Some(at) {
+				// Only the turn's last block is still being written.
+				if live && i == turn.blocks.len() {
 					md = md.stream(true);
 				}
-				md.into()
+				out.part(at, md.into());
 			},
-			Block::Thinking(t) => thinking(t, live, &format!("{id}.{block_key}"), &block_key, cx),
-			Block::Tool(tool) => tools::node(tool, &tcx),
+			Block::Thinking(t) => {
+				let reply = out.reply(at);
+				if reply.parts.is_empty() {
+					reply.at = Some(t.started);
+				}
+				let node = thinking(t, live, &format!("{}.{block_key}", reply.id()), &block_key, cx);
+				out.part(at, node);
+			},
+			Block::Image(blob) => out.part(at, ui::image().key(block_key).blob(blob.as_str()).into()),
+			Block::Attachment(a) => out.part(at, attachment(a, block_key)),
+			Block::Tool(tool) => out.block(tools::node(tool, &tcx)),
 			Block::Plan(entries) => {
-				tools::plan(entries, entry, live, transcript.fold(&format!("plan-{entry}")))
+				out.block(tools::plan(entries, entry, live, transcript.fold(&format!("plan-{entry}"))));
 			},
-			Block::PlanDoc(doc) if doc.removed => continue,
+			Block::PlanDoc(doc) if doc.removed => {},
 			Block::PlanDoc(doc) => {
-				tools::plan_doc(doc, live, transcript.fold(&format!("{}/plan", doc.id)))
+				out.block(tools::plan_doc(doc, live, transcript.fold(&format!("{}/plan", doc.id))));
 			},
-			Block::Image(blob) => ui::image().key(block_key).blob(blob.as_str()).into(),
-			Block::Notice(n) => notice(n, &format!("{id}.{block_key}"), &block_key),
-			Block::Compaction(c) => compaction(transcript, c, &id, cx),
-			Block::Attachment(a) => attachment(a, block_key),
-		};
-		children.push(node);
+			Block::Notice(n) => out.block(notice(n, &format!("{key}-n{at}"))),
+			Block::Compaction(c) => out.block(compaction(transcript, c, cx)),
+		}
 	}
+	let end = turn.blocks.len();
 	match turn.status {
 		TurnStatus::Error => {
 			let (code, message) = turn
 				.error
 				.as_ref()
 				.map_or_default(|e| (Some(e.code.to_string()), e.message.as_str()));
-			children.push(error_card(
-				"error",
-				&format!("{id}.error"),
-				&stencil_i18n::tr!("view_transcript.request_failed"),
-				code.as_deref(),
-				message,
-				&[],
-				cx.name,
-			));
+			let id = format!("{}.error", out.reply(end).id());
+			out.part(
+				end,
+				error_card(
+					"error",
+					&id,
+					&stencil_i18n::tr!("view_transcript.request_failed"),
+					code.as_deref(),
+					message,
+					&[],
+					cx.name,
+				),
+			);
 		},
-		TurnStatus::Interrupted => children.push(
+		TurnStatus::Interrupted => out.part(
+			end,
 			ui::text(
 				Span::new(stencil_i18n::tr!("view_transcript.interrupted").into_owned()).style("error"),
 			)
@@ -299,17 +323,20 @@ fn turn_node(
 		TurnStatus::Live | TurnStatus::Done => {},
 	}
 	if let Some(warning) = &turn.warning {
-		children.push(
+		out.part(
+			end,
 			notice_row(Tone::Warning, Span::new(warning.as_str()))
 				.key("warning")
 				.into(),
 		);
 	}
-	if !live && let Some(usage) = usage(turn) {
-		children.push(usage);
+	// A turn ends once it took its time; a steer's segment never does.
+	if turn.took.is_some() {
+		out.part(end, footer(turn));
 	}
 	if let Some(line) = turn.status_line.as_deref().filter(|l| !l.trim().is_empty()) {
-		children.push(
+		out.part(
+			end,
 			ui::text(Span::new(line).style("muted"))
 				.key("status")
 				.role("omp.turn.status")
@@ -317,11 +344,75 @@ fn turn_node(
 				.into(),
 		);
 	}
-	ui::col()
-		.key(key)
-		.role("omp.assistant")
-		.children(children)
-		.into()
+	out.close();
+	out.blocks
+}
+
+/// A turn's `main` blocks as [`turn`] lays them out: those placed and the
+/// reply still gathering parts.
+struct Layout<'k> {
+	/// The turn's key.
+	turn:   &'k str,
+	/// The blocks placed.
+	blocks: Vec<Node<Msg>>,
+	/// The reply parts go to.
+	reply:  Option<Reply>,
+}
+
+impl Layout<'_> {
+	/// The reply parts go to, opening one at block `at` when none is.
+	fn reply(&mut self, at: usize) -> &mut Reply {
+		self.reply.get_or_insert_with(|| Reply::new(self.turn, at))
+	}
+
+	/// Adds `node` to the reply, opening one at block `at` when none is.
+	fn part(&mut self, at: usize, node: Node<Msg>) {
+		self.reply(at).parts.push(node);
+	}
+
+	/// Places `node` as a block of its own, after the reply it closes.
+	fn block(&mut self, node: Node<Msg>) {
+		self.close();
+		self.blocks.push(node);
+	}
+
+	/// Places the reply.
+	fn close(&mut self) {
+		let Some(reply) = self.reply.take() else {
+			return;
+		};
+		let mut col = ui::col()
+			.key(reply.key)
+			.role("omp.assistant")
+			.children(reply.parts);
+		if let Some(at) = reply.at {
+			col = col.prop("at", at);
+		}
+		self.blocks.push(col.into());
+	}
+}
+
+/// A reply of a turn being laid out.
+struct Reply {
+	/// Its key in `main`.
+	key:   String,
+	/// When it began (wall-clock ms), for the work fold's clock: its
+	/// opening thought's start, unknown for text.
+	at:    Option<u64>,
+	/// Its children.
+	parts: Vec<Node<Msg>>,
+}
+
+impl Reply {
+	/// The reply of turn `turn` opening at block `at`.
+	fn new(turn: &str, at: usize) -> Self {
+		Self { key: format!("{turn}-{at}"), at: None, parts: Vec::new() }
+	}
+
+	/// Its node id.
+	fn id(&self) -> String {
+		format!("main.{}", self.key)
+	}
 }
 
 /// A thought: `omp.thinking.live` while it streams, else a folded
@@ -414,11 +505,12 @@ fn notice_row(tone: Tone, message: Span) -> ui::Row<Msg> {
 		)
 }
 
-/// An agent notice: omp's inline notice (`omp.notice.agent` in its tone),
-/// the tone icon and title, the description under them as muted body text.
-/// A warning or error colors its icon and title in its tone (omp's TTSR
-/// head: `Rule applied: ` in `warning`); an info notice stays quiet.
-fn notice(n: &Notice, id: &str, key: &str) -> Node<Msg> {
+/// An agent notice, a block of `main` keyed `key`: omp's inline notice
+/// (`omp.notice.agent` in its tone), the tone icon and title, the
+/// description under them as muted body text. A warning or error colors its
+/// icon and title in its tone (omp's TTSR head: `Rule applied: ` in
+/// `warning`); an info notice stays quiet.
+fn notice(n: &Notice, key: &str) -> Node<Msg> {
 	let tone = n.tone.name();
 	let loud = matches!(n.tone, Tone::Warning | Tone::Error);
 	let mut icon = ui::icon(tone).key("icon");
@@ -432,7 +524,7 @@ fn notice(n: &Notice, id: &str, key: &str) -> Node<Msg> {
 		.key(key)
 		.role("omp.notice.agent")
 		.tone(tone)
-		.head(format!("{id}.head"))
+		.head(format!("main.{key}.head"))
 		.child(
 			ui::row()
 				.key("head")
@@ -447,12 +539,13 @@ fn notice(n: &Notice, id: &str, key: &str) -> Node<Msg> {
 	section.into()
 }
 
-/// A context compaction (omp's `omp.compaction` divider), keyed by its fold
-/// key `<compactionId>/compaction`: a spinner while it runs, the summary
-/// streaming open under it once text arrives; once done a folded section
-/// holding the summary; without a summary no fold and no body; failed in
-/// the error tone with the reason; cancelled muted.
-fn compaction(transcript: &Transcript, c: &Compaction, id: &str, cx: &Context<'_>) -> Node<Msg> {
+/// A context compaction (omp's `omp.compaction` divider), a block of `main`
+/// keyed by its fold key `<compactionId>/compaction` (compaction ids are
+/// unique in a session): a spinner while it runs, the summary streaming open
+/// under it once text arrives; once done a folded section holding the
+/// summary; without a summary no fold and no body; failed in the error tone
+/// with the reason; cancelled muted.
+fn compaction(transcript: &Transcript, c: &Compaction, cx: &Context<'_>) -> Node<Msg> {
 	let key = format!("{}/compaction", c.id);
 	let mut head = ui::row().key("head").gap("sm").align("center");
 	let label = match c.status {
@@ -485,7 +578,7 @@ fn compaction(transcript: &Transcript, c: &Compaction, id: &str, cx: &Context<'_
 	let mut section = ui::section()
 		.key(key.as_str())
 		.role("omp.compaction")
-		.head(format!("{id}.{key}.head"))
+		.head(format!("main.{key}.head"))
 		.child(head);
 	let summary = c.summary.trim();
 	match c.status {
@@ -529,12 +622,27 @@ fn compaction(transcript: &Transcript, c: &Compaction, id: &str, cx: &Context<'_
 	section.into()
 }
 
-/// The turn's footer: duration and tokens (and cost when it moved); its
-/// title adds cached tokens and, for two or more models, each model's
-/// tokens (`PromptResponse._meta.quota`).
-fn usage(turn: &Turn) -> Option<Node<Msg>> {
-	let tokens = turn.usage?;
+/// The finished turn's footer (`omp.turn.usage`, what tells the work fold
+/// the turn's work is over): duration and tokens (and cost when it moved),
+/// its title adding cached tokens and, for two or more models, each model's
+/// tokens (`PromptResponse._meta.quota`); the duration alone when the agent
+/// reported no tokens, nothing when it is unknown too (a loaded turn).
+fn footer(turn: &Turn) -> Node<Msg> {
+	let row = ui::row()
+		.key("usage")
+		.role("omp.turn.usage")
+		.gap("xs")
+		.align("center");
 	let ms = turn.took.unwrap_or(0);
+	let Some(tokens) = turn.usage else {
+		if ms == 0 {
+			return row.into();
+		}
+		return row
+			.child(ui::icon("time").key("icon"))
+			.child(ui::text(duration(ms)).key("text"))
+			.into();
+	};
 	let cost = turn
 		.cost
 		.as_ref()
@@ -564,25 +672,18 @@ fn usage(turn: &Turn) -> Option<Node<Msg>> {
 			));
 		}
 	}
-	Some(
-		ui::row()
-			.key("usage")
-			.role("omp.turn.usage")
-			.gap("xs")
-			.align("center")
-			.title(title)
-			.child(ui::icon("time").key("icon"))
-			.child(
-				ui::text(stencil_i18n::tr!(
-					"view_transcript.turn_tokens",
-					duration = duration(ms),
-					count = compact(tokens.total),
-					cost = cost.as_str(),
-				))
-				.key("text"),
-			)
-			.into(),
-	)
+	row.title(title)
+		.child(ui::icon("time").key("icon"))
+		.child(
+			ui::text(stencil_i18n::tr!(
+				"view_transcript.turn_tokens",
+				duration = duration(ms),
+				count = compact(tokens.total),
+				cost = cost.as_str(),
+			))
+			.key("text"),
+		)
+		.into()
 }
 
 /// An `omp.error` card (node id `id`): title with a code badge, the

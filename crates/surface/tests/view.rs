@@ -13957,6 +13957,27 @@ fn a_toast_between_steps_splits_no_run_and_still_shows_once_the_run_folds() {
 }
 
 #[test]
+fn a_reveal_shows_the_folded_step_it_scrolls_to() {
+	// acpchat's roster jumps to a subagent's card in a finished run.
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	let (t0, t1) = (pane.el("t0").expect("drawn"), pane.el("t1").expect("drawn"));
+	assert!(pane.app.ui.has_class(t0, "sf-folded"));
+	pane.frame(json!([["reveal", "t0", "start"]]));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(t0, "sf-work-open") && !ui.has_class(t0, "sf-folded"));
+	assert!(ui.has_class(t1, "sf-folded"), "only its step opens");
+}
+
+#[test]
 fn opening_a_step_keeps_a_tools_preview_and_folding_it_back_closes_what_its_button_opened() {
 	let mut pane = Pane::new();
 	pane.work = true;
