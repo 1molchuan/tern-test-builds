@@ -9,7 +9,7 @@ use super::{
 	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, Pointer, PointerButton, PointerType,
 	Press,
 	dispatch::{dispatch, element_of},
-	field, focus, host_text, scrollbar, select, set_chain, touch,
+	field, focus, host_text, resizer, scrollbar, select, set_chain, touch,
 };
 use crate::{
 	Document, HasUi, NodeId, SelectionHandles, Tag,
@@ -152,17 +152,24 @@ pub(super) fn down<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInp
 	});
 	doc.input.drag = None;
 	let primary = p.button == PointerButton::Primary;
-	// A press on an overlay scrollbar moves it and reaches no element.
-	if primary
-		&& !touch
-		&& let Some((node, axis, bar, local)) = scrollbar::at(doc, hit, p.pos)
-	{
-		if let Some(press) = &mut doc.input.press {
-			press.no_click = true;
+	// A press on a resizer or an overlay scrollbar moves it and reaches no
+	// element.
+	if primary && !touch {
+		let drag = if let Some((node, grip, local)) = resizer::at(doc, hit, p.pos) {
+			Some(resizer::press(doc, node, grip, local))
+		} else if let Some((node, axis, bar, local)) = scrollbar::at(doc, hit, p.pos) {
+			Some(scrollbar::press(doc, node, axis, bar, local))
+		} else {
+			None
+		};
+		if let Some(drag) = drag {
+			if let Some(press) = &mut doc.input.press {
+				press.no_click = true;
+			}
+			doc.input.drag = Some(drag);
+			update_cursor(doc, p.pos);
+			return true;
 		}
-		doc.input.drag = Some(scrollbar::press(doc, node, axis, bar, local));
-		update_cursor(doc, p.pos);
-		return true;
 	}
 	if primary {
 		focus::pointer_pressed(doc);
@@ -249,10 +256,18 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerIn
 		doc.input.pointer = Some(p.pos);
 		ran = hover(app, hit, &p);
 		let doc: &mut Document = app.ui();
-		if let Some(Drag::Thumb { node, axis, grab }) = doc.input.drag {
-			scrollbar::moved(doc, node, axis, grab, p.pos);
-			update_cursor(doc, p.pos);
-			return true;
+		match doc.input.drag {
+			Some(Drag::Thumb { node, axis, grab }) => {
+				scrollbar::moved(doc, node, axis, grab, p.pos);
+				update_cursor(doc, p.pos);
+				return true;
+			},
+			Some(Drag::Resize { node, axes, grab }) => {
+				resizer::moved(doc, node, axes, grab, p.pos);
+				update_cursor(doc, p.pos);
+				return true;
+			},
+			_ => {},
 		}
 		if doc.input.press.is_none() {
 			let bar = scrollbar::at(doc, hit, p.pos).map(|(node, ..)| node);
@@ -284,7 +299,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerIn
 			Some(Drag::Host { node, origin }) => {
 				host_text::drag_words(app, node, origin, p.pos);
 			},
-			Some(Drag::Thumb { .. }) | None => {},
+			Some(Drag::Thumb { .. } | Drag::Resize { .. }) | None => {},
 		}
 	}
 	if !touch {
@@ -318,7 +333,7 @@ pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInput
 		let root = doc.root();
 		doc.input.moved(root);
 	}
-	if let Some(Drag::Thumb { .. }) = doc.input.drag
+	if let Some(Drag::Thumb { .. } | Drag::Resize { .. }) = doc.input.drag
 		&& doc
 			.input
 			.press
@@ -523,11 +538,25 @@ const fn cursor_of(keyword: Keyword) -> Option<Cursor> {
 	})
 }
 
-/// Recomputes [`super::InputState::cursor`] for the pointer at `pos` (the
-/// explicit capture target decides while it holds the pointer).
+/// Recomputes [`super::InputState::cursor`] for the pointer at `pos`: the
+/// arrow over a held scrollbar, the resize cursor while resizing or over a
+/// resizer, else what the explicit capture target, or the hovered node,
+/// shows.
 pub(super) fn update_cursor(doc: &mut Document, pos: Vec2) {
 	if doc.input.bar.is_some() {
 		doc.input.cursor = Cursor::Default;
+		return;
+	}
+	let resizing = match doc.input.drag {
+		Some(Drag::Resize { axes, .. }) => Some(axes),
+		_ if doc.input.press.is_none() => {
+			let hovered = doc.input.hovered.filter(|&n| doc.contains(n));
+			resizer::at(doc, hovered, pos).map(|(_, grip, _)| grip.axes)
+		},
+		_ => None,
+	};
+	if let Some(axes) = resizing {
+		doc.input.cursor = resizer::cursor(axes);
 		return;
 	}
 	let (node, pseudo) = if let Some(capture) = explicit_capture(doc) {

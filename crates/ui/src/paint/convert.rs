@@ -310,6 +310,32 @@ pub fn overflow_scroll(style: &ComputedStyle) -> [bool; 2] {
 	[scrolls(style.keyword(Property::OverflowX)), scrolls(style.keyword(Property::OverflowY))]
 }
 
+/// The axes `[x, y]` `resize` lets the user resize a scroll container
+/// (`overflow` `hidden`, `auto` or `scroll` along either axis) along by its
+/// resizer, `block` and `inline` mapped through `writing-mode`; neither for
+/// other boxes.
+pub fn resize_axes(style: &ComputedStyle) -> [bool; 2] {
+	let vertical = || style::text_writing_mode(style).is_vertical();
+	let axes = match style.keyword(Property::Resize) {
+		Some(Keyword::Both) => [true, true],
+		Some(Keyword::Horizontal) => [true, false],
+		Some(Keyword::Vertical) => [false, true],
+		Some(Keyword::Inline) => {
+			let v = vertical();
+			[!v, v]
+		},
+		Some(Keyword::Block) => {
+			let v = vertical();
+			[v, !v]
+		},
+		_ => return [false; 2],
+	};
+	let container = [Property::OverflowX, Property::OverflowY]
+		.into_iter()
+		.any(|p| matches!(style.keyword(p), Some(Keyword::Hidden | Keyword::Auto | Keyword::Scroll)));
+	if container { axes } else { [false; 2] }
+}
+
 /// `visibility: hidden | collapse`.
 pub fn hidden(style: &ComputedStyle) -> bool {
 	matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse))

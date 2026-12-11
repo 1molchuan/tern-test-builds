@@ -8,6 +8,10 @@
 //! over [`ScrollbarPolicy::fade_ms`]) and while the pointer is over one's
 //! [`ScrollbarPolicy::grab`] band or drags it. The sizes and times are the
 //! document's [`ScrollbarPolicy`] (its host config's).
+//!
+//! A box whose `resize` takes ([`convert::resize_axes`]) shows a resizer in
+//! the bottom-right corner of its padding box ([`Resizer`]); the thumbs
+//! stop short of it.
 
 use super::{convert, geometry::BoxGeom, look::Look};
 use crate::{
@@ -59,9 +63,44 @@ fn corner_clearance(inset: f32, across: f32, along: f32) -> f32 {
 	along * (1.0 - (1.0 - k * k).sqrt())
 }
 
+/// A box's resizer, in the coordinates of the box geometry it was laid out
+/// from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Resizer {
+	/// The grip: a [`ScrollbarPolicy::grab`]-wide square in the bottom-right
+	/// corner of the padding box, in from a rounded corner far enough to
+	/// clear its curve.
+	pub grip: gfx::Rect,
+	/// Where the pointer takes it: the grip out to the padding box's corner.
+	pub hit:  gfx::Rect,
+	/// The axes `[x, y]` it resizes the box along.
+	pub axes: [bool; 2],
+}
+
+/// The resizer of box `node` laid out over `g`, when its `resize` takes
+/// ([`convert::resize_axes`]).
+pub(super) fn resizer(doc: &Document, node: NodeId, g: &BoxGeom) -> Option<Resizer> {
+	let axes = convert::resize_axes(&doc.node(node).style.computed);
+	if axes == [false; 2] {
+		return None;
+	}
+	let pb = g.padding_box();
+	let size = doc.host.scrollbars.grab;
+	// A rounded corner's curve crosses the corner's diagonal this far in.
+	let radii = g.padding_radii().br;
+	let clear = radii[0].max(radii[1]) * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+	let corner = gfx::Vec2::new(pb.right(), pb.bottom());
+	let reach = size + clear;
+	Some(Resizer {
+		grip: gfx::Rect::new(corner.x - reach, corner.y - reach, size, size),
+		hit: gfx::Rect::new(corner.x - reach, corner.y - reach, reach, reach),
+		axes,
+	})
+}
+
 /// The scrollbars (`[horizontal, vertical]`) of scroll container `node`
 /// laid out over `g`: one per axis it scrolls (`overflow: auto | scroll`)
-/// and overflows. Neither when its scrollbars are
+/// and overflows, clear of its resizer. Neither when its scrollbars are
 /// hidden (`scrollbar-width: none`, `::-webkit-scrollbar { display: none }`).
 pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2] {
 	let n = doc.node(node);
@@ -77,11 +116,14 @@ pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2
 	let hz = sx && l.scroll_width > pb.w + 0.5;
 	let ScrollbarPolicy { thumb: width, inset, grab, .. } = doc.host.scrollbars;
 	let cross = width + inset;
+	// How far from the padding box's bottom-right corner the resizer reaches.
+	let grip = resizer(doc, node, g).map_or(0.0, |r| r.hit.w);
 	let mut out = [None; 2];
 	if v {
 		let start = inset + corner_clearance(inset, corners.tr[0], corners.tr[1]);
 		let other = if hz { cross } else { 0.0 };
-		let end = inset + corner_clearance(inset, corners.br[0], corners.br[1]).max(other);
+		let end =
+			(inset + corner_clearance(inset, corners.br[0], corners.br[1]).max(other)).max(grip);
 		let len = (pb.h - start - end).max(0.0);
 		let thumb = (len * pb.h / l.scroll_height).max(24.0).min(len);
 		let max = l.scroll_height - pb.h;
@@ -100,7 +142,8 @@ pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2
 	if hz {
 		let start = inset + corner_clearance(inset, corners.bl[1], corners.bl[0]);
 		let other = if v { cross } else { 0.0 };
-		let end = inset + corner_clearance(inset, corners.br[1], corners.br[0]).max(other);
+		let end =
+			(inset + corner_clearance(inset, corners.br[1], corners.br[0]).max(other)).max(grip);
 		let len = (pb.w - start - end).max(0.0);
 		let thumb = (len * pb.w / l.scroll_width).max(24.0).min(len);
 		let max = l.scroll_width - pb.w;
@@ -127,4 +170,16 @@ pub fn bars_local(doc: &Document, node: NodeId) -> [Option<Bar>; 2] {
 		return [None; 2];
 	}
 	bars(doc, node, &BoxGeom::of(doc, node, gfx::Vec2::ZERO, gfx::Vec2::ZERO, doc.scale))
+}
+
+/// The resizer of `node` in its border-box local coordinates (see
+/// [`Document::to_local`]), as input hit-tests it; none while it is
+/// `visibility: hidden`.
+pub fn resizer_local(doc: &Document, node: NodeId) -> Option<Resizer> {
+	let n = doc.node(node);
+	let look = Look::of_node(n);
+	if !n.layout.has_box || n.is_text() || !look.resizer() || look.hidden() {
+		return None;
+	}
+	resizer(doc, node, &BoxGeom::of(doc, node, gfx::Vec2::ZERO, gfx::Vec2::ZERO, doc.scale))
 }

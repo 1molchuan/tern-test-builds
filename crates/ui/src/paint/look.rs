@@ -72,6 +72,7 @@ impl Look {
 	const OUTLINE: u32 = 1 << 19;
 	const PERSPECTIVE: u32 = 1 << 16;
 	const POSITIONED: u32 = 1 << 7;
+	const RESIZER: u32 = 1 << 30;
 	const RIM: u32 = 1 << 21;
 	const ROUNDED: u32 = 1 << 20;
 	const SCROLL_X: u32 = 1 << 12;
@@ -239,6 +240,14 @@ impl Look {
 		self.has(Self::RIM)
 	}
 
+	/// Shows a resizer (`resize` on a scroll container,
+	/// [`convert::resize_axes`]): the paint order gives it an item after its
+	/// descendants.
+	#[inline]
+	pub const fn resizer(self) -> bool {
+		self.has(Self::RESIZER)
+	}
+
 	/// Paints a `background-color` or `background-image` layer.
 	#[inline]
 	pub const fn background(self) -> bool {
@@ -334,6 +343,7 @@ impl Look {
 		let outline_info = super::emit::outline(style);
 		let outline = outline_info.is_some();
 		let rim = convert::rim_image(style).is_some();
+		let resizer = convert::resize_axes(style) != [false; 2];
 		let shadows = convert::shadows(style);
 		let has_border = bordered(style);
 		let has_bg_image = super::has_background_image(style);
@@ -341,12 +351,12 @@ impl Look {
 		let ring = mask
 			&& !(shape || translucent || filters || backdrop || blend || composites || clip_path)
 			&& extensions == 0
-			&& !(outline || rim || has_border)
+			&& !(outline || rim || resizer || has_border)
 			&& shadows.is_empty()
 			&& background::gradient_ring(style);
 		let fadable = translucent
 			&& !(shape || filters || backdrop || mask || blend || composites || clip_path)
-			&& !(local_space || extensions != 0 || outline || rim)
+			&& !(local_space || extensions != 0 || outline || rim || resizer)
 			&& shadows.is_empty()
 			&& !has_bg_image
 			&& !background::clips_to_text(style)
@@ -430,6 +440,9 @@ impl Look {
 		}
 		if rim {
 			flags |= Self::RIM;
+		}
+		if resizer {
+			flags |= Self::RESIZER;
 		}
 		if ring {
 			flags |= Self::GRADIENT_RING;

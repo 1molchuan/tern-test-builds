@@ -86,6 +86,7 @@ const GROUPS: &[&[Property]] = {
 			P::Opacity,
 			P::OverflowX,
 			P::OverflowY,
+			P::Resize,
 			P::VerticalAlign,
 			P::UserSelect,
 			P::MixBlendMode,

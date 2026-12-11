@@ -203,6 +203,8 @@ keywords! {
 	NeswResize => "nesw-resize",
 	NwseResize => "nwse-resize",
 	// interaction
+	Horizontal => "horizontal",
+	Vertical => "vertical",
 	All => "all",
 	Contain => "contain",
 	Thin => "thin",

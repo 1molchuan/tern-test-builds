@@ -604,6 +604,7 @@ properties! {
 		Cursor => "cursor", "auto", true, false, None;
 		PointerEvents => "pointer-events", "auto", true, false, None;
 		UserSelect => "user-select", "auto", false, false, None;
+		Resize => "resize", "none", false, false, Paint;
 		Visibility => "visibility", "visible", true, false, Paint;
 		TransitionProperty => "transition-property", "all", false, false, None;
 		TransitionDuration => "transition-duration", "0s", false, false, None;
@@ -2100,6 +2101,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::Cursor => kw(input, CURSOR),
 		P::PointerEvents => kw(input, POINTER_EVENTS),
 		P::UserSelect => kw(input, &[K::Auto, K::None, K::Text, K::All, K::Contain]),
+		P::Resize => kw(input, &[K::None, K::Both, K::Horizontal, K::Vertical, K::Block, K::Inline]),
 		P::Visibility => kw(input, &[K::Visible, K::Hidden, K::Collapse]),
 		P::TransitionProperty => transition_properties(input),
 		P::TransitionDuration | P::TransitionDelay | P::AnimationDuration | P::AnimationDelay => {

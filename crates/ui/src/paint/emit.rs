@@ -2222,11 +2222,8 @@ impl<'a> Emitter<'a> {
 		}
 	}
 
-	/// Paints the overlay scrollbar thumbs of a scroll container: fully while
-	/// the pointer holds its scrollbar ([`crate::input::InputState::bar`]),
-	/// else for a while after its last scroll, fading out.
 	/// Paints what goes over box `node`'s descendants ([`Item::Over`]): its
-	/// rim, then its overlay scrollbar.
+	/// rim, its overlay scrollbar, then its resizer.
 	fn over(&mut self, node: NodeId, origin: Vec2) {
 		let n = self.doc.node(node);
 		let look = Look::of_node(n);
@@ -2237,8 +2234,37 @@ impl<'a> Emitter<'a> {
 		if super::order::scrollable(n, &look) && super::order::wants_scrollbar(n, &look) {
 			self.scrollbar(node, origin);
 		}
+		if look.resizer() && !look.hidden() {
+			self.resizer(node, origin);
+		}
 	}
 
+	/// Paints the resizer grip of box `node`: two short diagonal strokes
+	/// across its bottom-right corner, in its text color.
+	fn resizer(&mut self, node: NodeId, origin: Vec2) {
+		let doc = self.doc;
+		let g = BoxGeom::of(doc, node, origin, self.snap, doc.scale);
+		let Some(r) = scrollbar::resizer(doc, node, &g) else {
+			return;
+		};
+		let color = doc
+			.node(node)
+			.style
+			.computed
+			.color(Property::Color)
+			.fade(0.45);
+		let paint = gfx::Paint::Solid(color);
+		let side = r.grip.w;
+		let corner = Vec2::new(r.grip.right(), r.grip.bottom()) - Vec2::splat(side / 6.0);
+		for len in [side * 0.35, side * 0.7] {
+			let line = [corner - Vec2::new(len, 0.0), corner - Vec2::new(0.0, len)];
+			self.scene.stroke(&line, 1.0, &paint, None, true);
+		}
+	}
+
+	/// Paints the overlay scrollbar thumbs of a scroll container: fully while
+	/// the pointer holds its scrollbar ([`crate::input::InputState::bar`]),
+	/// else for a while after its last scroll, fading out.
 	fn scrollbar(&mut self, node: NodeId, origin: Vec2) {
 		let doc = self.doc;
 		let n = doc.node(node);

@@ -5928,6 +5928,106 @@ fn a_press_on_an_overlay_scrollbar_drags_its_thumb() {
 	assert_eq!(app.ui.input.bar(), None, "released off the band");
 }
 
+/// A laid-out `textarea.t` at the top left: 100×50 content, 4px padding and a
+/// 1px border (a 110×60 border box), styled further by `css`.
+fn resizer_app(css: &str) -> (App, NodeId) {
+	let mut app = app();
+	let sheet = format!(
+		"html,body{{margin:0}}.t{{display:block;width:100px;height:50px;padding:4px;border:1px \
+		 solid}}{css}"
+	);
+	let errors = app.ui.add_sheet("resize.css", &sheet);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let t = el(&mut app, body, Tag::Textarea);
+	app.ui.add_class(t, "t");
+	app.ui.update(0.0);
+	(app, t)
+}
+
+/// Drags from viewport `from` to `to` and releases there.
+fn drag(app: &mut App, from: (f32, f32), to: (f32, f32)) {
+	send_real(app, press_at(from.0, from.1));
+	send_real(app, move_at(to.0, to.1));
+	send_real(app, release_at(to.0, to.1));
+	app.ui.update(16.0);
+}
+
+/// The grip in the padding box's bottom-right corner shows the resize
+/// cursor; dragging it moves the border box's corner with the pointer by
+/// setting the content-box `width` and `height`, and the textarea sees no
+/// press or click.
+#[test]
+fn dragging_a_resizer_moves_the_box_corner_with_the_pointer() {
+	let (mut app, t) = resizer_app(".t{resize:both}");
+	log(&mut app, t, EventKind::PointerDown, "down");
+	log(&mut app, t, EventKind::Click, "click");
+	send_real(&mut app, move_at(50.0, 30.0));
+	assert_eq!(app.ui.input.cursor, Cursor::Text, "over the text");
+	send_real(&mut app, move_at(104.0, 54.0));
+	assert_eq!(app.ui.input.cursor, Cursor::NwseResize, "over the grip");
+
+	send_real(&mut app, press_at(104.0, 54.0));
+	send_real(&mut app, move_at(300.0, 300.0));
+	assert_eq!(app.ui.input.cursor, Cursor::NwseResize, "off the grip while resizing");
+	send_real(&mut app, move_at(134.0, 74.0));
+	send_real(&mut app, release_at(134.0, 74.0));
+	app.ui.update(16.0);
+	let size = app.ui.box_size(t);
+	assert_eq!([size.w, size.h], [140.0, 80.0]);
+	assert!(app.log.is_empty(), "the page saw no press or click: {:?}", app.log);
+}
+
+/// One-axis resizers leave the other size alone, `block` and `inline`
+/// following the writing mode; no size goes below the padding and border
+/// plus the 12px grip.
+#[test]
+fn resizers_keep_to_their_axes_and_a_least_size() {
+	for (css, expected) in [
+		("resize:horizontal", [140.0, 60.0]),
+		("resize:vertical", [110.0, 80.0]),
+		("resize:inline", [140.0, 60.0]),
+		("resize:block", [110.0, 80.0]),
+		("resize:block;writing-mode:vertical-rl", [140.0, 60.0]),
+	] {
+		let (mut app, t) = resizer_app(&format!(".t{{{css}}}"));
+		drag(&mut app, (104.0, 54.0), (134.0, 74.0));
+		let size = app.ui.box_size(t);
+		assert_eq!([size.w, size.h], expected, "{css}");
+	}
+	let (mut app, t) = resizer_app(".t{resize:both}");
+	drag(&mut app, (104.0, 54.0), (0.0, 0.0));
+	let size = app.ui.box_size(t);
+	assert_eq!([size.w, size.h], [22.0, 22.0], "10px of padding and border plus the grip");
+}
+
+/// Under `zoom`, the corner still follows the pointer in window px while
+/// the sizes written are the element's own px.
+#[test]
+fn a_zoomed_resizer_follows_the_pointer() {
+	let (mut app, t) = resizer_app(".t{resize:both;zoom:2;box-sizing:border-box}");
+	// A 100×50 border box at zoom 2: 200×100 window px, grip by (198, 98).
+	drag(&mut app, (192.0, 92.0), (222.0, 112.0));
+	let size = app.ui.box_size(t);
+	assert_eq!([size.w, size.h], [230.0, 120.0]);
+}
+
+/// Textareas don't resize unless a sheet says so, and `resize` takes only on
+/// a scroll container: elsewhere the corner press reaches the element.
+#[test]
+fn resize_takes_only_where_set_on_a_scroll_container() {
+	for css in ["", ".t{resize:both;overflow:visible}"] {
+		let (mut app, t) = resizer_app(css);
+		log(&mut app, t, EventKind::PointerDown, "down");
+		send_real(&mut app, move_at(104.0, 54.0));
+		assert_eq!(app.ui.input.cursor, Cursor::Text, "{css:?}");
+		drag(&mut app, (104.0, 54.0), (134.0, 74.0));
+		let size = app.ui.box_size(t);
+		assert_eq!([size.w, size.h], [110.0, 60.0], "{css:?}");
+		assert_eq!(app.log, ["down"], "{css:?}");
+	}
+}
+
 /// Dragging a selection past the edge of a horizontal scroller scrolls it
 /// on every frame, and the selection follows into the text scrolled in;
 /// back inside, it stops.

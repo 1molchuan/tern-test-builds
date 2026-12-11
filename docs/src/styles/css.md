@@ -603,6 +603,7 @@ the native glyph outline property is `-webkit-text-stroke`.
 | `cursor` | CSS UI keywords: `auto` `default` `none` `pointer` `text` `grab` `grabbing` `zoom-in` `zoom-out` `crosshair` `move` `not-allowed` `wait` `progress` `help` `context-menu` `cell` `vertical-text` `alias` `copy` `no-drop` `all-scroll` `col-resize` `row-resize` `n-resize` `e-resize` `s-resize` `w-resize` `ne-resize` `nw-resize` `se-resize` `sw-resize` `ew-resize` `ns-resize` `nesw-resize` `nwse-resize` (no `url()`) | `auto` | yes | no |
 | `pointer-events` | `auto` `none` `all` `visible` `-stencil-wheel`; SVG also distinguishes `visiblePainted` `visibleFill` `visibleStroke` `painted` `fill` `stroke` `bounding-box` | `auto` | yes | no |
 | `user-select` | `auto` `none` `text` `all` `contain` | `auto` | no | no |
+| `resize` | `none` `both` `horizontal` `vertical` `block` `inline`: a scroll container (`overflow` `hidden`, `auto` or `scroll`) shows a grip in its bottom-right corner; dragging it sets the element's inline `width` and `height` along those axes. Text areas don't resize unless a sheet sets it | `none` | no | no |
 | `touch-action` | `auto` `none` `manipulation` \| any of `pan-x` `pan-y` `pinch-zoom` | `auto` | no | no |
 | `scrollbar-width` | `auto` `thin` `none` | `auto` | no | no |
 | `scrollbar-color` | `auto` \| `<color> <color>` (thumb, track) | `auto` | yes | no |

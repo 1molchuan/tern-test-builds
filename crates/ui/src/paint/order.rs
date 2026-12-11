@@ -2286,10 +2286,10 @@ impl Plan {
 	}
 
 	/// Whether box `node` (`n`, looking like `look`) takes an [`Item::Over`]:
-	/// it has a rim or shows an overlay scrollbar.
+	/// it has a rim or a resizer, or shows an overlay scrollbar.
 	fn over(&mut self, node: NodeId, n: &Node, look: &Look) -> bool {
 		// Always ask, so the scrollbar decision is recorded.
-		self.scrollbar(node, n, look) || look.rim()
+		self.scrollbar(node, n, look) || look.rim() || look.resizer()
 	}
 
 	/// Whether box `node` (`n`, looking like `look`) shows an overlay
@@ -2334,9 +2334,9 @@ impl Plan {
 		}
 	}
 
-	/// Paints the rim and overlay scrollbar of box `node` (geometry `geo`, no
-	/// stacking context), whose walk deferred the entries from `from` on:
-	/// right after the last of them that paints over its in-flow content
+	/// Paints the rim, overlay scrollbar and resizer of box `node` (geometry
+	/// `geo`, no stacking context), whose walk deferred the entries from `from`
+	/// on: right after the last of them that paints over its in-flow content
 	/// (`z-index` ≥ 0), or else at the end of its run in `target`.
 	fn bar(&mut self, lists: &mut Lists, target: Target, node: NodeId, geo: u32, from: u32) {
 		let over = self.escapes[from as usize..]

@@ -103,6 +103,7 @@ mod kinetic;
 mod momentum;
 mod pointer;
 mod region;
+mod resizer;
 pub(crate) mod scroll;
 mod scrollbar;
 mod select;
@@ -1324,8 +1325,8 @@ enum Unit {
 	Paragraph,
 }
 
-/// A primary-button pointer drag: extending a selection or moving a
-/// scrollbar thumb.
+/// A primary-button pointer drag: extending a selection, moving a scrollbar
+/// thumb or resizing a box.
 #[derive(Clone, Copy, Debug)]
 enum Drag {
 	/// Selecting inside text field `node`; `origin` is the initially selected
@@ -1366,6 +1367,16 @@ enum Drag {
 		axis: usize,
 		/// Where along the thumb the pointer holds it.
 		grab: f32,
+	},
+	/// Resizing box `node` by its resizer (`resize`) along `axes` (`[x, y]`).
+	Resize {
+		/// The box.
+		node: NodeId,
+		/// The axes it resizes along.
+		axes: [bool; 2],
+		/// The pointer's offset from the box's bottom-right border corner,
+		/// window px, as it pressed.
+		grab: gfx::Vec2,
 	},
 }
 
