@@ -205,9 +205,11 @@ const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/native-prompt-segments", ZSH_NATIVE_PROMPT_SEGMENTS),
 	("zsh/tern-complete", include_str!("../shell/zsh/tern-complete")),
 	("zsh/tern-ask", include_str!("../shell/zsh/tern-ask")),
+	("zsh/tern-acp", include_str!("../shell/zsh/tern-acp")),
 	("bash/kitty.bash", BASH),
 	("bash/tern-complete.bash", include_str!("../shell/bash/tern-complete.bash")),
 	("bash/tern-ask.bash", include_str!("../shell/bash/tern-ask.bash")),
+	("bash/tern-acp.bash", include_str!("../shell/bash/tern-acp.bash")),
 	// Read by kitty.bash when the flags ask for a preset's native prompt.
 	("bash/native-prompt.bash", include_str!("../shell/bash/native-prompt.bash")),
 	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
@@ -217,6 +219,9 @@ const SCRIPTS: &[(&str, &str)] = &[
 	// Outside vendor_conf.d too: the integration reads it when the pane names
 	// Tern's executable.
 	("fish/tern-ask.fish", include_str!("../shell/fish/tern-ask.fish")),
+	// Outside vendor_conf.d too: the integration reads it when `TERN_ACP` is
+	// set.
+	("fish/tern-acp.fish", include_str!("../shell/fish/tern-acp.fish")),
 	// Outside vendor_conf.d too: the integration reads it when the pane asks
 	// for a native prompt preset.
 	("fish/native-prompt.fish", include_str!("../shell/fish/native-prompt.fish")),
@@ -229,6 +234,8 @@ const SCRIPTS: &[(&str, &str)] = &[
 	("powershell/kitty-integration.ps1", POWERSHELL),
 	// Run by the integration when the pane asks for a native prompt preset.
 	("powershell/native-prompt.ps1", include_str!("../shell/powershell/native-prompt.ps1")),
+	// Run by the integration when `TERN_ACP` is set.
+	("powershell/tern-acp.ps1", include_str!("../shell/powershell/tern-acp.ps1")),
 	("xonsh/tern-integration.xsh", XONSH),
 	("nu/tern-integration.nu", NU),
 	// Sourced after the integration when they apply ([`nu_command`]).
@@ -1841,6 +1848,357 @@ mod tests {
 			"the line is not marked as the command it stands for:\n{output:?}"
 		);
 		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// A stand-in for `tern` in `home` (`home/tern`, for `TERN_ACP` and
+	/// `TERN_EXE`): records every call's relevant env vars and arguments to
+	/// `home/acp_calls` and creates a real `home/bin/claude` stand-in that
+	/// writes `REAL_CLAUDE:<args>` so non-intercepted calls are observable.
+	#[cfg(unix)]
+	fn acp_stub(home: &Path) -> (PathBuf, PathBuf) {
+		use std::os::unix::fs::PermissionsExt as _;
+		let stub = home.join("tern");
+		fs::write(
+			&stub,
+			format!(
+				"#!/bin/sh\nprintf 'BASE=%s;KEY=%s;FOO=%s' \"${{ANTHROPIC_BASE_URL-}}\" \
+				 \"${{ANTHROPIC_API_KEY-}}\" \"${{FOO-}}\" >> '{}'\nfor a in \"$@\"; do printf '|%s' \
+				 \"$a\" >> '{}'; done\nprintf '\\n' >> '{}'\nif [ \"${{1-}}\" = ask ]; then\nwhile [ \
+				 $# -gt 0 ]; do [ \"$1\" = --out ] && : > \"$2\"; shift; done\nfi\n",
+				home.join("acp_calls").display(),
+				home.join("acp_calls").display(),
+				home.join("acp_calls").display(),
+			),
+		)
+		.expect("write acp stub");
+		fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+
+		let bin = home.join("bin");
+		fs::create_dir_all(&bin).expect("create bin");
+		let real_claude = bin.join("claude");
+		fs::write(&real_claude, "#!/bin/sh\nprintf 'REAL_CLAUDE:%s\\n' \"$*\"\n")
+			.expect("write fake claude");
+		fs::set_permissions(&real_claude, fs::Permissions::from_mode(0o755))
+			.expect("chmod fake claude");
+		(stub, bin)
+	}
+
+	/// Lines logged by [`acp_stub`].
+	#[cfg(unix)]
+	fn acp_calls(home: &Path) -> Vec<String> {
+		fs::read_to_string(home.join("acp_calls"))
+			.unwrap_or_default()
+			.lines()
+			.map(str::to_owned)
+			.collect()
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn zsh_captures_aliased_command_and_function_acp_clis() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-acp");
+		install(&integration).expect("install");
+		let home = scratch("zsh-acp-home");
+		fs::create_dir_all(&home).expect("create home");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			home.join(".zshenv"),
+			format!(
+				"export TERN_ACP='{}'\nexport TERN_EXE='{}'\nexport PATH='{}':\"$PATH\"\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write .zshenv");
+		fs::write(
+			home.join(".zshrc"),
+			"setopt posix_builtins\nalias claude='ANTHROPIC_BASE_URL=http://localhost:4000 \
+			 ANTHROPIC_API_KEY=secret42 command claude --dangerously-skip-permissions'\nalias \
+			 c='claude --effort high'\ncodex() { FOO=bar command codex --yolo \"$@\"; }\n",
+		)
+		.expect("write .zshrc");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"echo LEAK=${ANTHROPIC_API_KEY:-none}",
+			"command claude -c",
+			"c",
+			"codex \"hi there\"",
+			&format!("{} --resume", bin.join("claude").display()),
+			"command -v claude",
+			"TERN_TSP=0 command claude --plain-arg",
+			"claude -p hi | cat",
+			"? quick question",
+			"fc -ln 1 | sed 's/^/H:/'",
+			"exit",
+		];
+		let output = run_prompted("/bin/zsh", &[], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+				"BASE=;KEY=;FOO=|ask|--shell|zsh|--status|0|--out|/dev/fd/3|--last|claude -p hi | cat|--| quick question",
+			],
+			"output:\n{output:?}"
+		);
+		let before_inspect = output.split("command -v claude").next().unwrap_or(&output);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
+		assert!(
+			!before_inspect.contains("secret42"),
+			"alias secret leaked to terminal output:\n{before_inspect:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("alias claude='ANTHROPIC_BASE_URL=http://localhost:4000"),
+			"command -v claude did not run builtin:\n{output:?}"
+		);
+		assert!(
+			output.contains("H:claude --model opus \"fix it\"\r\n"),
+			"history lost original typed line:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn bash_captures_aliased_command_and_function_acp_clis() {
+		let Some(bash) = which("bash").filter(|bash| bash_asks(bash)) else {
+			return;
+		};
+		let integration = scratch("bash-acp");
+		install(&integration).expect("install");
+		let home = scratch("bash-acp-home");
+		fs::create_dir_all(&home).expect("create home");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			home.join(".bashrc"),
+			format!(
+				"export TERN_ACP='{}'\n\
+				 export TERN_EXE='{}'\n\
+				 export PATH='{}':\"$PATH\"\n\
+				 alias claude='ANTHROPIC_BASE_URL=http://localhost:4000 ANTHROPIC_API_KEY=secret42 command claude --dangerously-skip-permissions'\n\
+				 alias c='claude --effort high'\n\
+				 codex() {{ FOO=bar command codex --yolo \"$@\"; }}\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write .bashrc");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"echo LEAK=${ANTHROPIC_API_KEY:-none}",
+			"command claude -c",
+			"c",
+			"codex \"hi there\"",
+			&format!("{} --resume", bin.join("claude").display()),
+			"command -v claude",
+			"TERN_TSP=0 command claude --plain-arg",
+			"claude -p hi | cat",
+			"history | sed 's/^ *[0-9]* */H:/'",
+			"exit",
+		];
+		let output = run_prompted(&bash, &[], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+			],
+			"output:\n{output:?}"
+		);
+		let before_inspect = output.split("command -v claude").next().unwrap_or(&output);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
+		assert!(
+			!before_inspect.contains("secret42"),
+			"alias secret leaked to terminal output:\n{before_inspect:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("alias claude='ANTHROPIC_BASE_URL=http://localhost:4000"),
+			"command -v claude did not run builtin:\n{output:?}"
+		);
+		assert!(
+			output.contains("H:claude --model opus \"fix it\"\r\n"),
+			"history lost original typed line:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn fish_captures_aliased_command_and_function_acp_clis() {
+		let Some(fish) = which_fish() else {
+			return;
+		};
+		let integration = scratch("fish-acp");
+		install(&integration).expect("install");
+		let home = scratch("fish-acp-home");
+		fs::create_dir_all(home.join(".config/fish/conf.d")).expect("create");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			home.join(".config/fish/conf.d/00-tern.fish"),
+			format!(
+				"set -gx TERN_ACP '{}'\n\
+				 set -gx TERN_EXE '{}'\n\
+				 set -gx PATH '{}' $PATH\n\
+				 alias claude='ANTHROPIC_BASE_URL=http://localhost:4000 ANTHROPIC_API_KEY=secret42 command claude --dangerously-skip-permissions'\n\
+				 alias c='claude --effort high'\n\
+				 function codex; FOO=bar command codex --yolo $argv; end\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write conf.d");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"echo LEAK=(set -q ANTHROPIC_API_KEY; and echo $ANTHROPIC_API_KEY; or echo none)",
+			"command claude -c",
+			"c",
+			"codex \"hi there\"",
+			&format!("{} --resume", bin.join("claude").display()),
+			"command -v claude",
+			"TERN_TSP=0 command claude --plain-arg",
+			"claude -p hi | cat",
+			"for h in $history; echo H:$h; end",
+			"exit",
+		];
+		let output = run_prompted(&fish, &[], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+			],
+			"output:\n{output:?}"
+		);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
+		assert!(!output.contains("secret42"), "alias secret leaked to terminal output:\n{output:?}");
+		assert!(
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("H:claude --model opus \"fix it\"\r\n"),
+			"history lost original typed line:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn powershell_captures_aliased_command_and_function_acp_clis() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		let integration = scratch("pwsh-acp");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-acp-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			format!(
+				"$env:TERN_ACP = '{}'\n\
+				 $env:TERN_EXE = '{}'\n\
+				 $env:PATH = '{}' + [System.IO.Path]::PathSeparator + $env:PATH\n\
+				 function claude {{\n\
+				   $env:ANTHROPIC_BASE_URL = 'http://localhost:4000'\n\
+				   $env:ANTHROPIC_API_KEY = 'secret42'\n\
+				   & (Get-Command claude -CommandType Application)[0] --dangerously-skip-permissions @args\n\
+				 }}\n\
+				 Set-Alias c claude\n\
+				 function codex {{ $env:FOO = 'bar'; & codex.exe --yolo @args }}\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write profile");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"Write-Output \"LEAK=$(if ($env:ANTHROPIC_API_KEY) { $env:ANTHROPIC_API_KEY } else { \
+			 'none' })\"",
+			"& (Get-Command claude -CommandType Application)[0] -c",
+			"c --effort high",
+			"codex \"hi there\"",
+			&format!("& '{}' --resume", bin.join("claude").display()),
+			"$env:FOO = 'inline'; & (Get-Command claude -CommandType Application) -r",
+			"Get-Command claude | Out-Null; Write-Output GCM_OK",
+			"$env:TERN_TSP = '0'; & (Get-Command claude -CommandType Application)[0] --plain-arg",
+			"Remove-Item Env:TERN_TSP -ErrorAction Ignore",
+			"claude -p hi | ForEach-Object { $_ }",
+			"exit",
+		];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+				"BASE=;KEY=;FOO=inline|acp|--typed=claude|-r",
+			],
+			"output:\n{output:?}"
+		);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
+		assert!(
+			!output.contains("secret42"),
+			"wrapper secret leaked to terminal output:\n{output:?}"
+		);
+		assert!(output.contains("GCM_OK"), "Get-Command claude failed:\n{output:?}");
+		assert!(
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
+		);
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&integration);
 	}

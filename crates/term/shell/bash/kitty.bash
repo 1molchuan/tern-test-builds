@@ -798,6 +798,10 @@ fi
 # A line that starts with `?` asks omp: see tern-ask.bash, next to this file.
 [[ -z ${TERN_EXE-} || ! -r ${BASH_SOURCE[0]%/*}/tern-ask.bash ]] ||
 	builtin source "${BASH_SOURCE[0]%/*}/tern-ask.bash"
+# Typed ACP CLIs (including aliases, `command`, wrapper functions and paths):
+# see tern-acp.bash, next to this file.
+[[ -z ${TERN_ACP-} || ! -r ${BASH_SOURCE[0]%/*}/tern-acp.bash ]] ||
+	builtin source "${BASH_SOURCE[0]%/*}/tern-acp.bash"
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this
 # file. It edits the line readline holds, which a key's command can from bash 4
 # on: an older bash (macOS's is 3.2) keeps its own completion.

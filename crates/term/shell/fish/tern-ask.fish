@@ -27,6 +27,10 @@ end
 function __tern_ask_enter --description "Holds a ? line for __tern_ask_run, or runs any other"
 	set --local line (commandline | string collect)
 	if not string match -qr '^\s*\?' -- $line
+		if functions -q __tern_acp_enter
+			__tern_acp_enter
+			return
+		end
 		commandline -f execute
 		return
 	end
@@ -35,7 +39,10 @@ function __tern_ask_enter --description "Holds a ? line for __tern_ask_run, or r
 end
 
 function __tern_ask_run --description "Asks omp the ? line __tern_ask_enter held"
-	set -q __tern_ask_line; or return
+	if not set -q __tern_ask_line
+		functions -q __tern_acp_run; and __tern_acp_run
+		return
+	end
 	set --local line $__tern_ask_line
 	set --erase __tern_ask_line
 	# The last command run: the newest entry that isn't a question.

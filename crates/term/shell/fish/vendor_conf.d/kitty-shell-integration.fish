@@ -368,5 +368,8 @@ end
 
 # A line that starts with `?` asks omp: see ../tern-ask.fish.
 test -n "$TERN_EXE"; and source (status dirname)/../tern-ask.fish
+# Typed ACP CLIs (including aliases, `command`, wrapper functions and paths):
+# see ../tern-acp.fish.
+test -n "$TERN_ACP"; and source (status dirname)/../tern-acp.fish
 # Tab opens Tern's native completion list: see ../tern-complete.fish.
 test "$TERN_COMPLETE" = 1; and source (status dirname)/../tern-complete.fish

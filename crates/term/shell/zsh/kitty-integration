@@ -404,6 +404,11 @@ _ksi_precmd() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	# A `?` line asks omp now, as the command it stands for (see tern-ask).
 	(( ! ${+_tern_ask_line} )) || { _tern_ask $code; code=$? }
+	# A rewritten ACP CLI ran at the start of precmd (see tern-acp).
+	if (( ${+_tern_acp_status} )); then
+		code=$_tern_acp_status
+		'builtin' 'unset' _tern_acp_status
+	fi
 	[[ -z ${_ksi_path_prepend-} ]] || _ksi_path_first
 	# `tern` completes through _ksi_tern once compinit has run (at any prompt:
 	# a plugin manager may run it late, or again), unless something else
@@ -540,6 +545,10 @@ fi
 # A line that starts with `?` asks omp: see tern-ask, next to this file.
 [[ -z ${TERN_EXE-} || ! -r "${${(%):-%x}:A:h}/tern-ask" ]] ||
 	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-ask"
+# Typed ACP CLIs (including aliases, `command`, wrapper functions and paths):
+# see tern-acp, next to this file.
+[[ -z ${TERN_ACP-} || ! -r "${${(%):-%x}:A:h}/tern-acp" ]] ||
+	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-acp"
 # Tab opens Tern's native completion list: see tern-complete, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r "${${(%):-%x}:A:h}/tern-complete" ]] ||
 	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-complete"

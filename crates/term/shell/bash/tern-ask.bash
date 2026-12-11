@@ -25,6 +25,10 @@
 # Enter's first half: a `?` line is answered here, any other goes on.
 __tern_ask_enter() {
 	if [[ ! $READLINE_LINE =~ ^[[:space:]]*\? ]]; then
+		if builtin declare -F __tern_acp_enter > /dev/null; then
+			__tern_acp_enter
+			return $?
+		fi
 		builtin bind '"\C-x\C-_r": accept-line'
 		return 0
 	fi

@@ -1,4 +1,4 @@
-# The PowerShell half of the terminal's shell integration, for Windows
+﻿# The PowerShell half of the terminal's shell integration, for Windows
 # PowerShell 5.1 and PowerShell 7 (pwsh) on any system.
 #
 # The terminal starts PowerShell with `-NoExit -Command`, naming this file in
@@ -89,12 +89,18 @@ $global:__ksi = @{
 	sshScript = $null
 	# One-time file holding OSC 7577 resume argv lines.
 	resumeFile = "$env:TERN_RESUME_FILE"
+	# ACP CLI capture script and stashed command for `__ksi_acp_run`.
+	acpScript = $null
+	acpCmd  = $null
+	acpLast = $null
 }
 # Set here, not in the literal: Windows PowerShell 5.1 cannot parse an entry
 # whose value is an `if` without `else` when another entry follows.
 if ($env:KITTY_POWERSHELL_SCRIPT) {
 	$global:__ksi.script = [System.IO.Path]::Combine(
 		[System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), 'native-prompt.ps1')
+	$global:__ksi.acpScript = [System.IO.Path]::Combine(
+		[System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), 'tern-acp.ps1')
 	$global:__ksi.sshScript = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine(
 		[System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), '..', 'ssh', 'ssh.sh'))
 }
@@ -254,6 +260,15 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 				if ($global:__ksi.cursor) { $out += "$([char]27)[2 q" }
 				[Console]::Write($out)
 			} catch {}
+			if ($env:TERN_ACP -and (Get-Command __ksi_acp_resolve -CommandType Function -ErrorAction SilentlyContinue)) {
+				$acp = $null
+				try { $acp = __ksi_acp_resolve $line } catch {}
+				if ($acp) {
+					$global:__ksi.acpCmd = $acp
+					$global:__ksi.acpLast = $line
+					return '__ksi_acp_run'
+				}
+			}
 		}
 		$line
 	}
@@ -286,6 +301,7 @@ function global:__ksi_ask([string] $line) {
 		$readline::SetCursorPosition($line.Length)
 	}
 	$last = (Get-History -Count 1).CommandLine
+	if ($last -eq '__ksi_acp_run' -and $global:__ksi.acpLast) { $last = $global:__ksi.acpLast }
 	$out = [System.IO.Path]::GetTempFileName()
 	$head += "`r`n"
 	if ($global:__ksi.marks) { $head += __ksi_osc ('133;C;cmdline_url=' + [Uri]::EscapeDataString($line)) }
@@ -407,6 +423,9 @@ if (`$env:TERN_ACP -and (Get-Command `$env:TERN_ACP -CommandType Application -Er
 	& (Get-Command '$cli' -CommandType Application -ErrorAction Stop)[0] @args
 }
 "@))
+	}
+	if ($global:__ksi.acpScript -and [System.IO.File]::Exists($global:__ksi.acpScript)) {
+		& ([scriptblock]::Create([System.IO.File]::ReadAllText($global:__ksi.acpScript)))
 	}
 }
 
