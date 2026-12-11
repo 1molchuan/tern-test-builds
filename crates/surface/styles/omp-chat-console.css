@@ -2103,7 +2103,11 @@
 	background: var(--cn-box);
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
+/* edge to edge with the prompt's box under it, its text on the transcript's */
 .sf-chat-console .sf-row[data-role='omp.errorBanner'] {
+	box-sizing: border-box;
+	width: calc(min(100%, 1040px) - var(--cn-gut) + 12px);
+	margin: 0 0 6px calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut) - 12px);
 	gap: var(--sf-cw);
 	border-radius: 0;
 	background: linear-gradient(90deg, rgb(from var(--sf-bad) r g b/8%), transparent 70%);

@@ -807,7 +807,8 @@
 		.sf-col[data-role='omp.queue'],
 		.sf-row[data-role='omp.hud'],
 		.sf-col[data-role='omp.tray'],
-		.sf-row[data-role='omp.track']
+		.sf-row[data-role='omp.track'],
+		.sf-row[data-role='omp.errorBanner']
 	),
 .sf-chat-reader.sf-dock > .sf-col[data-role='omp.hud.status'] {
 	align-self: center;

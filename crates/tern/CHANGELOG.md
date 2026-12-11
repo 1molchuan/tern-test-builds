@@ -100,6 +100,7 @@ versions (`src/changelog.rs`).
 - Inline code too long for its line in a reply flows on from the text before it and wraps like the words around it, instead of dropping to a line of its own and filling a block
 - A file mentioned with `@` in a chat (`@src/app.rs`) opens when clicked instead of reporting the file not found
 - A subagent's chat in omp no longer opens at its top, runs edge to edge and stops short of the composer: it reads like the main chat, from its latest message
+- omp's error banner over the composer lines up with the composer instead of stretching across the whole pane
 
 #### macOS
 
