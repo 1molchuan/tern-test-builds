@@ -81,21 +81,11 @@ impl Results {
 		}
 	}
 
-	/// Forgets the results.
-	pub fn clear(&mut self) {
-		*self = Self::None;
-	}
-
 	/// Shows `sql`'s rows through `source`.
-	pub fn start_query(&mut self, db: &dyn Engine, source: Source, sql: String) {
+	pub fn start_query(db: &dyn Engine, source: Source, sql: String) -> Self {
 		let mut model = Box::new(QueryModel::new());
 		model.start(db, source, false);
-		*self = Self::Query { model, sql };
-	}
-
-	/// Shows rows a statement returned.
-	pub fn set_rows(&mut self, rows: Rows) {
-		*self = Self::Rows(rows);
+		Self::Query { model, sql }
 	}
 
 	/// The rows shown (the count when known).
@@ -166,6 +156,9 @@ pub struct Message {
 	pub error: bool,
 }
 
+/// A tab and a particular result in it. A page does not change this key.
+type ResultKey = (u32, u64);
+
 /// The results and message panes.
 pub struct Pane {
 	/// `.sq-x-res`.
@@ -180,11 +173,14 @@ pub struct Pane {
 	pub grid:     Grid,
 	/// The message text.
 	msg:          NodeId,
-	/// What the panes last showed: the tab, the rows' sequence, the
-	/// message. `None`: show again.
-	pub shown:    Option<(u32, u64, bool, Message)>,
-	/// The run whose columns were fitted (tab and the results' identity).
-	fitted:       Option<(u32, usize)>,
+	/// The mounted result, page sequence, and cell format.
+	shown:        Option<(ResultKey, u64)>,
+	display:      Display,
+	/// The message shown, and whether to tint errors.
+	message:      Message,
+	errors:       bool,
+	/// The result whose columns were fitted.
+	fitted:       Option<ResultKey>,
 }
 
 /// Mounts the results into `top` and the messages into `bottom` for
@@ -228,6 +224,9 @@ pub fn mount(ui: &mut Ui<Tern>, top: NodeId, bottom: NodeId, id: u64) -> Pane {
 		grid,
 		msg: m.text,
 		shown: None,
+		display: Display::default(),
+		message: Message::default(),
+		errors: false,
 		fitted: None,
 	}
 }
@@ -405,17 +404,40 @@ pub fn sync(
 	view: &mut SqliteView,
 	settings: &crate::settings::sqlite::SqliteSettings,
 ) {
-	let display = Display::of(settings);
 	let SqliteView { db, execute, .. } = view;
 	let super::ExecuteView { res, tabs, current, .. } = execute;
 	let Some(tab) = tabs.get_mut(*current) else {
 		return;
 	};
-	let shown = (tab.key, tab.results.seq(), tab.results.has_rows(), tab.message.clone());
-	if res.shown.as_ref() == Some(&shown) {
+	if let Results::Query { model, .. } = &mut tab.results {
+		if let Some(db) = db.as_deref() {
+			model.sync_paging(db, settings);
+		}
+		model.take_thumbs(ui);
+	}
+	if res.message != tab.message || res.errors != settings.error_indicators {
+		res.message.clone_from(&tab.message);
+		res.errors = settings.error_indicators;
+		ui.set_text(res.msg, &res.message.text);
+		ui.toggle_class(res.msg_root, "error", res.message.error && res.errors);
+		ui.toggle_class(res.msg_root, "ok", !res.message.text.is_empty() && !res.message.error);
+	}
+	let result = (tab.key, tab.result_version);
+	let shown = (result, tab.results.seq());
+	let format_changed = !res.display.matches(settings);
+	if !format_changed
+		&& res.shown == Some(shown)
+		&& !tab
+			.results
+			.query()
+			.is_some_and(QueryModel::grid_invalidated)
+	{
 		return;
 	}
-	res.shown = Some(shown);
+	let same_grid = !format_changed && res.shown.is_some_and(|(key, _)| key == result);
+	if format_changed {
+		res.display = Display::of(settings);
+	}
 	let _span = tracing::trace_span!("execute_results_sync").entered();
 	let has = tab.results.has_rows();
 	ui.toggle_class(res.root, "has", has);
@@ -426,37 +448,34 @@ pub fn sync(
 		ui.set_attr(res.save, "disabled", "");
 	}
 	ui.toggle_class(res.save, "dis", !has);
-	let identity = match &tab.results {
-		Results::Query { model, .. } => std::ptr::from_ref::<QueryModel>(model.as_ref()).addr(),
-		Results::Rows(rows) => std::ptr::from_ref::<Rows>(rows).addr(),
-		Results::None => 0,
-	};
-	let fit = has && res.fitted != Some((tab.key, identity)) && !tab.results.columns().is_empty();
+	let fit = has && res.fitted != Some(result) && !tab.results.columns().is_empty();
 	match &mut tab.results {
 		Results::Query { model, .. } => {
-			model.take_thumbs(ui);
-			let mut m = Plain { model, db: db.as_deref(), display: &display };
-			res.grid.refresh(ui, &mut m);
+			let damage = model.take_grid_rows();
+			let mut m = Plain { model, db: db.as_deref(), display: &res.display };
+			if same_grid && let Some(rows) = damage {
+				res.grid.refresh_rows(ui, &mut m, &rows);
+			} else {
+				res.grid.refresh(ui, &mut m);
+			}
 			if fit && m.model.first_page().is_some() {
 				res.grid.fit_all(ui, &mut m);
-				res.fitted = Some((tab.key, identity));
+				res.fitted = Some(result);
 			}
 		},
 		Results::Rows(rows) => {
-			let mut m = Fixed { rows, display: &display };
+			let mut m = Fixed { rows, display: &res.display };
 			res.grid.refresh(ui, &mut m);
 			if fit {
 				res.grid.fit_all(ui, &mut m);
-				res.fitted = Some((tab.key, identity));
+				res.fitted = Some(result);
 			}
 		},
 		Results::None => {
 			res.grid.refresh(ui, &mut Empty);
 		},
 	}
-	ui.set_text(res.msg, &tab.message.text);
-	ui.toggle_class(res.msg_root, "error", tab.message.error && settings.error_indicators);
-	ui.toggle_class(res.msg_root, "ok", !tab.message.text.is_empty() && !tab.message.error);
+	res.shown = Some(shown);
 }
 
 /// The results' head count: `25 rows`, a partial count while counting,
@@ -481,12 +500,20 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
+	let visible = view
+		.shown
+		.as_ref()
+		.is_some_and(|s| s.area == super::super::Area::Execute);
 	let SqliteView { db, execute, inbox, .. } = view;
 	let mut landed = false;
-	for tab in &mut execute.tabs {
-		if let Results::Query { model, .. } = &mut tab.results
-			&& model.poll(inbox)
-		{
+	for (i, tab) in execute.tabs.iter_mut().enumerate() {
+		let Results::Query { model, .. } = &mut tab.results else {
+			continue;
+		};
+		if !visible || i != execute.current {
+			model.invalidate_grid();
+		}
+		if model.poll(inbox) {
 			landed = true;
 			if let Some(db) = db.as_deref() {
 				model.follow_up(db);
@@ -495,7 +522,6 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	}
 	if landed {
 		tracing::trace!(block = id, "execute result pages landed");
-		execute.res.shown = None;
 	}
 	landed
 }

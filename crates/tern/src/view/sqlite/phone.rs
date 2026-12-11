@@ -171,6 +171,8 @@ pub struct PhoneView {
 	pub edits:      Edits,
 	/// The edited cells' tint, while any wait.
 	pub tint:       Option<Tint>,
+	/// Edits changed since the grid last painted their tint.
+	tint_dirty:     bool,
 	/// The new record's values while its page shows.
 	pub draft:      Option<Draft>,
 	/// Tables whose columns before the first text one show (Columns): by
@@ -208,6 +210,7 @@ pub fn mount(
 		rows:       Vec::new(),
 		edits:      Edits::default(),
 		tint:       None,
+		tint_dirty: false,
 		draft:      None,
 		lead_shown: Vec::new(),
 		sheets:     sheets::Sheets::default(),
@@ -225,11 +228,6 @@ pub fn sync(
 	if !view.is_open() {
 		return;
 	}
-	if view.phone.edits.list.is_empty() {
-		view.phone.tint = None;
-	} else if view.phone.tint.is_none() {
-		view.phone.tint = tint_of(ui, view);
-	}
 	match block.area {
 		Area::Structure => db::sync(ui, view),
 		Area::Browse => {
@@ -243,9 +241,24 @@ pub fn sync(
 
 /// The edited cells' look (the warn tone's tint and ink) and which they
 /// are.
-fn tint_of(ui: &Ui<Tern>, view: &SqliteView) -> Option<Tint> {
-	let warn = ui.node(view.root).style().computed.var_color("--warn")?;
-	Some(Tint {
+pub(super) fn sync_tint(ui: &Ui<Tern>, view: &mut SqliteView) -> bool {
+	let dirty = std::mem::take(&mut view.phone.tint_dirty);
+	let warn = (view.phone.on && !view.phone.edits.list.is_empty())
+		.then(|| ui.node(view.root).style().computed.var_color("--warn"))
+		.flatten();
+	let Some(warn) = warn else {
+		return view.phone.tint.take().is_some();
+	};
+	if !dirty
+		&& view
+			.phone
+			.tint
+			.as_ref()
+			.is_some_and(|t| t.style.fg == Some(warn))
+	{
+		return false;
+	}
+	view.phone.tint = Some(Tint {
 		style: CellStyle { fg: Some(warn), bg: Some(warn.with_alpha(0.14)), ..CellStyle::default() },
 		cells: view
 			.phone
@@ -255,7 +268,8 @@ fn tint_of(ui: &Ui<Tern>, view: &SqliteView) -> Option<Tint> {
 			.filter(|e| !e.column.is_empty())
 			.map(|e| (e.table.clone(), e.column.clone(), e.key.clone()))
 			.collect(),
-	})
+	});
+	true
 }
 
 /// What block `id`'s database is called in Back: its file's name.
@@ -535,7 +549,7 @@ fn changed(view: &mut SqliteView) {
 	e.seq = e.seq.wrapping_add(1);
 	e.revert = false;
 	e.error = None;
-	view.phone.tint = None;
+	view.phone.tint_dirty = true;
 }
 
 /// Block `id`'s job announced `done` landed (`failure`: SQLite's message).
@@ -578,7 +592,7 @@ pub fn landed(app: &mut Tern, id: u64, done: &str, failure: Option<&str>) -> boo
 		},
 		_ => (None, quiet),
 	};
-	view.phone.tint = None;
+	view.phone.tint_dirty = true;
 	if let Some(h) = haptic {
 		touch::haptic(app, h);
 	}

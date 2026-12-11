@@ -276,6 +276,8 @@ pub struct Tab {
 	pub styles:   formats::Styles,
 	/// The schema and data versions its rows are from.
 	seen:         (u64, u64),
+	/// The LIKE escape used by this tab's filters and conditional formats.
+	escape:       Option<char>,
 	/// The model version the grid last showed.
 	model_seq:    u64,
 	/// Columns were fitted on their first look.
@@ -1038,15 +1040,23 @@ pub fn sync(
 	let id = view.id;
 	let writable = view.writable();
 	let phone_on = view.phone.on;
+	let tint_changed = super::phone::sync_tint(ui, view);
 	let browse = &mut view.browse;
-	browse.display = Display::of(settings);
-	browse.colors = [
+	let display_changed = !browse.display.matches(settings);
+	if display_changed {
+		browse.display = Display::of(settings);
+	}
+	let colors = [
 		style_of(&settings.regular_colors),
 		style_of(&settings.null_colors),
 		style_of(&settings.blob_colors),
 		style_of(&settings.formatted_colors),
 	];
-	browse.threshold = usize::try_from(settings.complete_threshold).unwrap_or(usize::MAX);
+	let look_changed = display_changed || colors != browse.colors || tint_changed;
+	browse.colors = colors;
+	let threshold = usize::try_from(settings.complete_threshold).unwrap_or(usize::MAX);
+	let threshold_changed = browse.threshold != threshold;
+	browse.threshold = threshold;
 	let wanted = wanted(&block.project, &view.schema);
 	reconcile(ui, browse, &wanted, id);
 	browse.current = block
@@ -1060,6 +1070,12 @@ pub fn sync(
 	let adjust = browse.adjust_rows;
 	let font = (settings.browse_font.clone(), settings.browse_font_size);
 	for (i, tab) in browse.tabs.iter_mut().enumerate() {
+		if look_changed {
+			tab.model.invalidate_grid();
+		}
+		if threshold_changed {
+			tab.stats_sel = None;
+		}
 		ui.toggle_class(tab.grid.root(), "on", i == current);
 		ui.set_attr(tab.grid.root(), "hidden", i != current);
 		if tab.font.as_ref() != Some(&font) {
@@ -1067,7 +1083,7 @@ pub fn sync(
 			// New metrics: fit the columns without a stored width again.
 			if tab.font.is_some() {
 				tab.fitted = false;
-				tab.model_seq = u64::MAX;
+				tab.model.invalidate_grid();
 			}
 			tab.font = Some(font.clone());
 		}
@@ -1080,11 +1096,13 @@ pub fn sync(
 			.cloned()
 			.unwrap_or_default();
 		let schema_changed = tab.seen.0 != seen.0;
+		let encoding = encoding_of(&table_settings, &block.project);
 		let fresh = !tab.model.is_started()
 			|| schema_changed
+			|| tab.escape != escape
+			|| tab.query.encoding != encoding
 			|| query_key(&tab.settings) != query_key(&table_settings);
 		if fresh {
-			let encoding = encoding_of(&table_settings, &block.project);
 			if let Some((query, meta)) = build(&schema, &tab.table, &table_settings, escape, encoding)
 			{
 				let keep = tab.model.is_started() && tab.query.columns == query.columns;
@@ -1102,23 +1120,27 @@ pub fn sync(
 				tab.model.clear(Some(db));
 			}
 			tab.seen = seen;
+			tab.escape = escape;
 			tab.styles = formats::Styles::new(&table_settings, escape);
 			columns::configure(ui, &mut tab.grid, &table_settings, &tab.query);
 			tab.settings = table_settings;
-		} else if tab.seen.1 != seen.1 {
-			// Data changed (an edit, a script): fetch again, keeping what
-			// shows until the new rows land.
-			if let Some(source) = tab.model.source().cloned() {
-				tab.model.start(db, source, true);
+		} else {
+			if tab.seen.1 != seen.1 {
+				// Data changed: refetch with the current paging preferences.
+				tab.model
+					.start(db, source_of(&tab.query, &tab.meta, settings), true);
+				tab.seen = seen;
+			} else {
+				tab.model.sync_paging(db, settings);
 			}
-			tab.seen = seen;
-		} else if tab.settings != table_settings {
-			if layout_key(&tab.settings) != layout_key(&table_settings) {
-				columns::configure(ui, &mut tab.grid, &table_settings, &tab.query);
+			if tab.settings != table_settings {
+				if layout_key(&tab.settings) != layout_key(&table_settings) {
+					columns::configure(ui, &mut tab.grid, &table_settings, &tab.query);
+				}
+				tab.styles = formats::Styles::new(&table_settings, escape);
+				tab.model.invalidate_grid();
+				tab.settings = table_settings;
 			}
-			tab.styles = formats::Styles::new(&table_settings, escape);
-			tab.model_seq = u64::MAX;
-			tab.settings = table_settings;
 		}
 		tab.model.follow_up(db);
 		tab.model.take_thumbs(ui);
@@ -1141,7 +1163,7 @@ pub fn sync(
 		tab.grid.set_wrap(ui, adjust && settings.cell_word_wrap);
 		let can =
 			writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
-		let Tab { grid, model, query, meta, styles, model_seq, fitted, focus, .. } = tab;
+		let Tab { grid, model, query, meta, styles, model_seq, fitted, focus, stats_sel, .. } = tab;
 		let mut cells = Cells {
 			model,
 			query,
@@ -1153,9 +1175,27 @@ pub fn sync(
 			editable: can,
 			tint: view.phone.tint.as_ref(),
 		};
-		if *model_seq != cells.model.seq() || grid.shape() != (cells.rows(), cells.columns()) {
+		if cells.model.grid_invalidated()
+			|| *model_seq != cells.model.seq()
+			|| grid.shape() != (cells.rows(), cells.columns())
+		{
 			*model_seq = cells.model.seq();
-			grid.refresh(ui, &mut cells);
+			let damage = cells.model.take_grid_rows();
+			if let Some(rows) = damage {
+				if stats_sel.as_ref().is_some_and(|sel| {
+					sel.ranges().iter().any(|span| {
+						rows
+							.iter()
+							.any(|r| r.start < span.rows.end && r.end > span.rows.start)
+					})
+				}) {
+					*stats_sel = None;
+				}
+				grid.refresh_rows(ui, &mut cells, &rows);
+			} else {
+				*stats_sel = None;
+				grid.refresh(ui, &mut cells);
+			}
 			if !*fitted && cells.model.rows() > 0 && cells.model.cache().loaded() > 0 {
 				*fitted = true;
 				let unset: Vec<usize> = (0..cells.columns())
@@ -1266,7 +1306,8 @@ fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], i
 			meta: Meta::default(),
 			styles: formats::Styles::default(),
 			seen: (0, 0),
-			model_seq: u64::MAX,
+			escape: None,
+			model_seq: 0,
 			fitted: false,
 			focus: None,
 			stats_sel: None,
@@ -1494,10 +1535,9 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 		return;
 	};
 	browse.picker.set_value(ui, Some(tab.table.clone()));
-	let sel = tab.grid.selection().clone();
-	if tab.stats_sel.as_ref() != Some(&sel) || tab.model_seq != tab.model.seq() {
+	if tab.stats_sel.as_ref() != Some(tab.grid.selection()) {
 		tab.stats = stats_text(tab, threshold);
-		tab.stats_sel = Some(sel);
+		tab.stats_sel = Some(tab.grid.selection().clone());
 	}
 	let stats = tab.stats.clone();
 	let state = if tab.missing {
@@ -1620,15 +1660,22 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	};
 	let mut landed = view.browse.columns.poll(&mut view.inbox);
 	let current = view.browse.current;
+	let visible = view
+		.shown
+		.as_ref()
+		.is_some_and(|s| s.area == super::Area::Browse);
 	let mut follow = false;
 	for (i, tab) in view.browse.tabs.iter_mut().enumerate() {
+		if !visible || i != current {
+			tab.model.invalidate_grid();
+		}
 		if tab.model.poll(&mut view.inbox) {
 			landed = true;
 			follow |= i == current;
 		}
 		if tab.styles.poll(&mut view.inbox) {
 			// SQLite decided conditions: repaint with them.
-			tab.model_seq = u64::MAX;
+			tab.model.invalidate_grid();
 			landed = true;
 		}
 	}

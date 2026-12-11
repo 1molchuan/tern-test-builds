@@ -27,6 +27,7 @@ use std::{
 	time::Duration,
 };
 
+use smallvec::SmallVec;
 use stencil_db::sqlite::{
 	Class, ObjectId, Value, data,
 	ops::{Engine, Failed, Op, Page, Reply, Thumb, Ticket},
@@ -74,6 +75,17 @@ pub struct Display {
 }
 
 impl Display {
+	/// Whether these settings give the same painted text and thumbnails.
+	pub fn matches(&self, settings: &SqliteSettings) -> bool {
+		self.symbol_limit
+			== usize::try_from(settings.symbol_limit)
+				.unwrap_or(usize::MAX)
+				.max(1)
+			&& self.null_text == settings.null_text
+			&& self.blob_text == settings.blob_text
+			&& self.image_preview == settings.image_preview
+	}
+
 	/// The display `settings` ask for.
 	pub fn of(settings: &SqliteSettings) -> Self {
 		Self {
@@ -127,20 +139,29 @@ pub struct Source {
 }
 
 impl Source {
+	fn paging(settings: &SqliteSettings) -> (usize, usize, bool) {
+		(
+			usize::try_from(settings.prefetch)
+				.unwrap_or(usize::MAX)
+				.max(1),
+			settings.rows_limit.max(1),
+			settings.image_preview,
+		)
+	}
+
 	/// A source paging `sql` with the defaults `settings` give.
 	pub fn new(sql: String, settings: &SqliteSettings) -> Self {
+		let (chunk, limit, thumbs) = Self::paging(settings);
 		Self {
 			sql,
 			count_sql: None,
 			whole: None,
 			offset: 0,
 			encoding: None,
-			chunk: usize::try_from(settings.prefetch)
-				.unwrap_or(usize::MAX)
-				.max(1),
-			limit: settings.rows_limit.max(1),
+			chunk,
+			limit,
 			affinity: Vec::new(),
-			thumbs: settings.image_preview,
+			thumbs,
 		}
 	}
 }
@@ -169,8 +190,9 @@ pub struct QueryModel {
 	cache:      RowCache<Vec<Value>>,
 	/// The thumbnails of each loaded row's cells: (value in row, key).
 	thumb_of:   RowCache<Vec<(usize, u64)>>,
-	/// The old rows stay until the first page of a restart lands.
-	replace:    bool,
+	/// While a restart keeps the old rows on screen, their count. A count
+	/// arriving for the new query belongs to `count`, even before its page.
+	kept_count: Option<RowCount>,
 	/// The row count.
 	count:      Option<RowCount>,
 	/// Pages in flight.
@@ -191,6 +213,9 @@ pub struct QueryModel {
 	first_page: Option<Duration>,
 	/// Bumped whenever rows, columns or the count change.
 	seq:        u64,
+	/// Sorted disjoint row runs since the grid's last refresh. `None`
+	/// requires a full refresh (and tracks no ranges while inactive).
+	grid_rows:  Option<SmallVec<[Range<usize>; 2]>>,
 }
 
 impl Default for QueryModel {
@@ -203,7 +228,7 @@ impl Default for QueryModel {
 			decltypes:  Vec::new(),
 			cache:      RowCache::default(),
 			thumb_of:   RowCache::default(),
-			replace:    false,
+			kept_count: None,
 			count:      None,
 			fetches:    Vec::new(),
 			counting:   None,
@@ -214,6 +239,7 @@ impl Default for QueryModel {
 			started:    None,
 			first_page: None,
 			seq:        0,
+			grid_rows:  None,
 		}
 	}
 }
@@ -244,21 +270,22 @@ impl QueryModel {
 				.as_ref()
 				.is_some_and(|s| s.offset == source.offset)
 		{
-			self.replace = true;
+			self.kept_count = Some(self.count());
 		} else {
 			self.cache.clear();
 			self.thumb_of.clear();
-			self.replace = false;
-			self.count = Some(RowCount::Unknown);
+			self.kept_count = None;
 			self.columns.clear();
 			self.decltypes.clear();
 		}
+		self.count = None;
+		self.invalidate_grid();
 		let first = 0..db.chunk(source.chunk);
 		tracing::debug!(generation, keep, chunk = first.end, "browse query started");
 		self.source = Some(source);
 		// Rows kept on screen are replaced by the whole page at once, never
 		// by its first rows with the rest gone.
-		let ahead = (!self.replace).then_some(AHEAD);
+		let ahead = self.kept_count.is_none().then_some(AHEAD);
 		self.fetch(db, first, ahead);
 		self.count_rows(db);
 		self.seq += 1;
@@ -272,6 +299,54 @@ impl QueryModel {
 			db.stale(self.model, generation);
 		}
 		*self = Self { model: self.model, generation, seq: self.seq + 1, ..Self::default() };
+	}
+
+	/// Applies paging/thumbnail preferences to an already-running query.
+	pub fn sync_paging(&mut self, db: &dyn Engine, settings: &SqliteSettings) {
+		let Some(source) = self.source.as_mut() else {
+			return;
+		};
+		let paging = Source::paging(settings);
+		if (source.chunk, source.limit, source.thumbs) != paging {
+			(source.chunk, source.limit, source.thumbs) = paging;
+			let updated = source.clone();
+			self.start(db, updated, true);
+		}
+	}
+
+	/// Repaint every mounted row on the next grid sync. Does not advance
+	/// `seq`: other readers did not acquire different data.
+	pub fn invalidate_grid(&mut self) {
+		self.grid_rows = None;
+	}
+
+	/// The grid needs a full refresh, even if the data sequence is unchanged.
+	pub fn grid_invalidated(&self) -> bool {
+		self.grid_rows.is_none()
+	}
+
+	/// Takes this grid's damage without consuming any other reader's sequence.
+	pub fn take_grid_rows(&mut self) -> Option<SmallVec<[Range<usize>; 2]>> {
+		self.grid_rows.replace(SmallVec::new())
+	}
+
+	fn dirty_rows(&mut self, mut rows: Range<usize>) {
+		let Some(runs) = &mut self.grid_rows else {
+			return;
+		};
+		if rows.is_empty() {
+			return;
+		}
+		let first = runs.partition_point(|run| run.end < rows.start);
+		let past = first + runs[first..].partition_point(|run| run.start <= rows.end);
+		if first == past {
+			runs.insert(first, rows);
+		} else {
+			rows.start = rows.start.min(runs[first].start);
+			rows.end = rows.end.max(runs[past - 1].end);
+			runs[first] = rows;
+			runs.drain(first + 1..past);
+		}
 	}
 
 	/// Queues the count.
@@ -367,18 +442,18 @@ impl QueryModel {
 
 	/// Puts a page in the cache.
 	fn land(&mut self, page: Page) {
-		if self.replace {
-			self.replace = false;
+		if self.kept_count.take().is_some() {
 			self.cache.clear();
 			self.thumb_of.clear();
-			self.count = None;
+			self.invalidate_grid();
 		}
 		if self.first_page.is_none() {
 			self.first_page = self.started.map(|s| s.elapsed());
 		}
-		if self.columns.is_empty() || self.columns != page.columns {
+		if self.columns != page.columns || self.decltypes != page.decltypes {
 			self.columns = page.columns;
 			self.decltypes = page.decltypes;
+			self.invalidate_grid();
 		}
 		let start = usize::try_from(page.start).unwrap_or(usize::MAX);
 		let end = start + page.rows.len();
@@ -396,6 +471,7 @@ impl QueryModel {
 			self.thumb_of.set(start + i, thumbs);
 		}
 		self.new_thumbs.extend(page.thumbs);
+		self.dirty_rows(start..end);
 		self.count = Some(match self.count {
 			// The data ended in this page, whatever an older count said.
 			_ if page.end => RowCount::Complete(end),
@@ -430,7 +506,7 @@ impl QueryModel {
 		let Some(source) = &self.source else {
 			return;
 		};
-		if self.replace {
+		if self.kept_count.is_some() {
 			return;
 		}
 		let total = match self.count {
@@ -456,7 +532,7 @@ impl QueryModel {
 		let Some(source) = &self.source else {
 			return;
 		};
-		let Some(RowCount::Complete(n)) = self.count else {
+		let (None, Some(RowCount::Complete(n))) = (self.kept_count, self.count) else {
 			self.want_all = true;
 			return;
 		};
@@ -492,7 +568,10 @@ impl QueryModel {
 
 	/// After [`QueryModel::poll`]: starts what waited for the count.
 	pub fn follow_up(&mut self, db: &dyn Engine) {
-		if self.want_all && matches!(self.count, Some(RowCount::Complete(_))) {
+		if self.want_all
+			&& self.kept_count.is_none()
+			&& matches!(self.count, Some(RowCount::Complete(_)))
+		{
 			self.want_all = false;
 			self.load_all(db);
 		}
@@ -522,26 +601,26 @@ impl QueryModel {
 	/// seen so far while counting).
 	pub fn rows(&self) -> usize {
 		let limit = self.source.as_ref().map_or(usize::MAX, |s| s.limit);
-		match self.count {
-			Some(RowCount::Complete(n) | RowCount::Partial(n)) => n.min(limit),
-			Some(RowCount::Unknown) | None => 0,
+		match self.count() {
+			RowCount::Complete(n) | RowCount::Partial(n) => n.min(limit),
+			RowCount::Unknown => 0,
 		}
 	}
 
 	/// How sure the count is.
 	pub fn count(&self) -> RowCount {
-		self.count.unwrap_or(RowCount::Unknown)
+		self.kept_count.or(self.count).unwrap_or(RowCount::Unknown)
 	}
 
 	/// Whether the rows limit cut the rows shown.
 	pub fn clipped(&self) -> bool {
 		let limit = self.source.as_ref().map_or(usize::MAX, |s| s.limit);
-		matches!(self.count, Some(RowCount::Complete(n)) if n > limit)
+		matches!(self.count(), RowCount::Complete(n) if n > limit)
 	}
 
 	/// Whether every row shown is loaded.
 	pub fn complete(&self) -> bool {
-		matches!(self.count, Some(RowCount::Complete(_))) && self.cache.loaded() >= self.rows()
+		matches!(self.count(), RowCount::Complete(_)) && self.cache.loaded() >= self.rows()
 	}
 
 	/// The column names.
@@ -600,6 +679,10 @@ impl QueryModel {
 			.and_then(|row| row.get_mut(offset + c))
 		{
 			*slot = value;
+			if let Some(thumbs) = self.thumb_of.get_mut(r) {
+				thumbs.retain(|(col, _)| *col != offset + c);
+			}
+			self.dirty_rows(r..r + 1);
 			self.seq += 1;
 		}
 	}
@@ -608,15 +691,27 @@ impl QueryModel {
 	pub fn set_lead(&mut self, r: usize, i: usize, value: Value) {
 		if let Some(slot) = self.cache.get_mut(r).and_then(|row| row.get_mut(i)) {
 			*slot = value;
+			self.dirty_rows(r..r + 1);
 			self.seq += 1;
+		}
+	}
+
+	/// A local edit changes the count of the rows it edited, not the
+	/// count already received for a query about to replace them.
+	fn set_visible_count(&mut self, count: RowCount) {
+		if let Some(kept) = &mut self.kept_count {
+			*kept = count;
+		} else {
+			self.count = Some(count);
 		}
 	}
 
 	/// Inserts `row` at `r` (a new record), counting it.
 	pub fn insert_row(&mut self, r: usize, row: Vec<Value>) {
+		self.invalidate_grid();
 		self.cache.insert(r, row);
 		self.thumb_of.insert(r, Vec::new());
-		self.count = Some(match self.count() {
+		self.set_visible_count(match self.count() {
 			RowCount::Complete(n) => RowCount::Complete(n + 1),
 			RowCount::Partial(n) => RowCount::Partial(n + 1),
 			RowCount::Unknown => RowCount::Partial(r + 1),
@@ -626,9 +721,10 @@ impl QueryModel {
 
 	/// Removes row `r` (a deleted record), uncounting it.
 	pub fn erase_row(&mut self, r: usize) {
+		self.invalidate_grid();
 		self.cache.erase(r);
 		self.thumb_of.erase(r);
-		self.count = Some(match self.count() {
+		self.set_visible_count(match self.count() {
 			RowCount::Complete(n) => RowCount::Complete(n.saturating_sub(1)),
 			RowCount::Partial(n) => RowCount::Partial(n.saturating_sub(1)),
 			RowCount::Unknown => RowCount::Unknown,
@@ -802,6 +898,88 @@ mod tests {
 		m.load_all(&db);
 		settle(&mut m, &db);
 		assert!(m.complete());
+	}
+
+	#[test]
+	fn page_damage_joins_adjacent_arrivals_without_repainting_gaps() {
+		let db = db(100);
+		let mut m = QueryModel::new();
+		m.start(&db, source(10), false);
+		settle(&mut m, &db);
+		assert!(m.take_grid_rows().is_none());
+		for rows in [70..80, 20..30, 30..40] {
+			m.need(&db, rows);
+		}
+		settle(&mut m, &db);
+		m.set_value(4, 0, Value::Integer(999));
+		m.set_lead(30, 0, Value::Integer(888));
+		let seq = m.seq();
+		assert_eq!(m.take_grid_rows().unwrap().as_slice(), [4..5, 20..40, 70..80]);
+		assert_eq!(m.value(4, 0), Some(&Value::Integer(999)));
+		assert_eq!(m.value(40, 0), None);
+		assert_eq!(m.seq(), seq, "grid consumption must not hide a change from other readers");
+	}
+
+	#[test]
+	fn a_byte_capped_page_marks_only_delivered_rows_and_releases_the_suffix() {
+		let db = db(100);
+		let mut m = QueryModel::new();
+		m.start(&db, source(10), false);
+		settle(&mut m, &db);
+		let _ = m.take_grid_rows();
+		m.need(&db, 30..40);
+		let ticket = m.fetches[0].ticket;
+		db.settle();
+		let mut inbox = Inbox::default();
+		inbox.fill(&db);
+		let Some(super::Reply::Paged(Ok(page))) = inbox.replies.get_mut(&ticket) else {
+			panic!("missing page reply");
+		};
+		page.rows.truncate(3); // A wire byte cap, not the end of the data.
+		m.poll(&mut inbox);
+		assert_eq!(m.take_grid_rows().unwrap().as_slice(), [30..33]);
+		m.need(&db, 30..40);
+		settle(&mut m, &db);
+		assert_eq!(m.take_grid_rows().unwrap().as_slice(), [33..40]);
+		assert_eq!(m.value(39, 0), Some(&Value::Integer(40)));
+	}
+
+	#[test]
+	fn same_shape_replacement_discards_stale_pages_even_when_the_count_lands_first() {
+		let db = db(100);
+		let mut m = QueryModel::new();
+		m.start(&db, source(10), false);
+		settle(&mut m, &db);
+		m.need(&db, 50..60);
+		settle(&mut m, &db);
+		let _ = m.take_grid_rows();
+		// Hold a successful old-generation page across the restart.
+		m.need(&db, 70..80);
+		db.settle();
+		let mut inbox = Inbox::default();
+		inbox.fill(&db);
+		let mut replacement = source(10);
+		replacement.sql = String::from("SELECT rowid, a * 2 AS a FROM t");
+		m.start(&db, replacement, true);
+		assert!(m.take_grid_rows().is_none(), "starting a new query invalidates its presentation");
+		db.settle();
+		inbox.fill(&db);
+		let ticket = m.fetches[0].ticket;
+		let first = inbox.replies.remove(&ticket).unwrap();
+		m.poll(&mut inbox);
+		assert_eq!(m.value(55, 0), Some(&Value::Integer(56)), "keep the old rows until replacement");
+		assert_eq!(m.value(75, 0), None, "never install the stale reply");
+		inbox.replies.insert(ticket, first);
+		m.poll(&mut inbox);
+		// One more new page before the grid syncs must not downgrade the
+		// replacement to a row repaint, or the old row 55 stays on screen.
+		m.need(&db, 20..30);
+		settle(&mut m, &db);
+		assert_eq!(m.columns(), ["a"]);
+		assert_eq!(m.count(), RowCount::Complete(100));
+		assert_eq!(m.value(25, 0), Some(&Value::Integer(52)));
+		assert_eq!(m.value(55, 0), None);
+		assert!(m.take_grid_rows().is_none());
 	}
 
 	#[test]

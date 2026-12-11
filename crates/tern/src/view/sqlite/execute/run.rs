@@ -146,10 +146,9 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 	tab.code.set_diagnostics(ui, &tab.doc, Vec::new());
 	let _ = error_indicators;
 	tab.message = results::Message::default();
-	tab.results.clear();
+	tab.replace_results(results::Results::None);
 	tab.doc.meta.read_only =
 		Some(tr!("sqlite.execute_run.statements_are_executing_in_this_tab").into_owned());
-	x.res.shown = None;
 	let header = scope.header(&tab.title);
 	let key = tab.key;
 	let at = if scope == Scope::Line {
@@ -361,17 +360,19 @@ fn show(app: &mut Tern, id: u64, mut statement: Statement) -> bool {
 		return false;
 	};
 	let tab = &mut x.tabs[i];
-	x.res.shown = None;
 	match &statement.outcome {
 		Outcome::Rows { sql } => {
-			tab.results
-				.start_query(db, Source::new(sql.clone(), &settings), sql.clone());
+			tab.replace_results(results::Results::start_query(
+				db,
+				Source::new(sql.clone(), &settings),
+				sql.clone(),
+			));
 			if let Some(r) = x.running.as_mut() {
 				r.waiting = Some(statement);
 			}
 			return true;
 		},
-		Outcome::Returned { rows } => tab.results.set_rows(rows.clone()),
+		Outcome::Returned { rows } => tab.replace_results(results::Results::Rows(rows.clone())),
 		Outcome::Error { message, offset } => {
 			let at = offset
 				.unwrap_or(statement.range.start)
@@ -468,7 +469,6 @@ fn rows_ready(app: &mut Tern, id: u64) -> bool {
 			message
 		},
 	};
-	x.res.shown = None;
 	record(app, id, statement, status);
 	next(app, id);
 	true
@@ -516,7 +516,6 @@ fn end(app: &mut Tern, id: u64) {
 	);
 	view.data_seq += 1;
 	view.execute.strip_shown = None;
-	view.execute.res.shown = None;
 	if let Some(i) = view.execute.index(r.tab) {
 		let tab = &mut view.execute.tabs[i];
 		tab.doc.meta.read_only = None;

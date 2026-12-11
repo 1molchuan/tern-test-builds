@@ -70,37 +70,49 @@ struct Saving {
 /// One SQL tab.
 pub struct Tab {
 	/// Its key (the code view's slot in [`crate::view::sqlite::code_id`]).
-	pub key:      u32,
+	pub key: u32,
 	/// Its title, without the modified marker.
-	pub title:    String,
+	pub title: String,
 	/// The file it edits, on the block's host.
-	pub file:     Option<PathBuf>,
+	pub file: Option<PathBuf>,
 	/// The SQL.
-	pub doc:      Document,
+	pub doc: Document,
 	/// Its editor.
-	pub code:     CodeView,
+	pub code: CodeView,
 	/// `.sq-x-ed`, the editor's box.
-	host:         NodeId,
+	host: NodeId,
 	/// Edited since it was opened, saved or loaded.
 	pub modified: bool,
 	/// What its last run returned.
-	pub results:  results::Results,
+	pub results: results::Results,
+	/// Changes on every result replacement, including equal-shaped `RETURNING`
+	/// rows.
+	pub(super) result_version: u64,
 	/// The message pane's text after its last run.
-	pub message:  results::Message,
+	pub message: results::Message,
 	/// The block document on its file.
-	handle:       Option<DocHandle>,
+	handle: Option<DocHandle>,
 	/// The document's `disk_seq` last seen.
-	disk_seq:     u64,
+	disk_seq: u64,
 	/// Waits for the document's text (edits are refused meanwhile).
-	loading:      Option<Loading>,
+	loading: Option<Loading>,
 	/// A save under way.
-	saving:       Option<Saving>,
+	saving: Option<Saving>,
 	/// Reload changes on disk without asking (Yes to All).
-	follow:       bool,
+	follow: bool,
 	/// Changes on disk are ignored until the next save (No to All).
-	unwatched:    bool,
+	unwatched: bool,
 	/// A reload question is open.
-	asking:       bool,
+	asking: bool,
+}
+
+impl Tab {
+	/// The grid is shared by all tabs: identify each result independently of its
+	/// shape.
+	pub(super) fn replace_results(&mut self, results: results::Results) {
+		self.results = results;
+		self.result_version += 1;
+	}
 }
 
 /// What a tab's chip shows (to skip unchanged strips).
@@ -170,6 +182,7 @@ fn make(app: &mut Tern, id: u64, title: String, text: &str, cursor: usize) -> Op
 		host,
 		modified: false,
 		results: results::Results::default(),
+		result_version: 0,
 		message: results::Message::default(),
 		handle: None,
 		disk_seq: 0,
@@ -417,7 +430,6 @@ fn show_current(app: &mut Tern, id: u64, focus: bool) {
 	for (i, tab) in x.tabs.iter_mut().enumerate() {
 		ui.toggle_class(tab.host, "on", i == x.current);
 	}
-	x.res.shown = None;
 	if let Some(tab) = x.tabs.get_mut(x.current) {
 		tab.code.show(ui, &tab.doc);
 		if focus {
@@ -678,7 +690,6 @@ pub fn close(app: &mut Tern, id: u64, key: u32) {
 			x.current = x.current.saturating_sub(1);
 		}
 		x.strip_shown = None;
-		x.res.shown = None;
 		(x.tabs.is_empty(), [tab.handle, tab.saving.map(|s| s.handle)])
 	};
 	for h in docs.into_iter().flatten() {
@@ -1727,6 +1738,75 @@ pub fn reload_answer(app: &mut Tern, id: u64, key: u32, button: usize) {
 #[cfg(test)]
 mod tests {
 	use super::duplicate_title;
+
+	#[test]
+	fn same_shape_sql_results_repaint_after_replacement_and_tab_switch() {
+		use stencil_db::sqlite::{Value, conn::Rows};
+
+		use super::results::{self, Results};
+		use crate::{
+			session::{
+				Session,
+				file::Where,
+				sqlite::{Start, Target},
+			},
+			settings::Settings,
+			view::{
+				Tern,
+				sqlite::{Inbox, browse::model::Source, memory_db},
+			},
+		};
+
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let id = app
+			.session
+			.new_sqlite(Target::Memory, Start::Open, Where::Beside);
+		app.render();
+		let a = super::make(&mut app, id, String::from("a"), "", 0).unwrap();
+		let b = super::make(&mut app, id, String::from("b"), "", 0).unwrap();
+		let Tern { ui, stage, session, .. } = &mut app;
+		let settings = &session.settings.sqlite;
+		let view = stage.sqlite_mut(id).unwrap();
+		let a = view.execute.index(a).unwrap();
+		let b = view.execute.index(b).unwrap();
+		view.execute.current = a;
+		for name in ["first_returning", "second_returning"] {
+			view.execute.tabs[a].replace_results(Results::Rows(Rows {
+				columns: vec![name.to_owned()],
+				rows: vec![vec![Value::Integer(1)]],
+				..Rows::default()
+			}));
+			results::sync(ui, view, settings);
+			assert!(ui.text_content(view.execute.res.grid.root()).contains(name));
+		}
+
+		let db = memory_db("");
+		for (i, header) in [(a, "left_query"), (b, "right_query")] {
+			let sql = format!("SELECT 1 AS {header}");
+			let mut result = Results::start_query(&db, Source::new(sql.clone(), settings), sql);
+			let Results::Query { model, .. } = &mut result else {
+				unreachable!()
+			};
+			db.settle();
+			let mut inbox = Inbox::default();
+			inbox.fill(&db);
+			model.poll(&mut inbox);
+			view.execute.tabs[i].replace_results(result);
+		}
+		// Returning to a query with no pending row damage must still
+		// replace the other tab's headers on the shared results grid.
+		for (i, header) in [(a, "left_query"), (b, "right_query"), (a, "left_query")] {
+			view.execute.current = i;
+			results::sync(ui, view, settings);
+			assert!(
+				ui.text_content(view.execute.res.grid.root())
+					.contains(header)
+			);
+		}
+	}
 
 	#[test]
 	fn duplicates_take_the_lowest_free_number_on_the_bare_base() {
