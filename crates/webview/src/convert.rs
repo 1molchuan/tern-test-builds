@@ -40,6 +40,7 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::NewWindow(url) => WebEvent::NewWindow(url),
 		E::SecurityKey => WebEvent::SecurityKey,
 		E::MediaBlocked(hint) => WebEvent::MediaBlocked(hint),
+		E::Icon(url) => WebEvent::Icon(url),
 		E::Scrolled { y, down } => WebEvent::Scrolled { y, down },
 		E::Painted => WebEvent::Painted,
 		E::Snapshot(still) => return WebIn::Still(still),

@@ -18,7 +18,9 @@
 //! ([`WebViewEvent::SecurityKey`]), so the app can offer another browser.
 //! `WKWebView` has no scroll view of its own on macOS: a script of the
 //! app's ([`crate::webview::SCROLL_SCRIPT`]) posts the page's scroll offset,
-//! reported as [`WebViewEvent::Scrolled`].
+//! reported as [`WebViewEvent::Scrolled`], and another
+//! ([`crate::webview::ICON_SCRIPT`]) its icon's address, reported as
+//! [`WebViewEvent::Icon`].
 //!
 //! Focus: a click into the view (`AppKit` routes it) or the app
 //! ([`crate::Host::focus_webview`]) makes it first responder. A page focusing
@@ -441,7 +443,14 @@ define_class!(
 		fn received(&self, _content: &WKUserContentController, message: &WKScriptMessage) {
 			// SAFETY: plain property reads of the message WebKit hands.
 			let (name, body) = unsafe { (message.name(), message.body()) };
-			if name.to_string() != crate::webview::SCROLL_HANDLER {
+			let name = name.to_string();
+			if name == crate::webview::ICON_HANDLER {
+				if let Ok(icon) = body.downcast::<NSString>() {
+					self.ivars().target.report(WebViewEvent::Icon(icon.to_string()));
+				}
+				return;
+			}
+			if name != crate::webview::SCROLL_HANDLER {
 				// The other handler registered with the watcher.
 				self.ivars().target.report(WebViewEvent::SecurityKey);
 				return;
@@ -525,6 +534,13 @@ impl Watcher {
 					&isolated_world(web.mtm()),
 					&NSString::from_str(crate::webview::SCROLL_HANDLER),
 				);
+			web.configuration()
+				.userContentController()
+				.addScriptMessageHandler_contentWorld_name(
+					ProtocolObject::from_ref(&*this),
+					&isolated_world(web.mtm()),
+					&NSString::from_str(crate::webview::ICON_HANDLER),
+				);
 		}
 		for path in OBSERVED {
 			// SAFETY: KVO on the retained web view with a null context; `close`
@@ -582,6 +598,12 @@ impl Watcher {
 				.userContentController()
 				.removeScriptMessageHandlerForName_contentWorld(
 					&NSString::from_str(crate::webview::SCROLL_HANDLER),
+					&isolated_world(web.mtm()),
+				);
+			web.configuration()
+				.userContentController()
+				.removeScriptMessageHandlerForName_contentWorld(
+					&NSString::from_str(crate::webview::ICON_HANDLER),
 					&isolated_world(web.mtm()),
 				);
 		}
@@ -1175,6 +1197,14 @@ impl Entry {
 				&isolated_world(mtm),
 			);
 			content.addUserScript(&scroll);
+			let icon = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+				mtm.alloc(),
+				&NSString::from_str(crate::webview::ICON_SCRIPT),
+				WKUserScriptInjectionTime::AtDocumentStart,
+				true,
+				&isolated_world(mtm),
+			);
+			content.addUserScript(&icon);
 			if !self.bars.get() {
 				let source = NSString::from_str(crate::webview::scrollbars_script(false));
 				let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(

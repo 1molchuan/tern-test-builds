@@ -108,6 +108,9 @@ pub enum Source {
 	/// Searches predicted for browser blocks' address fields.
 	#[cfg(native)]
 	Predictions,
+	/// Icons loaded for browser blocks' tabs.
+	#[cfg(native)]
+	Icons,
 	/// Preferences jobs whose results are applied by the common tail.
 	#[cfg(desktop)]
 	Prefs,

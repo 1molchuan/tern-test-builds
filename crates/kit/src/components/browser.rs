@@ -146,6 +146,7 @@ mod tabs;
 use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
 use serde_json::Value as Json;
+use stencil_hash::{HashMap, HashSet};
 use stencil_icons::Icon;
 use stencil_math::Vec2;
 use stencil_ui::{
@@ -243,6 +244,12 @@ pub struct Page {
 	/// web views follow each other's sends, never each other's addresses,
 	/// which each view's own cookies decide.
 	pub sent:         u64,
+	/// The page's icon (favicon) address: what the web view reported
+	/// ([`WebEvent::Icon`]), else its origin's `/favicon.ico` once it loaded,
+	/// as browsers assume (`http(s)` pages; empty until then). A page sent
+	/// or going to another origin drops it. Hosts load it
+	/// ([`BrowserHost::fetch_icon`]) unless it is a `data:` image.
+	pub icon:         String,
 }
 
 impl Default for Page {
@@ -259,6 +266,7 @@ impl Default for Page {
 			media_hint:   None,
 			zoom:         1.0,
 			sent:         0,
+			icon:         String::new(),
 		}
 	}
 }
@@ -277,6 +285,11 @@ impl Page {
 			profile: std::mem::take(&mut self.profile),
 			zoom: self.zoom,
 			sent: self.sent + 1,
+			icon: if same_origin(&self.url, url) {
+				std::mem::take(&mut self.icon)
+			} else {
+				String::new()
+			},
 			..Self::new(url.to_owned())
 		};
 	}
@@ -317,8 +330,21 @@ impl Page {
 		match event {
 			WebEvent::Title(title) => title.clone_into(&mut self.title),
 			WebEvent::Url(url) if url.is_empty() || (blank && url == "about:blank") => {},
-			WebEvent::Url(url) => url.clone_into(&mut self.url),
-			WebEvent::Progress(p) if *p >= 1.0 => self.loading = None,
+			WebEvent::Url(url) => {
+				if !same_origin(&self.url, url) {
+					self.icon.clear();
+				}
+				url.clone_into(&mut self.url);
+			},
+			WebEvent::Progress(p) if *p >= 1.0 => {
+				self.loading = None;
+				if self.icon.is_empty()
+					&& let Some(origin) = origin(&self.url)
+				{
+					self.icon = format!("{origin}/favicon.ico");
+				}
+			},
+			WebEvent::Icon(icon) => icon.clone_into(&mut self.icon),
 			WebEvent::Progress(p) => {
 				if self.loading.is_none() {
 					self.error = None;
@@ -346,6 +372,21 @@ impl Page {
 		}
 		*self != before
 	}
+}
+
+/// `url`'s origin (`scheme://host[:port]`) when it is an `http(s)` address.
+fn origin(url: &str) -> Option<&str> {
+	let (scheme, rest) = url.split_once("://")?;
+	if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+		return None;
+	}
+	let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+	(!host.is_empty()).then(|| &url[..scheme.len() + 3 + host.len()])
+}
+
+/// Whether two addresses share an `http(s)` origin.
+fn same_origin(a: &str, b: &str) -> bool {
+	origin(a).is_some_and(|a| origin(b).is_some_and(|b| a.eq_ignore_ascii_case(b)))
 }
 
 /// `input` as a web address when it reads as one, else `None`.
@@ -576,6 +617,13 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	/// default.
 	fn profile_menu(&mut self, _id: u64, _chip: NodeId) {}
 
+	/// A page of view `id` names icon address `url` ([`Page::icon`], never a
+	/// `data:` image, asked once per view): hosts that reach the network load
+	/// it and hand its image over as an address the document loads (a
+	/// `data:` image) with [`BrowserView::show_icon`], or `None` when it
+	/// could not load. Nothing by default: tabs keep their globe.
+	fn fetch_icon(&mut self, _id: u64, _url: &str) {}
+
 	/// A still of view `id`'s page arrived ([`stencil_webview::WebSlot::still`],
 	/// asked for by [`BrowserView::prepare`], [`BrowserView::freeze`] or the
 	/// window's driver covering the page); a frozen or covered view's page
@@ -702,6 +750,11 @@ pub struct BrowserView {
 	views:     Vec<TabView>,
 	/// A tab pressed in the strip ([`press_tab`]).
 	drag:      Option<Drag>,
+	/// The images of the icon addresses pages reported, as the host loaded
+	/// them ([`BrowserView::show_icon`]; empty: it could not).
+	icons:     HashMap<String, String>,
+	/// The icon addresses asked of the host ([`BrowserHost::fetch_icon`]).
+	fetching:  HashSet<String>,
 }
 
 /// What a browser view keeps of one of its tabs: its page area, its tab in
@@ -734,6 +787,8 @@ struct TabView {
 	/// The still the tile draws, while the overview shows, shared with its
 	/// painter.
 	shot:      Drawn,
+	/// The icon image the tab wears ([`TabView::wear`]; `None`: the globe).
+	worn:      Option<String>,
 	/// The user closed the security key note for the page shown.
 	key_shut:  bool,
 	/// The user closed the media note for the page shown.
@@ -1035,6 +1090,8 @@ impl BrowserView {
 			tabs,
 			views: Vec::new(),
 			drag: None,
+			icons: HashMap::default(),
+			fetching: HashSet::default(),
 		};
 		ui.set_native_hole(view.list, true);
 		// Captured: the toolbar's buttons keep their presses from bubbling.
@@ -1349,6 +1406,7 @@ impl BrowserView {
 				tab.shoot(ui, page);
 			}
 		}
+		self.wear_icons(ui);
 		let count = stencil_i18n::tr!("browser.tab_count", count = self.tabs.len());
 		set_text(ui, self.count, &count);
 		let tabbed = self.tabs.len() > 1;
@@ -1478,6 +1536,42 @@ impl BrowserView {
 		self.overview
 	}
 
+	/// Shows `image` (an address the document loads: a `data:` image) as icon
+	/// address `url`'s ([`BrowserHost::fetch_icon`]) on every tab whose page
+	/// names it, in its strip tab, its tile and its page area's card; `None`:
+	/// it could not load, and they keep their globe.
+	pub fn show_icon<A: 'static>(&mut self, ui: &mut Ui<A>, url: &str, image: Option<&str>) {
+		self
+			.icons
+			.insert(url.to_owned(), image.unwrap_or_default().to_owned());
+		self.wear_icons(ui);
+	}
+
+	/// The image of `page`'s icon, once there is one: a `data:` image as is,
+	/// else the one the host loaded.
+	fn icon_of<'a>(&'a self, page: &'a Page) -> Option<&'a str> {
+		if page.icon.starts_with("data:image/") {
+			return Some(&page.icon);
+		}
+		self
+			.icons
+			.get(&page.icon)
+			.map(String::as_str)
+			.filter(|image| !image.is_empty())
+	}
+
+	/// Has every tab wear its page's icon ([`TabView::wear`]).
+	fn wear_icons<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		for at in 0..self.views.len() {
+			let image = self
+				.tabs
+				.get(self.views[at].key)
+				.and_then(|page| self.icon_of(page))
+				.map(str::to_owned);
+			self.views[at].wear(ui, image);
+		}
+	}
+
 	/// What the view keeps of tab `key`, if it is open.
 	fn view_of(&self, key: u64) -> Option<&TabView> {
 		self.views.iter().find(|t| t.key == key)
@@ -1555,6 +1649,7 @@ impl TabView {
 			tile_u: t.host,
 			tile_pic: t.pic,
 			shot,
+			worn: None,
 			key_shut: false,
 			hint_shut: false,
 			crashes: 0,
@@ -1812,6 +1907,23 @@ impl TabView {
 		self.shot.set(Some((img, size)));
 		ui.toggle_class(self.tile, "shot", true);
 		ui.mark_paint(self.tile_pic);
+	}
+
+	/// Wears `image` (`None`: the globe) as the tab's icon: in its strip
+	/// tab, its tile and its page area's card (`.iconed`, the image in
+	/// `--kit-web-icon`).
+	fn wear<A: 'static>(&mut self, ui: &mut Ui<A>, image: Option<String>) {
+		if self.worn == image {
+			return;
+		}
+		for node in [self.head, self.tile, self.el] {
+			if let Some(image) = &image {
+				ui.style(node)
+					.var("--kit-web-icon", &format!("url(\"{image}\")"));
+			}
+			ui.toggle_class(node, "iconed", image.is_some());
+		}
+		self.worn = image;
 	}
 
 	/// Lets go of the still the tile draws.
@@ -2341,6 +2453,25 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, key: u64, ev: &Event) {
 		},
 		other => app.page_event(id, key, other),
 	}
+	want_icon(app, id, key);
+}
+
+/// Asks the host for the icon of view `id`'s tab `key` once its page names
+/// one the view has no image of ([`BrowserHost::fetch_icon`]).
+fn want_icon<A: BrowserHost>(app: &mut A, id: u64, key: u64) {
+	let Some(BrowserMut { view, .. }) = app.browser(id) else {
+		return;
+	};
+	let Some(url) = view.tabs.get(key).map(|page| &page.icon) else {
+		return;
+	};
+	if url.is_empty() || url.starts_with("data:") || view.icons.contains_key(url) {
+		return;
+	}
+	let url = url.clone();
+	if view.fetching.insert(url.clone()) {
+		app.fetch_icon(id, &url);
+	}
 }
 
 /// Ends preview `n` of view `id`'s tab `key` ([`TabView::recall`]) if it
@@ -2474,6 +2605,48 @@ mod tests {
 	}
 
 	#[test]
+	fn a_page_without_an_icon_of_its_own_takes_its_origins_once_loaded() {
+		let mut page = Page::new(String::from("https://docs.rs:8443/serde/latest"));
+		page.apply(&WebEvent::Progress(1.0));
+		assert_eq!(page.icon, "https://docs.rs:8443/favicon.ico");
+		page.apply(&WebEvent::Icon(String::from("https://docs.rs/-/static/favicon.svg")));
+		page.navigate("https://docs.rs:8443/tokio");
+		assert_eq!(page.icon, "https://docs.rs/-/static/favicon.svg", "the same site keeps it");
+		page.apply(&WebEvent::Url(String::from("https://github.com/")));
+		assert_eq!(page.icon, "", "another site drops it");
+		page.navigate("about:blank");
+		page.apply(&WebEvent::Progress(1.0));
+		assert_eq!(page.icon, "", "no origin, no icon");
+	}
+
+	#[test]
+	fn a_tab_asks_for_its_icon_once_and_wears_what_loaded() {
+		let mut app = app("https://a.dev/");
+		let page = app.view.as_ref().expect("the view").page();
+		let report = |app: &mut App, event| {
+			stencil_webview::deliver(app, page, event);
+			app.ui.update(0.0);
+		};
+		report(&mut app, WebEvent::Icon(String::from("https://a.dev/icon.png")));
+		report(&mut app, WebEvent::Progress(1.0));
+		assert_eq!(app.icons, ["https://a.dev/icon.png"], "asked once");
+		let head = heads(&app)[0];
+		assert!(!app.ui.has_class(head, "iconed"), "the globe until it loads");
+		let App { ui, view, .. } = &mut app;
+		view.as_mut().expect("the view").show_icon(
+			ui,
+			"https://a.dev/icon.png",
+			Some("data:image/png;base64,AAAA"),
+		);
+		assert!(app.ui.has_class(head, "iconed"));
+		assert!(app.ui.has_class(page, "iconed"), "the page's card wears it too");
+		// An inline icon needs no loading.
+		report(&mut app, WebEvent::Icon(String::from("data:image/svg+xml;base64,PHN2Zy8+")));
+		assert_eq!(app.icons.len(), 1);
+		assert!(app.ui.has_class(head, "iconed"));
+	}
+
+	#[test]
 	fn only_sends_count_not_where_the_page_went_on_its_own() {
 		let mut page = Page::new(String::from("https://www.google.com/search?q=rust"));
 		page.apply(&WebEvent::Url(String::from("https://consent.google.com/ml")));
@@ -2496,6 +2669,8 @@ mod tests {
 		chips:  Vec<(u64, NodeId)>,
 		/// The addresses handed to the default browser.
 		opened: Vec<String>,
+		/// The icon addresses the view asked to load.
+		icons:  Vec<String>,
 	}
 
 	/// An app showing a browser view on `url`.
@@ -2506,6 +2681,7 @@ mod tests {
 			asked:  Vec::new(),
 			chips:  Vec::new(),
 			opened: Vec::new(),
+			icons:  Vec::new(),
 		};
 		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(900.0, 600.0, 1.0);
@@ -2544,6 +2720,10 @@ mod tests {
 
 		fn profile_menu(&mut self, id: u64, chip: NodeId) {
 			self.chips.push((id, chip));
+		}
+
+		fn fetch_icon(&mut self, _id: u64, url: &str) {
+			self.icons.push(url.to_owned());
 		}
 	}
 

@@ -146,6 +146,27 @@
 		}
 	}
 }
+/* a page's icon (BrowserView::show_icon), once it loaded, in place of the globe: in the strip (the spinner wins while
+   the page loads), on a tile and on the page area's card */
+.kit-web-tab.iconed:not(.loading) .kit-web-tab-ic {
+	background-image: var(--kit-web-icon, none);
+	background-position: center;
+	background-size: 16px 16px;
+	background-repeat: no-repeat;
+	.ico {
+		display: none;
+	}
+}
+.kit-web-shot.iconed .kit-web-shot-ic,
+.kit-web-page.iconed .kit-web-ic {
+	background-image: var(--kit-web-icon, none);
+	background-position: center;
+	background-size: 24px 24px;
+	background-repeat: no-repeat;
+	.ico {
+		display: none;
+	}
+}
 @keyframes kitWebSpin {
 	to {
 		transform: rotate(360deg);

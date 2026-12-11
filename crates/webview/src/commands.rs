@@ -51,7 +51,7 @@ pub fn webview(driver: &mut dyn Driver, args: &[Token]) -> Result<Option<Json>, 
 }
 
 /// Reads `SELECTOR title|url|failed|new-window|inspector-page|
-/// inspector-unavailable|media-blocked "TEXT"`, `SELECTOR loading P`,
+/// inspector-unavailable|media-blocked|icon "TEXT"`, `SELECTOR loading P`,
 /// `SELECTOR history BACK FORWARD`, `SELECTOR focus on|off`, `SELECTOR
 /// scrolled Y down|up`, `SELECTOR security-key` and `SELECTOR painted` (the
 /// words after `webview`).
@@ -83,6 +83,7 @@ fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 		"inspector-page" => WebEvent::Inspector(WebInspector::Page(text()?)),
 		"inspector-unavailable" => WebEvent::Inspector(WebInspector::Unavailable(text()?)),
 		"media-blocked" => WebEvent::MediaBlocked(text()?),
+		"icon" => WebEvent::Icon(text()?),
 		"loading" => {
 			let args = Args { head: "webview loading", args: value };
 			args.arity(1)?;

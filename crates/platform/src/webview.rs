@@ -292,6 +292,12 @@ pub enum WebViewEvent {
 	/// (WebKitGTK on Linux, whose pages sit in an offscreen window, where
 	/// WebKit never starts media): what the user can do about it.
 	MediaBlocked(String),
+	/// The page's icon (its favicon): the address of the `<link rel=icon>`
+	/// it names (an SVG first, else the size nearest 32 px above it), else
+	/// its origin's `/favicon.ico`. Reported as each document starts showing
+	/// and again when its icons change; macOS ([`ICON_SCRIPT`]) and Windows
+	/// (`WebView2`'s favicon) report it, other hosts never do.
+	Icon(String),
 	/// The page scrolled (the user or the page itself): `y` is the main
 	/// frame's vertical scroll offset in CSS px (its document's, or the
 	/// tall element it scrolls in), `down` whether it moved toward the
@@ -592,6 +598,67 @@ addEventListener('scroll', (e) => {
 		)
 	};
 }
+
+/// The message handler the macOS [`ICON_SCRIPT`] posts to, in the app's
+/// script world, out of the page's reach.
+#[cfg(target_os = "macos")]
+pub const ICON_HANDLER: &str = "stencilIcon";
+
+/// The icon watcher the macOS views run in the app's script world, in the
+/// main frame: once the document is parsed, and again as its head changes,
+/// posts the page's icon address ([`WebViewEvent::Icon`]) to the
+/// [`ICON_HANDLER`] message handler when it differs from the last.
+///
+/// Of the `<link rel=icon>` (`shortcut icon`, `apple-touch-icon` last) with
+/// an `http(s):` or `data:` address, an SVG wins, then the smallest size of
+/// 32 px or more, then the largest under it; a page naming none has its
+/// origin's `/favicon.ico`, as browsers assume.
+#[cfg(target_os = "macos")]
+pub const ICON_SCRIPT: &str = r"(() => {
+const handlers = globalThis.webkit && webkit.messageHandlers;
+const handler = handlers && handlers.stencilIcon;
+if (!handler) return;
+let sent = null;
+const pick = () => {
+	let best = '', score = -Infinity;
+	for (const link of document.querySelectorAll('link[rel][href]')) {
+		const rel = ' ' + link.rel.toLowerCase() + ' ';
+		const touch = rel.includes(' apple-touch-icon');
+		if (!rel.includes(' icon ') && !touch) continue;
+		const href = link.href;
+		if (!/^(https?|data):/i.test(href)) continue;
+		let s;
+		if ((link.type || '').toLowerCase().includes('svg') || /\.svg([?#]|$)/i.test(href)) {
+			s = 1000;
+		} else {
+			const sizes = (link.getAttribute('sizes') || '').split(/\s+/)
+				.map((v) => parseInt(v, 10)).filter((n) => n > 0);
+			const size = sizes.length ? Math.max(...sizes) : touch ? 180 : 32;
+			s = size >= 32 ? 500 - size : size;
+		}
+		if (touch) s -= 600;
+		if (s > score) { score = s; best = href; }
+	}
+	if (!best && /^https?:$/.test(location.protocol)) best = location.origin + '/favicon.ico';
+	return best;
+};
+const post = () => {
+	const icon = pick();
+	if (icon === sent) return;
+	sent = icon;
+	try { handler.postMessage(icon); } catch (_) {}
+};
+const watch = () => {
+	post();
+	if (document.head) {
+		new MutationObserver(post).observe(document.head, {
+			childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'rel', 'sizes', 'type'],
+		});
+	}
+};
+if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watch, { once: true });
+else watch();
+})();";
 
 /// The scroll watcher (`scroll_script!`) the macOS views run in the app's
 /// script world: it posts to the [`SCROLL_HANDLER`] message handler.

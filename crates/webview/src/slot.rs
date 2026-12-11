@@ -147,6 +147,9 @@ pub enum WebEvent {
 	/// The page tried to play audio or video the engine cannot load (WebKitGTK
 	/// on Linux): what the user can do about it.
 	MediaBlocked(String),
+	/// The page's icon (favicon): the address of the `<link rel=icon>` it
+	/// names, else its origin's `/favicon.ico`. macOS and Windows report it.
+	Icon(String),
 	/// The page scrolled: `y` is its vertical scroll offset in CSS px,
 	/// `down` whether it moved toward the page's end. At most once a frame
 	/// while it moves; macOS, iOS, Windows and the web (same-origin frames)

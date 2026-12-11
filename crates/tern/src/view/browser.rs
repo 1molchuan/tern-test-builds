@@ -263,6 +263,12 @@ impl BrowserHost for Tern {
 		POLICY
 	}
 
+	/// Loads it on the icon worker ([`super::favicons`]).
+	#[cfg(native)]
+	fn fetch_icon(&mut self, id: u64, url: &str) {
+		super::favicons::fetch(self, id, url);
+	}
+
 	/// Asks the worker ([`Predictions`]), started now the first time.
 	#[cfg(native)]
 	fn predict(&mut self, id: u64, text: &str) {

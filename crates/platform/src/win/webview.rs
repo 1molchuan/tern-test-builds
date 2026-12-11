@@ -14,7 +14,8 @@
 //! ([`crate::webview::SCROLL_SCRIPT`]) posts the page's scroll offset through
 //! `chrome.webview`, reported as [`WebViewEvent::Scrolled`]. `WebView2`
 //! registers that script asynchronously, so a web view loads nothing until
-//! the registration completed: its first page runs the script too.
+//! the registration completed: its first page runs the script too. The
+//! favicon `WebView2` finds for a page is reported as [`WebViewEvent::Icon`].
 //!
 //! Keys: while a web view has focus, its accelerator keys (⌃ and ⌥ chords,
 //! function keys, Escape and the keys that type nothing) go through the
@@ -59,7 +60,8 @@ use webview2_com::{
 	AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
 	CapturePreviewCompletedHandler, ContentLoadingEventHandler,
 	CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-	DocumentTitleChangedEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
+	DocumentTitleChangedEventHandler, FaviconChangedEventHandler, FocusChangedEventHandler,
+	HistoryChangedEventHandler,
 	Microsoft::Web::WebView2::Win32::{
 		COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
 		COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
@@ -71,8 +73,9 @@ use webview2_com::{
 		COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
 		COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
 		GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2, ICoreWebView2_2,
-		ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
-		ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2ProcessFailedEventArgs2,
+		ICoreWebView2_15, ICoreWebView2Controller, ICoreWebView2Environment,
+		ICoreWebView2EnvironmentOptions, ICoreWebView2NavigationCompletedEventArgs2,
+		ICoreWebView2ProcessFailedEventArgs2,
 	},
 	NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
 	ProcessFailedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
@@ -1366,6 +1369,17 @@ fn subscribe(
 		Ok(())
 	}));
 	let w = weak.clone();
+	let favicon = FaviconChangedEventHandler::create(Box::new(move |web, _| {
+		if let Some(web) = web {
+			let mut uri = PWSTR::null();
+			// SAFETY: a plain read on the live web view that raised the event;
+			// `take_pwstr` frees the string.
+			unsafe { web.cast::<ICoreWebView2_15>()?.FaviconUri(&mut uri)? };
+			report(&w, id, WebViewEvent::Icon(take_pwstr(uri)));
+		}
+		Ok(())
+	}));
+	let w = weak.clone();
 	let new_window = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
 		if let Some(args) = args {
 			let mut uri = PWSTR::null();
@@ -1470,6 +1484,10 @@ fn subscribe(
 		web.add_ContentLoading(&loading, &mut token)?;
 		web.add_NavigationCompleted(&completed, &mut token)?;
 		web.add_HistoryChanged(&changed, &mut token)?;
+		// A `WebView2` before its favicon API reports no icon.
+		if let Ok(web) = web.cast::<ICoreWebView2_15>() {
+			web.add_FaviconChanged(&favicon, &mut token)?;
+		}
 		web.add_NewWindowRequested(&new_window, &mut token)?;
 		web.add_ProcessFailed(&failed, &mut token)?;
 		web.AddWebResourceRequestedFilter(&Scope::filter(id), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;

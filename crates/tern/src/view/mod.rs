@@ -705,6 +705,10 @@ pub struct Tern {
 	/// address fields ([`browser::Predictions`]).
 	#[cfg(native)]
 	pub predictions:    browser::Predictions,
+	/// The icons browser blocks' pages name, loaded for their tabs
+	/// ([`favicons::Icons`]).
+	#[cfg(native)]
+	pub icons:          favicons::Icons,
 	/// The in-app scanner for pairing codes ([`scan`]).
 	#[cfg(native)]
 	pub scan:           scan::Sheet,
@@ -930,6 +934,8 @@ const PRODUCERS: &[Producer] = &[
 	#[cfg(native)]
 	Producer { wakes: &[Source::Predictions], poll: browser::poll },
 	#[cfg(native)]
+	Producer { wakes: &[Source::Icons], poll: favicons::poll },
+	#[cfg(native)]
 	Producer { wakes: &[], poll: crate::plugins::pending::poll },
 	#[cfg(desktop)]
 	Producer { wakes: &[Source::Workplane], poll: workplane::artifacts::poll },
@@ -1119,6 +1125,8 @@ impl Tern {
 			uploads: upload::Uploads::default(),
 			#[cfg(native)]
 			predictions: browser::Predictions::default(),
+			#[cfg(native)]
+			icons: favicons::Icons::default(),
 			#[cfg(native)]
 			scan: scan::Sheet::default(),
 			git,

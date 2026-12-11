@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Browser tabs**: the + in a browser block's toolbar opens a new tab, and the block gets a tab strip like Chrome's. Drag tabs to reorder them, middle-click or × to close, and use ⌘T, ⌘W and ⌃Tab (PCs Ctrl+T, Ctrl+W, Ctrl+Tab) while it has tabs. Links that open a new window open a tab beside their page
+- **Browser tabs**: the + in a browser block's toolbar opens a new tab, and the block gets a tab strip like Chrome's. Drag tabs to reorder them, middle-click or × to close, and use ⌘T, ⌘W and ⌃Tab (PCs Ctrl+T, Ctrl+W, Ctrl+Tab) while it has tabs. Links that open a new window open a tab beside their page, and each tab shows its site's icon
 - omp shows Persistent thinking as an infinity symbol. On phones, the effort menu offers the levels available for the current model.
 
 ### Changed
