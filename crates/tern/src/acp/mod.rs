@@ -42,6 +42,7 @@ use stencil_acpchat::{Exit, ForkHook, ForkRequest, Forward, Launch, Start, Targe
 use self::args::Invocation;
 use crate::{
 	daemon::identity::{PANE_ENV, PANE_SOCKET_ENV},
+	exec,
 	settings::{
 		Settings,
 		agents::{AgentSettings, McpServer, McpTransport},
@@ -362,11 +363,7 @@ fn switch(target: Target) -> ExitCode {
 	drop(stdout);
 	match target {
 		Target::Agent(id) => match std::env::current_exe() {
-			Ok(exe) => {
-				let mut command = Command::new(exe);
-				command.arg("acp").arg(&id);
-				replace(command, "tern")
-			},
+			Ok(exe) => exec::replace(Command::new(exe).arg("acp").arg(&id), "tern"),
 			Err(error) => {
 				stencil_trace::errln!(
 					"{}",
@@ -386,47 +383,9 @@ fn switch(target: Target) -> ExitCode {
 /// Runs the real `cli` with `args` in place of this process: what typing it
 /// would have run without Tern's wrapper.
 fn passthrough(cli: &str, args: &[impl AsRef<OsStr>]) -> ExitCode {
-	let path = std::env::var_os("PATH").unwrap_or_default();
-	let Some(program) = stencil_os::path::which(cli, &path, None) else {
-		stencil_trace::errln!(
-			"{}",
-			stencil_i18n::tr!(
-				"cli.acp_mod.tern_command_not_found",
-				cli = stencil_i18n::Arg::display(&cli),
-			)
-		);
-		return ExitCode::from(127);
-	};
-	let mut command = Command::new(program);
-	#[cfg(unix)]
-	std::os::unix::process::CommandExt::arg0(&mut command, cli);
-	command.args(args);
-	replace(command, cli)
-}
-
-/// Runs `command` in place of this process (`name` is what errors call it).
-#[cfg(unix)]
-fn replace(mut command: Command, name: &str) -> ExitCode {
-	use std::os::unix::process::CommandExt as _;
-	stencil_trace::flush();
-	let error = command.exec();
-	stencil_trace::errln!("tern: {name}: {error}");
-	ExitCode::from(126)
-}
-
-/// Runs `command` with this process's console and exits with its code
-/// (`name` is what errors call it): Windows has no `exec`.
-#[cfg(not(unix))]
-fn replace(mut command: Command, name: &str) -> ExitCode {
-	match command.status() {
-		Ok(status) => {
-			stencil_trace::flush();
-			std::process::exit(status.code().unwrap_or(1))
-		},
-		Err(error) => {
-			stencil_trace::errln!("tern: {name}: {error}");
-			ExitCode::from(126)
-		},
+	match exec::command(cli) {
+		Ok(mut command) => exec::replace(command.args(args), cli),
+		Err(code) => code,
 	}
 }
 

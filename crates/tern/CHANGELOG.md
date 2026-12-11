@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 - Plugin style sheets support `repeat(auto-fill, …)` and `repeat(auto-fit, …)` in `grid-template-columns` and `grid-template-rows`
 - Plugin style sheets support `resize`: text areas and other scrolling elements get a grip in the corner to drag them bigger or smaller
 
+#### omp & agent chats
+
+- `tern plain COMMAND` runs a command with its own terminal interface instead of Tern's native one, in any shell including PowerShell: `tern plain claude` skips Tern's chat, `tern plain omp` shows omp's text interface
+
 ### Fixed
 
 - Needs-you cards for an agent waiting on you no longer disappear from the top right while you look at its pane

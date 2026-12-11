@@ -449,6 +449,10 @@ const COMMANDS: &[Cmd] = &[
 	#[cfg(unix)]
 	Cmd { program: true, ..cmd("ssh", "ssh, carrying Tern's terminfo entry to the host") },
 	Cmd {
+		program: true,
+		..cmd("plain", "a command with its own terminal interface, not Tern's native one")
+	},
+	Cmd {
 		flags: &[
 			valued("--resume", "resume this session", Arg::Text),
 			valued("--fork", "fork this session", Arg::Text),

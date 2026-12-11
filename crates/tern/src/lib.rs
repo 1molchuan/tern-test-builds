@@ -75,6 +75,8 @@ pub mod daemon;
 pub mod device;
 #[cfg(desktop)]
 pub mod docs;
+#[cfg(desktop)]
+mod exec;
 pub mod files;
 pub mod filetree;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -95,6 +97,8 @@ pub mod omp;
 pub mod paste;
 pub mod pathlink;
 mod pb;
+#[cfg(desktop)]
+pub mod plain;
 pub mod plugins;
 pub mod profile;
 pub mod profiling;

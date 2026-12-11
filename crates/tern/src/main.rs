@@ -44,6 +44,9 @@
 //! - `tern ssh [SSH ARGUMENTS…]` is ssh as integrated shells' `ssh` runs it,
 //!   carrying Tern's terminfo entry to the host (`stencil_tern::ssh`), for
 //!   scripts and other places without that function (Unix).
+//! - `tern plain COMMAND [ARGS…]` runs `COMMAND` with its own terminal
+//!   interface rather than Tern's native one (`TERN_TSP=0`), in any shell
+//!   (`stencil_tern::plain`).
 //! - `tern plugin list|reload|dir|install|remove|link|unlink|types …` manages
 //!   the plugins in the plugins directory (`stencil_tern::plugins::cli`).
 //! - `tern ls|inspect|new|split|run|move|rename|focus|close|kill|wait|
@@ -283,6 +286,8 @@ fn main() -> ExitCode {
 		#[cfg(hosts)]
 		Some("sandbox") => stencil_tern::sandbox::main(),
 		#[cfg(hosts)]
+		Some("plain") => stencil_tern::plain::main(),
+		#[cfg(hosts)]
 		Some("__complete") => stencil_tern::completion::main(),
 		#[cfg(hosts)]
 		Some(stencil_tern::crash::COMMAND) => stencil_tern::crash::main(),
@@ -380,8 +385,9 @@ fn trace(command: Option<&str>) {
 		Some("acp") => init(config("tern-acp").without_stderr()),
 		Some("ask") => init(config("tern-ask").without_stderr()),
 		// A pane's sandbox launcher prints only its own messages on the pane;
-		// its siblings of every pane would share one log file.
-		Some("sandbox") => {},
+		// its siblings of every pane would share one log file. `tern plain`
+		// becomes the program it runs.
+		Some("sandbox" | "plain") => {},
 		// The crash report sender logs to a file of its own and writes no
 		// crash report: one that crashed would start another sender.
 		#[cfg(hosts)]
@@ -513,6 +519,7 @@ fn is_command_line(command: &str) -> bool {
 			| "acp"
 			| "ask"
 			| "sandbox"
+			| "plain"
 			| "tray"
 			| "shot"
 			| "serve"
