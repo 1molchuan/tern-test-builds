@@ -12578,6 +12578,42 @@ fn links_to_files_and_folders_the_host_finds_wear_their_icon() {
 }
 
 #[test]
+fn a_tool_file_row_links_the_whole_path_with_one_leading_icon() {
+	let path = "crates/acp/src/launch.rs";
+	let href = "file:///work/tern/crates/acp/src/launch.rs#L1";
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id":"row","k":"row","p":{"role":"omp.tool.file"},"c":[
+		{"id":"icon","k":"icon","p":{"name":"file"}},
+		{"id":"label","k":"text","p":{"truncate":"middle","spans":[
+			{"t":"crates/acp/src/","s":"dim"},{"t":"launch.rs","s":"strong","href":href},
+			{"t":":1-200","s":"muted"}
+		]}}
+	]})]);
+	let fallback = pane.el("icon").unwrap();
+	let hidden = |pane: &Pane| {
+		pane
+			.app
+			.ui
+			.node(fallback)
+			.style()
+			.computed
+			.is(Property::Display, Keyword::None)
+	};
+	let link = link_text(&pane, path);
+	assert_eq!(attr(&pane, link, "data-href").as_deref(), Some(href));
+	assert!(!hidden(&pane));
+	for (id, _) in stats(&mut pane) {
+		pane.view.file_stat(id, stencil_surface::FileKind::File);
+	}
+	pane.sync();
+	assert_eq!(icon_of(&pane, link_text(&pane, path)), Some("file"));
+	assert!(hidden(&pane), "the file-type icon replaces the generic one");
+	pane.frame(json!([["set", "icon", {"name":"x-circle"}]]));
+	pane.sync();
+	assert!(!hidden(&pane), "a status icon is not a file-type fallback");
+}
+
+#[test]
 fn a_partial_path_leads_to_the_file_the_history_names() {
 	let full = "file:///work/x/crates/x/src/view/peek.rs";
 	let mut pane = Pane::new();

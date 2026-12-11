@@ -34,6 +34,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Hovering a file or picture link in a chat no longer opens a second copy of its preview in another chat split beside it
+- File rows in chat tool results show one file icon before the whole linked path instead of a second icon between the directory and filename
 
 ## 0.9.52
 

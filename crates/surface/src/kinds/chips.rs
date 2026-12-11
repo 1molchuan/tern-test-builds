@@ -81,6 +81,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		},
 		Kind::Icon => {
 			let icon = p.str("name").and_then(icons::named);
+			ui.toggle_class(m.el, "sf-entry-icon", matches!(icon, Some(Icon::File | Icon::Folder)));
 			set_icon(ui, m.el, icon);
 			if p.str("aria").is_none() {
 				ui.set_attr(m.el, "aria-hidden", "true");

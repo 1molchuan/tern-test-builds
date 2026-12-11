@@ -202,7 +202,26 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	}
 	let p = Props(node.props());
-	let spans = p.spans_or_text();
+	let mut spans = p.spans_or_text();
+	// Tool file rows send the directory and linked name separately. Fit and
+	// decorate them as one path; the line range stays outside the link.
+	if let [dir, name, ..] = spans.as_slice()
+		&& dir.s == "dim"
+		&& dir.href.is_none()
+		&& dir.t.ends_with(['/', '\\'])
+		&& name.has("strong")
+		&& name.href.as_deref().is_some_and(crate::files::names_path)
+		&& node
+			.parent()
+			.and_then(|id| cx.doc().get(id))
+			.is_some_and(|row| Props(row.props()).str("role") == Some("omp.tool.file"))
+	{
+		let mut path = spans.remove(0).t;
+		let name = &mut spans[0];
+		path.push_str(&name.t);
+		name.t = path;
+		name.s.push_str(" path");
+	}
 	let wrap = wrap_of(p);
 	let el = m.el;
 	cx.ui

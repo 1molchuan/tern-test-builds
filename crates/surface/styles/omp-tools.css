@@ -579,6 +579,15 @@
 	gap: 8px;
 	align-items: center;
 }
+.sf-row[data-role='omp.tool.file'] {
+	.sf-t-path .dir {
+		font-weight: 400;
+	}
+	/* Keep the generic icon until the link gets its file type. Status icons stay. */
+	&:has(> .sf-text .sf-file-ic) > .sf-entry-icon:first-child {
+		display: none;
+	}
+}
 .sf-tool-body [data-role='omp.tool.files'] {
 	gap: 6px;
 }
