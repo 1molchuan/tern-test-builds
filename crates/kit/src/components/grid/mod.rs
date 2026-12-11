@@ -583,6 +583,8 @@ pub struct Grid {
 	/// Requested rows not yet bound (including lookahead). A busy rowgroup
 	/// exposes its real rows, never a placeholder cell or obsolete value.
 	pending:     usize,
+	/// A large arrival is replacing still-empty row placeholders over refreshes.
+	publishing:  bool,
 	/// Selection.
 	sel:         GridSelection,
 	/// Pointer gesture.

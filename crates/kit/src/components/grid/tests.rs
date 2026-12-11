@@ -468,6 +468,64 @@ fn paced_jump_paints_only_missing_rows_and_resizes_to_the_right_cells() {
 }
 
 #[test]
+fn a_large_late_page_reveals_its_values_across_refreshes() {
+	let mut app = mount(160, 20, 0..0);
+	let root = app.grid().root();
+	let items = app.grid().items();
+	app.ui.set_viewport(1300.0, 1900.0, 1.0);
+	app.ui
+		.set_style(root, "position:absolute;left:0;top:0;width:1250px;height:1800px");
+	app.ui.update(0.0);
+	app.refresh();
+	for _ in 0..32 {
+		if app.mounted() == app.ui.wanted_items(items) {
+			break;
+		}
+		app.frame();
+	}
+	let visible = app.grid().visible_rows();
+	assert!(visible.len() > 50);
+	let busy = |app: &App| {
+		visible
+			.clone()
+			.filter(|&i| {
+				let row = app.ui.item_element(items, i).expect("mounted");
+				app.ui.attr(row, "aria-busy").is_some()
+			})
+			.count()
+	};
+	assert_eq!(busy(&app), visible.len());
+	app.ui.set_refresh_time(1.0);
+	let window = app.mounted();
+	let App { ui, grid, model, .. } = &mut app;
+	model.loaded = window.clone();
+	grid
+		.as_mut()
+		.expect("mounted")
+		.refresh_rows(ui, model, std::slice::from_ref(&window));
+
+	app.ui.set_refresh_time(2.0);
+	stencil_ui::run_callbacks(&mut app);
+	let remaining = busy(&app);
+	assert!(remaining > 0 && remaining < visible.len(), "a band of rows received its values");
+	stencil_ui::run_callbacks(&mut app);
+	assert_eq!(busy(&app), remaining, "forced layout shares the same refresh budget");
+
+	for t in 3..35 {
+		app.ui.set_refresh_time(f64::from(t));
+		stencil_ui::run_callbacks(&mut app);
+		if !app.ui.refresh_pending() {
+			break;
+		}
+	}
+	assert_eq!(busy(&app), 0);
+	for i in visible {
+		let node = app.grid().cell_node(Pos::new(i, 1)).expect("visible cell");
+		assert_eq!(app.ui.text_content(node), format!("r{i}c1"));
+	}
+}
+
+#[test]
 fn page_refresh_during_column_remap_and_resize_keeps_cells_current() {
 	let mut app = mount(100, 30, 0..0);
 	let App { ui, grid, model, .. } = &mut app;

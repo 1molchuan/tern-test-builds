@@ -84,23 +84,25 @@ pub(super) struct CellSlot {
 /// One mounted row.
 pub(super) struct RowSlot {
 	/// `div.gr-row`.
-	node:   NodeId,
+	node:     NodeId,
 	/// Its sticky leading part.
-	fz:     NodeId,
+	fz:       NodeId,
 	/// The row number cell.
-	num:    NodeId,
+	num:      NodeId,
 	/// Text node showing the row number.
-	number: NodeId,
+	number:   NodeId,
 	/// Frozen cells (in the sticky part).
-	frozen: Vec<CellSlot>,
+	frozen:   Vec<CellSlot>,
 	/// The cell ring (`p mod q`).
-	cells:  Vec<CellSlot>,
+	cells:    Vec<CellSlot>,
 	/// Row shown.
-	row:    usize,
+	row:      usize,
 	/// Row number highlighted.
-	on:     bool,
+	on:       bool,
 	/// The row is awaiting the contents of at least one shown cell.
-	busy:   bool,
+	busy:     bool,
+	/// A page has data for this placeholder; cleared by a refresh or rebind.
+	deferred: bool,
 }
 
 /// One header cell (ring or frozen).
@@ -523,6 +525,7 @@ impl RowSlot {
 			row: NONE,
 			on: false,
 			busy: false,
+			deferred: false,
 		}
 	}
 
@@ -547,6 +550,7 @@ impl RowSlot {
 	/// Only data changed: retain geometry and selection. Hidden ring
 	/// columns must read fresh data if the viewport exposes them again.
 	fn refresh<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel) {
+		self.deferred = false;
 		let mut busy = false;
 		for cell in self.frozen.iter_mut().chain(&mut self.cells) {
 			if cell.hidden {
@@ -713,6 +717,7 @@ impl Grid {
 			colwin: 0..0,
 			needed: 0..0,
 			pending: 0,
+			publishing: false,
 			sel: super::GridSelection::new(),
 			drag: None,
 			pointer: Vec2::ZERO,
@@ -782,13 +787,82 @@ impl Grid {
 	/// missing page again. Use for row data changes in the same model with
 	/// unchanged headers and formats. Changed counts trigger a full refresh;
 	/// as with [`Grid::refresh`], returns whether the column count changed.
-	pub fn refresh_rows<A: 'static>(
+	pub fn refresh_rows<A: GridHost>(
 		&mut self,
 		ui: &mut Ui<A>,
 		model: &mut dyn GridModel,
 		rows: &[Range<usize>],
 	) -> bool {
+		self.pace_page(ui, model, rows);
 		self.refresh_model(ui, model, Update::Rows(rows))
+	}
+
+	/// A slow read can finish after the whole viewport has mounted skeletons.
+	/// Publish those rows in bands too; a change to an actual displayed value
+	/// is not a placeholder and still appears immediately.
+	fn pace_page<A: GridHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		model: &dyn GridModel,
+		rows: &[Range<usize>],
+	) {
+		let cells = (self.colwin.len() + self.columns.frozen).max(1);
+		let atomic = ATOMIC_VIEW_CELLS / cells;
+		if self.dirty
+			|| self.shape() != (model.rows(), model.columns())
+			|| self.live.len() <= atomic
+			|| rows.is_empty()
+		{
+			return;
+		}
+		let blank = |r: &RowSlot| {
+			r.busy
+				&& rows.iter().any(|range| range.contains(&r.row))
+				&& r
+					.frozen
+					.iter()
+					.chain(&r.cells)
+					.all(|c| c.hidden || c.shade != 0)
+		};
+		if !self.publishing && self.live.iter().filter(|r| blank(r)).nth(atomic).is_none() {
+			return;
+		}
+		for row in self.live.iter_mut().filter(|r| blank(r)) {
+			row.deferred = true;
+		}
+		if !self.publishing {
+			self.publishing = true;
+			let (key, items) = (self.key, self.items);
+			ui.on_refresh(move |app: &mut A| {
+				let mut done = true;
+				app.with_grid(key, &mut |GridCtx { ui, grid, model }| {
+					if grid.items == items {
+						done = grid.publish_page(ui, model);
+					}
+				});
+				done
+			});
+		}
+	}
+
+	fn publish_page<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel) -> bool {
+		// Never charge both a new window and its deferred data to the same
+		// refresh.
+		if self.pending != 0 {
+			return false;
+		}
+		let cells = (self.colwin.len() + self.columns.frozen).max(1);
+		let budget = (BAND_CELLS / cells).max(1);
+		let mut left = self.live.iter_mut().filter(|r| r.deferred);
+		for slot in left.by_ref().take(budget) {
+			if slot.row < self.rows {
+				slot.refresh(ui, model);
+			} else {
+				slot.deferred = false;
+			}
+		}
+		self.publishing = left.next().is_some();
+		!self.publishing
 	}
 
 	fn refresh_model<A: 'static>(
@@ -987,8 +1061,9 @@ impl Grid {
 				}
 				let read = all || changed.iter().any(|r| r.contains(&slot.row));
 				if remap {
+					let read = read || slot.deferred;
 					self.fill_row(ui, model, j, read);
-				} else if read && slot.row < self.rows {
+				} else if read && slot.row < self.rows && (all || !slot.deferred) {
 					slot.refresh(ui, model);
 				} else if mark {
 					mark_row(ui, slot, &self.sel, self.drop);
@@ -1126,6 +1201,9 @@ impl Grid {
 		let Self { live, columns, colwin, q, rows, sel, drop, .. } = self;
 		let slot = &mut live[j];
 		let row = slot.row;
+		if all {
+			slot.deferred = false;
+		}
 		if row >= *rows {
 			return;
 		}
