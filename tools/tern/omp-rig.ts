@@ -43,11 +43,13 @@ export interface Call {
    args: Record<string, unknown>;
 }
 
-/** One scripted model reply: optional thinking, then text, then tool calls. */
+/** One scripted model reply: optional thinking, then text, then tool calls; or a failed request. */
 export interface Reply {
    thinking?: string;
    text?: string;
    tools?: Call[];
+   /** The request fails instead: HTTP `status` with an OpenAI error body of `message` and `type`. */
+   error?: { status: number; message: string; type: string };
 }
 
 /** Replies per prompt: the nth reply answers the nth request after that user message. */
@@ -227,6 +229,11 @@ export class Model implements ModelServer {
       if (!reply) {
          console.error(`model: "${prompt}" has no reply ${turn + 1}`);
          return this.#stream({ text: 'Done.' }, messages);
+      }
+      if (reply.error) {
+         this.#served.set(prompt, turn + 1);
+         const { status, ...error } = reply.error;
+         return Response.json({ error }, { status });
       }
       return this.#stream(reply, messages, () => this.#served.set(prompt, turn + 1));
    }

@@ -459,6 +459,9 @@ function appsCss() {
    return `${lines.join('\n')}\n`;
 }
 
+/** The prompt omp-transcript-error's provider fails. */
+const OVERLOADED = 'Check whether the frame loop is overloaded under load.';
+
 const recipes: Record<string, Recipe> = {
    // omp at rest: the welcome splash settled over the empty chat, the composer under it.
    'omp-idle': {
@@ -514,6 +517,32 @@ const recipes: Record<string, Recipe> = {
          mark('thinking');
          await finish('How do credits work?');
          mark('answer');
+      },
+   },
+
+   // A request the provider fails (500) on every attempt: the error card under the prompt with
+   // the first retry counting down in the working row, then the card alone once the two retries
+   // are spent, no banner over the composer repeating it.
+   'omp-transcript-error': {
+      cwd: '/tmp/omp-error-demo',
+      workspace: '/tmp/omp-error-demo',
+      script: () => ({ [OVERLOADED]: [{ error: { status: 500, message: 'upstream overloaded', type: 'server_error' } }] }),
+      setup(cwd, _scratch, home) {
+         demoCheckout(cwd);
+         appendFileSync(join(home, '.omp', 'agent', 'config.yml'), 'retry:\n  maxRetries: 2\n  baseDelayMs: 2000\n');
+      },
+      command: () => '--model demo/demo',
+      async drive({ rig, send, mark }) {
+         const from = rig.text().length;
+         await send(OVERLOADED);
+         await rig.waitFor('Retrying · attempt 1 of 2', 30_000, from);
+         await Bun.sleep(300);
+         mark('retry');
+         await rig.waitFor('Retrying · attempt 2 of 2', 30_000, from);
+         // The last attempt's card.
+         await rig.waitFor('"omp.error"', 30_000, rig.text().length);
+         await rig.settle();
+         mark('failed');
       },
    },
 
