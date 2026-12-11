@@ -36,6 +36,7 @@
 /* Cell ranges copy through the grid model, not the document text selection. */
 .gr-rows {
 	user-select: none;
+	fill: var(--l2, transparent);
 }
 .gr-scroll {
 	position: absolute;
@@ -236,9 +237,8 @@
 .gr-rh {
 	flex: none;
 	height: 100%;
-	display: flex;
-	align-items: center;
-	justify-content: flex-end;
+	align-content: center;
+	text-align: right;
 	padding: 0 8px;
 	font: 11px var(--sans);
 	font-variant-numeric: tabular-nums;
@@ -261,11 +261,15 @@
 	position: absolute;
 	top: 0;
 	height: 100%;
-	display: flex;
-	align-items: center;
-	gap: 6px;
+	align-content: center;
+	text-overflow: ellipsis;
 	padding: 0 8px;
 	white-space: nowrap;
+	&.media {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
 	overflow: hidden;
 	box-shadow: inset -1px -1px 0 var(--l1);
 	&.fzc {
@@ -282,9 +286,7 @@
 .gr-c {
 	&.num {
 		font-variant-numeric: tabular-nums;
-		.gr-tx {
-			text-align: right;
-		}
+		text-align: right;
 	}
 	&.absent {
 		color: var(--t4);
@@ -298,44 +300,27 @@
 	&.fmt {
 		color: var(--accent-ink);
 	}
-	&.load .gr-tx {
-		flex: none;
-		height: 8px;
-		border-radius: 4px;
-		background: var(--l2);
-	}
-	&.w1 .gr-tx {
-		width: 38%;
-	}
-	&.w2 .gr-tx {
-		width: 56%;
-	}
-	&.w3 .gr-tx {
-		width: 72%;
-	}
-	&.num.load .gr-tx {
-		margin-left: auto;
-	}
 	&.b {
 		font-weight: 600;
 	}
 	&.i {
 		font-style: italic;
 	}
-	&.u .gr-tx {
+	&.u {
 		text-decoration: underline;
 	}
-	&.al-l .gr-tx {
+	&.al-l {
 		text-align: left;
 	}
-	&.al-c .gr-tx {
+	&.al-c {
 		text-align: center;
 	}
-	&.al-r .gr-tx {
+	&.al-r {
 		text-align: right;
 	}
 }
 .gr-im {
+	order: -1;
 	flex: none;
 	width: 18px;
 	height: 18px;
@@ -343,6 +328,7 @@
 }
 .gr.wrap {
 	.gr-c {
+		align-content: start;
 		align-items: flex-start;
 		padding-top: 5px;
 		padding-bottom: 5px;
@@ -355,7 +341,6 @@
 
 /* selection: a tint and the current cell's ring over the cell (above forced backgrounds) */
 .gr-c {
-	&.on::before,
 	&.cur::after,
 	&.drop::after {
 		content: '';
@@ -366,16 +351,12 @@
 		bottom: 0;
 		pointer-events: none;
 	}
-	/* Keep an opaque selection below cell text; the focus and drop rings stay above it. */
+	/* A background layer tints forced cell colors without covering inline text. */
 	&.on {
-		isolation: isolate;
+		background-image: linear-gradient(var(--row-cur-idle), var(--row-cur-idle));
 	}
-	&.on::before {
-		z-index: -1;
-		background: var(--row-cur-idle);
-	}
-	.gr.focused &.on::before {
-		background: var(--row-cur);
+	.gr.focused &.on {
+		background-image: linear-gradient(var(--row-cur), var(--row-cur));
 	}
 	&.cur::after {
 		box-shadow: inset 0 0 0 1px var(--l4);

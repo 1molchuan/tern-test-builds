@@ -2,7 +2,11 @@
 //! document, observed through events, the selection and what is mounted.
 #![expect(clippy::single_range_in_vec_init, reason = "lists of one range are the expected values")]
 
-use std::{borrow::Cow, ops::Range};
+use std::{
+	borrow::Cow,
+	cell::{Cell as Counter, RefCell},
+	ops::Range,
+};
 
 use stencil_math::Vec2;
 use stencil_ui::{
@@ -19,11 +23,13 @@ use super::{
 /// loaded, column 2 numbers, column 3 read-only, edits stored; row `wide`
 /// of column 0 holds [`WIDE`].
 struct Model {
-	rows:   usize,
-	cols:   usize,
-	loaded: Range<usize>,
-	needs:  Vec<Range<usize>>,
-	wide:   Option<usize>,
+	rows:         usize,
+	cols:         usize,
+	loaded:       Range<usize>,
+	needs:        Vec<Range<usize>>,
+	wide:         Option<usize>,
+	cell_reads:   RefCell<Vec<(usize, usize)>>,
+	header_reads: Counter<usize>,
 }
 
 /// The text of [`Model::wide`]'s cell, longer than any other.
@@ -39,10 +45,12 @@ impl GridModel for Model {
 	}
 
 	fn header(&self, col: usize) -> Header<'_> {
+		self.header_reads.set(self.header_reads.get() + 1);
 		Header::new(format!("col {col}"))
 	}
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
+		self.cell_reads.borrow_mut().push((row, col));
 		if !self.loaded.contains(&row) {
 			return Cell::LOADING;
 		}
@@ -170,7 +178,15 @@ fn mount(rows: usize, cols: usize, loaded: Range<usize>) -> App {
 	let mut app = App {
 		ui:    Ui::new(),
 		grid:  None,
-		model: Model { rows, cols, loaded, needs: Vec::new(), wide: None },
+		model: Model {
+			rows,
+			cols,
+			loaded,
+			needs: Vec::new(),
+			wide: None,
+			cell_reads: RefCell::default(),
+			header_reads: Counter::default(),
+		},
 		log:   Vec::new(),
 	};
 	let errors = app
@@ -223,7 +239,9 @@ fn a_million_rows_mount_only_the_view_and_ask_for_their_pages() {
 		.grid()
 		.cell_node(Pos::new(999_999, 199))
 		.expect("corner cell mounted");
-	assert!(app.ui.has_class(node, "load"), "not loaded: a skeleton");
+	assert!(app.ui.text_content(node).is_empty(), "the old corner value must not survive the jump");
+	let row = app.ui.item_element(items, 999_999).expect("last row");
+	assert!(app.ui.attr(row, "aria-busy").is_some());
 	assert_eq!(app.model.needs.last().map(|r| r.end), Some(1_000_000));
 	// The last row ends at the bottom of the window, where hits find it.
 	let r = app.ui.rect(node);
@@ -232,6 +250,170 @@ fn a_million_rows_mount_only_the_view_and_ask_for_their_pages() {
 	app.click(r.center(), NONE);
 	assert_eq!(app.grid().current(), Some(Pos::new(999_999, 199)));
 	assert_eq!(app.focused(), Some(root));
+}
+
+#[test]
+fn a_jump_rebinds_cells_in_order_without_lending_the_pinned_row() {
+	let mut app = mount(300, 20, 0..300);
+	app.grid().set_frozen(1);
+	app.refresh();
+	let items = app.grid().items();
+	let root = app.grid().root();
+	let col = app.grid().colwin().end - 1;
+	let slots: Vec<_> = app
+		.mounted()
+		.map(|row| {
+			let el = app.ui.item_element(items, row).expect("row");
+			let cell = app.grid().cell_node(Pos::new(row, 0)).expect("frozen cell");
+			(el, cell)
+		})
+		.collect();
+	app.ui.pin_item(items, Some(2));
+	// Shrink the column window before recycling; its hidden ring slots
+	// will show the same columns again, but on different rows.
+	app.ui
+		.set_style(root, "position:absolute;left:0;top:0;width:180px;height:300px");
+	app.ui.update(0.0);
+	let App { ui, grid, model, .. } = &mut app;
+	let grid = grid.as_mut().expect("mounted");
+	grid.sync(ui, model);
+	assert!(!grid.colwin().contains(&col));
+	grid.select(ui, Pos::new(0, 0), crate::components::SelectMode::Replace);
+	grid.scroll_to(ui, model, Pos::new(150, 0), true);
+	app.frame();
+
+	let window = app.mounted();
+	let mut reused = 0;
+	assert_eq!(app.ui.children(items)[0], slots[2].0);
+	assert_eq!(app.ui.item_index(items, slots[2].1), Some(2));
+	for (k, row) in window.clone().enumerate() {
+		let el = app.ui.children(items)[k + 1];
+		let cell = app.grid().cell_node(Pos::new(row, 0)).expect("frozen cell");
+		assert_eq!(app.ui.item_index(items, el), Some(row));
+		let index = stencil_ui::AttrValue::Num(super::geom::float(row + 2));
+		assert_eq!(app.ui.attr(el, "aria-rowindex"), Some(&index));
+		assert_eq!(app.ui.text_content(cell), format!("r{row}c0"));
+		assert!(!app.ui.has_class(cell, "cur"));
+		if let Some(&(_, old_cell)) = slots.iter().find(|&&(old, _)| old == el) {
+			assert_eq!(old_cell, cell);
+			reused += 1;
+		}
+	}
+	assert_eq!(reused, window.len().min(slots.len() - 1));
+	assert_eq!(app.model.needs.last(), Some(&window));
+
+	app.ui
+		.set_style(root, "position:absolute;left:0;top:0;width:600px;height:300px");
+	app.ui.update(0.0);
+	let App { ui, grid, model, .. } = &mut app;
+	grid.as_mut().expect("mounted").sync(ui, model);
+	for row in window {
+		let cell = app
+			.grid()
+			.cell_node(Pos::new(row, col))
+			.expect("revealed again");
+		assert_eq!(app.ui.text_content(cell), format!("r{row}c{col}"));
+	}
+}
+
+#[test]
+fn page_refresh_reads_only_intersecting_rows_even_when_one_is_pinned() {
+	let mut app = mount(300, 20, 2..3);
+	app.grid().set_frozen(1);
+	app.refresh();
+	let items = app.grid().items();
+	app.ui.pin_item(items, Some(2));
+
+	let App { ui, grid, model, .. } = &mut app;
+	let grid = grid.as_mut().expect("mounted");
+	model.cell_reads.get_mut().clear();
+	model.header_reads.set(0);
+	grid.scroll_to(ui, model, Pos::new(150, 0), true);
+	// The engine's bind callbacks, not the scroll handler, read the new rows.
+	assert!(model.cell_reads.get_mut().is_empty());
+	app.frame();
+	let window = app.mounted();
+	assert!(!window.contains(&2));
+	assert_eq!(app.model.header_reads.get(), 0);
+	assert!(
+		app.model
+			.cell_reads
+			.get_mut()
+			.iter()
+			.all(|&(row, _)| window.contains(&row))
+	);
+
+	let App { ui, grid, model, .. } = &mut app;
+	let grid = grid.as_mut().expect("mounted");
+	model.cell_reads.get_mut().clear();
+	model.needs.clear();
+	grid.refresh_rows(ui, model, &[60..75]);
+	assert!(model.cell_reads.get_mut().is_empty());
+	assert_eq!(model.needs, [window.clone()], "a truncated reply can request more");
+
+	// Evict the held row and deliver two mounted rows. Overlapping ranges
+	// must not format the same cell twice.
+	let start = window.start;
+	model.loaded = start..start + 2;
+	grid.refresh_rows(ui, model, &[2..3, start..start + 2, start + 1..start + 2]);
+	let expected: Vec<_> = [2, start, start + 1]
+		.into_iter()
+		.flat_map(|r| std::iter::once(0).chain(grid.colwin()).map(move |c| (r, c)))
+		.collect();
+	let reads = model.cell_reads.get_mut();
+	reads.sort_unstable();
+	assert_eq!(*reads, expected);
+	assert_eq!(model.header_reads.get(), 0);
+	let held = grid.cell_node(Pos::new(2, 0)).expect("pinned");
+	assert!(ui.text_content(held).is_empty());
+	for row in start..start + 2 {
+		let cell = grid.cell_node(Pos::new(row, 1)).expect("loaded row");
+		assert_eq!(ui.text_content(cell), format!("r{row}c1"));
+		let element = ui.item_element(grid.items(), row).expect("mounted row");
+		assert!(ui.attr(element, "aria-busy").is_none());
+	}
+}
+
+#[test]
+fn page_refresh_during_column_remap_and_resize_keeps_cells_current() {
+	let mut app = mount(100, 30, 0..0);
+	let App { ui, grid, model, .. } = &mut app;
+	let grid = grid.as_mut().expect("mounted");
+	grid.select(ui, Pos::new(1, 8), crate::components::SelectMode::Replace);
+	ui.scroll_to(grid.scroller(), 900.0, 0.0, ScrollBehavior::Auto);
+	model.loaded = 1..2;
+	model.cell_reads.get_mut().clear();
+	grid.refresh_rows(ui, model, &[1..2]);
+	let columns = grid.colwin();
+	let reads = model.cell_reads.get_mut();
+	reads.sort_unstable();
+	assert!(reads.windows(2).all(|pair| pair[0] != pair[1]), "read only once per cell");
+	assert_eq!(
+		reads
+			.iter()
+			.filter_map(|&(r, c)| (r == 1).then_some(c))
+			.collect::<Vec<_>>(),
+		columns.clone().collect::<Vec<_>>()
+	);
+	let current = grid
+		.cell_node(Pos::new(1, 8))
+		.expect("scrolled to the new columns");
+	assert_eq!(ui.text_content(current), "r1c8");
+	assert!(ui.has_class(current, "cur") && ui.has_class(current, "on"));
+
+	// Hide the rightmost ring slot, deliver a new value for its row,
+	// then grow back into the same slot without scrolling.
+	let last = columns.end - 1;
+	ui.set_style(grid.root(), "position:absolute;left:0;top:0;width:180px;height:300px");
+	ui.update(0.0);
+	model.loaded = 0..0;
+	grid.refresh_rows(ui, model, &[1..2]);
+	assert!(grid.cell_node(Pos::new(1, last)).is_none());
+	ui.set_style(grid.root(), "position:absolute;left:0;top:0;width:600px;height:300px");
+	ui.update(0.0);
+	grid.sync(ui, model);
+	let revealed = grid.cell_node(Pos::new(1, last)).expect("shown again");
+	assert!(ui.text_content(revealed).is_empty(), "a hidden column must not keep the old page");
 }
 
 #[test]
@@ -255,9 +437,18 @@ fn clicks_extend_toggle_and_keys_move_the_current_cell() {
 	app.key(Key::Right, SHIFT);
 	assert_eq!(app.grid().current(), Some(Pos::new(6, 2)));
 	assert_eq!(app.grid().selection().ranges(), [CellRange { rows: 6..7, cols: 0..3 }]);
+	let current = app
+		.grid()
+		.cell_node(Pos::new(6, 2))
+		.expect("current mounted");
+	assert!(app.ui.has_class(current, "cur") && app.ui.has_class(current, "on"));
+	let old = app.grid().cell_node(Pos::new(5, 0)).expect("previous row");
+	assert!(!app.ui.has_class(old, "on"));
 	app.key(Key::Down, META);
 	assert_eq!(app.grid().current(), Some(Pos::new(49, 2)));
 	assert!(app.grid().visible_rows().contains(&49), "moves scroll the cell into view");
+	let current = app.grid().cell_node(Pos::new(49, 2)).expect("newly bound");
+	assert!(app.ui.has_class(current, "cur") && app.ui.has_class(current, "on"));
 	app.key(Key::End, META);
 	app.key(Key::Tab, NONE);
 	assert_eq!(app.log.last(), Some(&GridEvent::TabPastEnd));
@@ -293,6 +484,34 @@ fn row_numbers_select_rows_and_secondary_clicks_open_menus() {
 	app.click(at, Modifiers { shift: true, primary: true, ..NONE });
 	assert!(matches!(app.log.last(), Some(GridEvent::ModClick { row: 3, col: 4, .. })));
 	assert_eq!(app.grid().current(), Some(Pos::new(2, 1)));
+}
+
+#[test]
+fn a_row_drag_marks_its_extended_selection_after_vertical_auto_scroll() {
+	let mut app = mount(100, 8, 0..100);
+	let y = app.center(Pos::new(2, 0)).y;
+	let (x, pointer, button, mods) = (10.0, Pointer::MOUSE, PointerButton::Primary, NONE);
+	app.input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.input(InputEvent::PointerMove { x, y: 380.0, pointer, mods });
+	let before = app.grid().current().expect("dragging").row;
+
+	app.ui.update(50.0);
+	stencil_ui::run_callbacks(&mut app);
+	let current = app.grid().current().expect("drag extended");
+	assert!(current.row > before);
+	let cell = app.grid().cell_node(current).expect("current row");
+	assert!(app.ui.has_class(cell, "cur") && app.ui.has_class(cell, "on"));
+	let old = app
+		.grid()
+		.cell_node(Pos::new(before, 0))
+		.expect("previous row still mounted");
+	assert!(app.ui.has_class(old, "on") && !app.ui.has_class(old, "cur"));
+	let last = app
+		.grid()
+		.cell_node(Pos::new(current.row, 3))
+		.expect("row's other cells");
+	assert!(app.ui.has_class(last, "on"));
+	app.input(InputEvent::PointerUp { x, y: 380.0, button, pointer, mods });
 }
 
 #[test]
@@ -363,6 +582,8 @@ fn header_clicks_go_to_the_app_and_edges_resize_selected_columns() {
 	let g = grid.as_mut().expect("mounted");
 	g.select_columns(ui, 1, crate::components::SelectMode::Replace);
 	g.select_columns(ui, 2, crate::components::SelectMode::Extend);
+	let resized = app.grid().cell_node(Pos::new(0, 2)).expect("mounted cell");
+	let old_width = app.ui.rect(resized).w;
 	let edge = app.grid().columns().x[2];
 	let (x, y) = (edge - 1.0, 15.0);
 	let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Primary, NONE);
@@ -371,6 +592,7 @@ fn header_clicks_go_to_the_app_and_edges_resize_selected_columns() {
 	app.input(InputEvent::PointerUp { x: x + 30.0, y, button, pointer, mods });
 	assert_eq!(app.log.last(), Some(&GridEvent::Resized(vec![(1, 150.0), (2, 150.0)])));
 	assert_eq!(app.grid().width(2), 150.0);
+	assert_eq!(app.ui.rect(resized).w - old_width, 30.0);
 	let sorts = app
 		.log
 		.iter()

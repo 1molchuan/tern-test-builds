@@ -15,7 +15,7 @@
 //! optional [`CellStyle`] override, thumbnail and title). Rows the model
 //! has not loaded answer [`CellKind::Loading`] (a skeleton bar);
 //! [`GridModel::need`] tells it which rows are mounted, so it can load
-//! pages lazily and call [`Grid::refresh`] when they arrive.
+//! pages lazily and call [`Grid::refresh_rows`] when they arrive.
 //!
 //! **Layout.** One scroller. A sticky header (labels, plus an optional
 //! extra row of per-column app slots such as filter inputs) and, in every
@@ -315,7 +315,7 @@ pub trait GridModel {
 	fn cell(&self, row: usize, col: usize) -> Cell<'_>;
 	/// The rows the view wants mounted (the view plus overscan), on every
 	/// refresh and whenever they change: start loading only what is missing
-	/// (a page that arrives calls [`Grid::refresh`], which asks again).
+	/// (a page that arrives calls [`Grid::refresh_rows`], which asks again).
 	fn need(&mut self, rows: Range<usize>) {
 		let _ = rows;
 	}
@@ -595,8 +595,6 @@ pub struct Grid {
 	resized:     bool,
 	/// Cell a drag hovers.
 	drop:        Option<Pos>,
-	/// Focus is in the grid.
-	focused:     bool,
 	/// Events for the host.
 	outbox:      Vec<GridEvent>,
 	/// Double-click reports [`GridEvent::Activated`] instead of editing.

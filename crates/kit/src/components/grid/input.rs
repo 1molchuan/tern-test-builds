@@ -42,7 +42,7 @@ pub(super) fn wire<A: GridHost>(ui: &mut Ui<A>, grid: &Grid) {
 	let key = grid.key;
 	let (root, scroller) = (grid.root, grid.scroller);
 	ui.on(scroller, EventKind::Scroll, move |app: &mut A, _| {
-		run(app, key, |g, ui, m| g.update(ui, m, false));
+		run(app, key, |g, ui, m| g.sync(ui, m));
 	});
 	ui.on(scroller, EventKind::PointerDown, move |app: &mut A, ev| {
 		run(app, key, |g, ui, _| g.press(ui, ev));
@@ -82,8 +82,8 @@ pub(super) fn wire<A: GridHost>(ui: &mut Ui<A>, grid: &Grid) {
 		ui.on(root, kind, move |app: &mut A, _| {
 			run(app, key, |g, ui, _| {
 				let f = ui.focused();
-				g.focused = f == Some(g.root) || f.is_some() && f == g.editor.field;
-				g.mark(ui);
+				let focused = f == Some(g.root) || f.is_some() && f == g.editor.field;
+				ui.toggle_class(g.root, "focused", focused);
 			});
 		});
 	}
@@ -282,16 +282,18 @@ impl Grid {
 			for c in cols.clone() {
 				self.set_width(c, w);
 			}
-			self.update(ui, model, false);
+			self.sync(ui, model);
 			return;
 		}
-		self.drag_to(ui);
+		if self.extend_drag(ui) {
+			self.mark(ui);
+		}
 		self.auto_scroll(ui);
 	}
 
 	/// Extends the dragged selection to the cell under the last pointer
-	/// position, clamped into the body.
-	fn drag_to<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	/// position, clamped into the body. Returns whether marks changed.
+	pub(super) fn extend_drag<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
 		let rows_drag = matches!(self.drag, Some(super::Drag::Rows));
 		let (_, Vec2 { x: cw, y: ch }) = self.viewport(ui);
 		let Vec2 { x: lx, y: ly } = self.local(ui, self.pointer.x, self.pointer.y);
@@ -307,7 +309,7 @@ impl Grid {
 				let (Some(row), Some(&col)) =
 					(self.row_geom(ui).at(ly, offset), self.columns.shown.last())
 				else {
-					return;
+					return false;
 				};
 				Pos::new(row, col)
 			},
@@ -323,10 +325,11 @@ impl Grid {
 		} else {
 			self.sel.extend(p);
 		}
-		if self.sel != before {
-			self.mark(ui);
+		let changed = self.sel != before;
+		if changed {
 			self.outbox.push(GridEvent::Selection);
 		}
+		changed
 	}
 
 	/// How far past the body's edges the drag pointer is, `[dx, dy]` (0
@@ -381,8 +384,7 @@ impl Grid {
 			(top + step(dy)) * z,
 			stencil_ui::ScrollBehavior::Auto,
 		);
-		self.update(ui, model, false);
-		self.drag_to(ui);
+		self.sync_drag(ui, model);
 		self.auto_scroll(ui);
 	}
 
@@ -477,8 +479,7 @@ impl Grid {
 		} else {
 			self.sel.select(p);
 		}
-		self.scroll_to(ui, model, p, false);
-		self.mark(ui);
+		self.reveal_selection(ui, model, p);
 		self.outbox.push(GridEvent::Selection);
 	}
 
