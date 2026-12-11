@@ -8952,6 +8952,57 @@ fn a_screen_reveal_scrolls_to_a_block_its_window_left_out() {
 }
 
 #[test]
+fn rewind_scrolls_to_the_new_pick_without_another_reveal() {
+	let mut pane = Pane::new();
+	pane
+		.app
+		.ui
+		.add_sheet("screen.css", ".sf-main{height:320px;overflow-y:auto}");
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id":"s2","mode":"screen","role":"omp.rewind"})));
+	let blocks: Vec<_> = (0..160)
+		.map(|i| {
+			json!({"id":format!("r{i}"),"k":"col","c":[
+				{"id":format!("t{i}"),"k":"text","p":{"text":format!("Reply {i}\nmore")}}
+			]})
+		})
+		.collect();
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf":"s2","s":1,"ops":[
+			["add","main","s2",null,{"id":"main","k":"col","c":blocks}],
+			["set","t159",{"mark":"pick"}],["reveal","t159","end"]
+		]}),
+	));
+	pane.app.ui.set_lazy(true);
+	for (seq, (from, to)) in [(159, 158), (158, 12), (12, 159)].into_iter().enumerate() {
+		for _ in 0..4 {
+			pane.sync();
+		}
+		pane.screen.feed(&apc(
+			"f",
+			&json!({"sf":"s2","s":seq+2,"ops":[
+				["set",format!("t{from}"),{"mark":null}],["set",format!("t{to}"),{"mark":"pick"}]
+			]}),
+		));
+		for _ in 0..4 {
+			pane.sync();
+		}
+		let el = pane
+			.el(&format!("t{to}"))
+			.expect("the outlined part is mounted");
+		let main = all(&pane, ".sf-main")[0];
+		let ui = &pane.app.ui;
+		let top = ui.offset_in(el, main)[1] - ui.node(main).scroll[1];
+		assert!(
+			top >= -1.0 && top + ui.node(el).layout().height <= ui.node(main).layout().height + 1.0,
+			"pick {to} is outside the viewport at {top}"
+		);
+	}
+}
+
+#[test]
 fn a_screen_reveal_near_the_end_reaches_a_block_its_neighbours_outgrew() {
 	// The rewind page opening on a long session's last turns: by the
 	// blocks' estimates the turn sits within the last screenful, but the

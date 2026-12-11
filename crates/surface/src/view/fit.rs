@@ -107,7 +107,7 @@ pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return false;
 	}
 	if cx.env.surfaces.covers(surface) {
-		cx.st.scrolling.pin = Some((r.id.clone(), block));
+		cx.st.scrolling.pin = Some(Pin::Node(r.id.clone(), block));
 	} else {
 		cx.st
 			.out
@@ -223,22 +223,33 @@ pub(super) fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// the window). A node gone from the document, or not drawn by its mounted
 /// block, lets go.
 pub(super) fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
-	let Some((id, block)) = cx.st.scrolling.pin.take() else {
+	let Some(pin) = cx.st.scrolling.pin.take() else {
 		return;
 	};
-	if let Some(el) = cx.st.nodes.get(&id).map(|m| m.el) {
+	let node = |id: &str| cx.st.nodes.get(id).map(|m| m.el);
+	let (id, el, block) = match &pin {
+		Pin::Node(id, block) => (id.as_str(), node(id), *block),
+		Pin::RewindPick => {
+			let Some(id) = cx.st.chrome.rewind.picked.as_deref() else {
+				return;
+			};
+			let (id, el) = fold::picked_line(cx.st).unwrap_or_else(|| (id, node(id)));
+			(id, el.filter(|&el| cx.ui.is_attached(el)), ScrollBlock::Nearest)
+		},
+	};
+	if let Some(el) = el {
 		cx.ui.scroll_into_view(el, block);
 		return;
 	}
 	let main = cx.st.regions[0];
-	let Some(index) = State::block_index(cx.doc(), &id) else {
+	let Some(index) = State::block_index(cx.doc(), id) else {
 		return;
 	};
 	if cx.ui.mounted_items(main).contains(&index) {
 		return;
 	}
 	cx.ui.reveal_item(main, index, block);
-	cx.st.scrolling.pin = Some((id, block));
+	cx.st.scrolling.pin = Some(pin);
 }
 
 /// Takes `main`'s spacing ([`spacing`]) and width from the layout as it

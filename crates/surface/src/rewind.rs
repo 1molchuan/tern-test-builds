@@ -82,21 +82,23 @@ pub const PICK: &str = "rewind-pick";
 #[derive(Default)]
 pub struct Rewind {
 	/// The steppers step every target (Every step) rather than prompts.
-	every:   bool,
+	every:             bool,
 	/// The active branch at a fork, while the page shows one: from the
 	/// document, or the pill last tapped until omp redraws.
-	fork:    Option<usize>,
-	/// The document version [`Self::fork`] was read at.
-	seen:    u64,
+	fork:              Option<usize>,
+	/// The outlined wire node, whether its block is mounted or not.
+	pub(crate) picked: Option<String>,
+	/// The document version the pick and fork were read at.
+	seen:              u64,
 	/// A stepper pressed since the last sync, which presses its key there
 	/// unless [`skip_held`] steps instead.
-	stepped: Option<Dir>,
+	stepped:           Option<Dir>,
 	/// The pad in the bar.
-	pad:     Option<Pad>,
+	pad:               Option<Pad>,
 	/// The pills over the strip.
-	pills:   Option<Pills>,
+	pills:             Option<Pills>,
 	/// The strip stacked as a deck.
-	deck:    Option<Deck>,
+	deck:              Option<Deck>,
 }
 
 /// A fork's strip stacked as a deck of its branch columns.
@@ -186,6 +188,22 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	if doc.version() != cx.st.chrome.rewind.seen
 		|| cx.st.chrome.rewind.fork.is_some() != strip.is_some()
 	{
+		let rewind = &mut cx.st.chrome.rewind;
+		if page
+			&& !rewind
+				.picked
+				.as_deref()
+				.and_then(|id| doc.get(id))
+				.is_some_and(picked)
+		{
+			let next = doc
+				.get("main")
+				.and_then(|main| moved_pick(doc, main, rewind.seen));
+			if rewind.picked.is_some() || next.is_some() {
+				rewind.picked = next.map(|node| node.id().to_owned());
+				cx.st.scrolling.follow_pick();
+			}
+		}
 		cx.st.chrome.rewind.seen = doc.version();
 		cx.st.chrome.rewind.fork = strip.map(|s| {
 			doc.children(s)
@@ -641,6 +659,23 @@ fn picks(node: &Node) -> bool {
 		.obj("actions")
 		.and_then(|a| a.str("click"))
 		== Some(PICK)
+}
+
+fn picked(node: &Node) -> bool {
+	Props(node.props()).str("mark") == Some("pick")
+}
+
+/// Navigation changes marks, not focus. Search only branches changed since the
+/// last frame.
+fn moved_pick<'d>(doc: &'d Document, node: &'d Node, since: u64) -> Option<&'d Node> {
+	if node.subtree() <= since {
+		return None;
+	}
+	if picked(node) {
+		return Some(node);
+	}
+	doc.children(node)
+		.find_map(|kid| moved_pick(doc, kid, since))
 }
 
 /// The first node under `root` (itself included), depth first, that `want`s.

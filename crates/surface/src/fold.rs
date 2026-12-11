@@ -2260,6 +2260,21 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 	true
 }
 
+/// The painted line standing for the rewind pick and the wire node that mounts
+/// it. An open step shows the picked node itself; navigation never changes a
+/// fold's disclosure.
+pub(crate) fn picked_line(st: &State) -> Option<(&str, Option<NodeId>)> {
+	st.transcript.folds.values().find_map(|head| {
+		let i = head.steps.iter().position(|s| s.mark == Some(Mark::Pick))?;
+		let Plan { show, held } = head.plan().0[i];
+		if held > 0 {
+			return Some((head.steps[0].at.as_str(), Some(head.more.el)));
+		}
+		let step = &head.steps[i];
+		(show == Show::Line).then(|| (step.at.as_str(), head.lines.get(&step.ids[0]).map(|l| l.el)))
+	})
+}
+
 /// Where ↑ (`up`) or ↓ takes omp's rewind page while its pick is among the
 /// steps a head holds in one line (`+58`): the node a click on picks the
 /// item before the line, or the first the run shows after it, so one press

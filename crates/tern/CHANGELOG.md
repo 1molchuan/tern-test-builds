@@ -34,6 +34,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- On omp’s rewind page, ↑ and ↓ keep the selected item in view without expanding folded work
 - Claude Code, Codex and other ACP chats fold their work under "Worked for …" as omp's chat does, and list the files a read opened instead of their contents
 - Hovering a file or picture link in a chat no longer opens a second copy of its preview in another chat split beside it
 - File rows in chat tool results show one file icon before the whole linked path instead of a second icon between the directory and filename

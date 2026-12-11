@@ -1849,11 +1849,24 @@ pub(crate) struct Scrolling {
 	/// Last `scroll` serial handled; `None` until the first sync, which
 	/// takes a request made before this view existed as handled.
 	scrolled:       Option<u64>,
-	/// A screen surface's last `reveal` while its node waits to be drawn
-	/// ([`repin`]): the node and where it lands.
-	pin:            Option<(String, ScrollBlock)>,
+	/// A screen reveal or rewind selection waiting for its block to be drawn
+	/// ([`repin`]).
+	pin:            Option<Pin>,
 	/// The host find's current match ([`View::set_hit`]).
 	pub(crate) hit: Option<find::Found>,
+}
+
+enum Pin {
+	Node(String, ScrollBlock),
+	RewindPick,
+}
+
+impl Scrolling {
+	/// Bring the new rewind outline into view after the work fold and virtual
+	/// window settle.
+	pub(crate) fn follow_pick(&mut self) {
+		self.pin = Some(Pin::RewindPick);
+	}
 }
 
 /// Keyboard focus and the editors the host's text input draws into.
