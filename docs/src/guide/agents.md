@@ -12,7 +12,10 @@ you pick another) and where a new agent block goes.
 ### omp
 
 omp is the agent Tern is built around: in Tern it draws its conversation
-natively (Settings › Terminal › Programs › Native program surfaces). **Install omp** installs the newest stable omp, keeps it up to
+natively (Settings › Terminal › Programs › Native program surfaces). Put
+`TERN_TSP=0` before a command to run it with its own terminal interface
+once: `TERN_TSP=0 omp`, or `TERN_TSP=0 claude` for an agent that would open
+as an ACP chat. **Install omp** installs the newest stable omp, keeps it up to
 date in the background and makes it the `omp` in every Tern terminal;
 **Check for omp updates** checks now and **Stop managing omp** leaves it to
 you.
@@ -41,8 +44,9 @@ session in a new tab (`omp --resume`).
 
 With Settings › Agents › ACP chats › Open agent commands as ACP chats on,
 typing `claude`, `codex`, `copilot` or `agy` (Antigravity) in a new Tern
-shell opens that agent in Tern's chat over ACP; `command claude` runs its
-own interface. The chat takes the agent's interactive flags as typed: the
+shell opens that agent in Tern's chat over ACP; `TERN_TSP=0 claude` or
+`command claude` runs its own interface. The chat takes the agent's
+interactive flags as typed: the
 session to open (`-c`, `--resume` with an id, a name to search for, or
 nothing for the session list, `codex resume`), a first prompt, the model,
 effort and mode, permission flags such as `--dangerously-skip-permissions`

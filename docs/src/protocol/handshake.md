@@ -152,5 +152,9 @@ own renderer. omp starts this way.
 - screen and zellij swallow APC strings. Inside one, don't probe.
 - Inside tmux, probe only when the session's `@tern-tsp` option is set
   ([Inside tmux](#inside-tmux)).
-- Give your users a switch of their own to force your ANSI renderer (omp has
-  `PI_TUI_NATIVE=0`).
+- `TERN_TSP=0` is the user's switch for running one program with its own
+  interface (`TERN_TSP=0 omp`, `TERN_TSP=0 claude`): with it set, don't
+  probe. The [SDKs](sdks.md) report no TSP, Tern's `claude`, `codex`,
+  `copilot` and `agy` wrappers run the CLI itself rather than Tern's chat,
+  and omp draws its text interface. A switch of your own may force your ANSI
+  renderer too (omp has `PI_TUI_NATIVE=0`).
