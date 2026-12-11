@@ -1625,14 +1625,13 @@ fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 		}));
 	}
 	let opt = surface(app, shelf).cards.get(&front).map(|c| c.opt);
-	match (at, opt) {
-		(Some((x, y)), _) => {
-			menus::open_at(app, x, y, items);
-		},
-		(None, Some(opt)) => {
-			menus::toggle_below(app, opt, items);
-		},
-		(None, None) => {},
+	let menu = match (at, opt) {
+		(Some((x, y)), _) => Some(menus::open_at(app, x, y, items)),
+		(None, Some(opt)) => menus::toggle_below(app, opt, items),
+		(None, None) => None,
+	};
+	if let Some(menu) = menu {
+		app.ui.add_class(menu.root, "tn-nd-menu");
 	}
 }
 

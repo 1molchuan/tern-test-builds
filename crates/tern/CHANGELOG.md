@@ -24,6 +24,9 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Needs-you cards for an agent waiting on you no longer disappear from the top right while you look at its pane
+- A needs-you card's Options menu in the Notification Center opens in front of the list instead of behind it
+
 #### omp & agent chats
 
 - Hovering a file or picture link in a chat no longer opens a second copy of its preview in another chat split beside it

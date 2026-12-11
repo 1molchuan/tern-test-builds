@@ -873,6 +873,12 @@
 	}
 }
 
+/* A card's Options (needs.rs `options`): over the Notification Center, whose
+   kit popover layer (100) holds the Center's cards (`.pop` is 95). */
+.pop.tn-nd-menu {
+	z-index: 101;
+}
+
 /* ---------- where the located card's pane lives: its tab, its pane */
 .tn-nd-locate {
 	outline: 1.5px solid rgb(from var(--accent) r g b/70%);

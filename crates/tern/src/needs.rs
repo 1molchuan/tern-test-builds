@@ -20,11 +20,12 @@
 //!   [`Needs::send_return`]): it says so for [`ANSWERED_MS`], then stays out of
 //!   sight until its pane stops waiting or asks again.
 //!
-//! The focused pane in sight (the window focused) stays tracked, its clock
-//! running, but off the stage while it stays so. [`Needs::stacks`] orders
-//! what shows: oldest first within a group, groups by their oldest item,
-//! failures last; items of a group asking the same thing from different
-//! panes fold into one [`Card`].
+//! A wait stays on the stage while its pane is in sight (focused, the window
+//! focused): only an answer, Later or Snooze takes it off. A failure in sight
+//! is off the stage while it stays so: seeing its pane reads it.
+//! [`Needs::stacks`] orders what shows: oldest first within a group, groups
+//! by their oldest item, failures last; items of a group asking the same
+//! thing from different panes fold into one [`Card`].
 
 use std::borrow::Cow;
 
@@ -208,7 +209,8 @@ pub struct Item {
 	pub later:    bool,
 	/// Snoozed: off the stage until this document time (ms).
 	pub snoozed:  Option<f64>,
-	/// Its pane is focused in sight: off the stage while it stays so.
+	/// Its pane is focused in sight: a failure is off the stage while it
+	/// stays so; a wait stays.
 	pub in_sight: bool,
 	/// Answered from its card.
 	pub answered: Option<Answered>,
@@ -226,7 +228,10 @@ impl Item {
 	pub const fn on(&self, shelf: Shelf) -> bool {
 		let said = !matches!(self.answered, Some(Answered::Gone));
 		match shelf {
-			Shelf::Stage => said && !self.later && self.snoozed.is_none() && !self.in_sight,
+			Shelf::Stage => {
+				let seen = self.in_sight && matches!(self.key, Key::Failed(..));
+				said && !self.later && self.snoozed.is_none() && !seen
+			},
 			Shelf::Center => said,
 		}
 	}
@@ -235,7 +240,7 @@ impl Item {
 /// Where items show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shelf {
-	/// The stage's stacks: neither put off, snoozed nor in sight.
+	/// The stage's stacks: neither put off, snoozed nor a failure in sight.
 	Stage,
 	/// The Notification Center's Needs you: every live item.
 	Center,
@@ -971,17 +976,21 @@ mod tests {
 	}
 
 	#[test]
-	fn the_focused_pane_in_sight_is_tracked_off_the_stage() {
+	fn a_wait_in_sight_stays_on_the_stage_a_failure_leaves_it() {
 		let (mut s, fed) = session();
 		let mut needs = Needs::default();
 		let here = &fed[3];
 		assert_eq!(s.focus_id(), Some(here.0));
 		play(&mut s, here, BLOCKED);
+		s.record(here.0, Alert::Failed, String::from("Build failed"));
 		needs.sync(&s, 0.0);
-		assert!(needs.waits(here.0) && shows(&needs, Shelf::Stage).is_empty());
+		assert_eq!(shows(&needs, Shelf::Stage), [(Group::Waiting, vec![vec![here.0]])]);
 		s.window_focused = false;
 		needs.sync(&s, 5000.0);
-		assert_eq!(shows(&needs, Shelf::Stage), [(Group::Waiting, vec![vec![here.0]])]);
+		assert_eq!(shows(&needs, Shelf::Stage), [
+			(Group::Waiting, vec![vec![here.0]]),
+			(Group::Failed, vec![vec![here.0]]),
+		]);
 		assert_eq!(needs.waiting_since(here.0), Some(0.0));
 	}
 
