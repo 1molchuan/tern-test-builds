@@ -10,12 +10,13 @@
 //! the scroll range. A flex container whose items are all mounted and fit
 //! its definite size lays them out as CSS does instead, so items with
 //! `flex-grow` take the free room (a full-screen app filling its page).
-//! After each layout it picks the items within one
+//! By default, after each layout it picks the items within one
 //! reach of what shows ([`crate::visibility::Clips::near`]: a clip extent
 //! of scrolling at the viewport or any clipping ancestor, so a container
 //! nested in an item mounted off screen mounts too), holding the mounted
-//! window while it stays within two reaches. Window selection never depends
-//! on painting; the app only builds and releases items:
+//! window while it stays within two reaches. [`Document::set_item_overscan`]
+//! instead bounds a dense container's buffer in items. Window selection
+//! never depends on painting; the app only builds and releases items:
 //!
 //! - pulled: [`Document::wanted_items`] says which, the app mounts them as the
 //!   container's children in order and reports them with
@@ -77,7 +78,7 @@ use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
 use crate::{
-	Document, Extents, HasUi, NodeId, ScrollBehavior, ScrollBlock, Ui,
+	Document, ElementState, Extents, HasUi, NodeId, ScrollBehavior, ScrollBlock, Ui,
 	css::{Keyword as K, Property as P},
 	gfx, input, layout,
 	visibility::Geometry,
@@ -247,6 +248,9 @@ pub struct Virtual {
 	recorded:  HashMap<NodeId, u64>,
 	/// The items the clip viewport reaches.
 	wanted:    Range<usize>,
+	/// For dense widgets, refill this many items ahead instead of whole
+	/// viewports.
+	overscan:  Option<usize>,
 	/// The container's resolved CSS padding, shared with emitted geometry.
 	css:       gfx::Insets,
 	/// The axis items stack along: 1 the block axis (y), 0 a flex row's
@@ -295,6 +299,7 @@ impl Virtual {
 			displaced: HashMap::default(),
 			recorded: HashMap::default(),
 			wanted: 0..0,
+			overscan: None,
 			css: gfx::Insets::ZERO,
 			axis: 1,
 			scale: 1.0,
@@ -307,6 +312,33 @@ impl Virtual {
 			covered: 0..0,
 			texts: HashMap::default(),
 		}
+	}
+
+	fn visible(&self) -> Range<usize> {
+		if self.view_len > 0.0 {
+			self.model.range(self.view.1, self.view.1 + self.view_len)
+		} else {
+			0..0
+		}
+	}
+
+	/// Keep the mounted rows until the exact clip leaves them. A resize or
+	/// a model shrink also releases rows no longer within two buffers.
+	fn buffered_window(&self, buffer: usize) -> Range<usize> {
+		let visible = self.visible();
+		if visible.is_empty() {
+			return visible;
+		}
+		let len = self.model.len();
+		let hold = buffer.saturating_mul(2);
+		if self.window.start <= visible.start
+			&& self.window.end >= visible.end
+			&& self.window.start >= visible.start.saturating_sub(hold)
+			&& self.window.end <= visible.end.saturating_add(hold).min(len)
+		{
+			return self.window.clone();
+		}
+		visible.start.saturating_sub(buffer)..visible.end.saturating_add(buffer).min(len)
 	}
 
 	/// Whether the items map onto a shorter scroll range (past
@@ -993,12 +1025,14 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 			};
 			(item(from), item(to))
 		};
-		let need = items(along(place.inner.near));
-		let mut wanted = if lazy {
+		let mut wanted = if !lazy {
+			0..v.model.len()
+		} else if let Some(buffer) = v.overscan {
+			v.buffered_window(buffer)
+		} else {
+			let need = items(along(place.inner.near));
 			v.model
 				.wanted(need, items(along(place.inner.far)), v.window.clone())
-		} else {
-			0..v.model.len()
 		};
 		if doc.layout_batch != 0 {
 			let grown = batch_window(wanted.clone(), v.window.clone(), v.model.len());
@@ -1194,6 +1228,18 @@ impl Document {
 		self.set_uniform_items(container, len, stride);
 	}
 
+	/// Refill a virtual container with `items` extra items on either side
+	/// of its visible range. Dense grids use this instead of mounting whole
+	/// extra viewports; scrolling within the buffer keeps its elements.
+	pub fn set_item_overscan(&mut self, container: NodeId, items: usize) {
+		if let Some(v) = self.virtuals.get_mut(&container)
+			&& v.overscan != Some(items)
+		{
+			v.overscan = Some(items);
+			self.visibility.touch(container);
+		}
+	}
+
 	/// Sets how many consecutive children make one item of `container` (a
 	/// grid row's cells; 1 by default). Pull-mode containers only.
 	pub fn set_item_span(&mut self, container: NodeId, span: usize) {
@@ -1288,10 +1334,7 @@ impl Document {
 	/// items in [`Self::wanted_items`]. A pulled container can mount these
 	/// first after a jump. Reads the last checked viewport without flushing.
 	pub fn visible_items(&self, container: NodeId) -> Range<usize> {
-		let Some(v) = self.virtuals.get(&container).filter(|v| v.view_len > 0.0) else {
-			return 0..0;
-		};
-		v.model.range(v.view.1, v.view.1 + v.view_len)
+		self.virtuals.get(&container).map_or(0..0, Virtual::visible)
 	}
 
 	/// The items `container`'s clip viewport wants mounted, as of the last
@@ -1711,18 +1754,46 @@ pub struct Items<A> {
 	pub unmount: Unmount<A>,
 }
 
+/// Rebinds an attached outgoing element to an entering index in the same fill.
+type Rebind<A> = Box<dyn FnMut(&mut A, usize, NodeId) -> bool>;
+
+/// Registered item callbacks, including the optional same-window recycler.
+pub(crate) struct ItemBuilders<A> {
+	items:  Items<A>,
+	rebind: Option<Rebind<A>>,
+}
+
 impl<A: 'static> Ui<A> {
 	/// Makes `container`'s items closure-driven: [`settle_items`] mounts and
 	/// releases them through `items`. Its items come from
 	/// [`Document::set_uniform_items`]; each is one element.
 	pub fn set_items(&mut self, container: NodeId, items: Items<A>) {
-		self.items.insert(container, items);
+		self
+			.items
+			.insert(container, ItemBuilders { items, rebind: None });
 		self.doc.visibility.touch(container);
 	}
 
-	/// Takes `container`'s item builders back (it stops settling).
+	/// Like [`Self::set_items`], but an outgoing element can show an entering
+	/// index in the same fill, without rebuilding its subtree. `rebind`
+	/// rewrites that element for the new index; returning false releases it
+	/// and mounts normally. Held, still-wanted and interacting elements are
+	/// never rebound. No unused element is kept between fills.
+	pub fn set_rebinding_items(
+		&mut self,
+		container: NodeId,
+		items: Items<A>,
+		rebind: impl FnMut(&mut A, usize, NodeId) -> bool + 'static,
+	) {
+		self
+			.items
+			.insert(container, ItemBuilders { items, rebind: Some(Box::new(rebind)) });
+		self.doc.visibility.touch(container);
+	}
+
+	/// Takes `container`'s mount/release builders back (it stops settling).
 	pub fn take_items(&mut self, container: NodeId) -> Option<Items<A>> {
-		self.items.remove(&container)
+		self.items.remove(&container).map(|b| b.items)
 	}
 }
 
@@ -1766,92 +1837,102 @@ pub fn settle_items<A: HasUi>(app: &mut A) -> bool {
 /// and keeps the held items (the pinned one, and a copied container's
 /// selection-end items) mounted outside the window.
 fn fill<A: HasUi>(app: &mut A, c: NodeId) {
-	let Some(mut items) = app.ui().items.remove(&c) else {
+	let Some(mut builders) = app.ui().items.remove(&c) else {
 		return;
 	};
 	let Some(v) = app.ui().virtuals.get(&c) else {
-		app.ui().items.insert(c, items);
+		app.ui().items.insert(c, builders);
 		return;
 	};
 	let (wanted, window, old, old_held) =
 		(v.wanted.clone(), v.window.clone(), v.elements.clone(), v.held.clone());
 	let held_wanted = app.ui().held_items(c);
-	// Old window items leave: the ones the app keeps as held stay, the rest
-	// are released.
-	let mut held_keep: SmallVec<[(usize, NodeId); 3]> = SmallVec::new();
-	for (k, i) in window.clone().enumerate() {
-		if wanted.contains(&i) {
+	let ItemBuilders { items, rebind } = &mut builders;
+	let mut outgoing: SmallVec<[(usize, NodeId); 8]> = SmallVec::new();
+	for (i, el) in window
+		.clone()
+		.zip(old.iter().copied())
+		.chain(old_held.iter().copied())
+	{
+		if wanted.contains(&i) || held_wanted.contains(&i) {
 			continue;
 		}
-		if held_wanted.contains(&i) {
-			held_keep.push((i, old[k]));
-		} else {
-			app.ui().detach(old[k]);
-			(items.unmount)(app, i, old[k]);
+		if rebind.is_some() {
+			// A paused scroll holds hover on its old item. Don't lend that
+			// identity (or a pressed/focused subtree) to a different item.
+			let state = app.ui().node(el).element_state;
+			if !state.contains(ElementState::HOVER)
+				&& !state.contains(ElementState::ACTIVE)
+				&& !state.contains(ElementState::FOCUS_WITHIN)
+			{
+				outgoing.push((i, el));
+				continue;
+			}
 		}
+		app.ui().detach(el);
+		(items.unmount)(app, i, el);
 	}
-	// Old held items stay held, return into the window or leave.
-	let mut returning: SmallVec<[(usize, NodeId); 3]> = SmallVec::new();
-	for &(i, el) in &old_held {
-		if wanted.contains(&i) {
-			returning.push((i, el));
-		} else if held_wanted.contains(&i) {
-			held_keep.push((i, el));
-		} else {
-			app.ui().detach(el);
-			(items.unmount)(app, i, el);
-		}
-	}
-	let mut elements = Vec::with_capacity(wanted.len());
-	let mut fresh = Vec::with_capacity(wanted.len());
-	for i in wanted.clone() {
+	let mut outgoing = outgoing.into_iter();
+	let mut element = |i: usize| {
 		if window.contains(&i) {
-			elements.push(old[i - window.start]);
-			fresh.push(false);
-			continue;
+			return old[i - window.start];
 		}
-		let el = match returning.iter().position(|&(index, _)| index == i) {
-			Some(pos) => returning.swap_remove(pos).1,
-			None => (items.mount)(app, i),
-		};
-		elements.push(el);
-		fresh.push(true);
-	}
-	// Every held item the viewport wants mounted, kept or newly built.
-	let mut held: SmallVec<[(usize, NodeId); 3]> = SmallVec::new();
-	for &i in &held_wanted {
-		let el = match held_keep.iter().position(|&(index, _)| index == i) {
-			Some(pos) => held_keep.swap_remove(pos).1,
-			None => (items.mount)(app, i),
-		};
-		held.push((i, el));
+		if let Some(&(_, el)) = old_held.iter().find(|&&(index, _)| index == i) {
+			return el;
+		}
+		if let Some((from, el)) = outgoing.next() {
+			if rebind.as_mut().expect("recyclable element")(app, i, el) {
+				return el;
+			}
+			app.ui().detach(el);
+			(items.unmount)(app, from, el);
+		}
+		(items.mount)(app, i)
+	};
+	let elements: Vec<_> = wanted.clone().map(&mut element).collect();
+	let held: SmallVec<[(usize, NodeId); 3]> =
+		held_wanted.iter().map(|&i| (i, element(i))).collect();
+	for (i, el) in outgoing {
+		app.ui().detach(el);
+		(items.unmount)(app, i, el);
 	}
 	let ui = app.ui();
-	// Place the item children in index order: held items before the window
-	// when they precede it, after it when they follow.
-	let mut placed: Vec<(usize, NodeId, bool)> = Vec::with_capacity(held.len() + elements.len());
-	placed.extend(
-		held
-			.iter()
-			.filter(|&&(i, _)| i < wanted.start)
-			.map(|&(i, el)| (i, el, true)),
-	);
-	for (k, &el) in elements.iter().enumerate() {
-		placed.push((wanted.start + k, el, fresh[k]));
+	let (leading, trailing) = held.split_at(held.partition_point(|&(i, _)| i < wanted.start));
+	let order = leading
+		.iter()
+		.copied()
+		.chain(wanted.clone().zip(elements.iter().copied()))
+		.chain(trailing.iter().copied());
+	if !ui.contains(c) {
+		// A callback removed the container; newly built elements were detached.
+		for (_, el) in order {
+			ui.remove(el);
+		}
+		return;
 	}
-	placed.extend(
-		held
-			.iter()
-			.filter(|&&(i, _)| i >= wanted.end)
-			.map(|&(i, el)| (i, el, true)),
-	);
+	// Walk the existing children alongside the desired order. On a jump,
+	// slots rebound in order already stand where they belong.
+	let mut at = ui.children(c).len();
 	let mut next = None;
-	for &(_, el, place) in placed.iter().rev() {
-		if place {
-			ui.insert_before(c, el, next);
+	for (i, el) in order.rev() {
+		if at > 0 && ui.children(c)[at - 1] == el {
+			at -= 1;
+		} else {
+			if !(window.contains(&i) && wanted.contains(&i)) {
+				ui.insert_before(c, el, next);
+			}
+			// Inserting a detached element lands at `at`; moving an attached
+			// one or skipping to an overlapping row can change that position.
+			if ui.children(c).get(at) != Some(&el) {
+				at = ui
+					.children(c)
+					.iter()
+					.position(|&n| n == el)
+					.expect("mounted child");
+			}
 		}
 		next = Some(el);
 	}
 	ui.mount(c, wanted.start, &elements, held.as_slice());
-	ui.items.insert(c, items);
+	ui.items.insert(c, builders);
 }

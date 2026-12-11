@@ -2550,7 +2550,7 @@ pub struct Ui<A: 'static> {
 	pub(crate) snapshot_callbacks: crate::snapshot::SnapshotCallbacks<A>,
 	/// Item builders of closure-driven virtual containers
 	/// ([`Ui::set_items`]).
-	pub(crate) items: HashMap<NodeId, crate::items::Items<A>>,
+	pub(crate) items: HashMap<NodeId, crate::items::ItemBuilders<A>>,
 	/// The open light-dismiss popups ([`Ui::light_dismiss`]).
 	pub(crate) popups: crate::input::dismiss::Popups<A>,
 	/// Size observers ([`Ui::observe_size`]), in registration order.

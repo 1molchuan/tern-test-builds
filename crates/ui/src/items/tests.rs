@@ -114,6 +114,30 @@ fn a_mounted_window_holds_while_it_covers_the_view() {
 }
 
 #[test]
+fn dense_rows_hold_their_window_across_small_scrolls_and_release_it_on_a_jump() {
+	let (mut d, s, c) = scroller("");
+	let mut rows = HashMap::default();
+	d.set_uniform_items(c, 1000, 40.0);
+	d.set_item_overscan(c, 2);
+	d.flush();
+	mount(&mut d, c, &mut rows, "r");
+	let held = d.mounted_items(c);
+	assert_eq!(held.end, d.visible_items(c).end + 2);
+
+	d.scroll_to(s, 0.0, 40.0, ScrollBehavior::Instant);
+	d.flush();
+	assert_eq!(d.wanted_items(c), held);
+
+	d.scroll_to(s, 0.0, 20_000.0, ScrollBehavior::Instant);
+	d.flush();
+	mount(&mut d, c, &mut rows, "r");
+	let visible = d.visible_items(c);
+	assert!(visible.contains(&500));
+	assert_eq!(d.mounted_items(c), visible.start - 2..visible.end + 2);
+	assert_eq!(shown_at(&d, s, rows[&500]), 0.0);
+}
+
+#[test]
 fn a_layout_batch_unmounts_nothing_until_it_commits() {
 	let (mut d, s, c) = scroller(".tall{height:50000px}");
 	let lead = d.create(Tag::Div);
