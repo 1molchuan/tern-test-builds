@@ -116,19 +116,9 @@ html.tn-phone {
 			font: 400 var(--tp-text) / 1 var(--sans);
 			color: var(--t1);
 		}
-		/* typing: the capsule is the field alone, across the bar */
-		.kit-web-field.fld:focus-within {
-			.bw-menu,
-			.bw-reload {
-				display: none;
-			}
-			.kit-web-url.fld-in {
-				padding: 0 14px;
-			}
-		}
 		/* the site centered over the field while it doesn't have the keys: a tap there types, a swipe along it
 		   changes tabs */
-		.fld.bw-lab:not(:focus-within) {
+		.fld.bw-lab {
 			.kit-web-url.fld-in {
 				color: transparent;
 			}
@@ -144,8 +134,21 @@ html.tn-phone {
 				color: var(--t1);
 			}
 		}
+		/* typing (the input's own focus: the page menu and reload sit in the same box): the capsule is the field
+		   alone, across the bar */
+		.kit-web-field.fld:has(.kit-web-url:focus) {
+			.bw-menu,
+			.bw-reload,
+			.bw-url {
+				display: none;
+			}
+			.kit-web-url.fld-in {
+				padding: 0 14px;
+				color: var(--t1);
+			}
+		}
 	}
-	.tn-pane .kit-web-bar:has(.kit-web-field:focus-within) {
+	.tn-pane .kit-web-bar:has(.kit-web-url:focus) {
 		.kit-web-back,
 		.bw-tabs {
 			display: none;
@@ -181,7 +184,7 @@ html.tn-phone {
 			font: 500 var(--tp-meta) / 32px var(--sans);
 			color: var(--t2);
 		}
-		.fld.bw-lab:not(:focus-within) .kit-web-url.fld-in {
+		.fld.bw-lab .kit-web-url.fld-in {
 			display: none;
 		}
 	}
