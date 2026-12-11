@@ -75,6 +75,7 @@
 
 mod geom;
 mod input;
+mod pending;
 mod select;
 /// Engine-independent queryable table contracts and Grid composition.
 pub mod table;
@@ -579,6 +580,9 @@ pub struct Grid {
 	colwin:      Range<usize>,
 	/// Rows last passed to [`GridModel::need`].
 	needed:      Range<usize>,
+	/// Requested rows not yet bound (including lookahead). A busy rowgroup
+	/// exposes its real rows, never a placeholder cell or obsolete value.
+	pending:     usize,
 	/// Selection.
 	sel:         GridSelection,
 	/// Pointer gesture.

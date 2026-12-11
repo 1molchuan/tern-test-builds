@@ -22,6 +22,13 @@ use crate::components::{SelectMode, decorative_glyph};
 /// A slot showing nothing.
 pub(super) const NONE: usize = usize::MAX;
 
+/// Keep measured small grid jumps immediate. Larger viewports spend only
+/// a band of cell binds per refresh; the engine counts entering rows, not
+/// rows already in the overlapping window.
+const ATOMIC_VIEW_CELLS: usize = 360;
+const BAND_CELLS: usize = 128;
+const ROW_OVERSCAN: usize = 4;
+
 /// Selection state bits of a cell.
 const ON: u8 = 1;
 /// The current cell.
@@ -325,7 +332,7 @@ impl CellSlot {
 			if shade == 0 {
 				ui.clear_painted(self.node);
 			} else {
-				let width = [0.38, 0.56, 0.72][usize::from(shade - 1)];
+				let width = super::pending::WIDTHS[usize::from(shade - 1)];
 				if self.shade == 0 {
 					ui.set_painted(self.node, LoadingBar(width));
 				} else {
@@ -622,8 +629,12 @@ impl Grid {
 		let items = el(ui, Tag::Div, "gr-rows", body);
 		ui.set_attr(items, "role", "rowgroup");
 		ui.set_uniform_items(items, 0, ROW_HEIGHT);
-		ui.set_item_overscan(items, 4);
+		ui.set_item_overscan(items, ROW_OVERSCAN);
 		ui.set_item_selection(items, ItemSelection::Widget);
+		ui.set_painted(
+			items,
+			super::pending::PendingRows::new(root, scroller, head, head_row, head_top, corner),
+		);
 		let builders = Items {
 			mount:   Box::new(move |app: &mut A, i| {
 				let mut node = None;
@@ -635,7 +646,7 @@ impl Grid {
 				node.unwrap_or_else(|| app.ui().create(Tag::Div))
 			}),
 			unmount: Box::new(move |app: &mut A, _, node| {
-				app.with_grid(key, &mut |GridCtx { grid, .. }| grid.unmount_row(node));
+				app.with_grid(key, &mut |GridCtx { grid, ui, .. }| grid.unmount_row(ui, node));
 				app.ui().remove(node);
 			}),
 		};
@@ -701,6 +712,7 @@ impl Grid {
 			visible: 0..0,
 			colwin: 0..0,
 			needed: 0..0,
+			pending: 0,
 			sel: super::GridSelection::new(),
 			drag: None,
 			pointer: Vec2::ZERO,
@@ -941,6 +953,13 @@ impl Grid {
 		let (Vec2 { x: left, y: offset }, Vec2 { x: cw, .. }) = self.viewport(ui);
 		self.visible = self.row_geom(ui).visible(offset);
 		let colwin = self.columns.window(left, cw, COLUMN_REACH);
+		let cells = (colwin.len() + self.columns.frozen).max(1);
+		let budget = if self.visible.len().saturating_mul(cells) <= ATOMIC_VIEW_CELLS {
+			self.visible.len() + 2 * ROW_OVERSCAN + 1
+		} else {
+			(BAND_CELLS / cells).max(1)
+		};
+		ui.set_item_bind_budget(self.items, budget);
 		let remap = layout || self.colwin != colwin;
 		let mark = remap || matches!(update, Update::Selection);
 		if remap {
@@ -977,12 +996,6 @@ impl Grid {
 			}
 		}
 		self.place_editor(ui);
-		self.need(ui, model, matches!(update, Update::All | Update::Rows(_)));
-	}
-
-	/// Tells the model which rows the view wants when they changed (`all`:
-	/// always).
-	fn need<A: 'static>(&mut self, ui: &Ui<A>, model: &mut dyn GridModel, all: bool) {
 		let mut wanted = ui.wanted_items(self.items);
 		// Scroll events see the new offset before layout checks the item
 		// container. Start a disjoint jump's read now; binding will ask for
@@ -993,10 +1006,36 @@ impl Grid {
 		{
 			wanted = self.visible.clone();
 		}
-		if all || self.needed != wanted {
+		self.need(ui, model, wanted, matches!(update, Update::All | Update::Rows(_)));
+	}
+
+	/// Tells the model which rows the view wants when they changed (`all`:
+	/// always). A binding callback has the engine's exact paging goal even
+	/// when the host hasn't handled the scroll event yet.
+	fn need<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		model: &mut dyn GridModel,
+		wanted: Range<usize>,
+		all: bool,
+	) {
+		if self.needed != wanted {
+			let bound = self.live.iter().filter(|s| wanted.contains(&s.row)).count();
+			self.set_pending(ui, wanted.len() - bound);
 			self.needed = wanted.clone();
-			model.need(wanted);
+		} else if !all {
+			return;
 		}
+		model.need(wanted);
+	}
+
+	fn set_pending<A: 'static>(&mut self, ui: &mut Ui<A>, missing: usize) {
+		if self.pending == 0 && missing != 0 {
+			ui.set_attr(self.items, "aria-busy", "true");
+		} else if self.pending != 0 && missing == 0 {
+			ui.remove_attr(self.items, "aria-busy");
+		}
+		self.pending = missing;
 	}
 
 	/// Builds row `row`'s element for the engine to mount (see
@@ -1025,17 +1064,27 @@ impl Grid {
 		row: usize,
 	) {
 		let slot = &mut self.live[j];
+		let old = slot.row;
 		slot.row = row;
 		ui.set_attr(slot.node, "aria-rowindex", float(row + 2));
 		ui.set_text(slot.number, (row + 1).format_into(&mut NumBuffer::new()));
 		self.fill_row(ui, model, j, true);
-		self.need(ui, model, false);
+		match (self.needed.contains(&old), self.needed.contains(&row)) {
+			(false, true) => self.set_pending(ui, self.pending - 1),
+			(true, false) => self.set_pending(ui, self.pending + 1),
+			_ => {},
+		}
+		let wanted = ui.wanted_items(self.items);
+		self.need(ui, model, wanted, false);
 	}
 
 	/// Forgets the row the engine released as `node` (it removes it).
-	fn unmount_row(&mut self, node: NodeId) {
+	fn unmount_row<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId) {
 		if let Some(j) = self.live.iter().position(|s| s.node == node) {
-			self.live.swap_remove(j);
+			let old = self.live.swap_remove(j);
+			if self.needed.contains(&old.row) {
+				self.set_pending(ui, self.pending + 1);
+			}
 		}
 	}
 

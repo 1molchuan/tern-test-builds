@@ -130,10 +130,17 @@ impl Grid {
 		Vec2::new((x - r.x) / z, (y - r.y) / z)
 	}
 
+	/// Use the same mapped item positions as the rendered rows, including
+	/// when an ancestor clips the scroller or the table exceeds MAX_EXTENT.
+	fn row_at<A: 'static>(&self, ui: &Ui<A>, ly: f32) -> Option<usize> {
+		let scroll = ui.node(self.scroller).scroll.y;
+		ui.item_at(self.items, (ly - self.head_height()).mul_add(self.zoom(ui), scroll))
+	}
+
 	/// What grid-local point `[lx, ly]` hits.
 	fn zone<A: 'static>(&self, ui: &Ui<A>, p: Vec2) -> Zone {
 		let (lx, ly) = (p.x, p.y);
-		let (Vec2 { x: left, y: offset }, Vec2 { x: cw, y: ch }) = self.viewport(ui);
+		let (Vec2 { x: left, .. }, Vec2 { x: cw, y: ch }) = self.viewport(ui);
 		if lx < 0.0 || ly < 0.0 || lx >= cw || ly >= ch {
 			return Zone::None;
 		}
@@ -151,7 +158,7 @@ impl Grid {
 		if ly < head {
 			return Zone::Extra;
 		}
-		let Some(row) = self.row_geom(ui).at(ly, offset) else {
+		let Some(row) = self.row_at(ui, ly) else {
 			return Zone::None;
 		};
 		match self.columns.hit(lx, left) {
@@ -305,10 +312,7 @@ impl Grid {
 			Zone::Number(row) => Pos::new(row, self.columns.shown.first().copied().unwrap_or(0)),
 			_ => {
 				// Past the last column: the last shown one.
-				let (Vec2 { y: offset, .. }, _) = self.viewport(ui);
-				let (Some(row), Some(&col)) =
-					(self.row_geom(ui).at(ly, offset), self.columns.shown.last())
-				else {
+				let (Some(row), Some(&col)) = (self.row_at(ui, ly), self.columns.shown.last()) else {
 					return false;
 				};
 				Pos::new(row, col)

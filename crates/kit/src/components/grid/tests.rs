@@ -379,6 +379,95 @@ fn page_refresh_reads_only_intersecting_rows_even_when_one_is_pinned() {
 }
 
 #[test]
+fn paced_jump_paints_only_missing_rows_and_resizes_to_the_right_cells() {
+	let mut app = mount(1_000_000, 32, 0..1_000_000);
+	let items = app.grid().items();
+	let root = app.grid().root();
+	app.ui.set_viewport(1500.0, 2100.0, 1.0);
+	app.ui
+		.set_style(root, "position:absolute;left:0;top:0;width:1120px;height:1600px;zoom:1.25");
+	app.grid().set_frozen(1);
+	app.ui.update(0.0);
+	app.refresh();
+	let finish = |app: &mut App| {
+		for _ in 0..64 {
+			if app.ui.mounted_items(items) == app.ui.wanted_items(items) {
+				return;
+			}
+			app.frame();
+		}
+		panic!("unfinished window: {:?} of {:?}", app.mounted(), app.ui.wanted_items(items));
+	};
+	finish(&mut app);
+
+	let destination = Pos::new(800_000, 18);
+	app.ui.pin_item(items, Some(destination.row));
+	let App { ui, grid, model, .. } = &mut app;
+	let grid = grid.as_mut().expect("mounted");
+	grid.scroll_to(ui, model, destination, true);
+	model.cell_reads.get_mut().clear();
+	app.frame();
+
+	let wanted = app.ui.wanted_items(items);
+	let ready = app.mounted();
+	let visible = app.grid().visible_rows();
+	assert!(ready.len() < visible.len() && !ready.contains(&destination.row));
+	assert_eq!(app.model.needs.last(), Some(&wanted));
+	assert!(app.ui.attr(items, "aria-busy").is_some());
+	let mut ink = Vec::new();
+	super::pending::gaps(&app.ui, items, |gap| ink.extend(gap));
+	assert!(!ink.contains(&destination.row), "no skeleton under the held row");
+	for row in visible.clone() {
+		assert_eq!(ink.contains(&row), app.ui.item_element(items, row).is_none());
+	}
+	let reads = app.model.cell_reads.get_mut();
+	reads.sort_unstable();
+	assert!(reads.windows(2).all(|p| p[0] != p[1]));
+	let read_count = reads.len();
+	let columns = app.grid().colwin().len() + 1;
+	assert_eq!(read_count, (ready.len() + 1) * columns, "only bound or held rows read data");
+
+	let row = (visible.start + 2..visible.end - 1)
+		.find(|r| ink.contains(r))
+		.expect("a fully visible unbound row");
+	let grid = app.grid.as_ref().expect("mounted");
+	let z = grid.zoom(&app.ui);
+	let x = (grid.columns.x[0] + grid.columns.w(0) * 0.5) * z;
+	let y = app.ui.rect(items).y + app.ui.item_top(items, row) + grid.row_height() * z * 0.5;
+	app.log.clear();
+	app.click(Vec2::new(x, y), NONE);
+	assert_eq!(
+		app.grid().current(),
+		Some(Pos::new(row, 0)),
+		"select the logical row, not a parked slot"
+	);
+	assert!(app.log.contains(&GridEvent::Selection));
+
+	app.ui
+		.set_style(root, "position:absolute;left:0;top:0;width:940px;height:1280px;zoom:1.25");
+	app.ui.update(0.0);
+	let App { ui, grid, model, .. } = &mut app;
+	grid.as_mut().expect("mounted").sync(ui, model);
+	app.frame();
+	finish(&mut app);
+	assert!(app.ui.attr(items, "aria-busy").is_none());
+	super::pending::gaps(&app.ui, items, |gap| panic!("settled grid still paints {gap:?}"));
+	let settled = app.grid().visible_rows();
+	let p = Pos::new((settled.start + settled.end) / 2, 0);
+	let node = app.grid().cell_node(p).expect("frozen column");
+	assert_eq!(app.ui.text_content(node), format!("r{}c0", p.row));
+	let at = app.center(p);
+	app.click(at, NONE);
+	assert_eq!(app.grid().current(), Some(p));
+	let scrolled = app.grid().colwin().end - 1;
+	let node = app
+		.grid()
+		.cell_node(Pos::new(p.row, scrolled))
+		.expect("scrolling column");
+	assert_eq!(app.ui.text_content(node), format!("r{}c{scrolled}", p.row));
+}
+
+#[test]
 fn page_refresh_during_column_remap_and_resize_keeps_cells_current() {
 	let mut app = mount(100, 30, 0..0);
 	let App { ui, grid, model, .. } = &mut app;
