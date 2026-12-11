@@ -983,7 +983,16 @@ impl Grid {
 	/// Tells the model which rows the view wants when they changed (`all`:
 	/// always).
 	fn need<A: 'static>(&mut self, ui: &Ui<A>, model: &mut dyn GridModel, all: bool) {
-		let wanted = ui.wanted_items(self.items);
+		let mut wanted = ui.wanted_items(self.items);
+		// Scroll events see the new offset before layout checks the item
+		// container. Start a disjoint jump's read now; binding will ask for
+		// the exact clipped window (including overscan) when it is known.
+		if !wanted.is_empty()
+			&& !self.visible.is_empty()
+			&& (wanted.end <= self.visible.start || self.visible.end <= wanted.start)
+		{
+			wanted = self.visible.clone();
+		}
 		if all || self.needed != wanted {
 			self.needed = wanted.clone();
 			model.need(wanted);

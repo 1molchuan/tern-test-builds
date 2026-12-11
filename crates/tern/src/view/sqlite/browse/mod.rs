@@ -902,7 +902,7 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 		return;
 	};
 	let writable = view.writable();
-	let SqliteView { browse, db, phone, .. } = view;
+	let SqliteView { browse, db, inbox, phone, .. } = view;
 	let BrowseView { tabs, display, colors, .. } = browse;
 	let Some(tab) = tabs.iter_mut().find(|t| t.uid == slot) else {
 		return;
@@ -910,6 +910,7 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 	let can =
 		writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
 	let Tab { grid, model, query, meta, styles, .. } = tab;
+	model.bind_ready(db.as_deref(), inbox);
 	let mut cells = Cells {
 		model,
 		query,

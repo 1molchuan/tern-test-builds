@@ -310,11 +310,12 @@ pub fn with_grid(app: &mut Tern, id: u64, _slot: u32, f: &mut dyn FnMut(GridCtx<
 	let Some(view) = stage.sqlite_mut(id) else {
 		return;
 	};
-	let SqliteView { db, execute, .. } = view;
+	let SqliteView { db, execute, inbox, .. } = view;
 	let super::ExecuteView { res, tabs, current, .. } = execute;
 	let results = tabs.get_mut(*current).map(|t| &mut t.results);
 	match results {
 		Some(Results::Query { model, .. }) => {
+			model.bind_ready(db.as_deref(), inbox);
 			let mut m = Plain { model, db: db.as_deref(), display: &display };
 			f(GridCtx { ui, grid: &mut res.grid, model: &mut m });
 		},

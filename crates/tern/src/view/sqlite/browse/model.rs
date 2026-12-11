@@ -177,72 +177,76 @@ struct Fetch {
 /// One query's rows for a grid; see the module docs.
 pub struct QueryModel {
 	/// Its id with the engine.
-	model:      u32,
+	model:       u32,
 	/// What it shows.
-	source:     Option<Source>,
+	source:      Option<Source>,
 	/// The current generation (older paged reads are stale).
-	generation: u64,
+	generation:  u64,
 	/// Column names (from the first page).
-	columns:    Vec<String>,
+	columns:     Vec<String>,
 	/// Declared types.
-	decltypes:  Vec<Option<String>>,
+	decltypes:   Vec<Option<String>>,
 	/// Loaded rows (each with `source.offset` leading values).
-	cache:      RowCache<Vec<Value>>,
+	cache:       RowCache<Vec<Value>>,
 	/// The thumbnails of each loaded row's cells: (value in row, key).
-	thumb_of:   RowCache<Vec<(usize, u64)>>,
+	thumb_of:    RowCache<Vec<(usize, u64)>>,
 	/// While a restart keeps the old rows on screen, their count. A count
 	/// arriving for the new query belongs to `count`, even before its page.
-	kept_count: Option<RowCount>,
+	kept_count:  Option<RowCount>,
 	/// The row count.
-	count:      Option<RowCount>,
+	count:       Option<RowCount>,
 	/// Pages in flight.
-	fetches:    Vec<Fetch>,
+	fetches:     Vec<Fetch>,
+	/// A small ready page was consumed during grid binding; the ordinary
+	/// poll must still publish it to the other consumers.
+	grid_landed: bool,
 	/// First mounted row at the last page request, for directional read-ahead.
-	last_view:  Option<usize>,
+	last_view:   Option<usize>,
 	/// The count in flight.
-	counting:   Option<Ticket>,
+	counting:    Option<Ticket>,
 	/// Every row is wanted once the count is known.
-	want_all:   bool,
+	want_all:    bool,
 	/// The last failure.
-	error:      Option<String>,
+	error:       Option<String>,
 	/// Thumbnails decoded, waiting for the UI.
-	new_thumbs: Vec<(u64, Thumb)>,
+	new_thumbs:  Vec<(u64, Thumb)>,
 	/// Registered thumbnails by key.
-	thumbs:     HashMap<u64, ImageKey>,
+	thumbs:      HashMap<u64, ImageKey>,
 	/// When the query started.
-	started:    Option<Instant>,
+	started:     Option<Instant>,
 	/// Time to the first page.
-	first_page: Option<Duration>,
+	first_page:  Option<Duration>,
 	/// Bumped whenever rows, columns or the count change.
-	seq:        u64,
+	seq:         u64,
 	/// Sorted disjoint row runs since the grid's last refresh. `None`
 	/// requires a full refresh (and tracks no ranges while inactive).
-	grid_rows:  Option<SmallVec<[Range<usize>; 2]>>,
+	grid_rows:   Option<SmallVec<[Range<usize>; 2]>>,
 }
 
 impl Default for QueryModel {
 	fn default() -> Self {
 		Self {
-			model:      NEXT_MODEL.fetch_add(1, Ordering::Relaxed),
-			source:     None,
-			generation: 0,
-			columns:    Vec::new(),
-			decltypes:  Vec::new(),
-			cache:      RowCache::default(),
-			thumb_of:   RowCache::default(),
-			kept_count: None,
-			count:      None,
-			fetches:    Vec::new(),
-			last_view:  None,
-			counting:   None,
-			want_all:   false,
-			error:      None,
-			new_thumbs: Vec::new(),
-			thumbs:     HashMap::new(),
-			started:    None,
-			first_page: None,
-			seq:        0,
-			grid_rows:  None,
+			model:       NEXT_MODEL.fetch_add(1, Ordering::Relaxed),
+			source:      None,
+			generation:  0,
+			columns:     Vec::new(),
+			decltypes:   Vec::new(),
+			cache:       RowCache::default(),
+			thumb_of:    RowCache::default(),
+			kept_count:  None,
+			count:       None,
+			fetches:     Vec::new(),
+			grid_landed: false,
+			last_view:   None,
+			counting:    None,
+			want_all:    false,
+			error:       None,
+			new_thumbs:  Vec::new(),
+			thumbs:      HashMap::new(),
+			started:     None,
+			first_page:  None,
+			seq:         0,
+			grid_rows:   None,
 		}
 	}
 }
@@ -262,6 +266,7 @@ impl QueryModel {
 		let generation = self.generation;
 		db.stale(self.model, generation);
 		self.fetches.clear();
+		self.grid_landed = false;
 		self.last_view = None;
 		self.counting = None;
 		self.want_all = false;
@@ -394,6 +399,36 @@ impl QueryModel {
 	/// Takes landed pages and the count from `inbox`; whether anything
 	/// changed.
 	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
+		std::mem::take(&mut self.grid_landed) | self.take_replies(inbox)
+	}
+
+	/// Use a completed viewport-sized read before binding cells, rather than
+	/// laying out skeletons and their replacements in the same display frame.
+	/// Never waits for a read or moves bulk, count or replacement work into
+	/// input.
+	pub(in crate::view::sqlite) fn bind_ready(
+		&mut self,
+		db: Option<&dyn Engine>,
+		inbox: &mut Inbox,
+	) {
+		let [fetch] = self.fetches.as_slice() else {
+			return;
+		};
+		if fetch.range.len() as u64 > AHEAD
+			|| self.counting.is_some()
+			|| self.kept_count.is_some()
+			|| !matches!(self.count, Some(RowCount::Complete(_)))
+		{
+			return;
+		}
+		let Some(db) = db.filter(|db| !db.busy()) else {
+			return;
+		};
+		inbox.fill(db);
+		self.grid_landed |= self.take_replies(inbox);
+	}
+
+	fn take_replies(&mut self, inbox: &mut Inbox) -> bool {
 		let mut changed = false;
 		let parts: Vec<Page> = self
 			.fetches
@@ -595,7 +630,7 @@ impl QueryModel {
 
 	/// Whether jobs are in flight.
 	pub const fn busy(&self) -> bool {
-		!self.fetches.is_empty() || self.counting.is_some()
+		self.grid_landed || !self.fetches.is_empty() || self.counting.is_some()
 	}
 
 	/// The last failure (SQLite's message).
@@ -937,6 +972,27 @@ mod tests {
 		m.load_all(&db);
 		settle(&mut m, &db);
 		assert!(m.complete());
+	}
+
+	#[test]
+	fn binding_a_completed_page_preserves_the_wake_and_other_consumers_replies() {
+		let db = db(200);
+		let mut first = QueryModel::new();
+		let mut other = QueryModel::new();
+		first.start(&db, source(32), false);
+		settle(&mut first, &db);
+		first.need(&db, 104..112);
+		other.start(&db, source(32), false);
+		db.settle();
+
+		let mut inbox = Inbox::default();
+		first.bind_ready(Some(&db), &mut inbox);
+		assert_eq!(first.value(104, 0), Some(&Value::Integer(105)));
+		assert!(first.poll(&mut inbox), "controls must still see the arrival");
+		assert!(!first.poll(&mut inbox), "publish a page only once");
+		assert!(other.poll(&mut inbox));
+		assert_eq!(other.count(), RowCount::Complete(200));
+		assert_eq!(other.value(0, 0), Some(&Value::Integer(1)));
 	}
 
 	#[test]
