@@ -652,13 +652,9 @@ fn mode(m: &str) -> Option<Kind> {
 		if b.len() != 5 || !b[1..].iter().all(|d| (b'0'..=b'7').contains(d)) {
 			return None;
 		}
-		let exec = b[2..].iter().any(|d| (d - b'0') & 1 == 1);
 		Some(match b[0] {
 			b'd' => Kind::Dir,
-			b'l' => Kind::Link,
-			b'.' | b'-' if exec => Kind::Exec,
-			b'.' | b'-' => Kind::File,
-			b'b' | b'c' | b'p' | b's' => Kind::Special,
+			b'l' | b'.' | b'-' | b'b' | b'c' | b'p' | b's' => Kind::File,
 			_ => return None,
 		})
 	})

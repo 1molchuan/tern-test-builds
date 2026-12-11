@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Needs-you cards stay at the top right while you look at the waiting pane, and their Options menu opens in front of the Notification Center
+- Files and folders in `ls`, `tree`, `find`, `git ls-files` and other listings show one icon, the one Files shows, instead of two
 
 #### omp & agent chats
 

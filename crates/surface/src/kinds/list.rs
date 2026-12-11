@@ -47,7 +47,7 @@ use stencil_term::{Document, Kind, Node, RevealAt};
 use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui, css::Property as P};
 
 use crate::{
-	icons,
+	files, icons,
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
@@ -327,6 +327,7 @@ impl ItemView {
 		if old.is_none_or(|(o, _)| o.icon != new.icon) {
 			let icon = new.icon.as_deref().and_then(icons::named);
 			chips::set_icon(ui, self.ic, icon);
+			files::mark_entry(ui, self.ic, icon);
 			ui.toggle_class(self.ic, "sf-hidden", icon.is_none());
 		}
 		if old.is_none_or(|(o, _)| o.detail != new.detail) {

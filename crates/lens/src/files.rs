@@ -10,7 +10,7 @@ use std::{
 
 use jiff::{SignedDuration, civil::DateTime};
 use serde_json::json;
-use stencil_term::{Attrs, Color, Lens, OutputLine};
+use stencil_term::{Color, Lens, OutputLine};
 
 use crate::{
 	Builtin, Ctx, Family, Incremental,
@@ -219,54 +219,18 @@ fn positional<'a>(args: &'a [String], valued: &str, longs: &[&str]) -> Vec<&'a s
 enum Kind {
 	/// A directory.
 	Dir,
-	/// A symbolic link.
-	Link,
-	/// An executable file.
-	Exec,
-	/// A regular file.
+	/// Anything else: a file, link, device, pipe or socket.
 	File,
-	/// A device, pipe, socket or door.
-	Special,
 }
 
 impl Kind {
-	/// The named icon and the Nerd Font glyph (for table cells) of a `name` of
-	/// this kind: outline glyphs throughout (`-o`), as the icon set draws.
-	fn icon(self, name: &str) -> (&'static str, char) {
+	/// The generic icon before a path of this kind. A path link the view
+	/// finds wears the Files pane's icon of it instead (the surface's
+	/// `.sf-entry-icon`).
+	const fn icon(self) -> &'static str {
 		match self {
-			Self::Dir => ("folder", '\u{f114}'),
-			Self::Link => ("link", '\u{f0c1}'),
-			Self::Exec => ("terminal", '\u{f120}'),
-			Self::Special => ("file", '\u{f016}'),
-			Self::File => {
-				let ext = name
-					.rsplit_once('.')
-					.filter(|(stem, _)| !stem.is_empty())
-					.map(|(_, e)| e.to_ascii_lowercase());
-				match ext.as_deref().unwrap_or("") {
-					"rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h"
-					| "cc" | "cpp" | "hpp" | "swift" | "java" | "kt" | "rb" | "sh" | "zsh" | "bash"
-					| "fish" | "lua" | "luau" | "zig" | "php" | "cs" | "hs" | "ml" | "ex" | "exs"
-					| "vue" | "svelte" | "css" | "scss" | "html" => ("file-code", '\u{f1c9}'),
-					"svg" | "svgz" | "icns" | "heic" | "heif" | "hif" => ("file-image", '\u{f1c5}'),
-					"pdf" => ("file-pdf", '\u{f1c1}'),
-					"md" | "markdown" | "mdx" => ("markdown", '\u{f48a}'),
-					"json" | "jsonc" | "json5" => ("braces", '\u{e60b}'),
-					"toml" | "yaml" | "yml" | "ini" | "conf" | "cfg" | "env" => ("gear", '\u{f013}'),
-					"lock" => ("lock", '\u{f023}'),
-					"zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "dmg"
-					| "deb" | "rpm" => ("box", '\u{f1c6}'),
-					"db" | "sqlite" | "sqlite3" => ("database", '\u{f1c0}'),
-					"bin" | "exe" | "so" | "dylib" | "dll" | "a" | "o" | "wasm" => {
-						("binary", '\u{f471}')
-					},
-					"txt" | "log" => ("doc", '\u{f0f6}'),
-					ext if stencil_image::Format::from_extension(ext).is_some() => {
-						("file-image", '\u{f1c5}')
-					},
-					_ => ("file", '\u{f016}'),
-				}
-			},
+			Self::Dir => "folder",
+			Self::File => "file",
 		}
 	}
 
@@ -274,30 +238,21 @@ impl Kind {
 	const fn of_suffix(c: char) -> Option<Self> {
 		match c {
 			'/' => Some(Self::Dir),
-			'@' => Some(Self::Link),
-			'*' => Some(Self::Exec),
-			'|' | '=' | '%' | '>' => Some(Self::Special),
+			'@' | '*' | '|' | '=' | '%' | '>' => Some(Self::File),
 			_ => None,
 		}
 	}
 }
 
-/// The kind the `ls`/`tree` color at byte `at` suggests: blue directories,
-/// cyan (GNU) or plain magenta (BSD) links, bold green (GNU) or plain red
-/// (BSD) executables.
+/// The kind the `ls`/`tree` color at byte `at` suggests: blue directories.
 fn pen_kind(line: &OutputLine, at: usize) -> Option<Kind> {
 	let i = line.styles.partition_point(|(range, _)| range.end <= at);
 	let (range, pen) = line.styles.get(i)?;
 	if range.start > at {
 		return None;
 	}
-	let bold = pen.attrs.contains(Attrs::BOLD);
 	match pen.fg {
 		Color::Indexed(4 | 12) => Some(Kind::Dir),
-		Color::Indexed(6 | 14) => Some(Kind::Link),
-		Color::Indexed(5 | 13) if !bold => Some(Kind::Link),
-		Color::Indexed(2 | 10) if bold => Some(Kind::Exec),
-		Color::Indexed(1 | 9) if !bold => Some(Kind::Exec),
 		_ => None,
 	}
 }
@@ -310,13 +265,9 @@ fn mode_kind(mode: &str) -> Option<Kind> {
 	if !perms_ok || (b.len() == 11 && !b"@+.".contains(&b[10])) || b.len() > 11 {
 		return None;
 	}
-	let exec = [3, 6, 9].iter().any(|&i| b"xst".contains(&b[i]));
 	Some(match b[0] {
 		b'd' => Kind::Dir,
-		b'l' => Kind::Link,
-		b'-' | b'.' if exec => Kind::Exec,
-		b'-' | b'.' => Kind::File,
-		b'b' | b'c' | b'p' | b's' | b'D' | b'w' => Kind::Special,
+		b'l' | b'-' | b'.' | b'b' | b'c' | b'p' | b's' | b'D' | b'w' => Kind::File,
 		_ => return None,
 	})
 }
@@ -461,13 +412,7 @@ fn entry(raw: &str, pen: Option<Kind>, classify: bool) -> Entry {
 	if suffix.is_some() {
 		name.pop();
 	}
-	let kind = suffix.or(pen).unwrap_or_else(|| {
-		if target.is_some() {
-			Kind::Link
-		} else {
-			Kind::File
-		}
-	});
+	let kind = suffix.or(pen).unwrap_or(Kind::File);
 	Entry { name, kind, target, meta: None }
 }
 
@@ -985,8 +930,8 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 }
 
 /// Short-listing kinds from the file system under `dir`: listing colors
-/// follow the user's `LSCOLORS`/`LS_COLORS` (bold cyan directories read as
-/// links), so a directory or link that exists there wins over the color.
+/// follow the user's `LSCOLORS`/`LS_COLORS` (cyan directories, blue files),
+/// so what exists there wins over the color. A link is no directory.
 fn stat_kinds(entries: &mut [Entry], dir: &Path) {
 	let unmoded = |e: &Entry| e.meta.as_ref().is_none_or(|m| m.mode.is_none());
 	let Some(first) = entries.iter().position(unmoded) else {
@@ -1015,13 +960,7 @@ fn stat_kinds(entries: &mut [Entry], dir: &Path) {
 				.map(|m| m.file_type())
 		});
 		let Some(ty) = ty else { continue };
-		if ty.is_symlink() {
-			e.kind = Kind::Link;
-		} else if ty.is_dir() {
-			e.kind = Kind::Dir;
-		} else if e.kind != Kind::Exec && ty.is_file() {
-			e.kind = Kind::File;
-		}
+		e.kind = if ty.is_dir() { Kind::Dir } else { Kind::File };
 	}
 }
 
@@ -1171,7 +1110,7 @@ fn chips(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>) -> Node {
 		.iter()
 		.map(|e| {
 			let label = path_label(&join(dir, &e.name), &e.name, e.kind, cwd);
-			build::row(vec![icon(e.kind.icon(&e.name).0), build::text(vec![label])])
+			build::row(vec![icon(e.kind.icon()), build::text(vec![label])])
 				.prop("gap", "xs")
 				.prop("align", "center")
 		})
@@ -1314,16 +1253,12 @@ fn listing_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>) -> No
 	let rows = entries
 		.iter()
 		.map(|e| {
-			let glyph = e.kind.icon(&e.name).1;
-			let mut name = vec![
-				span(glyph.to_string(), "icon muted"),
-				path_label(&join(dir, &e.name), &e.name, e.kind, cwd),
-			];
+			let mut name = vec![path_label(&join(dir, &e.name), &e.name, e.kind, cwd)];
 			if let Some(t) = &e.target {
 				name.push(span(" → ", "muted"));
 				name.push(build::path(join(dir, t), cwd));
 			}
-			let mut row = vec![Cell::from(name)];
+			let mut row = vec![build::text_cell(name).icon(e.kind.icon())];
 			let Some(m) = &e.meta else {
 				row.resize_with(width, || Cell::from(Vec::new()));
 				return row;
@@ -1574,12 +1509,7 @@ fn nest(
 			label.push(span("  ", ""));
 			label.extend(git_spans(m));
 		}
-		out.push(TreeNode {
-			label,
-			icon: Some(kind.icon(&f.entry.name).0.to_owned()),
-			open: depth < 2,
-			children,
-		});
+		out.push(TreeNode { label, icon: Some(kind.icon().to_owned()), open: depth < 2, children });
 	}
 	out
 }
@@ -1649,12 +1579,7 @@ fn nest_slice(
 			label.push(span("  ", ""));
 			label.extend(git_spans(m));
 		}
-		out.push(TreeNode {
-			label,
-			icon: Some(kind.icon(&f.entry.name).0.to_owned()),
-			open: depth < 2,
-			children,
-		});
+		out.push(TreeNode { label, icon: Some(kind.icon().to_owned()), open: depth < 2, children });
 	}
 	out
 }
@@ -1852,7 +1777,7 @@ impl Trie {
 				let kind = if t.is_dir() { Kind::Dir } else { Kind::File };
 				TreeNode {
 					label:    vec![path_label(&full, &label, kind, cwd)],
-					icon:     Some(kind.icon(&label).0.to_owned()),
+					icon:     Some(kind.icon().to_owned()),
 					open:     depth < 2,
 					children: t.nodes(Some(&full), depth + 1, cwd),
 				}
@@ -1925,7 +1850,7 @@ fn trie_nodes(
 			let kind = if is_dir(b, e) { Kind::Dir } else { Kind::File };
 			TreeNode {
 				label:    vec![path_label(&full, &label, kind, cwd)],
-				icon:     Some(kind.icon(&label).0.to_owned()),
+				icon:     Some(kind.icon().to_owned()),
 				open:     depth < 2,
 				children: trie_nodes(b, e, Some(&full), depth + 1, cwd),
 			}
@@ -2604,7 +2529,6 @@ fn which_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 		if !shadowed {
 			seen.push(base);
 		}
-		let man = p.contains("/man/");
 		items.push(Item {
 			label: vec![build::path(p, cwd)],
 			detail: if shadowed {
@@ -2612,7 +2536,7 @@ fn which_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 			} else {
 				Vec::new()
 			},
-			icon: Some(if man { "doc" } else { "terminal" }.to_owned()),
+			icon: Some(Kind::File.icon().to_owned()),
 			tone: shadowed.then_some("muted"),
 			..Item::default()
 		});
@@ -2748,7 +2672,10 @@ mod tests {
 			.as_array()
 			.unwrap()
 			.iter()
-			.map(|r| plain(&r["cells"][col]))
+			.map(|r| {
+				let cell = &r["cells"][col];
+				plain(cell.get("text").unwrap_or(cell))
+			})
 			.collect()
 	}
 
@@ -2790,10 +2717,6 @@ mod tests {
 		assert_eq!(&names[..2], ["docs", "src"]);
 		assert!(names.contains(&"my notes.txt".to_owned()));
 		assert_eq!(names.len(), 10);
-		let icons = chip_icons(&node);
-		assert!(icons.contains(&("run.sh".into(), "terminal".into())));
-		assert!(icons.contains(&("readme-link".into(), "link".into())));
-		assert!(icons.contains(&("photo.png".into(), "file-image".into())));
 	}
 
 	#[test]
@@ -2804,7 +2727,7 @@ mod tests {
 		}
 		let node = run("ls logs", &listing).expect("listing");
 		let rows = node["p"]["rows"].as_array().expect("windowed table");
-		let last = &rows.last().expect("last file")["cells"]["name"][1];
+		let last = &rows.last().expect("last file")["cells"]["name"]["text"][0];
 		assert_eq!(last["t"], "session-0511.log");
 		assert_eq!(last["href"], "file:///tmp/lensdemo/logs/session-0511.log");
 	}
@@ -2916,7 +2839,7 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn directory_types_override_colors_but_keep_execs_and_missing_names() {
+	fn file_types_override_colors_but_missing_names_keep_theirs() {
 		let dir = std::env::temp_dir().join(format!("stencil-lens-ls-types-{}", std::process::id()));
 		std::fs::create_dir_all(dir.join("nested/subdir")).unwrap();
 		std::os::unix::fs::symlink("nested", dir.join("link")).unwrap();
@@ -2924,13 +2847,12 @@ mod tests {
 		for i in 0..64 {
 			let name = format!("file-{i}");
 			std::fs::write(dir.join(&name), []).unwrap();
-			entries.push(entry(&name, Some(Kind::Link), false));
+			entries.push(entry(&name, Some(Kind::Dir), false));
 		}
 		entries.extend([
-			entry("nested", Some(Kind::Link), false),
+			entry("nested", None, false),
 			entry("link", Some(Kind::Dir), false),
-			entry("file-0", Some(Kind::Exec), false),
-			entry("missing", Some(Kind::Link), false),
+			entry("missing", Some(Kind::Dir), false),
 			entry("nested/subdir", None, false),
 		]);
 		stat_kinds(&mut entries, &dir);
@@ -2938,9 +2860,8 @@ mod tests {
 		assert!(entries[..64].iter().all(|e| e.kind == Kind::File));
 		assert_eq!(entries[64..].iter().map(|e| e.kind).collect::<Vec<_>>(), [
 			Kind::Dir,
-			Kind::Link,
-			Kind::Exec,
-			Kind::Link,
+			Kind::File,
+			Kind::Dir,
 			Kind::Dir
 		]);
 	}
@@ -2956,8 +2877,8 @@ mod tests {
 			("docs".into(), "folder".into()),
 			("src".into(), "folder".into())
 		]);
-		assert!(icons.contains(&("run.sh".into(), "terminal".into())));
-		assert!(icons.contains(&("readme-link".into(), "link".into())));
+		assert!(icons.contains(&("run.sh".into(), "file".into())));
+		assert!(icons.contains(&("readme-link".into(), "file".into())));
 	}
 
 	#[test]
@@ -3021,7 +2942,8 @@ mod tests {
 		let mut out = Vec::new();
 		for table in find(node, "table") {
 			for row in table["p"]["rows"].as_array().into_iter().flatten() {
-				out.extend(named(&row["cells"]["name"]).map(|name| (name, row["cells"].clone())));
+				let name = &row["cells"]["name"]["text"];
+				out.extend(named(name).map(|name| (name, row["cells"].clone())));
 			}
 		}
 		for tree in find(node, "tree") {
@@ -3035,7 +2957,7 @@ mod tests {
 
 	/// Every case `listings.sh` captured in `listings.txt` (`$ TAGS COMMAND`
 	/// and what it printed): recognized, every entry listed once, and, in long
-	/// listings, kinds from the mode (unless `nomode`), sizes (unless
+	/// listings, directories from the mode (unless `nomode`), sizes (unless
 	/// `nosize`), dates (unless `nodate`) and git status (with `git`) read.
 	/// TAGS also name the entries: `base` (the directory), `all` (with dot
 	/// files), `dots` (with `.` and `..`), `dirs`, `pair` (two listed
@@ -3118,20 +3040,13 @@ mod tests {
 			let cell = |name: &str, col: &str| row(name).map(|r| r[col].clone());
 			if !on("nomode") {
 				let docs = cell("docs", "name")?;
-				let dir = docs
+				let dir = docs["text"]
 					.as_array()
 					.into_iter()
 					.flatten()
 					.any(|s| s["s"] == "path strong");
 				if !dir {
 					return Err("docs isn't a directory".into());
-				}
-			}
-			if names.contains(&"run.sh") && !on("nomode") {
-				let exec = cell("run.sh", "name")?[0]["t"] == "\u{f120}";
-				let link = cell("readme-link", "name")?[0]["t"] == "\u{f0c1}";
-				if !(exec && link) {
-					return Err(format!("kinds: exec {exec}, link {link}"));
 				}
 			}
 			let fullest = json!({ "meter": { "value": 1.0 } });
@@ -3243,7 +3158,7 @@ mod tests {
 			run("tree -L 1 -a", include_str!("../tests/fixtures/files/tree_L.txt")).expect("view");
 		let top = &child(&find(&node, "tree")[0]["p"]["nodes"], ".")["children"];
 		assert_eq!(top.as_array().unwrap().len(), 11);
-		assert_eq!(child(top, "my notes.txt")["icon"], "doc");
+		assert_eq!(child(top, "my notes.txt")["icon"], "file");
 		assert_eq!(child(top, "docs")["icon"], "folder");
 	}
 
@@ -3418,7 +3333,7 @@ mod tests {
 		assert_eq!(find(&node, "item").len(), 5);
 		let node =
 			run("whereis ls git", include_str!("../tests/fixtures/files/whereis.txt")).expect("view");
-		assert_eq!(find(&node, "item")[1]["p"]["icon"], "doc");
+		assert_eq!(plain(&find(&node, "item")[1]["p"]["label"]), "/usr/share/man/man1/ls.1");
 		let node = run(
 			"type ll cd nope",
 			"ll is an alias for ls -lh\ncd is a shell builtin\nnope not found\n",

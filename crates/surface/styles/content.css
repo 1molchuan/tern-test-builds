@@ -182,6 +182,14 @@
 		height: 100%;
 	}
 }
+/* a generic file or folder icon (files.rs mark_entry) before a link in a row, list item, tree row
+   or table cell, until the link wears its file's own; status icons stay */
+.sf-row:has(> .sf-text .sf-file-ic) > .sf-entry-icon:first-child,
+.sf-item:has(> .sf-item-label .sf-file-ic) > .sf-entry-icon,
+.sf-tree-row:has(> .sf-tree-lbl .sf-file-ic) > .sf-entry-icon,
+.sf-tbl-c:has(> .sf-tbl-t .sf-file-ic) > .sf-entry-icon {
+	display: none;
+}
 .sf-md .md ul,
 .sf-md .md ol {
 	margin: 0 0 calc(0.5 * var(--sf-lh));

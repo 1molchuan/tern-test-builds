@@ -1481,14 +1481,15 @@ fn transfer(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 /// A directory or file of a path tree.
 struct PathNode {
 	name:     String,
-	/// The whole path, for file links.
+	/// The whole path, for links.
 	full:     String,
 	children: Vec<Self>,
 	dir:      bool,
 }
 
-/// Inserts the path `full` split into `parts` under `nodes`.
-fn insert(nodes: &mut Vec<PathNode>, parts: &[&str], full: &str) {
+/// Inserts the path `full` split into `parts` under `nodes`, the children
+/// of directory `dir` (`""` at the top).
+fn insert(nodes: &mut Vec<PathNode>, dir: &str, parts: &[&str], full: &str) {
 	let Some((first, rest)) = parts.split_first() else {
 		return;
 	};
@@ -1506,13 +1507,18 @@ fn insert(nodes: &mut Vec<PathNode>, parts: &[&str], full: &str) {
 	} else {
 		nodes.push(PathNode {
 			name:     (*first).to_owned(),
-			full:     String::new(),
+			full:     if dir.is_empty() {
+				(*first).to_owned()
+			} else {
+				format!("{dir}/{first}")
+			},
 			children: Vec::new(),
 			dir:      true,
 		});
 		nodes.len() - 1
 	};
-	insert(&mut nodes[at].children, rest, full);
+	let node = &mut nodes[at];
+	insert(&mut node.children, &node.full, rest, full);
 }
 
 /// Files under `n`.
@@ -1524,17 +1530,18 @@ fn file_count(n: &PathNode) -> usize {
 	}
 }
 
-/// A path tree node: directories open at the top level (everywhere when
-/// `open_all`), files as links.
+/// A path tree node, its name linking to it: directories open at the top
+/// level (everywhere when `open_all`).
 fn tree_node(n: PathNode, depth: usize, open_all: bool, cwd: Option<&Path>) -> TreeNode {
+	let count = file_count(&n);
+	let mut label = build::path(n.full.as_str(), cwd);
+	label["t"] = n.name.into();
 	if !n.dir {
-		let mut label = build::path(n.full.as_str(), cwd);
-		label["t"] = n.name.into();
 		return TreeNode { label: vec![label], icon: Some("file".into()), ..TreeNode::default() };
 	}
-	let count = file_count(&n);
+	label["s"] = "path strong".into();
 	TreeNode {
-		label:    vec![build::span(n.name, "strong"), build::span(format!("  {count}"), "muted")],
+		label:    vec![label, build::span(format!("  {count}"), "muted")],
 		icon:     Some("folder".into()),
 		open:     open_all || depth == 0,
 		children: n
@@ -1558,7 +1565,7 @@ fn files(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> 
 	}
 	let mut roots = Vec::new();
 	for p in paths.iter().take(MAX_ROWS) {
-		insert(&mut roots, &p.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>(), p);
+		insert(&mut roots, "", &p.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>(), p);
 	}
 	let open_all = paths.len() <= 200;
 	let cwd = ctx.cwd.as_deref();
@@ -2120,6 +2127,7 @@ mod tests {
 		assert_eq!(top, ["Cargo.toml", "src  3", "README.md"]);
 		let src = &tree["p"]["nodes"][1];
 		assert_eq!(spans_text(&src["children"][1]["label"]), "kinds  2");
+		assert_eq!(src["children"][1]["label"][0]["href"], "file:///tmp/src/kinds");
 		assert_eq!(
 			src["children"][1]["children"][0]["label"][0]["href"],
 			"file:///tmp/src/kinds/a.rs"

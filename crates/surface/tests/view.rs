@@ -12665,6 +12665,53 @@ fn a_tool_file_row_links_the_whole_path_with_one_leading_icon() {
 }
 
 #[test]
+fn generic_icons_of_list_tree_and_table_rows_give_way_to_found_file_icons() {
+	let link =
+		|name: &str| json!([{"t": name, "s": "path", "href": format!("file:///work/x/{name}")}]);
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "l", "k": "list", "c": [
+			{"id": "file", "k": "item", "p": {"icon": "file", "label": link("a.rs")}},
+			{"id": "status", "k": "item", "p": {"icon": "x-circle", "label": link("b.rs")}},
+		]}),
+		json!({"id": "tree", "k": "tree", "p": {"nodes": [
+			{"id": "n", "icon": "folder", "label": link("src")},
+		]}}),
+		json!({"id": "t", "k": "table", "p": {
+			"cols": [{"id": "name", "head": "Name", "grow": 1}],
+			"rows": [{"id": "r", "cells": {"name": {"text": link("c.md"), "icon": "file"}}}],
+		}}),
+	]);
+	let shown = |pane: &Pane, selector: &str| {
+		all(pane, selector)
+			.into_iter()
+			.filter(|&el| {
+				!pane
+					.app
+					.ui
+					.node(el)
+					.style()
+					.computed
+					.is(Property::Display, Keyword::None)
+			})
+			.count()
+	};
+	assert_eq!(shown(&pane, ".sf-entry-icon"), 3, "until the host answers");
+	for (id, path) in stats(&mut pane) {
+		let kind = if path.ends_with("/src") {
+			stencil_surface::FileKind::Dir
+		} else {
+			stencil_surface::FileKind::File
+		};
+		pane.view.file_stat(id, kind);
+	}
+	pane.sync();
+	assert_eq!(icon_of(&pane, link_text(&pane, "src")), Some("dir"));
+	assert_eq!(shown(&pane, ".sf-entry-icon"), 0, "each link's file icon replaces the generic one");
+	assert_eq!(shown(&pane, ".sf-item-ic"), 1, "a status icon stays");
+}
+
+#[test]
 fn a_partial_path_leads_to_the_file_the_history_names() {
 	let full = "file:///work/x/crates/x/src/view/peek.rs";
 	let mut pane = Pane::new();

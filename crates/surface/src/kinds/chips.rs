@@ -16,7 +16,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component, HasUi, NodeId, Ui, css::Property};
 
 use crate::{
-	icons,
+	files, icons,
 	props::Props,
 	view::{Cx, Mounted, Pass},
 };
@@ -81,7 +81,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		},
 		Kind::Icon => {
 			let icon = p.str("name").and_then(icons::named);
-			ui.toggle_class(m.el, "sf-entry-icon", matches!(icon, Some(Icon::File | Icon::Folder)));
+			files::mark_entry(ui, m.el, icon);
 			set_icon(ui, m.el, icon);
 			if p.str("aria").is_none() {
 				ui.set_attr(m.el, "aria-hidden", "true");

@@ -127,6 +127,7 @@ use stencil_ui::{
 };
 
 use crate::{
+	files,
 	find::Query,
 	icons,
 	kinds::{
@@ -1568,6 +1569,7 @@ fn draw_cell<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, value: Option<&Value>)
 				let ic = part(ui, cell.el, "sf-tbl-ic");
 				set_or_clear(ui, ic, "data-tone", tone.as_deref());
 				chips::append_icon(ui, ic, icon);
+				files::mark_entry(ui, ic, Some(icon));
 			}
 			let t = part(ui, cell.el, "sf-tbl-t");
 			text::render(ui, t, &spans);
@@ -2393,8 +2395,10 @@ fn draw_item<A: 'static>(
 	}
 	let icon = p.str("icon");
 	if icon != item.icon.as_deref() {
+		let named = icon.and_then(icons::named);
 		ui.toggle_class(item.view.icon, "sf-hidden", icon.is_none());
-		chips::set_icon(ui, item.view.icon, icon.and_then(icons::named));
+		chips::set_icon(ui, item.view.icon, named);
+		files::mark_entry(ui, item.view.icon, named);
 		item.icon = icon.map(str::to_owned);
 	}
 	if depth != item.depth {

@@ -5,10 +5,11 @@
 //! host what is there ([`Output::StatFile`], answered by
 //! [`crate::View::file_stat`]). One to a file or a folder wears its icon
 //! before its text, as the Files pane draws it: `.sf-file` or `.sf-dir` >
-//! `i.sf-file-ic > svg.ico` first. Resting on a file's link previews its
-//! lines in a hover card ([`crate::hovercard`]): the first [`LINES`], or
-//! those around its line, read through the host ([`Output::ReadFile`], at
-//! most [`HEAD_BYTES`]; [`head`]).
+//! `i.sf-file-ic > svg.ico` first. A generic file or folder icon before the
+//! link ([`mark_entry`]) then gives way to it. Resting on a file's link
+//! previews its lines in a hover card ([`crate::hovercard`]): the first
+//! [`LINES`], or those around its line, read through the host
+//! ([`Output::ReadFile`], at most [`HEAD_BYTES`]; [`head`]).
 //!
 //! A partial path the host does not find (`view/peek.rs`, written short
 //! for a path the agent read in full) leads to the path in the history that
@@ -159,6 +160,14 @@ pub(crate) fn icon(path: &str, kind: FileKind) -> Option<Icon> {
 	let path = path.trim_end_matches(['/', '\\']);
 	let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
 	Some(Icon::from(stencil_icons::Icon::for_entry(name, entry)))
+}
+
+/// Marks icon holder `el` `.sf-entry-icon` while it shows a generic file or
+/// folder icon: the stylesheet hides it once the link beside it (in its row,
+/// list item, tree row or table cell) wears the icon of what it names.
+/// Other icons, such as a status, stay.
+pub(crate) fn mark_entry<A: 'static>(ui: &mut Ui<A>, el: NodeId, icon: Option<Icon>) {
+	ui.toggle_class(el, "sf-entry-icon", matches!(icon, Some(Icon::File | Icon::Folder)));
 }
 
 /// What a view knows of the paths its links name (see the module docs).
