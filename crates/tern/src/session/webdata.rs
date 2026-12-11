@@ -207,13 +207,17 @@ impl Session {
 		}
 	}
 
-	/// Moves browser block `id`'s page to `profile`'s store (the page loads
+	/// Moves browser block `id`'s tabs to `profile`'s store (each page loads
 	/// again there in every window); whether it changed.
 	pub fn set_page_profile(&mut self, id: u64, profile: WebProfile) -> bool {
 		let moved = self
 			.pane_mut(id)
-			.and_then(super::Pane::page_mut)
-			.is_some_and(|page| page.move_to(profile));
+			.and_then(super::Pane::tabs_mut)
+			.is_some_and(|tabs| {
+				tabs
+					.pages_mut()
+					.fold(false, |moved, page| page.move_to(profile.clone()) | moved)
+			});
 		if moved {
 			self.touch();
 		}

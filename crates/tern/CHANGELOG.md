@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Browser tabs**: the + in a browser block's toolbar opens a new tab, and the block gets a tab strip like Chrome's. Drag tabs to reorder them, middle-click or × to close, and use ⌘T, ⌘W and ⌃Tab (PCs Ctrl+T, Ctrl+W, Ctrl+Tab) while it has tabs. Links that open a new window open a tab beside their page
 - omp shows Persistent thinking as an infinity symbol. On phones, the effort menu offers the levels available for the current model.
 
 ### Changed
@@ -24,6 +25,8 @@ versions (`src/changelog.rs`).
 - Turn Native prompt off to use your shell's own prompt and line editor
 - Short confirmations take less space and no longer replace Undo buttons, warnings or errors
 - On phones, code runs finish in place. Peek appears only when the result is out of sight
+- Browser blocks have a roomier toolbar with larger buttons and a rounded address field, and the website data button shows a round avatar: a guest for Shared, a mask for Private, else the profile's first letter
+- On phones, browser blocks work like Safari: back, the address and Tabs float at the bottom; Tabs shows your tabs as tiles, and swiping along the address switches between them
 
 ### Fixed
 

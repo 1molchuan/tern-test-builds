@@ -456,6 +456,12 @@ Where focus is in a browser block, its page or its address field (Alt+← and Al
 | browser.back | Back to the previous page | ⌘[ | Alt+← |
 | browser.forward | Forward to the next page | ⌘] | Alt+→ |
 | browser.reload | Reload the page | ⌘R | Ctrl+R, F5 |
+| browser.new_tab | A new tab, in a block with tabs | ⌘T | Ctrl+T |
+| browser.close_tab | Close the tab shown, in a block with tabs | ⌘W | Ctrl+W |
+| browser.next_tab | Show the next tab, in a block with tabs | ⌃Tab | Ctrl+Tab |
+| browser.previous_tab | Show the previous tab, in a block with tabs | ⌃⇧Tab | Ctrl+Shift+Tab |
+
+The tab keys are Chrome's and act only once the block has tabs (its toolbar's + opens the second); in a block with one page they keep what else they do: a new Tern tab, closing the block, the previous Tern tab.
 
 ### Git: `git.*`
 

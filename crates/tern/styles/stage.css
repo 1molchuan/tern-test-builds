@@ -1210,13 +1210,15 @@ html.tn-themed .ed-img-stage {
    follow the font size; the page area (where the window's web view sits)
    takes the rest, its page zoomed by the font size as a page zoom
    (view/browser.rs), never by CSS zoom */
+.tn-pane .kit-web-tabs,
 .tn-pane .kit-web-bar,
 .tn-pane .kit-web-prog {
 	zoom: var(--tn-zoom, 1);
 }
-/* a browser block is a pane like a terminal: its surface is the terminal's, beside terminals */
+/* a browser block is a pane like a terminal: its ground is the terminal's surface, beside terminals, and its strip,
+   toolbar and address field step from it (kit browser.css) */
 .tn-pane .kit-web {
-	background: var(--tv-bg);
+	--kit-web-bg: var(--tv-bg);
 	/* the page area before a page paints is that surface too, not a gray well */
 	.kit-web-page {
 		background: transparent;

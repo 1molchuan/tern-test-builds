@@ -75,8 +75,8 @@ impl Alert {
 pub enum Body {
 	/// A program on a pseudoterminal (a shell or agent block).
 	Program,
-	/// A browser block's page; such a pane runs no program.
-	Browser(Page),
+	/// A browser block's pages as tabs; such a pane runs no program.
+	Browser(Tabs),
 	/// A file block ([`file`]); such a pane runs no program.
 	File(Box<FileBlock>),
 	/// A task-manager block ([`procs`]); such a pane runs no program.
@@ -435,10 +435,10 @@ impl Pane {
 		}
 	}
 
-	/// A browser block showing `page`, in `cwd` (the directory of the pane
+	/// A browser block showing `tabs`, in `cwd` (the directory of the pane
 	/// it opened beside).
-	pub(super) fn browser(id: u64, cwd: PathBuf, page: Page) -> Self {
-		Self { body: Body::Browser(page), ..Self::new(id, cwd, None) }
+	pub(super) fn browser(id: u64, cwd: PathBuf, tabs: Tabs) -> Self {
+		Self { body: Body::Browser(tabs), ..Self::new(id, cwd, None) }
 	}
 
 	/// A file block showing `block`'s file, in the file's directory.
@@ -639,18 +639,28 @@ impl Pane {
 		self.commands.running.is_some() || self.agent.command.is_some() || program != Program::Shell
 	}
 
-	/// A browser block's page.
-	pub const fn page(&self) -> Option<&Page> {
+	/// A browser block's shown page.
+	pub fn page(&self) -> Option<&Page> {
+		self.tabs().map(Tabs::shown)
+	}
+
+	/// A browser block's shown page, mutably.
+	pub fn page_mut(&mut self) -> Option<&mut Page> {
+		self.tabs_mut().map(Tabs::shown_mut)
+	}
+
+	/// A browser block's tabs.
+	pub const fn tabs(&self) -> Option<&Tabs> {
 		match &self.body {
-			Body::Browser(page) => Some(page),
+			Body::Browser(tabs) => Some(tabs),
 			_ => None,
 		}
 	}
 
-	/// A browser block's page, mutably.
-	pub const fn page_mut(&mut self) -> Option<&mut Page> {
+	/// A browser block's tabs, mutably.
+	pub const fn tabs_mut(&mut self) -> Option<&mut Tabs> {
 		match &mut self.body {
-			Body::Browser(page) => Some(page),
+			Body::Browser(tabs) => Some(tabs),
 			_ => None,
 		}
 	}
@@ -679,7 +689,9 @@ impl Pane {
 	/// and until it sets one the title its surface opened with stands in.
 	pub fn title(&self) -> Option<&str> {
 		match &self.body {
-			Body::Browser(web) => return Some(web.title.trim()).filter(|t| !t.is_empty()),
+			Body::Browser(tabs) => {
+				return Some(tabs.shown().title.trim()).filter(|t| !t.is_empty());
+			},
 			Body::File(file) => return Some(file.name()),
 			Body::Procs(_) => return Some(procs::TITLE),
 			Body::Git(block) => return Some(block.name()),

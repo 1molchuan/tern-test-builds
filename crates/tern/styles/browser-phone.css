@@ -1,30 +1,35 @@
-/* The browser block on the phone (view/browser.rs): the page full-bleed and the toolbar a Safari-style glass
-   address pill at the foot, in the thumb's reach: ‹ › with 44px targets (clear of the 20px left-edge
-   strip), the address, and ⋯ for the actions sheet (Reload, Find on page, Copy link, Share…, Open in
-   Safari, Website data, Web Inspector), which takes over the reload, profile chip and open-outside
-   buttons. While the page is read (the web view reports it scrolling down) the pill shrinks to a line holding
-   the page's host, centered (.bw-short); scrolling up or a tap brings it back. */
+/* The browser block on the phone (view/browser.rs), as Safari's compact layout on iOS 27: the page full-bleed and,
+   floating at its foot in the thumb's reach, three pieces of glass: back (a circle, clear of the 20px left-edge strip),
+   the address capsule (the page menu, the site centered, reload — stop while loading) and Tabs (a circle). The page
+   menu's sheet (Forward, Find on page, Copy link, Share…, Open in Safari, Website data, Web Inspector) takes over
+   forward, the profile button and open-outside. A tap on the site gives the field the keys (the capsule is the field
+   alone then); a swipe along it shows the next or previous tab. While the page is read (the web view reports it
+   scrolling down) the bar shrinks to a small capsule holding the site (.bw-short); scrolling up or a tap brings it
+   back. Tabs opens the tab overview (kit .kit-web-grid): tiles two by two over a bar of +, the tab count and Done.
+   There is no tab strip. */
 
-.bw-more,
+.bw-menu,
+.bw-reload,
+.bw-tabs,
 .bw-url {
 	display: none;
 }
 
 html.tn-phone {
+	.tn-pane .kit-web-tabs {
+		display: none;
+	}
 	.tn-pane .kit-web-bar {
+		--bw-h: 48px;
 		order: 3;
 		/* the phone's floating foot bar (phone.css --ph-bar-*); the pane
 		   already stops above the home indicator */
 		height: var(--ph-bar-h);
 		margin: 6px var(--ph-bar-inset) var(--ph-bar-foot);
-		padding: 0 6px;
-		gap: 2px;
-		border-radius: var(--ph-bar-r);
-		background: var(--ph-bar-bg);
-		-webkit-backdrop-filter: var(--ph-bar-filter);
-		backdrop-filter: var(--ph-bar-filter);
-		box-shadow: var(--ph-bar-shadow);
-		-stencil-rim: var(--rim);
+		padding: 0;
+		gap: 10px;
+		background: none;
+		box-shadow: none;
 		transition:
 			height 0.3s var(--ease),
 			margin 0.3s var(--ease);
@@ -35,38 +40,94 @@ html.tn-phone {
 		}
 		.kit-web-nav {
 			gap: 0;
-			.kit-web-reload {
+			.kit-web-forward,
+			.kit-web-reload,
+			.kit-web-add {
 				display: none;
 			}
 		}
-		.kit-web-btn {
-			width: 44px;
-			height: 44px;
-			border-radius: var(--ctl-r-touch);
-			.ico {
-				width: 20px;
-				height: 20px;
-			}
+		/* the three pieces of glass */
+		.kit-web-back,
+		.bw-tabs,
+		.kit-web-field.fld {
+			height: var(--bw-h);
+			color: var(--t1);
+			background: var(--ph-bar-bg);
+			-webkit-backdrop-filter: var(--ph-bar-filter);
+			backdrop-filter: var(--ph-bar-filter);
+			box-shadow: var(--ph-bar-shadow);
+			-stencil-rim: var(--rim);
 		}
-		.bw-more {
+		.kit-web-back,
+		.bw-tabs {
 			display: inline-flex;
 			align-items: center;
 			justify-content: center;
-			background-color: transparent;
+			width: var(--bw-h);
+			border-radius: 50%;
+			.ico {
+				width: 22px;
+				height: 22px;
+			}
+			&[disabled] {
+				opacity: 1;
+				color: var(--t4);
+			}
 		}
 		.kit-web-field.fld {
 			position: relative;
-			height: 44px;
-			padding: 0 16px;
-			border-radius: var(--ctl-r-touch);
-			background-color: var(--fld-bg);
+			gap: 0;
+			padding: 0 4px;
+			border-radius: calc(var(--bw-h) / 2);
+			&:hover {
+				background: var(--ph-bar-bg);
+			}
+		}
+		.bw-menu,
+		.bw-reload {
+			position: relative;
+			z-index: 1;
+			flex: none;
+			display: grid;
+			place-items: center;
+			width: 40px;
+			height: 40px;
+			border-radius: 50%;
+			color: var(--t1);
+			.ico {
+				width: 19px;
+				height: 19px;
+			}
+		}
+		.bw-reload .ico:last-child {
+			display: none;
+		}
+		.fld.bw-loading .bw-reload .ico {
+			&:first-child {
+				display: none;
+			}
+			&:last-child {
+				display: block;
+			}
 		}
 		.kit-web-url.fld-in {
-			height: 44px;
+			height: var(--bw-h);
+			padding: 0 6px;
 			font: 400 var(--tp-text) / 1 var(--sans);
 			color: var(--t1);
 		}
-		/* the address centered over the field while it doesn't have the keys */
+		/* typing: the capsule is the field alone, across the bar */
+		.kit-web-field.fld:focus-within {
+			.bw-menu,
+			.bw-reload {
+				display: none;
+			}
+			.kit-web-url.fld-in {
+				padding: 0 14px;
+			}
+		}
+		/* the site centered over the field while it doesn't have the keys: a tap there types, a swipe along it
+		   changes tabs */
 		.fld.bw-lab:not(:focus-within) {
 			.kit-web-url.fld-in {
 				color: transparent;
@@ -74,43 +135,108 @@ html.tn-phone {
 			.bw-url {
 				display: block;
 				position: absolute;
-				inset: 0 16px;
+				inset: 0 46px;
 				overflow: hidden;
-				font: 400 var(--tp-text) / 44px var(--sans);
+				font: 500 var(--tp-text) / var(--bw-h) var(--sans);
 				text-align: center;
 				text-overflow: ellipsis;
 				white-space: nowrap;
 				color: var(--t1);
-				pointer-events: none;
 			}
 		}
 	}
-	.tn-pane .kit-web-prog {
+	.tn-pane .kit-web-bar:has(.kit-web-field:focus-within) {
+		.kit-web-back,
+		.bw-tabs {
+			display: none;
+		}
+	}
+	/* the loading bar runs along the top of the page */
+	.tn-pane .kit-web-prog,
+	.tn-pane .kit-web.tabbed > .kit-web-prog {
 		top: 0;
 	}
 
-	/* reading: one line of address, nothing else */
+	/* reading: a small capsule holding the site, nothing else */
 	.tn-pane .kit-web.bw-short .kit-web-bar {
+		--bw-h: 32px;
 		height: 32px;
-		margin: 2px 48px 4px;
+		margin: 2px 0 4px;
+		justify-content: center;
 		.kit-web-nav,
-		.bw-more {
+		.bw-tabs,
+		.bw-menu,
+		.bw-reload {
 			display: none;
 		}
-		.kit-web-field.fld {
-			height: 32px;
-			background-color: transparent;
+		.kit-web-addr {
+			flex: 0 1 auto;
+			min-width: 120px;
 		}
-		.kit-web-url.fld-in {
-			height: 32px;
+		.kit-web-field.fld {
+			padding: 0 14px;
 		}
 		.fld.bw-lab .bw-url {
+			position: static;
 			font: 500 var(--tp-meta) / 32px var(--sans);
 			color: var(--t2);
 		}
+		.fld.bw-lab:not(:focus-within) .kit-web-url.fld-in {
+			display: none;
+		}
 	}
 
-	/* the actions sheet's Find on page field */
+	/* the tab overview, Safari's: tiles two by two over the page's ground, + · the tab count · Done on glass at the
+	   foot */
+	.tn-pane .kit-web-grid {
+		background: var(--page);
+		.kit-web-tiles {
+			grid-template-columns: 1fr 1fr;
+			gap: 22px 16px;
+			padding: 18px var(--ph-bar-inset) 12px;
+		}
+		.kit-web-shot-pic {
+			height: 236px;
+			border-radius: 22px;
+		}
+		.kit-web-shot-t {
+			font: 500 var(--tp-meta) var(--sans);
+		}
+		.kit-web-grid-bar {
+			height: auto;
+			padding: 6px var(--ph-bar-inset) calc(var(--ph-bar-foot) + 6px);
+		}
+		.kit-web-grid-new,
+		.kit-web-grid-done,
+		.kit-web-grid-n {
+			height: 48px;
+			-webkit-backdrop-filter: var(--ph-bar-filter);
+			backdrop-filter: var(--ph-bar-filter);
+			box-shadow: var(--ph-bar-shadow);
+			-stencil-rim: var(--rim);
+		}
+		.kit-web-grid-new,
+		.kit-web-grid-done {
+			width: 48px;
+			.ico {
+				width: 22px;
+				height: 22px;
+			}
+		}
+		.kit-web-grid-new {
+			background: var(--ph-bar-bg);
+		}
+		.kit-web-grid-n {
+			display: flex;
+			align-items: center;
+			padding: 0 22px;
+			border-radius: 24px;
+			font: 600 var(--tp-text) var(--sans);
+			background: var(--ph-bar-bg);
+		}
+	}
+
+	/* the page menu's Find on page field */
 	.bw-actions .bw-find.fld {
 		height: 44px;
 		margin: 4px 16px 0;

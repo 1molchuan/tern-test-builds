@@ -212,7 +212,7 @@ mod tests {
 		let opener = app.session.new_browser("https://example.com/", Where::Tab);
 		for profile in [WebProfile::Private, WebProfile::Named(String::from("Work"))] {
 			switch(&mut app, opener, profile.clone());
-			app.new_window(opener, "https://example.com/popup");
+			app.new_window(opener, 0, "https://example.com/popup");
 			let popup = app.session.focus_id().expect("the popup takes focus");
 			assert_ne!(popup, opener);
 			let page = app

@@ -1613,7 +1613,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("pane_mount", id).entered();
 	tracing::debug!(id, "pane view opened");
 	let root = app.stage.root;
-	let page = app.session.pane(id).and_then(|p| p.page().cloned());
+	let tabs = app.session.pane(id).and_then(|p| p.tabs().cloned());
 	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
 	let screen = app.session.pane(id).and_then(|p| p.screen().cloned());
 	let git = app.session.pane(id).and_then(|p| p.git().cloned());
@@ -1681,11 +1681,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	});
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
-	let body = if let Some(page) = page {
+	let body = if let Some(tabs) = tabs {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Globe, ui, r.glyph);
 		ui.add_class(r.root, "web");
-		let view = super::browser::mount(ui, r.body, id, page);
+		let view = super::browser::mount(ui, r.body, id, tabs);
 		let close = ui!(ui, view.toolbar() =>
 			<button class="icon-btn kit-web-btn" title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}><i:x/></button>
 		);
@@ -2745,10 +2745,12 @@ pub fn sync(app: &mut Tern) {
 		retime_still(ui, view.root);
 		// The page follows the session out of sight too: a page pointed
 		// elsewhere in a tab not shown, or a PiP not placed, still loads.
-		if let (Some(web_view), Some(web)) =
-			(view.body.web_mut(), session.pane(me).and_then(Pane::page))
+		if let (Some(web_view), Some(tabs)) =
+			(view.body.web_mut(), session.pane(me).and_then(Pane::tabs))
 		{
-			web_view.show(ui, web);
+			web_view.show(ui, tabs);
+			// The phone's address capsule names the shown page's site.
+			super::browser::label(ui, web_view, tabs.shown());
 			// Its store's name follows switches and session renames.
 			let store = super::webdata::chip_label(session, me);
 			web_view.show_profile(ui, store.as_deref());
@@ -2760,7 +2762,9 @@ pub fn sync(app: &mut Tern) {
 			{
 				use stencil_webview::WebDocument as _;
 				let route = super::file::served::addresses(session, me);
-				ui.set_web_addresses(web_view.page(), route.as_ref());
+				for (_, page) in web_view.pages() {
+					ui.set_web_addresses(page, route.as_ref());
+				}
 			}
 		}
 		let Some(r) = rect else {

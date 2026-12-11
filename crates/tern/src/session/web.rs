@@ -1,18 +1,20 @@
-//! Browser blocks: panes showing a web page beside the terminals.
+//! Browser blocks: panes showing web pages beside the terminals.
 //!
-//! The session keeps each browser block's page
-//! ([`Page`](stencil_kit::browser::Page)): its address, what the window's
-//! web view last reported (title, loading, history, a failure), the zoom
-//! a pinch gave it and the website data store it keeps its cookies and
-//! storage in ([`super::webdata`]: picked as the block opens, a page's new
-//! window staying in its opener's). The page itself lives in each window
+//! The session keeps each browser block's pages as tabs
+//! ([`Tabs`]: one until the user opens more), each a
+//! [`Page`]: its address, what the window's web view last reported (title,
+//! loading, history, a failure), the zoom a pinch gave it and the website
+//! data store it keeps its cookies and storage in ([`super::webdata`]:
+//! picked as the block opens, shared by its tabs, a page's new window
+//! staying in its opener's). The pages themselves live in each window
 //! ([`crate::view::browser`]): the daemons own terminals only, so a browser
-//! block reaches them as nothing but its address, zoom, store and how many
-//! times it was sent somewhere in the published structure (`attach`), which
-//! restores it after a restart; another attached window loads it only when
-//! it was sent somewhere since.
+//! block reaches them as nothing but its tabs' addresses, zooms and how many
+//! times each was sent somewhere, the tab shown and the store, in the
+//! published structure (`attach`), which restores it after a restart;
+//! another attached window opens and closes the tabs another did, and
+//! loads a tab's address only when it was sent somewhere since.
 
-use stencil_kit::browser::Page;
+use stencil_kit::browser::{Page, TabEdit, Tabs};
 use stencil_math::Size;
 #[cfg(native)]
 use stencil_webview::WebProxy;
@@ -193,7 +195,7 @@ impl Session {
 			.map_or_else(|| self.start_dir(), |p| p.dir.path.clone());
 		let focus = self.focus_id();
 		let id = self.id_on(super::hosts::host_of(by));
-		self.push_pane(Pane::browser(id, cwd, page));
+		self.push_pane(Pane::browser(id, cwd, Tabs::new(page)));
 		let how = match dock {
 			Dock::Side(dir) => Where::Split(by, dir),
 			Dock::Over => Where::Over(by),
@@ -210,7 +212,7 @@ impl Session {
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id_on(host);
-		self.push_pane(Pane::browser(id, cwd, page));
+		self.push_pane(Pane::browser(id, cwd, Tabs::new(page)));
 		self.put(focus, id, how);
 		id
 	}
@@ -239,7 +241,7 @@ impl Session {
 		let host = super::hosts::host_of(owner);
 		let page = Page { profile: self.new_page_profile(&cwd, host), ..Page::new(url.to_owned()) };
 		let id = self.id_on(host);
-		let id = self.new_pip(Pane::browser(id, cwd, page), owner, None)?;
+		let id = self.new_pip(Pane::browser(id, cwd, Tabs::new(page)), owner, None)?;
 		self.created(id);
 		self.focus(id);
 		Some(id)
@@ -261,7 +263,7 @@ impl Session {
 			.pane(owner)
 			.map_or_else(|| self.start_dir(), |p| p.dir.path.clone());
 		let id = self.id_on(super::hosts::host_of(owner));
-		let id = self.new_pip(Pane::browser(id, cwd, page), owner, Some(corner))?;
+		let id = self.new_pip(Pane::browser(id, cwd, Tabs::new(page)), owner, Some(corner))?;
 		self.created(id);
 		self.set_pip_natural(id, natural);
 		Some(id)
@@ -292,8 +294,8 @@ impl Session {
 		Some((host.name.clone(), proxy))
 	}
 
-	/// Points browser block `id` at `url`: every window's web view of it
-	/// loads it.
+	/// Points browser block `id`'s shown tab at `url`: every window's web
+	/// view of it loads it.
 	pub fn navigate(&mut self, id: u64, url: &str) {
 		let Some(page) = self.pane_mut(id).and_then(Pane::page_mut) else {
 			return;
@@ -302,8 +304,8 @@ impl Session {
 		self.touch();
 	}
 
-	/// Sets browser block `id`'s page zoom (on top of the font size's, which
-	/// the view multiplies in); whether it changed.
+	/// Sets the page zoom of browser block `id`'s shown tab (on top of the
+	/// font size's, which the view multiplies in); whether it changed.
 	pub fn set_page_zoom(&mut self, id: u64, zoom: f32) -> bool {
 		let Some(page) = self.pane_mut(id).and_then(Pane::page_mut) else {
 			return false;
@@ -316,17 +318,44 @@ impl Session {
 		true
 	}
 
-	/// Applies what browser block `id`'s web view reported; whether anything
-	/// shown changed.
-	pub fn web_event(&mut self, id: u64, event: &WebEvent) -> bool {
+	/// Applies what the web view of browser block `id`'s tab `tab` reported;
+	/// whether anything shown changed.
+	pub fn web_event(&mut self, id: u64, tab: u64, event: &WebEvent) -> bool {
 		let changed = self
 			.pane_mut(id)
-			.and_then(Pane::page_mut)
+			.and_then(Pane::tabs_mut)
+			.and_then(|tabs| tabs.get_mut(tab))
 			.is_some_and(|page| page.apply(event));
 		if changed {
 			self.touch();
 		}
 		changed
+	}
+
+	/// Applies what the user did to browser block `id`'s tabs (every window
+	/// follows); whether they changed.
+	pub fn edit_tabs(&mut self, id: u64, edit: TabEdit) -> bool {
+		let changed = self
+			.pane_mut(id)
+			.and_then(Pane::tabs_mut)
+			.is_some_and(|tabs| tabs.edit(edit));
+		if changed {
+			self.touch();
+		}
+		changed
+	}
+
+	/// Opens a tab on `url` in browser block `id`, right after its tab
+	/// `after`, keeping its data in the block's store, and shows it: a page's
+	/// new window in a block with tabs. Whether the block is there.
+	pub fn open_web_tab(&mut self, id: u64, url: &str, after: u64) -> bool {
+		let Some(tabs) = self.pane_mut(id).and_then(Pane::tabs_mut) else {
+			return false;
+		};
+		let profile = tabs.shown().profile.clone();
+		tabs.open(Page { profile, ..Page::new(url.to_owned()) }, Some(after));
+		self.touch();
+		true
 	}
 }
 

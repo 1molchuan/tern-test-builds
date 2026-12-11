@@ -113,6 +113,81 @@ fn attached(dir: &std::path::Path) -> Session {
 	s
 }
 
+#[test]
+fn browser_tabs_round_trip_and_older_versions_read_the_shown_one() {
+	use stencil_kit::browser::TabEdit;
+	let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+	let web = s.new_browser("https://a.example/", crate::session::file::Where::Beside);
+	assert!(s.edit_tabs(web, TabEdit::New));
+	s.navigate(web, "https://b.example/");
+	assert!(s.open_web_tab(web, "https://c.example/", 0));
+	assert!(s.set_page_zoom(web, 1.5));
+	let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+	let back: Structure = serde_json::from_str(&json).expect("structure parses");
+	let saved = back
+		.panes
+		.iter()
+		.find(|p| p.id == native(web))
+		.expect("the block is saved");
+	assert_eq!(
+		saved.browser.as_deref(),
+		Some("https://c.example/"),
+		"older versions see the shown tab"
+	);
+	let pane = saved.pane(LOCAL, web);
+	let tabs = pane.tabs().expect("a browser block");
+	let urls: Vec<(u64, &str, f32)> = tabs
+		.iter()
+		.map(|(key, page)| (key, page.url.as_str(), page.zoom))
+		.collect();
+	assert_eq!(urls, [
+		(0, "https://a.example/", 1.0),
+		(2, "https://c.example/", 1.5),
+		(1, "https://b.example/", 1.0)
+	]);
+	assert_eq!(tabs.shown_key(), 2);
+	// Closed down to its first tab, a block saves no tabs, as before them.
+	assert!(s.edit_tabs(web, TabEdit::Close(1)) && s.edit_tabs(web, TabEdit::Close(2)));
+	let saved = s.structure(LOCAL);
+	let saved = saved
+		.panes
+		.iter()
+		.find(|p| p.id == native(web))
+		.expect("saved");
+	assert_eq!(saved.tabs, None);
+}
+
+/// Another window's tabs win where it opened, closed, moved or showed
+/// them, and a tab's address only where it sent the tab somewhere.
+#[test]
+fn a_mirrored_browser_block_follows_the_other_windows_tabs() {
+	let page = |url: &str, sent: u64| Page { sent, ..Page::new(url.to_owned()) };
+	let mut mine = Tabs::from_list(
+		vec![
+			(0, Page { title: String::from("A"), ..page("https://a/", 0) }),
+			(1, page("https://b/", 3)),
+		],
+		0,
+	)
+	.expect("two tabs");
+	let theirs = Tabs::from_list(
+		vec![(1, Page { zoom: 2.0, ..page("https://b-elsewhere/", 3) }), (2, page("https://c/", 0))],
+		2,
+	)
+	.expect("two tabs");
+	follow_tabs(&mut mine, &theirs);
+	let kept: Vec<(u64, &str, f32)> = mine
+		.iter()
+		.map(|(k, p)| (k, p.url.as_str(), p.zoom))
+		.collect();
+	assert_eq!(kept, [(1, "https://b/", 2.0), (2, "https://c/", 1.0)], "b went there on its own");
+	assert_eq!(mine.shown_key(), 2);
+	let sent = Tabs::from_list(vec![(1, page("https://b2/", 4)), (2, page("https://c/", 0))], 1)
+		.expect("two tabs");
+	follow_tabs(&mut mine, &sent);
+	assert_eq!(mine.shown().url, "https://b2/", "a send wins");
+}
+
 /// Two windows showing one browser block each run its page with their
 /// own cookies: one follows where the other sent the block, never where
 /// the other's page went on its own (Google's consent page bounced both

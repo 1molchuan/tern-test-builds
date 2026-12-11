@@ -338,7 +338,8 @@ impl GitKey {
 }
 
 /// What a browser key does, where focus is in a browser block: its page
-/// moves through its history, as a browser's toolbar buttons do.
+/// moves through its history, as a browser's toolbar buttons do, and in a
+/// block with tabs its tabs open, close and take turns, as Chrome's do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrowserKey {
 	/// Back to the previous page.
@@ -347,11 +348,28 @@ pub enum BrowserKey {
 	Forward,
 	/// Load the page again.
 	Reload,
+	/// A new tab, in a block with tabs.
+	NewTab,
+	/// Close the tab shown, in a block with tabs.
+	CloseTab,
+	/// Show the next tab (the first after the last), in a block with tabs.
+	NextTab,
+	/// Show the previous tab (the last before the first), in a block with
+	/// tabs.
+	PrevTab,
 }
 
 impl BrowserKey {
 	/// Every browser key.
-	pub const ALL: [Self; 3] = [Self::Back, Self::Forward, Self::Reload];
+	pub const ALL: [Self; 7] = [
+		Self::Back,
+		Self::Forward,
+		Self::Reload,
+		Self::NewTab,
+		Self::CloseTab,
+		Self::NextTab,
+		Self::PrevTab,
+	];
 
 	/// Its name in the keymap, after `browser.`.
 	pub const fn id(self) -> &'static str {
@@ -359,6 +377,10 @@ impl BrowserKey {
 			Self::Back => "back",
 			Self::Forward => "forward",
 			Self::Reload => "reload",
+			Self::NewTab => "new_tab",
+			Self::CloseTab => "close_tab",
+			Self::NextTab => "next_tab",
+			Self::PrevTab => "previous_tab",
 		}
 	}
 
@@ -368,7 +390,18 @@ impl BrowserKey {
 			Self::Back => "Browser back",
 			Self::Forward => "Browser forward",
 			Self::Reload => "Browser reload",
+			Self::NewTab => "Browser new tab",
+			Self::CloseTab => "Browser close tab",
+			Self::NextTab => "Browser next tab",
+			Self::PrevTab => "Browser previous tab",
 		}
+	}
+
+	/// Whether it acts on a browser block's tabs, which only a block with
+	/// tabs takes: elsewhere its keys keep what else they do (a new Tern
+	/// tab, closing the block, showing the previous Tern tab).
+	pub const fn on_tabs(self) -> bool {
+		matches!(self, Self::NewTab | Self::CloseTab | Self::NextTab | Self::PrevTab)
 	}
 
 	/// The browser key named `id` ([`BrowserKey::id`]).
@@ -602,6 +635,15 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// help key lists the commands there.
 	("apple:shift+cmd+p", Action::Run(Command::ShowCommands)),
 	("pc:ctrl+shift+f1", Action::Run(Command::ShowCommands)),
+	// A browser block with tabs takes Chrome's tab keys, ahead of Tern's on
+	// the same chords; one without keeps them Tern's (a new tab, closing
+	// the block, the previous tab).
+	("apple:cmd+t", Action::Browser(BrowserKey::NewTab)),
+	("pc:ctrl+t", Action::Browser(BrowserKey::NewTab)),
+	("apple:cmd+w", Action::Browser(BrowserKey::CloseTab)),
+	("pc:ctrl+w", Action::Browser(BrowserKey::CloseTab)),
+	("ctrl+tab", Action::Browser(BrowserKey::NextTab)),
+	("ctrl+shift+tab", Action::Browser(BrowserKey::PrevTab)),
 	("pc:ctrl+shift+t", Action::Run(Command::NewTab)),
 	("cmd+t", Action::Run(Command::NewTab)),
 	("cmd+n", Action::Run(Command::NewWindow)),
@@ -2027,8 +2069,12 @@ mod tests {
 		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		assert_eq!(first_of(&press('&', cmd, Code::Digit1, '&')), Some(Action::Tab(0)));
 		// Russian: the letters read as their US keys, ⌘ on the key typing `е`
-		// (US T) opens a tab, `л` (US K) the palette, Ctrl+Shift+Е on PCs too.
-		assert_eq!(first_of(&press('е', cmd, Code::KeyT, 'е')), run(Command::NewTab));
+		// (US T) opens a tab (a browser block's own first, where it has tabs),
+		// `л` (US K) the palette, Ctrl+Shift+Е on PCs too.
+		assert_eq!(
+			first_of(&press('е', cmd, Code::KeyT, 'е')),
+			Some(Action::Browser(BrowserKey::NewTab))
+		);
 		assert_eq!(first_of(&press('л', cmd, Code::KeyK, 'л')), Some(Action::Palette));
 		assert_eq!(pc(press('Е', cs, Code::KeyT, 'е')), run(Command::NewTab));
 		assert_eq!(pc(press('Ц', cs, Code::KeyW, 'ц')), run(Command::ClosePane));
@@ -2733,7 +2779,11 @@ mod tests {
 	#[test]
 	fn a_preset_takes_its_keys_and_leaves_the_editors_chords_ahead() {
 		let kitty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX), &[]).0;
-		assert_eq!(kitty.get(&keys("cmd+w")), [Action::Run(Command::CloseTab)]);
+		// A browser block with tabs keeps closing its own on ⌘W.
+		assert_eq!(kitty.get(&keys("cmd+w")), [
+			Action::Browser(BrowserKey::CloseTab),
+			Action::Run(Command::CloseTab)
+		]);
 		// Notebook cells still run on ⌘↵, inline code blocks leave and code
 		// views open a line below; SQLite blocks keep theirs.
 		assert_eq!(kitty.get(&keys("cmd+enter")), [

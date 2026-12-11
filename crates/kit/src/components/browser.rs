@@ -1,9 +1,9 @@
 //! Browser views (`.kit-web`, `styles/browser.css`).
 //!
-//! A web page with a slim toolbar — back, forward, reload (stop while
-//! loading), the address field, the profile chip, open in the default
-//! browser — over the page area, a loading bar under the toolbar and a
-//! failure note. A page whose security key or passkey request (WebAuthn)
+//! A web page with a toolbar — back, forward, reload (stop while
+//! loading), a new tab, the address field, the profile button, open in the
+//! default browser — over the page area, a loading bar along the page's top
+//! and a failure note. A page whose security key or passkey request (WebAuthn)
 //! the engine refused ([`WebEvent::SecurityKey`]; macOS `WebKit` serves
 //! them only to entitled browsers) gets a note under the toolbar offering
 //! the default browser, until its next navigation or the note is closed. A
@@ -11,12 +11,25 @@
 //! ([`WebEvent::MediaBlocked`]; WebKitGTK on Linux) gets a note there too,
 //! saying what the user can do about it, on the same terms.
 //!
-//! The page keeps its cookies, storage and caches in the website data
-//! store its [`Page::profile`] names. Hosts with stores to offer label the
-//! profile chip with the page's ([`BrowserView::show_profile`]; hidden
-//! until then) and answer its press with a menu
-//! ([`BrowserHost::profile_menu`]); moving the page to another store makes
-//! its web view again there.
+//! A view holds its pages as tabs ([`Tabs`]), each in a page area with a web
+//! view of its own, the shown one displayed and the others kept live out of
+//! sight. The toolbar's + opens a blank tab; from two tabs on, a strip over
+//! the toolbar lists them as Chrome's does, each with an icon (a spinner
+//! while its page loads), its title and a close button, the shown tab joined
+//! to the toolbar. A press shows a tab and a drag moves it along the strip;
+//! its × or a middle click closes it; the strip's + or a double click on its
+//! free space opens one. What the user does to the tabs ([`TabEdit`]) goes to
+//! the host ([`BrowserHost::edit_tabs`]), which applies it ([`Tabs::edit`])
+//! and shows the result; a page asking for a new window opens a tab beside
+//! its own by default ([`BrowserHost::new_window`]).
+//!
+//! The pages keep their cookies, storage and caches in the website data
+//! store their [`Page::profile`] names. Hosts with stores to offer name the
+//! shown page's on the profile button ([`BrowserView::show_profile`];
+//! hidden until then), which wears its face — a guest for the shared store,
+//! a mask for a private page, else the name's first letter on its color —
+//! and answer its press with a menu ([`BrowserHost::profile_menu`]); moving
+//! a page to another store makes its web view again there.
 //!
 //! The page area is the element the window's web view fills
 //! ([`Document::embed_web`](stencil_webview::WebDocument::embed_web)); under
@@ -84,10 +97,11 @@
 //!
 //! The app hosts views through [`BrowserHost`], which hands the view with
 //! the document to its handlers by id and receives what only the app can
-//! decide. A view shows a [`Page`]: by default its own (the default hooks
-//! apply reports and navigations to it), or the app's, which the app keeps
-//! elsewhere (to persist it, or show it in several windows) and shows with
-//! [`BrowserView::show`] after applying the reports itself. Policy stays
+//! decide. A view shows [`Tabs`] of [`Page`]s: by default its own (the
+//! default hooks apply reports, navigations and tab edits to them), or the
+//! app's, which the app keeps elsewhere (to persist them, or show them in
+//! several windows) and shows
+//! with [`BrowserView::show`] after applying the reports itself. Policy stays
 //! with the app: it hides the page where it must not show at all
 //! ([`Document::set_web_hidden`](stencil_webview::WebDocument::set_web_hidden)
 //! on [`BrowserView::page`]) and says when the page should have keyboard focus
@@ -117,31 +131,42 @@
 //! 	}
 //! }
 //!
-//! app.web = Some(BrowserView::mount(&mut app.ui, panel, 0, Page::new(url)));
+//! app.web = Some(BrowserView::mount(&mut app.ui, panel, 0, Tabs::new(Page::new(url))));
 //!
 //! // The app owns its pages (e.g. browser blocks living in its session):
-//! fn page_event(&mut self, id: u64, event: &WebEvent) {
-//! 	if self.session.web_event(id, event) {
-//! 		self.render(); // calls `view.show(ui, page)` for each block
+//! fn page_event(&mut self, id: u64, tab: u64, event: &WebEvent) {
+//! 	if self.session.web_event(id, tab, event) {
+//! 		self.render(); // calls `view.show(ui, tabs)` for each block
 //! 	}
 //! }
 //! ```
+
+mod tabs;
 
 use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
 use serde_json::Value as Json;
 use stencil_icons::Icon;
+use stencil_math::Vec2;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton,
 	ScrollPhase, SwipeDirection, SwipeKind, TimerId, Ui,
-	css::{Length, Property as P},
+	anim::Fill,
+	css::{Length, Property as P, TransformFn},
 	gfx, ui,
 };
 use stencil_webview::{
 	WebCapture, WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy,
 };
 
-use super::{IconButton, Listbox, ListboxHandle, ListboxReveal, ListboxRow, TextField};
+pub use self::tabs::{TabEdit, Tabs};
+use super::{
+	IconButton, Listbox, ListboxHandle, ListboxReveal, ListboxRow, TextField, avatar_background,
+};
+use crate::{
+	drag::{Arm, Axis},
+	motion,
+};
 
 /// How long a thawed view keeps its still under the native view (ms): one
 /// 60 Hz refresh, so the still goes the frame after the page shows again.
@@ -171,6 +196,12 @@ const PAINT_WAIT_MS: f64 = 250.0;
 /// How long after a page loaded its still is kept ([`PageStills`], ms):
 /// late layout and images settle first.
 const CAPTURE_MS: f64 = 500.0;
+/// How far a press on a tab moves along the strip before it drags the tab
+/// (window px).
+const DRAG_PX: f32 = 4.0;
+/// How long a tab takes to slide into its new place as a dragged tab
+/// passes it (ms).
+const SLIDE_MS: f64 = 200.0;
 
 /// A web page as a browser view shows it: its address, what the web view
 /// last reported and the zoom the user gave it.
@@ -481,30 +512,43 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	/// route it to the platform (e.g. `stencil_system::System::open_url`).
 	fn open_outside(&mut self, id: u64, url: &str);
 
-	/// View `id`'s page reported its title, address, load progress, a
-	/// failure or its history. The default applies it to the page the view
-	/// shows ([`BrowserMut::apply`]); hosts keeping the page apply it to
-	/// theirs and show the result ([`BrowserView::show`]).
-	fn page_event(&mut self, id: u64, event: &WebEvent) {
+	/// The page of view `id`'s tab `tab` reported its title, address, load
+	/// progress, a failure or its history. The default applies it to the
+	/// tabs the view shows ([`BrowserMut::apply`]); hosts keeping the pages
+	/// apply it to theirs and show the result ([`BrowserView::show`]).
+	fn page_event(&mut self, id: u64, tab: u64, event: &WebEvent) {
 		if let Some(mut view) = self.browser(id) {
-			view.apply(event);
+			view.apply(tab, event);
 		}
 	}
 
 	/// The address field of view `id` asks to load `url` (not the address
-	/// shown). The default points the page the view shows there
-	/// ([`BrowserMut::navigate`]); hosts keeping the page point theirs.
+	/// shown) in the shown tab. The default points its page there
+	/// ([`BrowserMut::navigate`]); hosts keeping the pages point theirs.
 	fn navigate(&mut self, id: u64, url: &str) {
 		if let Some(mut view) = self.browser(id) {
 			view.navigate(url);
 		}
 	}
 
-	/// View `id`'s page asked for a new window at `url` (a
-	/// `target="_blank"` link, `window.open`). The default loads it in the
-	/// view; hosts may open a view beside instead.
-	fn new_window(&mut self, id: u64, url: &str) {
-		self.navigate(id, url);
+	/// The page of view `id`'s tab `tab` asked for a new window at `url` (a
+	/// `target="_blank"` link, `window.open`). The default opens a tab on it
+	/// right after `tab` ([`BrowserMut::open`]); hosts may open a view beside
+	/// instead.
+	fn new_window(&mut self, id: u64, tab: u64, url: &str) {
+		if let Some(mut view) = self.browser(id) {
+			view.open(url, Some(tab));
+		}
+	}
+
+	/// The user did `edit` to view `id`'s tabs (its strip, its + button).
+	/// The default applies it to the tabs the view shows
+	/// ([`BrowserMut::edit`]); hosts keeping the pages apply it to theirs
+	/// ([`Tabs::edit`]) and show the result.
+	fn edit_tabs(&mut self, id: u64, edit: TabEdit) {
+		if let Some(mut view) = self.browser(id) {
+			view.edit(edit);
+		}
 	}
 
 	/// Where the address fields send what is typed into them: the search
@@ -526,9 +570,9 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	/// tell the user where to inspect instead when it has none.
 	fn inspector(&mut self, id: u64, inspector: &WebInspector);
 
-	/// View `id`'s profile chip ([`BrowserView::show_profile`]) was pressed:
-	/// hosts offer the page's website data stores in a menu at `chip` and
-	/// move the page to the one picked (its [`Page::profile`]). Nothing by
+	/// View `id`'s profile button ([`BrowserView::show_profile`]) was
+	/// pressed: hosts offer the website data stores in a menu at `chip` and
+	/// move the pages to the one picked (their [`Page::profile`]). Nothing by
 	/// default.
 	fn profile_menu(&mut self, _id: u64, _chip: NodeId) {}
 
@@ -550,20 +594,38 @@ pub struct BrowserMut<'a, A: 'static> {
 }
 
 impl<A: BrowserHost> BrowserMut<'_, A> {
-	/// Applies what the page reported to the page the view shows, and shows
-	/// the result.
-	pub fn apply(&mut self, event: &WebEvent) {
-		let mut page = self.view.page.clone();
-		if page.apply(event) {
-			self.view.show(self.ui, &page);
+	/// Applies what tab `tab`'s page reported to the tabs the view shows,
+	/// and shows the result.
+	pub fn apply(&mut self, tab: u64, event: &WebEvent) {
+		let mut tabs = self.view.tabs.clone();
+		if tabs.get_mut(tab).is_some_and(|page| page.apply(event)) {
+			self.view.show(self.ui, &tabs);
 		}
 	}
 
-	/// Points the page the view shows at `url`, and shows it loading.
+	/// Points the shown tab's page at `url`, and shows it loading.
 	pub fn navigate(&mut self, url: &str) {
-		let mut page = self.view.page.clone();
-		page.navigate(url);
-		self.view.show(self.ui, &page);
+		let mut tabs = self.view.tabs.clone();
+		tabs.shown_mut().navigate(url);
+		self.view.show(self.ui, &tabs);
+	}
+
+	/// Opens a tab loading `url` right after tab `after` (at the end when
+	/// `None`), keeping its data where the shown tab does, and shows it.
+	pub fn open(&mut self, url: &str, after: Option<u64>) {
+		let mut tabs = self.view.tabs.clone();
+		let profile = tabs.shown().profile.clone();
+		tabs.open(Page { profile, ..Page::new(url.to_owned()) }, after);
+		self.view.show(self.ui, &tabs);
+	}
+
+	/// Applies what the user did to the tabs the view shows, and shows the
+	/// result.
+	pub fn edit(&mut self, edit: TabEdit) {
+		let mut tabs = self.view.tabs.clone();
+		if tabs.edit(edit) {
+			self.view.show(self.ui, &tabs);
+		}
 	}
 }
 
@@ -571,6 +633,10 @@ impl<A: BrowserHost> BrowserMut<'_, A> {
 pub struct BrowserView {
 	/// `.kit-web`.
 	root:      NodeId,
+	/// `.kit-web-tabs`: the tab strip, shown with two tabs or more.
+	strip:     NodeId,
+	/// The strip's + button, after its tabs.
+	strip_add: NodeId,
 	/// `.kit-web-bar`.
 	bar:       NodeId,
 	/// The back button.
@@ -581,45 +647,41 @@ pub struct BrowserView {
 	reload:    NodeId,
 	/// The address field.
 	field:     NodeId,
-	/// `.kit-web-chip`: the profile chip.
+	/// `.kit-web-chip`: the profile button.
 	chip:      NodeId,
-	/// The profile chip's icon.
-	chip_icon: NodeId,
-	/// The profile chip's label.
-	chip_text: NodeId,
-	/// What the profile chip says (`None`: hidden).
+	/// What the profile button wears: its store's face.
+	face:      NodeId,
+	/// What the profile button names (`None`: hidden).
 	store:     Option<String>,
-	/// `.kit-web-via`: where the page loads from.
+	/// The face the profile button wears, once it shows.
+	worn:      Option<Face>,
+	/// `.kit-web-via`: where the pages load from.
 	via:       NodeId,
 	/// Its label.
 	via_text:  NodeId,
-	/// Where the page loads from and the proxy it loads through
+	/// Where the pages load from and the proxy they load through
 	/// ([`BrowserView::show_route`]; `None`: directly).
 	route:     Option<(String, WebProxy)>,
-	/// `.kit-web-page`: the web view's element.
-	page_el:   NodeId,
-	/// The card's title.
-	title:     NodeId,
-	/// The card's address.
-	address:   NodeId,
-	/// The card's loading or failure note.
-	note:      NodeId,
+	/// `.kit-web-pages`: the tabs' page areas.
+	pages:     NodeId,
 	/// The loading bar.
 	loading:   NodeId,
-	/// `.kit-web-snap`: where a still of the page draws.
-	snap:      NodeId,
+	/// `.kit-web-grid`: the tab overview ([`BrowserView::show_overview`]).
+	grid:      NodeId,
+	/// `.kit-web-tiles`: its tiles, one per tab.
+	tiles:     NodeId,
+	/// `.kit-web-grid-n`: how many tabs there are.
+	count:     NodeId,
+	/// The tab overview shows.
+	overview:  bool,
 	/// `.kit-web-key`: the note offering the default browser to a page
 	/// whose security key request the engine refused.
 	key:       NodeId,
-	/// The user closed that note for the page shown.
-	key_shut:  bool,
 	/// `.kit-web-media`: the note saying what to do about audio or video
 	/// the engine cannot load.
 	media:     NodeId,
-	/// Its text: the page's [`Page::media_hint`].
+	/// Its text: the shown page's [`Page::media_hint`].
 	hint:      NodeId,
-	/// The user closed that note for the page shown.
-	hint_shut: bool,
 	/// `.kit-web-sugg`: the predicted searches under the address field.
 	list:      NodeId,
 	/// What the user typed into the address field, which the predictions
@@ -634,8 +696,48 @@ pub struct BrowserView {
 	/// A claimed three-finger swipe moves over it ([`swipe`]): its end is
 	/// no discrete swipe.
 	fingers:   bool,
-	/// The page shown.
-	page:      Page,
+	/// The tabs shown.
+	tabs:      Tabs,
+	/// What the view keeps of each tab, in the tabs' order.
+	views:     Vec<TabView>,
+	/// A tab pressed in the strip ([`press_tab`]).
+	drag:      Option<Drag>,
+}
+
+/// What a browser view keeps of one of its tabs: its page area, its tab in
+/// the strip and how its page fared.
+struct TabView {
+	/// The tab's key ([`Tabs`]).
+	key:       u64,
+	/// `.kit-web-page`: the web view's element.
+	el:        NodeId,
+	/// The card's title.
+	title:     NodeId,
+	/// The card's address.
+	address:   NodeId,
+	/// The card's loading or failure note.
+	note:      NodeId,
+	/// `.kit-web-snap`: where a still of the page draws.
+	snap:      NodeId,
+	/// `.kit-web-tab`: the tab in the strip.
+	head:      NodeId,
+	/// The strip tab's title.
+	label:     NodeId,
+	/// `.kit-web-shot`: the tab's tile in the overview.
+	tile:      NodeId,
+	/// The tile's title.
+	tile_t:    NodeId,
+	/// The tile's site, under its icon while it has no still.
+	tile_u:    NodeId,
+	/// Where the tile draws its page's kept still ([`PageStills`]).
+	tile_pic:  NodeId,
+	/// The still the tile draws, while the overview shows, shared with its
+	/// painter.
+	shot:      Drawn,
+	/// The user closed the security key note for the page shown.
+	key_shut:  bool,
+	/// The user closed the media note for the page shown.
+	hint_shut: bool,
 	/// Ends of the page's web process in a row ([`RETRIES`]).
 	crashes:   usize,
 	/// The pending reload after the page's web process ended.
@@ -659,51 +761,122 @@ pub struct BrowserView {
 	loads:     u64,
 }
 
+/// One tab of a browser view borrowed with the document and its page
+/// ([`tab_of`]).
+struct TabMut<'a, A: 'static> {
+	/// The document.
+	ui:     &'a mut Ui<A>,
+	/// The tab.
+	tab:    &'a mut TabView,
+	/// Its page.
+	page:   &'a Page,
+	/// The view is frozen ([`BrowserView::freeze`]).
+	frozen: bool,
+}
+
+/// Tab `key` of view `id`, if both are still there.
+fn tab_of<A: BrowserHost>(app: &mut A, id: u64, key: u64) -> Option<TabMut<'_, A>> {
+	let BrowserMut { ui, view } = app.browser(id)?;
+	let page = view.tabs.get(key)?;
+	let tab = view.views.iter_mut().find(|t| t.key == key)?;
+	Some(TabMut { ui, tab, page, frozen: view.frozen })
+}
+
+/// What the profile button wears for the shown page's store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Face {
+	/// The shared store ([`WebProfile::Default`]): a guest.
+	Guest,
+	/// A private page ([`WebProfile::Private`]): a mask.
+	Private,
+	/// A store of its own: its name's first letter on the name's color.
+	Letter(String),
+}
+
+/// A tab pressed in the strip ([`press_tab`]), dragged along it once the
+/// press moves far enough ([`drag_tab`]).
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+	/// The tab's key.
+	key:  u64,
+	/// The press.
+	arm:  Arm,
+	/// The pointer's distance from the tab's left edge as pressed (window
+	/// px).
+	grab: f32,
+}
+
 /// A kept still standing in for a page until its first frame
-/// ([`BrowserView::preview`]): the native view keeps out of sight
-/// meanwhile, since it shows another page's frame (a new one, its empty
-/// document's).
+/// ([`TabView::recall`]): the native view keeps out of sight meanwhile,
+/// since it shows another page's frame (a new one, its empty document's).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Preview {
 	/// The image.
 	key: ImageKey,
-	/// Its number ([`BrowserView::previews`]).
+	/// Its number ([`TabView::previews`]).
 	n:   u64,
 }
 
 impl BrowserView {
-	/// Mounts browser view `id` showing `page` under `parent`.
+	/// Mounts browser view `id` showing `tabs` under `parent`.
 	///
-	/// DOM: `<div class="kit-web"><div class="kit-web-bar" role="toolbar">`
-	/// back, forward, reload (`button.icon-btn.kit-web-btn`, reload also
-	/// `.kit-web-reload`), the address
-	/// field (`input.kit-web-url`) with its predicted searches' list
+	/// DOM: `<div class="kit-web">` (`.tabbed` with two tabs or more), then
+	/// the tab strip `.kit-web-tabs` (`role="tablist"`, `hidden` with one
+	/// tab) holding a `.kit-web-tab` per tab (`role="tab"`; `.on` shown,
+	/// `.loading` while its page loads, `.drag` while dragged: icon
+	/// `.kit-web-tab-ic`, title `.kit-web-tab-t`, close
+	/// `button.kit-web-tab-x`) and the new tab button `button.kit-web-new`.
+	/// Then `<div class="kit-web-bar" role="toolbar">`: back, forward, reload
+	/// and a new tab (`button.icon-btn.kit-web-btn`, also `.kit-web-back`,
+	/// `.kit-web-forward`, `.kit-web-reload` and `.kit-web-add`, which the
+	/// strip's + stands for while the strip shows) in `.kit-web-nav`, the
+	/// address field (`input.kit-web-url`) with its predicted searches' list
 	/// (`.pop.kit-web-sugg`, `.mi` rows, `.sel` highlighted) in
-	/// `.kit-web-addr`, where the page loads from (`.kit-web-via`: icon,
+	/// `.kit-web-addr`, where the pages load from (`.kit-web-via`: icon,
 	/// `.kit-web-via-t` label; `hidden` until [`Self::show_route`] names
-	/// it), the profile chip (`button.kit-web-chip`: icon,
-	/// `.kit-web-chip-t` label, chevron; `hidden` until
-	/// [`Self::show_profile`] labels it, `.private` for a private page),
-	/// open in the default browser `</div><div class="kit-web-page">` (the
-	/// web view's element) holding the card
-	/// (`.kit-web-card`: icon, `.kit-web-t` title, `.kit-web-u` address,
-	/// `.kit-web-note`), then `.kit-web-snap` (where a still of the page
-	/// draws) `</div><div class="kit-web-prog"/></div>`; `.failed` on the
-	/// root after a failure, `.frozen` while frozen, `.on` on the loading bar
-	/// while loading.
-	/// Between the toolbar and the page, `.kit-web-key` (`role="status"`,
-	/// `hidden` unless [`Page::security_key`]) says the page asked for a
-	/// security key the engine refused, with `button.kit-web-key-open`
+	/// it), the profile button (`button.kit-web-chip`, wearing the store's
+	/// face in `.kit-web-chip-face`: `.guest`, `.private` or `.letter`;
+	/// `hidden` until [`Self::show_profile`] names it) and open in the
+	/// default browser `</div>`.
+	/// Between the toolbar and the pages, `.kit-web-key` (`role="status"`,
+	/// `hidden` unless the shown [`Page::security_key`]) says the page asked
+	/// for a security key the engine refused, with `button.kit-web-key-open`
 	/// (open in the default browser) and `button.kit-web-key-x` (close).
-	/// Under it, `.kit-web-media` (`role="status"`, `hidden` unless
-	/// [`Page::media_hint`]) says what to do about audio or video the
+	/// Under it, `.kit-web-media` (`role="status"`, `hidden` unless the
+	/// shown [`Page::media_hint`]) says what to do about audio or video the
 	/// engine cannot load (`.kit-web-media-t`), with
 	/// `button.kit-web-media-open` and `button.kit-web-media-x` alike.
-	pub fn mount<A: BrowserHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, page: Page) -> Self {
+	/// Then `<div class="kit-web-pages">` holds each tab's page area,
+	/// `.kit-web-page` (the web view's element; `hidden` but the shown
+	/// tab's) holding the card (`.kit-web-card`: icon, `.kit-web-t` title,
+	/// `.kit-web-u` address, `.kit-web-note`) and `.kit-web-snap` (where a
+	/// still of the page draws); after it the loading bar `.kit-web-prog`
+	/// along the toolbar's foot (`.on` while the shown page loads). Last, the
+	/// tab overview `.kit-web-grid` (`hidden` until
+	/// [`Self::show_overview`]; `.overview` on the root meanwhile): its
+	/// tiles in `.kit-web-tiles`, a `.kit-web-shot` per tab (`.on` shown,
+	/// `.shot` while it draws a kept still): `.kit-web-shot-pic` holding
+	/// the site (`.kit-web-shot-u`), the still (`.kit-web-shot-img`) and
+	/// close (`button.kit-web-shot-x`), then the title `.kit-web-shot-t`;
+	/// under them `.kit-web-grid-bar`: a new tab (`button.kit-web-grid-new`),
+	/// the count (`.kit-web-grid-n`) and Done (`button.kit-web-grid-done`).
+	/// `.failed` on the root after the shown page failed, `.frozen` while
+	/// frozen.
+	pub fn mount<A: BrowserHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, tabs: Tabs) -> Self {
 		let close = stencil_i18n::tr!("action.close");
 		let open_default = stencil_i18n::tr!("browser.open_default");
+		let new_label = stencil_i18n::tr!("browser.new_tab");
 		let r = ui!(ui, parent =>
 			<div class="kit-web">
+				<div ref=strip class="kit-web-tabs" role="tablist" aria-label={stencil_i18n::tr!("browser.tabs")} hidden
+					on:dblclick={move |app: &mut A, ev| strip_click(app, id, ev)}
+					on:pointermove={move |app: &mut A, ev| drag_tab(app, id, ev)}
+					on:pointerup={move |app: &mut A, _| drop_tab(app, id)}
+					on:pointercancel={move |app: &mut A, _| drop_tab(app, id)}>
+					<button ref=strip_add class="kit-web-new" aria-label={new_label.clone()} title={new_label.clone()}
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| new_tab(app, id)}><i:plus/></button>
+				</div>
 				<div ref=bar class="kit-web-bar" role="toolbar" aria-label={stencil_i18n::tr!("browser.toolbar")}>
 					<div ref=nav class="kit-web-nav"/>
 					<div ref=addr class="kit-web-addr"/>
@@ -714,9 +887,7 @@ impl BrowserView {
 					<button ref=chip class="kit-web-chip" aria-haspopup="menu" hidden
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| profile_menu(app, id)}>
-						<span ref=chip_icon class="kit-web-chip-ic" aria-hidden="true"/>
-						<span ref=chip_text class="kit-web-chip-t"/>
-						<span class="kit-web-chip-chev" aria-hidden="true"><i:chev/></span>
+						<span ref=face class="kit-web-chip-face" aria-hidden="true"/>
 					</button>
 					<div ref=outside/>
 				</div>
@@ -731,7 +902,7 @@ impl BrowserView {
 						{open_default.as_ref()}
 					</button>
 					<button class="icon-btn kit-web-btn kit-web-key-x"
-						title={close.clone()} aria-label={close.clone()}
+						aria-label={close.clone()} title={close.clone()}
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| shut_key(app, id)}><i:x/></button>
 				</div>
@@ -744,47 +915,58 @@ impl BrowserView {
 						{open_default.as_ref()}
 					</button>
 					<button class="icon-btn kit-web-btn kit-web-media-x"
-						title={close.clone()} aria-label={close}
+						aria-label={close.clone()} title={close}
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| shut_media(app, id)}><i:x/></button>
 				</div>
-				<div ref=page_el class="kit-web-page"
-					on:native={move |app: &mut A, ev| reported(app, id, ev)}>
-					<div class="kit-web-card">
-						<span class="kit-web-ic"><i:globe/></span>
-						<div ref=title class="kit-web-t"/>
-						<div ref=address class="kit-web-u"/>
-						<div ref=note class="kit-web-note"/>
-					</div>
-					<div ref=snap class="kit-web-snap" aria-hidden="true"/>
-				</div>
+				<div ref=pages class="kit-web-pages"/>
 				<div ref=loading class="kit-web-prog"/>
+				<div ref=grid class="kit-web-grid" role="dialog" aria-label={stencil_i18n::tr!("browser.tabs")} hidden>
+					<div ref=tiles class="kit-web-tiles" role="list"/>
+					<div class="kit-web-grid-bar">
+						<button class="kit-web-grid-new" aria-label={new_label.clone()} title={new_label.clone()}
+							on:pointerdown={|_app: &mut A, ev| ev.stop()}
+							on:click={move |app: &mut A, _| new_tab(app, id)}><i:plus/></button>
+						<span ref=count class="kit-web-grid-n"/>
+						<button class="kit-web-grid-done" aria-label={stencil_i18n::tr!("action.done")} title={stencil_i18n::tr!("action.done")}
+							on:pointerdown={|_app: &mut A, ev| ev.stop()}
+							on:click={move |app: &mut A, _| overview(app, id, false)}><i:check/></button>
+					</div>
+				</div>
 			</div>
 		);
 		let back = IconButton::default()
-			.icon(Icon::Back)
+			.icon(Icon::ArrowLeft)
 			.label(stencil_i18n::tr!("navigation.back"))
 			.mount(ui, r.nav);
 		let forward = IconButton::default()
-			.icon(Icon::ChevR)
+			.icon(Icon::ArrowRight)
 			.label(stencil_i18n::tr!("navigation.forward"))
 			.mount(ui, r.nav);
 		let reload = IconButton::default()
 			.icon(Icon::Redo)
 			.label(stencil_i18n::tr!("browser.reload"))
 			.mount(ui, r.nav);
+		let add = IconButton::default()
+			.icon(Icon::Plus)
+			.label(new_label)
+			.mount(ui, r.nav);
 		let outside = IconButton::default()
 			.icon(Icon::Open)
 			.label(stencil_i18n::tr!("browser.open_external"))
 			.mount(ui, r.outside);
-		for button in [back, forward, reload, outside] {
+		for button in [back, forward, reload, add, outside] {
 			ui.add_class(button, "kit-web-btn");
 			ui.on(button, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
 		}
+		ui.add_class(back, "kit-web-back");
+		ui.add_class(forward, "kit-web-forward");
 		ui.add_class(reload, "kit-web-reload");
+		ui.add_class(add, "kit-web-add");
 		ui.on(back, EventKind::Click, move |app: &mut A, _| go(app, id, Some(WebNav::Back)));
 		ui.on(forward, EventKind::Click, move |app: &mut A, _| go(app, id, Some(WebNav::Forward)));
 		ui.on(reload, EventKind::Click, move |app: &mut A, _| go(app, id, None));
+		ui.on(add, EventKind::Click, move |app: &mut A, _| new_tab(app, id));
 		ui.on(outside, EventKind::Click, move |app: &mut A, _| open_outside(app, id));
 		let field = TextField::<A>::default()
 			.label(stencil_i18n::tr!("browser.address"))
@@ -821,58 +1003,48 @@ impl BrowserView {
 		ui.set_state(r.root, list);
 		let mut view = Self {
 			root: r.root,
+			strip: r.strip,
+			strip_add: r.strip_add,
 			bar: r.bar,
 			back,
 			forward,
 			reload,
 			field: field.input,
 			chip: r.chip,
-			chip_icon: r.chip_icon,
-			chip_text: r.chip_text,
+			face: r.face,
 			store: None,
+			worn: None,
 			via: r.via,
 			via_text: r.via_text,
 			route: None,
-			page_el: r.page_el,
-			title: r.title,
-			address: r.address,
-			note: r.note,
+			pages: r.pages,
 			loading: r.loading,
-			snap: r.snap,
+			grid: r.grid,
+			tiles: r.tiles,
+			count: r.count,
+			overview: false,
 			key: r.key,
-			key_shut: false,
 			media: r.media,
 			hint: r.hint,
-			hint_shut: false,
 			list: list.root,
 			typed: String::new(),
 			predicted: Vec::new(),
 			id,
 			frozen: false,
 			fingers: false,
-			page,
-			crashes: 0,
-			retry: None,
-			up_since: None,
-			preview: None,
-			drawn: Rc::default(),
-			previews: 0,
-			asked: String::new(),
-			arrived: None,
-			scroll_y: 0.0,
-			loads: 0,
+			tabs,
+			views: Vec::new(),
+			drag: None,
 		};
 		ui.set_native_hole(view.list, true);
-		ui.set_painted(view.snap, Still { page: view.page_el, preview: Rc::clone(&view.drawn) });
 		// Captured: the toolbar's buttons keep their presses from bubbling.
 		ui.on_capture(view.root, EventKind::PointerDown, move |app: &mut A, ev| {
 			side_button(app, id, ev);
 		});
 		// Bubbling, before the window's own swipes see it.
 		ui.on(view.root, EventKind::Swipe, move |app: &mut A, ev| swipe(app, id, ev));
-		let page = view.page.clone();
-		view.render(ui, &page);
-		view.recall(ui, &page);
+		let tabs = view.tabs.clone();
+		view.render(ui, &tabs);
 		view
 	}
 
@@ -891,48 +1063,79 @@ impl BrowserView {
 		self.field
 	}
 
-	/// The page area: the element the web view fills (for
-	/// [`Document::set_web_hidden`](stencil_webview::WebDocument::set_web_hidden)
-	/// and [`Document::web_focus`](stencil_webview::WebDocument::web_focus)).
-	pub const fn page(&self) -> NodeId {
-		self.page_el
+	/// The tabs shown.
+	pub const fn tabs(&self) -> &Tabs {
+		&self.tabs
 	}
 
-	/// Shows `page`: toolbar, card, loading bar and the web view's address
-	/// (a new address loads, drawing its kept still meanwhile,
-	/// [`PageStills`]). Does nothing when it is the page shown.
-	pub fn show<A: BrowserHost>(&mut self, ui: &mut Ui<A>, page: &Page) {
-		if self.page != *page {
-			self.render(ui, page);
+	/// The shown tab's page area: the element its web view fills (for
+	/// [`Document::set_web_hidden`](stencil_webview::WebDocument::set_web_hidden)
+	/// and [`Document::web_focus`](stencil_webview::WebDocument::web_focus)).
+	pub fn page(&self) -> NodeId {
+		self.shown_tab().el
+	}
+
+	/// `.kit-web-pages`, holding the tabs' page areas: where hosts listen
+	/// for gestures over whichever page shows.
+	pub const fn area(&self) -> NodeId {
+		self.pages
+	}
+
+	/// Every tab's key and page area, in order: for what hosts set on each
+	/// web view (its page zoom, keyboard focus, the addresses it reaches).
+	pub fn pages(&self) -> impl Iterator<Item = (u64, NodeId)> + '_ {
+		self.views.iter().map(|t| (t.key, t.el))
+	}
+
+	/// What the view keeps of the shown tab.
+	fn shown_tab(&self) -> &TabView {
+		&self.views[self.tabs.shown_index()]
+	}
+
+	/// What the view keeps of the shown tab, mutably.
+	fn shown_tab_mut(&mut self) -> &mut TabView {
+		let at = self.tabs.shown_index();
+		&mut self.views[at]
+	}
+
+	/// Shows `tabs`: the strip, each tab's page area and web view (a new
+	/// address loads, drawing its kept still meanwhile, [`PageStills`]; a
+	/// tab no longer there goes with its web view), the toolbar and the
+	/// loading bar of the shown one. Does nothing when they are shown.
+	pub fn show<A: BrowserHost>(&mut self, ui: &mut Ui<A>, tabs: &Tabs) {
+		if self.tabs != *tabs {
+			let old = std::mem::replace(&mut self.tabs, tabs.clone());
+			self.render(ui, &old);
 		}
 	}
 
-	/// Shows the profile chip labeled `label`, the page's website data store
-	/// as the host names it ("Shared", a profile's name), titled "Website
-	/// data: `label`"; `None` hides it (the default, for hosts without
-	/// stores). A press asks the host for its menu
-	/// ([`BrowserHost::profile_menu`]). Does nothing when it says that
-	/// already.
+	/// Shows the profile button for the store the pages keep their data in,
+	/// which the host names `label` ("Shared", a profile's name), titled
+	/// "Website data: `label`": a guest for the shared store, a mask for a
+	/// private page, else `label`'s first letter on its color. `None` hides
+	/// it (the default, for hosts without stores). A press asks the host for
+	/// its menu ([`BrowserHost::profile_menu`]). Does nothing when it says
+	/// that already.
 	pub fn show_profile<A: 'static>(&mut self, ui: &mut Ui<A>, label: Option<&str>) {
 		if self.store.as_deref() == label {
 			return;
 		}
 		ui.set_attr(self.chip, "hidden", label.is_none());
 		if let Some(label) = label {
-			set_text(ui, self.chip_text, label);
 			let title = stencil_i18n::tr!("browser.website_data", label = label);
 			ui.set_attr(self.chip, "title", title.clone());
 			ui.set_attr(self.chip, "aria-label", title);
 		}
 		self.store = label.map(str::to_owned);
+		self.render_face(ui);
 	}
 
-	/// Loads the page through `route`'s proxy and says where it loads from:
-	/// `Some((via, proxy))` shows `.kit-web-via` in the toolbar labeled
-	/// `via` (the host the page loads from), titled "Loads from `via`";
-	/// `None` (the default) loads it directly and hides that. Another proxy
-	/// makes the web view again, loading the address afresh. Does nothing
-	/// when it says that already.
+	/// Loads the pages through `route`'s proxy and says where they load
+	/// from: `Some((via, proxy))` shows `.kit-web-via` in the toolbar
+	/// labeled `via` (the host the pages load from), titled "Loads from
+	/// `via`"; `None` (the default) loads them directly and hides that.
+	/// Another proxy makes the web views again, loading their addresses
+	/// afresh. Does nothing when it says that already.
 	pub fn show_route<A: 'static>(&mut self, ui: &mut Ui<A>, route: Option<(&str, &WebProxy)>) {
 		let same = match (&self.route, route) {
 			(None, None) => true,
@@ -942,7 +1145,9 @@ impl BrowserView {
 		if same {
 			return;
 		}
-		ui.set_web_proxy(self.page_el, route.map(|(_, proxy)| proxy));
+		for tab in &self.views {
+			ui.set_web_proxy(tab.el, route.map(|(_, proxy)| proxy));
+		}
 		ui.set_attr(self.via, "hidden", route.is_none());
 		if let Some((via, _)) = route {
 			set_text(ui, self.via_text, via);
@@ -953,77 +1158,54 @@ impl BrowserView {
 		self.route = route.map(|(via, proxy)| (via.to_owned(), proxy.clone()));
 	}
 
-	/// Asks for a still of the page ahead of a [`Self::freeze`] (on press,
-	/// before a drag threshold), so the motion starts on the page. Nothing
-	/// while frozen.
+	/// Asks for a still of the shown page ahead of a [`Self::freeze`] (on
+	/// press, before a drag threshold), so the motion starts on the page.
+	/// Nothing while frozen.
 	pub fn prepare<A: 'static>(&self, ui: &mut Ui<A>) {
 		if !self.frozen {
-			ui.web_snapshot(self.page_el);
+			ui.web_snapshot(self.page());
 		}
 	}
 
-	/// Shows a still of the page instead of the native view, for motion it
-	/// cannot follow (scaling, cropping): the native view stays live where
-	/// it was, out of sight and taking no input, from the next frame; the
-	/// page area draws the latest still ([`Self::prepare`]'s), or the card
-	/// until one arrives (one is asked for when there is none). Does
-	/// nothing while frozen.
+	/// Shows a still of the shown page instead of its native view, for
+	/// motion it cannot follow (scaling, cropping): the native views stay
+	/// live where they were, out of sight and taking no input, from the
+	/// next frame; the page area draws the latest still
+	/// ([`Self::prepare`]'s), or the card until one arrives (one is asked
+	/// for when there is none). Does nothing while frozen.
 	pub fn freeze<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		if self.frozen {
 			return;
 		}
 		self.frozen = true;
-		ui.set_web_frozen(self.page_el, true);
-		if ui.web_slot(self.page_el).is_some_and(|s| s.still.is_none()) {
-			ui.web_snapshot(self.page_el);
+		for tab in &self.views {
+			ui.set_web_frozen(tab.el, true);
+		}
+		let shown = self.shown_tab();
+		if ui.web_slot(shown.el).is_some_and(|s| s.still.is_none()) {
+			ui.web_snapshot(shown.el);
 		}
 		ui.add_class(self.root, "frozen");
-		ui.mark_paint(self.snap);
+		ui.mark_paint(shown.snap);
 	}
 
-	/// Shows the native view again (in the next frame, unless something
-	/// painting over the page keeps it covered) and drops the still the
-	/// frame after, once the page shows. Does nothing unless frozen.
+	/// Shows the native views again (in the next frame, unless something
+	/// painting over a page keeps it covered) and drops the stills the
+	/// frame after, once the pages show. Does nothing unless frozen.
 	pub fn thaw<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
 		if !self.frozen {
 			return;
 		}
 		self.frozen = false;
 		ui.remove_class(self.root, "frozen");
-		self.settle(ui);
+		for tab in &self.views {
+			tab.settle(ui, self.id, false);
+		}
 	}
 
 	/// Whether the view is frozen ([`Self::freeze`]).
 	pub const fn frozen(&self) -> bool {
 		self.frozen
-	}
-
-	/// Whether the native view stays out of sight with the still in its
-	/// place: frozen, or a kept still stands in for the page until its first
-	/// frame ([`Self::recall`]).
-	const fn stilled(&self) -> bool {
-		self.frozen || self.preview.is_some()
-	}
-
-	/// Shows the native view again (in the next frame) unless it is still
-	/// out of sight for a freeze or a preview, and drops the still the frame
-	/// after, once the page shows (a page covered meanwhile keeps it: its
-	/// cover draws it).
-	fn settle<A: BrowserHost>(&self, ui: &mut Ui<A>) {
-		if self.stilled() {
-			return;
-		}
-		ui.set_web_frozen(self.page_el, false);
-		let id = self.id;
-		ui.after(RELEASE_MS, move |app: &mut A| {
-			if let Some(BrowserMut { ui, view }) = app.browser(id)
-				&& !view.stilled()
-				&& !ui.web_slot(view.page_el).is_some_and(|s| s.covered)
-			{
-				ui.release_web_still(view.page_el);
-				ui.mark_paint(view.snap);
-			}
-		});
 	}
 
 	/// Gives the address field keyboard focus with its text selected (the
@@ -1033,19 +1215,20 @@ impl BrowserView {
 		ui.select_input(self.field);
 	}
 
-	/// Opens the page's Web Inspector: in a window of its own where the
-	/// platform has one, else where [`BrowserHost::inspector`] shows it.
+	/// Opens the shown page's Web Inspector: in a window of its own where
+	/// the platform has one, else where [`BrowserHost::inspector`] shows it.
 	pub fn inspect<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.web_inspect(self.page_el);
+		ui.web_inspect(self.page());
 	}
 
-	/// Loads the page again (the toolbar's reload, the app's ⌘R), dropping a
-	/// reload [`Self::schedule_retry`] still has pending.
+	/// Loads the shown page again (the toolbar's reload, the app's ⌘R),
+	/// dropping a reload [`TabView::schedule_retry`] still has pending.
 	pub fn reload<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		if let Some(timer) = self.retry.take() {
+		let shown = self.shown_tab_mut();
+		if let Some(timer) = shown.retry.take() {
 			ui.cancel_timer(timer);
 		}
-		ui.web_nav(self.page_el, WebNav::Reload);
+		ui.web_nav(shown.el, WebNav::Reload);
 	}
 
 	/// Lists `queries`, the searches predicted for `text`
@@ -1094,22 +1277,101 @@ impl BrowserView {
 		self.predicted = queries;
 	}
 
-	/// Syncs the toolbar, the card, the loading bar and the web view with
-	/// `page`; a page sent somewhere draws its address's kept still until
-	/// its first frame.
-	fn render<A: BrowserHost>(&mut self, ui: &mut Ui<A>, page: &Page) {
-		let sent = page.sent != self.page.sent;
-		if sent {
-			// Kept as it last showed, while its frame still does.
-			self.leave(ui);
+	/// Syncs the strip, the tabs' page areas and web views, the toolbar and
+	/// the loading bar with the tabs, which were `old`: a tab no longer
+	/// there goes with its web view, a new one mounts, and a page sent
+	/// somewhere draws its address's kept still until its first frame.
+	fn render<A: BrowserHost>(&mut self, ui: &mut Ui<A>, old: &Tabs) {
+		let id = self.id;
+		let tabs = &self.tabs;
+		for gone in self.views.extract_if(.., |t| tabs.get(t.key).is_none()) {
+			gone.close(ui);
 		}
-		// The store is chosen as the web view is made: set before the address.
-		ui.set_web_profile(self.page_el, &page.profile);
-		ui.embed_web(self.page_el, &page.url);
-		let private = page.profile == WebProfile::Private;
-		ui.clear_children(self.chip_icon);
-		Component::<A>::mount(if private { Icon::EyeOff } else { Icon::Users }, ui, self.chip_icon);
-		ui.toggle_class(self.chip, "private", private);
+		let fresh: Vec<u64> = self
+			.tabs
+			.iter()
+			.map(|(key, _)| key)
+			.filter(|&key| self.views.iter().all(|t| t.key != key))
+			.collect();
+		for &key in &fresh {
+			let mut tab = TabView::mount(ui, self, key);
+			if let Some(page) = self.tabs.get(key) {
+				tab.render(ui, id, page, None, self.frozen);
+			}
+			self.views.push(tab);
+		}
+		let frozen = self.frozen;
+		for tab in &mut self.views {
+			if let Some(page) = self.tabs.get(tab.key)
+				&& !fresh.contains(&tab.key)
+				&& old.get(tab.key) != Some(page)
+			{
+				tab.render(ui, id, page, old.get(tab.key), frozen);
+			}
+		}
+		self.views.sort_by_key(|t| self.tabs.index(t.key));
+		// The strip lists them in order.
+		let (strip, add) = (self.strip, self.strip_add);
+		let ordered = ui
+			.children(strip)
+			.iter()
+			.copied()
+			.filter(|&node| node != add)
+			.eq(self.views.iter().map(|t| t.head));
+		if !ordered {
+			for tab in &self.views {
+				ui.insert_before(strip, tab.head, Some(add));
+			}
+		}
+		let tiled = ui
+			.children(self.tiles)
+			.iter()
+			.copied()
+			.eq(self.views.iter().map(|t| t.tile));
+		if !tiled {
+			for tab in &self.views {
+				ui.append(self.tiles, tab.tile);
+			}
+		}
+		let shown = self.tabs.shown_key();
+		for tab in &self.views {
+			let on = tab.key == shown;
+			// The overview covers every page: their web views go meanwhile.
+			ui.set_attr(tab.el, "hidden", !on || self.overview);
+			ui.toggle_class(tab.head, "on", on);
+			ui.toggle_class(tab.tile, "on", on);
+			ui.set_attr(tab.head, "aria-selected", if on { "true" } else { "false" });
+		}
+		for &key in &fresh {
+			if self.overview
+				&& let (Some(tab), Some(page)) = (self.view_of(key), self.tabs.get(key))
+			{
+				tab.shoot(ui, page);
+			}
+		}
+		let count = stencil_i18n::tr!("browser.tab_count", count = self.tabs.len());
+		set_text(ui, self.count, &count);
+		let tabbed = self.tabs.len() > 1;
+		ui.set_attr(strip, "hidden", !tabbed);
+		ui.toggle_class(self.root, "tabbed", tabbed);
+		if old.shown_key() != shown {
+			// The address field shows the address of the tab shown now.
+			if ui.focused() == Some(self.field) {
+				ui.blur();
+			}
+			self.typed.clear();
+			self.list(ui, Vec::new());
+			if frozen {
+				ui.mark_paint(self.shown_tab().snap);
+			}
+		}
+		self.render_bar(ui);
+	}
+
+	/// Syncs the toolbar, the notes, the loading bar and the profile button
+	/// with the shown tab.
+	fn render_bar<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
+		let (page, tab) = (self.tabs.shown(), self.shown_tab());
 		// The field keeps what is being typed into it.
 		if ui.focused() != Some(self.field) {
 			ui.set_input_value(self.field, &page.url);
@@ -1125,12 +1387,217 @@ impl BrowserView {
 		Component::<A>::mount(icon, ui, self.reload);
 		ui.set_attr(self.reload, "title", label.clone());
 		ui.set_attr(self.reload, "aria-label", label);
-		let title = if page.title.trim().is_empty() {
-			page.site()
-		} else {
-			page.title.trim().to_owned()
+		ui.set_attr(self.key, "hidden", !page.security_key || tab.key_shut);
+		set_text(ui, self.hint, page.media_hint.as_deref().unwrap_or_default());
+		ui.set_attr(self.media, "hidden", page.media_hint.is_none() || tab.hint_shut);
+		ui.toggle_class(self.root, "failed", page.error.is_some());
+		ui.toggle_class(self.loading, "on", page.loading.is_some());
+		let width = page
+			.loading
+			.map_or_default(|p| (p * 100.0).clamp(8.0, 100.0));
+		ui.style(self.loading).set(P::Width, Length::Percent(width));
+		self.render_face(ui);
+	}
+
+	/// Dresses the profile button in the shown page's store's face
+	/// ([`Self::show_profile`]).
+	fn render_face<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let Some(label) = self.store.as_deref() else {
+			return;
 		};
+		let face = match &self.tabs.shown().profile {
+			WebProfile::Default => Face::Guest,
+			WebProfile::Private => Face::Private,
+			WebProfile::Named(_) => Face::Letter(label.to_owned()),
+		};
+		if self.worn.as_ref() == Some(&face) {
+			return;
+		}
+		ui.clear_children(self.face);
+		ui.style(self.face).clear(P::Background);
+		match &face {
+			Face::Guest => {
+				Component::<A>::mount(Icon::User, ui, self.face);
+			},
+			Face::Private => {
+				Component::<A>::mount(Icon::EyeOff, ui, self.face);
+			},
+			Face::Letter(name) => {
+				let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+				ui.append_text(self.face, &letter);
+				ui.style(self.face)
+					.text(P::Background, &avatar_background(name));
+			},
+		}
+		ui.toggle_class(self.chip, "guest", face == Face::Guest);
+		ui.toggle_class(self.chip, "private", face == Face::Private);
+		ui.toggle_class(self.chip, "letter", matches!(face, Face::Letter(_)));
+		self.worn = Some(face);
+	}
+
+	/// Keeps a still of the shown page as it shows now with the host's
+	/// [`PageStills`], when it is worth keeping (loaded, at its top, no
+	/// private page): for a view about to go (its block closing), taken as
+	/// the window next syncs its web views, should the page still be there.
+	pub fn keep_still<A: BrowserHost>(&self, ui: &mut Ui<A>) {
+		self.shown_tab().leave(ui, self.tabs.shown());
+	}
+
+	/// Shows the tab overview (`open`), as Safari's on iPhone: a grid over
+	/// the view of a tile per tab (its page's kept still, [`PageStills`],
+	/// else its site, its title under it, a close button), the shown one
+	/// marked, over a bar with a new tab button, the tab count and Done.
+	/// A tile's press shows its tab and closes the overview. The web views
+	/// go while it shows. Does nothing when it shows (or hides) already.
+	pub fn show_overview<A: BrowserHost>(&mut self, ui: &mut Ui<A>, open: bool) {
+		if self.overview == open {
+			return;
+		}
+		if open {
+			// Kept as the shown page looks now, for the next overview.
+			self.shown_tab().leave(ui, self.tabs.shown());
+			if ui.focused() == Some(self.field) {
+				ui.blur();
+			}
+		}
+		self.overview = open;
+		ui.set_attr(self.grid, "hidden", !open);
+		ui.toggle_class(self.root, "overview", open);
+		let shown = self.tabs.shown_key();
+		for tab in &self.views {
+			ui.set_attr(tab.el, "hidden", open || tab.key != shown);
+			match self.tabs.get(tab.key).filter(|_| open) {
+				Some(page) => tab.shoot(ui, page),
+				None => tab.unshoot(ui),
+			}
+		}
+	}
+
+	/// Whether the tab overview shows ([`Self::show_overview`]).
+	pub const fn overview(&self) -> bool {
+		self.overview
+	}
+
+	/// What the view keeps of tab `key`, if it is open.
+	fn view_of(&self, key: u64) -> Option<&TabView> {
+		self.views.iter().find(|t| t.key == key)
+	}
+}
+
+impl TabView {
+	/// Mounts tab `key` of `view`: its page area (hidden until it shows,
+	/// loading through the view's route and frozen with it) and its tab in
+	/// the strip.
+	fn mount<A: BrowserHost>(ui: &mut Ui<A>, view: &BrowserView, key: u64) -> Self {
+		let id = view.id;
+		let close = stencil_i18n::tr!("browser.close_tab");
+		let p = ui!(ui, view.pages =>
+			<div class="kit-web-page" hidden
+				on:native={move |app: &mut A, ev| reported(app, id, key, ev)}>
+				<div class="kit-web-card">
+					<span class="kit-web-ic"><i:globe/></span>
+					<div ref=title class="kit-web-t"/>
+					<div ref=address class="kit-web-u"/>
+					<div ref=note class="kit-web-note"/>
+				</div>
+				<div ref=snap class="kit-web-snap" aria-hidden="true"/>
+			</div>
+		);
+		let h = ui!(ui, view.strip =>
+			<div class="kit-web-tab" role="tab" aria-selected="false"
+				on:pointerdown={move |app: &mut A, ev| press_tab(app, id, key, ev)}>
+				<span class="kit-web-tab-ic" aria-hidden="true"><i:globe/></span>
+				<span ref=label class="kit-web-tab-t"/>
+				<button class="kit-web-tab-x" aria-label={close.clone()} title={close.clone()}
+					on:pointerdown={|_app: &mut A, ev| ev.stop()}
+					on:click={move |app: &mut A, _| app.edit_tabs(id, TabEdit::Close(key))}><i:x/></button>
+			</div>
+		);
+		ui.insert_before(view.strip, h.root, Some(view.strip_add));
+		let t = ui!(ui, view.tiles =>
+			<div class="kit-web-shot" role="listitem"
+				on:click={move |app: &mut A, _| pick_tile(app, id, key)}>
+				<div class="kit-web-shot-pic">
+					<span class="kit-web-shot-ic" aria-hidden="true"><i:globe/></span>
+					<span ref=host class="kit-web-shot-u"/>
+					<div ref=pic class="kit-web-shot-img" aria-hidden="true"/>
+					<button class="kit-web-shot-x" aria-label={close.clone()} title={close.clone()}
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, ev| {
+							ev.stop();
+							app.edit_tabs(id, TabEdit::Close(key));
+						}}><i:x/></button>
+				</div>
+				<div ref=title class="kit-web-shot-t"/>
+			</div>
+		);
+		let drawn = Drawn::default();
+		ui.set_painted(p.snap, Still { page: p.root, preview: Rc::clone(&drawn) });
+		let shot = Drawn::default();
+		ui.set_painted(t.pic, Still { page: t.pic, preview: Rc::clone(&shot) });
+		if let Some((_, proxy)) = &view.route {
+			ui.set_web_proxy(p.root, Some(proxy));
+		}
+		if view.frozen {
+			ui.set_web_frozen(p.root, true);
+		}
+		Self {
+			key,
+			el: p.root,
+			title: p.title,
+			address: p.address,
+			note: p.note,
+			snap: p.snap,
+			head: h.root,
+			label: h.label,
+			tile: t.root,
+			tile_t: t.title,
+			tile_u: t.host,
+			tile_pic: t.pic,
+			shot,
+			key_shut: false,
+			hint_shut: false,
+			crashes: 0,
+			retry: None,
+			up_since: None,
+			preview: None,
+			drawn,
+			previews: 0,
+			asked: String::new(),
+			arrived: None,
+			scroll_y: 0.0,
+			loads: 0,
+		}
+	}
+
+	/// Shows `page` in the tab's page area, web view and strip tab, where it
+	/// showed `was` (`None`: a new tab). A page sent somewhere keeps a still
+	/// of the page it leaves and draws its new address's kept still until
+	/// its first frame.
+	fn render<A: BrowserHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		id: u64,
+		page: &Page,
+		was: Option<&Page>,
+		frozen: bool,
+	) {
+		let sent = was.is_none_or(|was| was.sent != page.sent);
+		if let Some(was) = was.filter(|_| sent) {
+			// Kept as it last showed, while its frame still does.
+			self.leave(ui, was);
+		}
+		// The store is chosen as the web view is made: set before the address.
+		ui.set_web_profile(self.el, &page.profile);
+		ui.embed_web(self.el, &page.url);
+		let title = heading(page);
 		set_text(ui, self.title, &title);
+		set_text(ui, self.label, &title);
+		set_text(ui, self.tile_t, &title);
+		set_text(ui, self.tile_u, &page.site());
+		ui.set_attr(self.tile, "aria-label", title.clone());
+		ui.set_attr(self.head, "title", title);
+		ui.toggle_class(self.head, "loading", page.loading.is_some());
 		let address = if page.url.is_empty() {
 			stencil_i18n::tr!("browser.blank_help")
 		} else {
@@ -1149,21 +1616,11 @@ impl BrowserView {
 		if !page.security_key {
 			self.key_shut = false;
 		}
-		ui.set_attr(self.key, "hidden", !page.security_key || self.key_shut);
 		if page.media_hint.is_none() {
 			self.hint_shut = false;
 		}
-		set_text(ui, self.hint, page.media_hint.as_deref().unwrap_or_default());
-		ui.set_attr(self.media, "hidden", page.media_hint.is_none() || self.hint_shut);
-		ui.toggle_class(self.root, "failed", page.error.is_some());
-		ui.toggle_class(self.loading, "on", page.loading.is_some());
-		let width = page
-			.loading
-			.map_or_default(|p| (p * 100.0).clamp(8.0, 100.0));
-		ui.style(self.loading).set(P::Width, Length::Percent(width));
-		self.page = page.clone();
 		if sent {
-			self.recall(ui, page);
+			self.recall(ui, id, page, frozen);
 		}
 	}
 
@@ -1173,8 +1630,8 @@ impl BrowserView {
 	/// [`PAINT_WAIT_MS`] after it loaded), at most [`PREVIEW_MS`]. The web
 	/// view keeps out of sight meanwhile: it shows another page's frame (a
 	/// new one, its empty document's, white).
-	fn recall<A: BrowserHost>(&mut self, ui: &mut Ui<A>, page: &Page) {
-		self.end_preview(ui);
+	fn recall<A: BrowserHost>(&mut self, ui: &mut Ui<A>, id: u64, page: &Page, frozen: bool) {
+		self.end_preview(ui, id, frozen);
 		self.asked.clone_from(&page.url);
 		self.arrived = None;
 		self.scroll_y = 0.0;
@@ -1186,103 +1643,194 @@ impl BrowserView {
 			return;
 		};
 		let size = [image.width, image.height];
-		let key = ui.add_image(image);
-		ui.set_web_frozen(self.page_el, true);
+		let img = ui.add_image(image);
+		ui.set_web_frozen(self.el, true);
 		self.previews += 1;
 		let n = self.previews;
-		self.preview = Some(Preview { key, n });
-		self.drawn.set(Some((key, size)));
+		self.preview = Some(Preview { key: img, n });
+		self.drawn.set(Some((img, size)));
 		ui.mark_paint(self.snap);
-		tracing::debug!(id = self.id, width = size[0], height = size[1], "browser still recalled");
-		let id = self.id;
+		tracing::debug!(id, width = size[0], height = size[1], "browser still recalled");
+		let key = self.key;
 		ui.after(PREVIEW_MS, move |app: &mut A| {
-			if !end_preview(app, id, n, "outlasted its wait") {
+			if !end_preview(app, id, key, n, "outlasted its wait") {
 				// The view went with it showing.
-				app.ui().remove_image(key);
+				app.ui().remove_image(img);
 			}
 		});
 	}
 
 	/// Ends the preview ([`Self::recall`]): the page shows instead, from
 	/// the next frame, and the still goes the frame after.
-	fn end_preview<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
+	fn end_preview<A: BrowserHost>(&mut self, ui: &mut Ui<A>, id: u64, frozen: bool) {
 		let Some(preview) = self.preview.take() else {
 			return;
 		};
-		self.settle(ui);
-		let (id, key) = (self.id, preview.key);
+		self.settle(ui, id, frozen);
+		let (key, img) = (self.key, preview.key);
 		ui.after(RELEASE_MS, move |app: &mut A| {
-			if let Some(BrowserMut { ui, view }) = app.browser(id)
-				&& view.drawn.get().is_some_and(|(drawn, _)| drawn == key)
+			if let Some(TabMut { ui, tab, .. }) = tab_of(app, id, key)
+				&& tab.drawn.get().is_some_and(|(drawn, _)| drawn == img)
 			{
-				view.drawn.set(None);
-				ui.mark_paint(view.snap);
+				tab.drawn.set(None);
+				ui.mark_paint(tab.snap);
 			}
-			app.ui().remove_image(key);
+			app.ui().remove_image(img);
 		});
 	}
 
-	/// Whether a still of the page shown now is worth keeping
+	/// Shows the native view again (in the next frame) unless it is still
+	/// out of sight for a freeze or a preview, and drops the still the frame
+	/// after, once the page shows (a page covered meanwhile keeps it: its
+	/// cover draws it).
+	fn settle<A: BrowserHost>(&self, ui: &mut Ui<A>, id: u64, frozen: bool) {
+		if frozen || self.preview.is_some() {
+			return;
+		}
+		ui.set_web_frozen(self.el, false);
+		let key = self.key;
+		ui.after(RELEASE_MS, move |app: &mut A| {
+			if let Some(TabMut { ui, tab, frozen, .. }) = tab_of(app, id, key)
+				&& !frozen
+				&& tab.preview.is_none()
+				&& !ui.web_slot(tab.el).is_some_and(|s| s.covered)
+			{
+				ui.release_web_still(tab.el);
+				ui.mark_paint(tab.snap);
+			}
+		});
+	}
+
+	/// Whether a still of `page`, shown now, is worth keeping
 	/// ([`PageStills`]): the host keeps them, the page is no private one, it
 	/// loaded without failing, shows at its top and its web view takes
 	/// stills.
-	fn keepable<A: BrowserHost>(&self, ui: &Ui<A>) -> bool {
-		let shown = ui.rect_now(self.page_el);
-		self.page.profile != WebProfile::Private
-			&& self.page.loading.is_none()
-			&& self.page.error.is_none()
+	fn keepable<A: BrowserHost>(&self, ui: &Ui<A>, page: &Page) -> bool {
+		let shown = ui.rect_now(self.el);
+		page.profile != WebProfile::Private
+			&& page.loading.is_none()
+			&& page.error.is_none()
 			&& self.scroll_y < 1.0
 			&& shown.w > 0.0
 			&& shown.h > 0.0
 			&& ui
-				.web_slot(self.page_el)
+				.web_slot(self.el)
 				.is_some_and(|s| s.stills && !s.hidden && !s.url.is_empty())
 			&& stills(ui).is_some()
 	}
 
-	/// Keeps a still of the page as it shows now with the host's
-	/// [`PageStills`], when it is worth keeping (loaded, at its top, no
-	/// private page): for a view about to go (its block closing), taken as
-	/// the window next syncs its web views, should the page still be there.
-	pub fn keep_still<A: BrowserHost>(&self, ui: &mut Ui<A>) {
-		self.leave(ui);
-	}
-
-	/// Keeps a still of the page being left for another address, while its
+	/// Keeps a still of `page`, being left for another address, while its
 	/// frame still shows.
-	fn leave<A: BrowserHost>(&self, ui: &mut Ui<A>) {
-		if self.keepable(ui) {
-			ui.web_capture(self.page_el);
+	fn leave<A: BrowserHost>(&self, ui: &mut Ui<A>, page: &Page) {
+		if self.keepable(ui, page) {
+			ui.web_capture(self.el);
 		}
 	}
 
-	/// The page finished loading: its still is kept [`CAPTURE_MS`] later,
-	/// should it still show then ([`Self::keepable`]).
-	fn loaded<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
+	/// The page finished loading at `url`: its still is kept [`CAPTURE_MS`]
+	/// later, should it still show then ([`Self::keepable`]).
+	fn loaded<A: BrowserHost>(&mut self, ui: &mut Ui<A>, id: u64, url: &str) {
 		if self.arrived.is_none() {
-			self.arrived = Some(self.page.url.clone());
+			self.arrived = Some(url.to_owned());
 		}
+		let key = self.key;
 		// A host that never says the page's first frame shows: it has
 		// once it loaded and drew.
 		if let Some(Preview { n, .. }) = self.preview {
-			let id = self.id;
 			ui.after(PAINT_WAIT_MS, move |app: &mut A| {
-				end_preview(app, id, n, "ended after the load");
+				end_preview(app, id, key, n, "ended after the load");
 			});
 		}
 		self.loads += 1;
 		if stills(ui).is_none() {
 			return;
 		}
-		let (id, n) = (self.id, self.loads);
+		let n = self.loads;
 		ui.after(CAPTURE_MS, move |app: &mut A| {
-			if let Some(BrowserMut { ui, view }) = app.browser(id)
-				&& view.loads == n
-				&& view.keepable(ui)
+			if let Some(TabMut { ui, tab, page, .. }) = tab_of(app, id, key)
+				&& tab.loads == n
+				&& tab.keepable(ui, page)
 			{
-				ui.web_capture(view.page_el);
+				ui.web_capture(tab.el);
 			}
 		});
+	}
+
+	/// Reloads the page after its web process ended (a crash, the engine's
+	/// host restarting), unless it ended [`RETRIES`] times in a row; a page
+	/// that stayed up [`RETRY_RESET_MS`] since it loaded starts the count
+	/// again. The card says it reloads meanwhile.
+	fn schedule_retry<A: BrowserHost>(&mut self, ui: &mut Ui<A>, id: u64) {
+		if self
+			.up_since
+			.take()
+			.is_some_and(|at| ui.now - at >= RETRY_RESET_MS)
+		{
+			self.crashes = 0;
+		}
+		if let Some(timer) = self.retry.take() {
+			ui.cancel_timer(timer);
+		}
+		let Some(&ms) = RETRIES.get(self.crashes) else {
+			return;
+		};
+		self.crashes += 1;
+		let key = self.key;
+		self.retry = Some(ui.after(ms, move |app: &mut A| {
+			if let Some(TabMut { ui, tab, .. }) = tab_of(app, id, key)
+				&& tab.retry.take().is_some()
+			{
+				ui.web_nav(tab.el, WebNav::Reload);
+			}
+		}));
+	}
+
+	/// Takes the tab out of its view: its page area with its web view, its
+	/// strip tab and its tile (a pending preview's still goes with its
+	/// timer).
+	fn close<A: 'static>(self, ui: &mut Ui<A>) {
+		if let Some(timer) = self.retry {
+			ui.cancel_timer(timer);
+		}
+		self.unshoot(ui);
+		ui.remove(self.el);
+		ui.remove(self.head);
+		ui.remove(self.tile);
+	}
+
+	/// Has the tile draw the still kept of `page` ([`PageStills`]), if any.
+	fn shoot<A: 'static>(&self, ui: &mut Ui<A>, page: &Page) {
+		self.unshoot(ui);
+		if page.url.is_empty() || page.profile == WebProfile::Private {
+			return;
+		}
+		let Some(image) = stills(ui).and_then(|s| s.recall(&page.url, &page.profile)) else {
+			return;
+		};
+		let size = [image.width, image.height];
+		let img = ui.add_image(image);
+		self.shot.set(Some((img, size)));
+		ui.toggle_class(self.tile, "shot", true);
+		ui.mark_paint(self.tile_pic);
+	}
+
+	/// Lets go of the still the tile draws.
+	fn unshoot<A: 'static>(&self, ui: &mut Ui<A>) {
+		if let Some((img, _)) = self.shot.take() {
+			ui.remove_image(img);
+			ui.toggle_class(self.tile, "shot", false);
+			ui.mark_paint(self.tile_pic);
+		}
+	}
+}
+
+/// What a tab is called: its page's title, else its site.
+fn heading(page: &Page) -> String {
+	let title = page.title.trim();
+	if title.is_empty() {
+		page.site()
+	} else {
+		title.to_owned()
 	}
 }
 
@@ -1294,12 +1842,12 @@ impl BrowserView {
 struct Still {
 	/// The page area.
 	page:    NodeId,
-	/// The view's preview ([`BrowserView::drawn`]).
+	/// The tab's preview ([`TabView::drawn`]).
 	preview: Drawn,
 }
 
-/// The still a browser view draws in its page area, when one: its image and
-/// device pixel size, shared between the view and its painter ([`Still`]).
+/// The still a browser tab draws in its page area, when one: its image and
+/// device pixel size, shared between the tab and its painter ([`Still`]).
 type Drawn = Rc<Cell<Option<(ImageKey, [u32; 2])>>>;
 
 impl Painted for Still {
@@ -1339,26 +1887,21 @@ fn set_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: &str) {
 	}
 }
 
-/// View `id`'s page element and the page it shows.
-fn page_of<A: BrowserHost>(app: &mut A, id: u64) -> Option<(NodeId, Page)> {
-	app.browser(id)
-		.map(|b| (b.view.page_el, b.view.page.clone()))
-}
-
-/// A history button (`nav`), or reload (`None`: stop while loading).
+/// A history button (`nav`), or reload (`None`: stop while loading), on the
+/// shown tab.
 fn go<A: BrowserHost>(app: &mut A, id: u64, nav: Option<WebNav>) {
 	let Some(BrowserMut { ui, view }) = app.browser(id) else {
 		return;
 	};
 	match nav {
-		Some(nav) => ui.web_nav(view.page_el, nav),
-		None if view.page.loading.is_some() => ui.web_nav(view.page_el, WebNav::Stop),
+		Some(nav) => ui.web_nav(view.page(), nav),
+		None if view.tabs.shown().loading.is_some() => ui.web_nav(view.page(), WebNav::Stop),
 		None => view.reload(ui),
 	}
 }
 
 /// A press of a mouse's back or forward side button over view `id`: the
-/// page goes back or forward in its history.
+/// shown page goes back or forward in its history.
 fn side_button<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let nav = match ev.button {
 		PointerButton::Back => WebNav::Back,
@@ -1372,7 +1915,7 @@ fn side_button<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// A swipe over view `id`. A discrete one sideways (a lone `Ended`: AppKit's
 /// `swipeWithEvent:`, which mouse utilities send for the side buttons) moves
-/// the page through its history instead of reaching the window (which
+/// the shown page through its history instead of reaching the window (which
 /// switches tabs with it), the way `WebKit` reads it: a positive `deltaX`,
 /// which the platform reports as [`SwipeDirection::Left`], goes back
 /// (`WebViewImpl::swipeWithEvent`). A claimed three-finger swipe passes by:
@@ -1407,7 +1950,7 @@ fn swipe<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 	go(app, id, Some(nav));
 }
 
-/// The profile chip: the host's menu at it.
+/// The profile button: the host's menu at it.
 fn profile_menu<A: BrowserHost>(app: &mut A, id: u64) {
 	let Some(chip) = app.browser(id).map(|b| b.view.chip) else {
 		return;
@@ -1415,31 +1958,170 @@ fn profile_menu<A: BrowserHost>(app: &mut A, id: u64) {
 	app.profile_menu(id, chip);
 }
 
-/// The security key note's close button: hidden until the page asks again
-/// after its next navigation.
+/// A + button: a blank tab opens at the end and shows (the overview
+/// closing), its address field taking the keys.
+fn new_tab<A: BrowserHost>(app: &mut A, id: u64) {
+	app.edit_tabs(id, TabEdit::New);
+	if let Some(BrowserMut { ui, view }) = app.browser(id) {
+		view.show_overview(ui, false);
+		view.focus_address(ui);
+	}
+}
+
+/// Opens or closes view `id`'s tab overview (`open`; its Done closes it).
+fn overview<A: BrowserHost>(app: &mut A, id: u64, open: bool) {
+	if let Some(BrowserMut { ui, view }) = app.browser(id) {
+		view.show_overview(ui, open);
+	}
+}
+
+/// A tile of the overview pressed: its tab shows and the overview closes.
+fn pick_tile<A: BrowserHost>(app: &mut A, id: u64, key: u64) {
+	app.edit_tabs(id, TabEdit::Select(key));
+	overview(app, id, false);
+}
+
+/// A double click on the strip's free space opens a tab, as in browsers.
+fn strip_click<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
+	if ev.target == ev.current {
+		ev.stop();
+		new_tab(app, id);
+	}
+}
+
+/// A press on tab `key` in the strip: the middle button closes it; the
+/// primary shows it and may drag it along the strip ([`drag_tab`]).
+fn press_tab<A: BrowserHost>(app: &mut A, id: u64, key: u64, ev: &mut Event) {
+	match ev.button {
+		PointerButton::Auxiliary => {
+			ev.prevent();
+			ev.stop();
+			app.edit_tabs(id, TabEdit::Close(key));
+		},
+		PointerButton::Primary => {
+			ev.stop();
+			app.edit_tabs(id, TabEdit::Select(key));
+			let Some(BrowserMut { ui, view }) = app.browser(id) else {
+				return;
+			};
+			let Some(head) = view.views.iter().find(|t| t.key == key).map(|t| t.head) else {
+				return;
+			};
+			let grab = ev.x - ui.rect(head).x;
+			let arm = Arm::new(Vec2::new(ev.x, ev.y), DRAG_PX, Axis::Horizontal);
+			view.drag = Some(Drag { key, arm, grab });
+			ui.set_pointer_capture(view.strip);
+		},
+		_ => {},
+	}
+}
+
+/// The pointer moving over view `id`'s strip with a tab pressed: past
+/// [`DRAG_PX`] the tab follows it along the strip, taking the place of each
+/// tab whose middle it passes.
+fn drag_tab<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return;
+	};
+	let Some(drag) = view.drag.as_mut() else {
+		return;
+	};
+	if !drag.arm.advance(Vec2::new(ev.x, ev.y)) {
+		return;
+	}
+	let (key, grab) = (drag.key, drag.grab);
+	let Some(at) = view.tabs.index(key) else {
+		return;
+	};
+	let head = view.views[at].head;
+	ui.add_class(head, "drag");
+	ui.style(head).clear(P::Transform);
+	let width = ui.rect(head).w;
+	let middle = ev.x - grab + width / 2.0;
+	let heads: Vec<NodeId> = view.views.iter().map(|t| t.head).collect();
+	let to = heads
+		.iter()
+		.enumerate()
+		.filter(|&(i, &other)| {
+			let r = ui.rect(other);
+			i != at && r.x + r.w / 2.0 < middle
+		})
+		.count();
+	if to != at {
+		// The tabs it passes slide into their new places.
+		let strip = view.strip;
+		let others: Vec<(u64, NodeId)> = view
+			.views
+			.iter()
+			.filter(|t| t.key != key)
+			.map(|t| (t.key, t.head))
+			.collect();
+		let slide = motion::timing(SLIDE_MS, motion::OUT, Fill::Backwards);
+		motion::flip_children(
+			app,
+			strip,
+			|_: &A| others.clone(),
+			|app| app.edit_tabs(id, TabEdit::Move(key, to)),
+			slide,
+		);
+	}
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return;
+	};
+	let (Some(first), Some(last)) = (view.views.first(), view.views.last()) else {
+		return;
+	};
+	let (start, end) = (ui.rect(first.head).x, ui.rect(last.head).right());
+	let slot = ui.rect(head).x;
+	let left = (ev.x - grab).clamp(start, (end - width).max(start));
+	let zoom = ui.current_zoom(head);
+	ui.style(head)
+		.set(P::Transform, TransformFn::translate_x((left - slot) / zoom));
+}
+
+/// The press on a tab of view `id`'s strip ended: a dragged tab settles
+/// into its place.
+fn drop_tab<A: BrowserHost>(app: &mut A, id: u64) {
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return;
+	};
+	let Some(drag) = view.drag.take() else {
+		return;
+	};
+	if let Some(tab) = view.views.iter().find(|t| t.key == drag.key) {
+		ui.remove_class(tab.head, "drag");
+		ui.style(tab.head).clear(P::Transform);
+	}
+}
+
+/// The security key note's close button: hidden until the shown page asks
+/// again after its next navigation.
 fn shut_key<A: BrowserHost>(app: &mut A, id: u64) {
 	if let Some(BrowserMut { ui, view }) = app.browser(id) {
-		view.key_shut = true;
+		view.shown_tab_mut().key_shut = true;
 		ui.set_attr(view.key, "hidden", true);
 	}
 }
 
-/// The media note's close button: hidden until the page tries again after
-/// its next navigation.
+/// The media note's close button: hidden until the shown page tries again
+/// after its next navigation.
 fn shut_media<A: BrowserHost>(app: &mut A, id: u64) {
 	if let Some(BrowserMut { ui, view }) = app.browser(id) {
-		view.hint_shut = true;
+		view.shown_tab_mut().hint_shut = true;
 		ui.set_attr(view.media, "hidden", true);
 	}
 }
 
-/// The open button: the page in the default browser.
+/// The open button: the shown page in the default browser.
 fn open_outside<A: BrowserHost>(app: &mut A, id: u64) {
-	if let Some((_, page)) = page_of(app, id)
-		&& !page.url.is_empty()
-	{
-		app.open_outside(id, &page.url);
-	}
+	let Some(url) = app
+		.browser(id)
+		.map(|b| b.view.tabs.shown().url.clone())
+		.filter(|url| !url.is_empty())
+	else {
+		return;
+	};
+	app.open_outside(id, &url);
 }
 
 /// The address field's keys: ↓↑ move through the predicted searches listed
@@ -1517,9 +2199,10 @@ fn typed<A: BrowserHost>(app: &mut A, id: u64) {
 /// [`WARM_MS`] after the user typed `text` into view `id`'s address field:
 /// unless typing went on or the field was left, readies the server of what
 /// ↵ would load ([`BrowserPolicy::target`]: the address, else a search on
-/// the search engine, where the predicted searches lead too) in the page's
-/// store ([`WebDocument::warm_web`](stencil_webview::WebDocument::warm_web)).
-/// Not for a page loaded through a proxy.
+/// the search engine, where the predicted searches lead too) in the shown
+/// page's store
+/// ([`WebDocument::warm_web`](stencil_webview::WebDocument::warm_web)). Not for
+/// a page loaded through a proxy.
 fn warm_typed<A: BrowserHost>(app: &mut A, id: u64, text: &str) {
 	let policy = app.policy();
 	let Some(BrowserMut { ui, view }) = app.browser(id) else {
@@ -1527,13 +2210,13 @@ fn warm_typed<A: BrowserHost>(app: &mut A, id: u64, text: &str) {
 	};
 	if view.typed != text
 		|| ui
-			.web_slot(view.page_el)
+			.web_slot(view.page())
 			.is_some_and(|slot| slot.proxy.is_some())
 	{
 		return;
 	}
 	if let Some(url) = policy.target(text) {
-		ui.warm_web(&view.page.profile, &url);
+		ui.warm_web(&view.tabs.shown().profile, &url);
 	}
 }
 
@@ -1558,7 +2241,7 @@ fn choose<A: BrowserHost>(app: &mut A, id: u64, row: usize) {
 	leave(app, id, true);
 }
 
-/// Leaves the address field for the page, which takes keyboard focus
+/// Leaves the address field for the shown page, which takes keyboard focus
 /// again: loading what the field holds (`load`; a search when it is no
 /// address and the policy has a search engine, the same address reloads),
 /// else putting the page's address back.
@@ -1566,7 +2249,7 @@ fn leave<A: BrowserHost>(app: &mut A, id: u64, load: bool) {
 	unlist(app, id);
 	let Some((field, node, url)) = app
 		.browser(id)
-		.map(|b| (b.view.field, b.view.page_el, b.view.page.url.clone()))
+		.map(|b| (b.view.field, b.view.page(), b.view.tabs.shown().url.clone()))
 	else {
 		return;
 	};
@@ -1587,15 +2270,16 @@ fn leave<A: BrowserHost>(app: &mut A, id: u64, load: bool) {
 	}
 }
 
-/// What view `id`'s page reported (`Native` on its element).
-fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
+/// What the page of view `id`'s tab `key` reported (`Native` on its page
+/// area).
+fn reported<A: BrowserHost>(app: &mut A, id: u64, key: u64, ev: &Event) {
 	let Some(event) = WebEvent::of(ev) else {
 		return;
 	};
 	match event {
 		// The host sees it bubble (see the module docs).
 		WebEvent::Focus(_) => {},
-		WebEvent::NewWindow(url) => app.new_window(id, url),
+		WebEvent::NewWindow(url) => app.new_window(id, key, url),
 		WebEvent::Inspector(inspector) => app.inspector(id, inspector),
 		// The slot keeps it; the still draws once the page area repaints.
 		WebEvent::Snapshot { .. } => {
@@ -1604,83 +2288,79 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 			let kept = app.ui().take_web_capture(ev.current);
 			let keeping = kept.is_some();
 			if let Some(capture) = kept {
-				remember(app, id, ev.current, capture);
+				remember(app, id, key, ev.current, capture);
 			}
-			if let Some(BrowserMut { ui, view }) = app.browser(id) {
+			if let Some(TabMut { ui, tab, frozen, .. }) = tab_of(app, id, key) {
 				if keeping
-					&& !view.stilled()
+					&& !frozen
+					&& tab.preview.is_none()
 					&& ui
-						.web_slot(view.page_el)
+						.web_slot(tab.el)
 						.is_some_and(|s| !s.frozen && !s.stand_in && !s.covered)
 				{
 					// Nothing draws it: let go here, the driver drops its image.
-					let _ = ui.take_web_still(view.page_el);
+					let _ = ui.take_web_still(tab.el);
 				} else {
-					ui.mark_paint(view.snap);
+					ui.mark_paint(tab.snap);
 				}
 			}
 			app.page_still(id);
 		},
 		// The page's own frame shows now: the still standing in goes.
-		WebEvent::Painted => {
-			if let Some(BrowserMut { ui, view }) = app.browser(id) {
-				view.end_preview(ui);
+		WebEvent::Painted | WebEvent::Failed(_) => {
+			if let Some(TabMut { ui, tab, frozen, .. }) = tab_of(app, id, key) {
+				tab.end_preview(ui, id, frozen);
 			}
-			app.page_event(id, event);
-		},
-		WebEvent::Failed(_) => {
-			if let Some(BrowserMut { ui, view }) = app.browser(id) {
-				view.end_preview(ui);
-			}
-			app.page_event(id, event);
+			app.page_event(id, key, event);
 		},
 		WebEvent::Scrolled { y, .. } => {
-			if let Some(BrowserMut { view, .. }) = app.browser(id) {
-				view.scroll_y = *y;
+			if let Some(TabMut { tab, .. }) = tab_of(app, id, key) {
+				tab.scroll_y = *y;
 			}
-			app.page_event(id, event);
+			app.page_event(id, key, event);
 		},
 		WebEvent::Gone(_) => {
-			if let Some(BrowserMut { ui, view }) = app.browser(id) {
-				view.end_preview(ui);
-				view.schedule_retry(ui);
+			if let Some(TabMut { ui, tab, frozen, .. }) = tab_of(app, id, key) {
+				tab.end_preview(ui, id, frozen);
+				tab.schedule_retry(ui, id);
 			}
-			app.page_event(id, event);
+			app.page_event(id, key, event);
 		},
 		WebEvent::Progress(p) => {
-			if let Some(BrowserMut { ui, view }) = app.browser(id) {
+			if let Some(TabMut { ui, tab, page, .. }) = tab_of(app, id, key) {
 				if *p >= 1.0 {
-					view.up_since = Some(ui.now);
-					view.loaded(ui);
-				} else if let Some(timer) = view.retry.take() {
+					tab.up_since = Some(ui.now);
+					let url = page.url.clone();
+					tab.loaded(ui, id, &url);
+				} else if let Some(timer) = tab.retry.take() {
 					// A load started: the pending reload is moot.
 					ui.cancel_timer(timer);
 				}
 			}
-			app.page_event(id, event);
+			app.page_event(id, key, event);
 		},
-		other => app.page_event(id, other),
+		other => app.page_event(id, key, other),
 	}
 }
 
-/// Ends preview `n` of view `id` ([`BrowserView::recall`]) if it still
-/// shows, logging `why`; whether the view is there.
-fn end_preview<A: BrowserHost>(app: &mut A, id: u64, n: u64, why: &str) -> bool {
-	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+/// Ends preview `n` of view `id`'s tab `key` ([`TabView::recall`]) if it
+/// still shows, logging `why`; whether the tab is there.
+fn end_preview<A: BrowserHost>(app: &mut A, id: u64, key: u64, n: u64, why: &str) -> bool {
+	let Some(TabMut { ui, tab, frozen, .. }) = tab_of(app, id, key) else {
 		return false;
 	};
-	if view.preview.is_some_and(|p| p.n == n) {
+	if tab.preview.is_some_and(|p| p.n == n) {
 		tracing::debug!(id, why, "browser still ended");
-		view.end_preview(ui);
+		tab.end_preview(ui, id, frozen);
 	}
 	true
 }
 
-/// Keeps `capture`, the still taken of view `id`'s page (element `node`)
-/// to keep ([`BrowserView::keepable`]), with the host's [`PageStills`]: as
-/// the address it showed, and as the one it was sent to when its first load
-/// redirected there.
-fn remember<A: BrowserHost>(app: &mut A, id: u64, node: NodeId, capture: WebCapture) {
+/// Keeps `capture`, the still taken of the page of view `id`'s tab `key`
+/// (element `node`) to keep ([`TabView::keepable`]), with the host's
+/// [`PageStills`]: as the address it showed, and as the one it was sent to
+/// when its first load redirected there.
+fn remember<A: BrowserHost>(app: &mut A, id: u64, key: u64, node: NodeId, capture: WebCapture) {
 	let ui = app.ui();
 	let Some(stills) = stills(ui) else {
 		return;
@@ -1691,12 +2371,11 @@ fn remember<A: BrowserHost>(app: &mut A, id: u64, node: NodeId, capture: WebCapt
 	if profile == WebProfile::Private {
 		return;
 	}
-	let asked = app.browser(id).and_then(|b| {
-		let view = &*b.view;
-		(view.arrived.as_deref() == Some(capture.url.as_str())
-			&& !view.asked.is_empty()
-			&& view.asked != capture.url)
-			.then(|| view.asked.clone())
+	let asked = tab_of(app, id, key).and_then(|TabMut { tab, .. }| {
+		(tab.arrived.as_deref() == Some(capture.url.as_str())
+			&& !tab.asked.is_empty()
+			&& tab.asked != capture.url)
+			.then(|| tab.asked.clone())
 	});
 	let url = capture.url.clone();
 	let urls: Vec<&str> = std::iter::once(url.as_str())
@@ -1704,37 +2383,6 @@ fn remember<A: BrowserHost>(app: &mut A, id: u64, node: NodeId, capture: WebCapt
 		.collect();
 	tracing::debug!(id, width = capture.width, height = capture.height, "browser still kept");
 	stills.remember(&urls, &profile, capture);
-}
-
-impl BrowserView {
-	/// Reloads the page after its web process ended (a crash, the engine's
-	/// host restarting), unless it ended [`RETRIES`] times in a row; a page
-	/// that stayed up [`RETRY_RESET_MS`] since it loaded starts the count
-	/// again. The card says it reloads meanwhile.
-	fn schedule_retry<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
-		if self
-			.up_since
-			.take()
-			.is_some_and(|at| ui.now - at >= RETRY_RESET_MS)
-		{
-			self.crashes = 0;
-		}
-		if let Some(timer) = self.retry.take() {
-			ui.cancel_timer(timer);
-		}
-		let Some(&ms) = RETRIES.get(self.crashes) else {
-			return;
-		};
-		self.crashes += 1;
-		let id = self.id;
-		self.retry = Some(ui.after(ms, move |app: &mut A| {
-			if let Some(BrowserMut { ui, view }) = app.browser(id)
-				&& view.retry.take().is_some()
-			{
-				ui.web_nav(view.page_el, WebNav::Reload);
-			}
-		}));
-	}
 }
 
 #[cfg(test)]
@@ -1862,7 +2510,8 @@ mod tests {
 		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(900.0, 600.0, 1.0);
 		let body = app.ui.body();
-		app.view = Some(BrowserView::mount(&mut app.ui, body, 7, Page::new(url.to_owned())));
+		app.view =
+			Some(BrowserView::mount(&mut app.ui, body, 7, Tabs::new(Page::new(url.to_owned()))));
 		app.ui.update(0.0);
 		app
 	}
@@ -1972,7 +2621,7 @@ mod tests {
 
 		key(&mut app, Key::Enter);
 		let view = app.view.as_ref().expect("the view");
-		assert_eq!(view.page.url, "https://www.google.com/search?q=rust+borrowing");
+		assert_eq!(view.tabs().shown().url, "https://www.google.com/search?q=rust+borrowing");
 		assert!(listed(&app).is_empty());
 		answer(&mut app, "rust bor", &["rust borrow checker"]);
 		assert!(listed(&app).is_empty(), "a late answer after leaving lists nothing");
@@ -2038,7 +2687,7 @@ mod tests {
 	#[test]
 	fn a_report_arriving_before_a_sent_page_loads_does_not_take_its_address() {
 		let mut app = app("about:blank");
-		let page = app.view.as_ref().expect("the view").page_el;
+		let page = app.view.as_ref().expect("the view").page();
 		// The web view made at about:blank took its address.
 		app.ui.take_web_requests(page);
 		let report = |app: &mut App, event| {
@@ -2052,7 +2701,7 @@ mod tests {
 		// at the new address.
 		report(&mut app, WebEvent::Url(String::from("about:blank")));
 		report(&mut app, WebEvent::Progress(1.0));
-		let shown = &app.view.as_ref().expect("the view").page.url;
+		let shown = &app.view.as_ref().expect("the view").tabs().shown().url;
 		assert_eq!(shown, "https://example.com/", "the page keeps the address it was sent to");
 		let slot = app.ui.web_slot(page).expect("its web view");
 		assert_eq!(slot.url, "https://example.com/");
@@ -2061,7 +2710,7 @@ mod tests {
 		// about:blank shows it.
 		report(&mut app, WebEvent::Url(String::from("https://example.com/")));
 		report(&mut app, WebEvent::Url(String::from("about:blank")));
-		assert_eq!(app.view.as_ref().expect("the view").page.url, "about:blank");
+		assert_eq!(app.view.as_ref().expect("the view").tabs().shown().url, "about:blank");
 		assert!(!app.ui.take_web_requests(page).load, "the page went there itself");
 	}
 
@@ -2070,7 +2719,7 @@ mod tests {
 		let mut app = app("https://login.example.com");
 		let (key, page) = {
 			let view = app.view.as_ref().expect("the view");
-			(view.key, view.page_el)
+			(view.key, view.page())
 		};
 		let shown = |app: &App| app.ui.attr(key, "hidden").is_none();
 		let report = |app: &mut App, event| {
@@ -2100,7 +2749,7 @@ mod tests {
 		let mut app = app("https://video.example.com");
 		let (media, hint, page) = {
 			let view = app.view.as_ref().expect("the view");
-			(view.media, view.hint, view.page_el)
+			(view.media, view.hint, view.page())
 		};
 		let shown = |app: &App| app.ui.attr(media, "hidden").is_none();
 		let report = |app: &mut App, event| {
@@ -2128,7 +2777,7 @@ mod tests {
 	}
 
 	#[test]
-	fn the_profile_chip_shows_once_labeled_and_asks_the_host_for_its_menu() {
+	fn the_profile_button_wears_its_stores_face_and_asks_the_host_for_its_menu() {
 		let mut app = app("https://a.dev");
 		let chip = app.view.as_ref().expect("the view").chip;
 		let attr = |app: &App, name: &str| {
@@ -2146,15 +2795,27 @@ mod tests {
 		app.ui.update(0.0);
 		assert_eq!(attr(&app, "hidden"), None);
 		assert_eq!(attr(&app, "title").as_deref(), Some("Website data: Work"));
+		assert!(app.ui.has_class(chip, "guest"), "the shared store is a guest");
 		press(&mut app, chip, PointerButton::Primary);
 		assert_eq!(app.chips, [(7, chip)]);
+		let face = app.ui.children(chip)[0];
+		let wear = |app: &mut App, profile: WebProfile| {
+			let App { ui, view, .. } = app;
+			let view = view.as_mut().expect("the view");
+			let mut tabs = view.tabs().clone();
+			tabs.shown_mut().profile = profile;
+			view.show(ui, &tabs);
+			app.ui.update(0.0);
+		};
+		// A store of its own: the name's first letter.
+		wear(&mut app, WebProfile::Named(String::from("work")));
+		assert!(app.ui.has_class(chip, "letter") && !app.ui.has_class(chip, "guest"));
+		assert_eq!(app.ui.text_content(face), "W");
 		// A private page wears its own mark.
-		let App { ui, view, .. } = &mut app;
-		let view = view.as_mut().expect("the view");
-		let page = Page { profile: WebProfile::Private, ..view.page.clone() };
-		view.show(ui, &page);
-		let node = view.page();
-		assert!(app.ui.has_class(chip, "private"));
+		wear(&mut app, WebProfile::Private);
+		let node = app.view.as_ref().expect("the view").page();
+		assert!(app.ui.has_class(chip, "private") && !app.ui.has_class(chip, "letter"));
+		assert_eq!(app.ui.text_content(face), "");
 		assert_eq!(app.ui.web_slot(node).map(|s| &s.profile), Some(&WebProfile::Private));
 	}
 
@@ -2245,6 +2906,145 @@ mod tests {
 			Ui::handle_input(&mut app, InputEvent::FingerSwipe { x, y, dx, dy: 0.0, phase });
 		}
 		assert!(app.ui.take_web_requests(page).navs.is_empty());
+	}
+
+	/// The first element under `scope` matching `selector`.
+	fn first(app: &App, scope: NodeId, selector: &str) -> NodeId {
+		app.ui
+			.query_all_in(scope, selector)
+			.ok()
+			.and_then(|found| found.first().copied())
+			.unwrap_or_else(|| panic!("no {selector}"))
+	}
+
+	/// The view's strip tabs, in order.
+	fn heads(app: &App) -> Vec<NodeId> {
+		let view = app.view.as_ref().expect("the view");
+		app.ui
+			.children(view.strip)
+			.iter()
+			.copied()
+			.filter(|&n| n != view.strip_add)
+			.collect()
+	}
+
+	#[test]
+	fn the_new_tab_button_opens_a_blank_tab_and_keeps_the_first_page_live() {
+		let mut app = app("https://a.dev/");
+		let (first, add, strip) = {
+			let view = app.view.as_ref().expect("the view");
+			(view.page(), first(&app, view.bar, ".kit-web-add"), view.strip)
+		};
+		assert!(app.ui.attr(strip, "hidden").is_some(), "one tab: no strip");
+		press(&mut app, add, PointerButton::Primary);
+		let view = app.view.as_ref().expect("the view");
+		assert_eq!(view.tabs().len(), 2);
+		assert_eq!(view.tabs().shown().url, "");
+		assert_ne!(view.page(), first, "the new tab has a page area of its own");
+		assert!(app.ui.attr(strip, "hidden").is_none());
+		assert!(app.ui.has_class(view.root(), "tabbed"));
+		assert_eq!(app.ui.focused(), Some(view.field()), "its address takes the keys");
+		assert!(app.ui.attr(first, "hidden").is_some(), "the first page area hides");
+		let slot = app.ui.web_slot(first).expect("its web view lives on");
+		assert_eq!(slot.url, "https://a.dev/");
+	}
+
+	#[test]
+	fn a_background_tab_reports_into_its_own_tab_only() {
+		let mut app = app("https://a.dev/");
+		let first = app.view.as_ref().expect("the view").page();
+		BrowserHost::edit_tabs(&mut app, 7, TabEdit::New);
+		BrowserHost::navigate(&mut app, 7, "https://b.dev/");
+		stencil_webview::deliver(&mut app, first, WebEvent::Title(String::from("Alpha")));
+		app.ui.update(0.0);
+		let view = app.view.as_ref().expect("the view");
+		assert_eq!(view.tabs().get(0).map(|p| p.title.as_str()), Some("Alpha"));
+		assert_eq!(view.tabs().shown().title, "");
+		assert_eq!(app.ui.input_value(view.field()), "https://b.dev/");
+		let heads = heads(&app);
+		assert_eq!(app.ui.text_content(heads[0]), "Alpha");
+		assert_eq!(app.ui.text_content(heads[1]), "b.dev");
+	}
+
+	#[test]
+	fn a_new_window_opens_a_tab_beside_its_opener() {
+		let mut app = app("https://a.dev/");
+		let first = app.view.as_ref().expect("the view").page();
+		BrowserHost::edit_tabs(&mut app, 7, TabEdit::New);
+		stencil_webview::deliver(
+			&mut app,
+			first,
+			WebEvent::NewWindow(String::from("https://c.dev/")),
+		);
+		app.ui.update(0.0);
+		let view = app.view.as_ref().expect("the view");
+		let urls: Vec<&str> = view.tabs().iter().map(|(_, p)| p.url.as_str()).collect();
+		assert_eq!(urls, ["https://a.dev/", "https://c.dev/", ""]);
+		assert_eq!(view.tabs().shown().url, "https://c.dev/");
+	}
+
+	#[test]
+	fn closing_a_tab_drops_its_web_view_and_the_last_hides_the_strip() {
+		let mut app = app("https://a.dev/");
+		BrowserHost::edit_tabs(&mut app, 7, TabEdit::New);
+		BrowserHost::edit_tabs(&mut app, 7, TabEdit::New);
+		let (second, strip) = {
+			let view = app.view.as_ref().expect("the view");
+			(view.views[1].el, view.strip)
+		};
+		// A middle click closes the tab it lands on.
+		let middle = heads(&app)[1];
+		press(&mut app, middle, PointerButton::Auxiliary);
+		assert!(!app.ui.contains(second), "its page area and web view go");
+		assert_eq!(app.view.as_ref().expect("the view").tabs().len(), 2);
+		// So does its × (the shown tab's, here).
+		let close = first(&app, heads(&app)[1], ".kit-web-tab-x");
+		press(&mut app, close, PointerButton::Primary);
+		let view = app.view.as_ref().expect("the view");
+		assert_eq!(view.tabs().shown().url, "https://a.dev/");
+		assert!(app.ui.attr(view.page(), "hidden").is_none(), "the one left shows");
+		assert!(app.ui.attr(strip, "hidden").is_some());
+	}
+
+	#[test]
+	fn the_overview_covers_the_pages_and_a_tile_shows_its_tab() {
+		let mut app = app("https://a.dev/");
+		BrowserHost::navigate(&mut app, 7, "https://a.dev/");
+		BrowserHost::edit_tabs(&mut app, 7, TabEdit::New);
+		BrowserHost::navigate(&mut app, 7, "https://b.dev/");
+		// The overview covers the view, which a pane gives its height.
+		let root = app.view.as_ref().expect("the view").root();
+		app.ui.set_style(root, "height:600px");
+		let open = |app: &mut App, open: bool| {
+			let App { ui, view, .. } = app;
+			view.as_mut().expect("the view").show_overview(ui, open);
+			app.ui.update(0.0);
+		};
+		open(&mut app, true);
+		let (grid, pages, tiles) = {
+			let view = app.view.as_ref().expect("the view");
+			let tiles: Vec<NodeId> = view.views.iter().map(|t| t.tile).collect();
+			(view.grid, view.pages().map(|(_, el)| el).collect::<Vec<_>>(), tiles)
+		};
+		assert!(app.ui.attr(grid, "hidden").is_none());
+		assert!(
+			pages.iter().all(|&el| app.ui.attr(el, "hidden").is_some()),
+			"no web view shows over the overview"
+		);
+		assert!(app.ui.has_class(tiles[1], "on"), "the shown tab's tile is marked");
+		press(&mut app, tiles[0], PointerButton::Primary);
+		let view = app.view.as_ref().expect("the view");
+		assert_eq!(view.tabs().shown().url, "https://a.dev/");
+		assert!(!view.overview() && app.ui.attr(grid, "hidden").is_some());
+		assert!(app.ui.attr(pages[0], "hidden").is_none(), "its page shows again");
+		// A tile's × closes its tab and the overview stays.
+		open(&mut app, true);
+		let close = first(&app, tiles[1], ".kit-web-shot-x");
+		press(&mut app, close, PointerButton::Primary);
+		let view = app.view.as_ref().expect("the view");
+		assert_eq!(view.tabs().len(), 1);
+		assert!(view.overview());
+		assert!(!app.ui.contains(tiles[1]));
 	}
 
 	#[test]

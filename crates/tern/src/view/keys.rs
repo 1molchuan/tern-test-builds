@@ -674,8 +674,14 @@ fn applies(app: &Tern, action: &Action) -> bool {
 				&& !screen
 		},
 		Action::Git(key) => git::applies(app, *key),
-		// In the browser block itself, not the Files pane beside it.
-		Action::Browser(_) => browser && !git && !super::files::has_focus(app),
+		// In the browser block itself, not the Files pane beside it; its
+		// tab keys only once it has tabs.
+		Action::Browser(key) => {
+			browser
+				&& !git
+				&& !super::files::has_focus(app)
+				&& (!key.on_tabs() || super::browser::tabbed(app))
+		},
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
 		Action::Edge(_) => {
@@ -2039,6 +2045,71 @@ mod tests {
 		if keyboard.is_pc() {
 			assert_eq!(resolve(&app, &back), None, "Alt+← is the program's in a terminal");
 		}
+	}
+
+	/// A browser block takes Chrome's tab keys once it has tabs; before,
+	/// ⌘T / ⌘W (PCs Ctrl+T / Ctrl+Shift+W) stay a new Tern tab and closing
+	/// the block, and ⌃⇧Tab the previous Tern tab.
+	#[test]
+	fn browser_tab_keys_take_over_only_in_a_block_with_tabs() {
+		use stencil_kit::browser::{BrowserHost as _, TabEdit};
+
+		use crate::view::keymap::BrowserKey;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let keyboard = settings.keyboard();
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		let web = app
+			.session
+			.new_browser("https://a.example/", crate::session::file::Where::Beside);
+		app.render();
+		let held = |shift: bool, ctrl: bool, meta: bool| {
+			Held { shift, ctrl, meta, ..Held::default() }.modifiers(keyboard.keymap())
+		};
+		// ⌘ on Apple keyboards, Ctrl on PCs.
+		let shortcut = held(false, keyboard.is_pc(), !keyboard.is_pc());
+		let new_tab = KeyPress::new(Key::Char('t'), shortcut);
+		let close = KeyPress::new(Key::Char('w'), shortcut);
+		let previous = KeyPress::new(Key::Tab, held(true, true, false));
+		let next = KeyPress::new(Key::Tab, held(false, true, false));
+		assert_eq!(
+			resolve(&app, &previous),
+			Some(Resolved::Run(Action::Run(Command::ShowPreviousTab)))
+		);
+		if !keyboard.is_pc() {
+			assert_eq!(resolve(&app, &new_tab), Some(Resolved::Run(Action::Run(Command::NewTab))));
+			assert_eq!(resolve(&app, &close), Some(Resolved::Run(Action::Run(Command::ClosePane))));
+		}
+
+		app.edit_tabs(web, TabEdit::New);
+		let tabs = |app: &Tern| {
+			app.session
+				.pane(web)
+				.and_then(crate::session::Pane::tabs)
+				.cloned()
+				.expect("tabs")
+		};
+		for (press, key) in [
+			(&new_tab, BrowserKey::NewTab),
+			(&close, BrowserKey::CloseTab),
+			(&next, BrowserKey::NextTab),
+			(&previous, BrowserKey::PrevTab),
+		] {
+			assert_eq!(resolve(&app, press), Some(Resolved::Run(Action::Browser(key))), "{key:?}");
+		}
+		run(&mut app, Action::Browser(BrowserKey::NewTab));
+		assert_eq!(tabs(&app).len(), 3);
+		run(&mut app, Action::Browser(BrowserKey::NextTab));
+		assert_eq!(tabs(&app).shown_index(), 0, "the next after the last is the first");
+		run(&mut app, Action::Browser(BrowserKey::PrevTab));
+		run(&mut app, Action::Browser(BrowserKey::CloseTab));
+		assert_eq!(tabs(&app).len(), 2);
+		assert_eq!(app.session.focus_id(), Some(web), "the block stays");
 	}
 
 	/// Settings' and the palette's shortcuts toggle: open and focused they

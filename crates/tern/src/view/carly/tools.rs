@@ -967,10 +967,14 @@ fn outline(app: &Tern, out: &mut String) {
 pub fn describe(app: &Tern, pane: &Pane) -> String {
 	let mut out = format!("[{}] {} \"{}\"", pane.id, kind(pane), pane.label());
 	match &pane.body {
-		Body::Browser(page) => {
+		Body::Browser(tabs) => {
+			let page = tabs.shown();
 			let _ = write!(out, " · {}", page.url);
 			if page.loading.is_some() {
 				out.push_str(" · loading");
+			}
+			if tabs.len() > 1 {
+				let _ = write!(out, " · {} tabs", tabs.len());
 			}
 		},
 		Body::File(f) => {

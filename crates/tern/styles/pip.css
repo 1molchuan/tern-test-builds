@@ -129,6 +129,16 @@ html.dense-islands .tn-stage .tn-pane.pip::before {
 			display: none;
 		}
 	}
+	/* a floating page shows its shown tab alone: no strip, no new tab (pip.rs's KIT_BAR is the toolbar alone) */
+	&.pip {
+		.kit-web-tabs,
+		.kit-web-add {
+			display: none;
+		}
+		.kit-web.tabbed > .kit-web-prog {
+			top: calc(var(--kit-web-bar-h) - 2px);
+		}
+	}
 	&.pip .kit-web-page {
 		border-radius: 0 0 var(--pip-r) var(--pip-r);
 	}

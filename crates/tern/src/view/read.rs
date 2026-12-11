@@ -130,9 +130,17 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 				json!({ "lines": lines, "more": more, "surface": live.is_some() })
 			}
 		},
-		Body::Browser(page) => json!({ "url": page.url, "title": page.title,
-			"loading": page.loading.is_some(), "progress": page.loading, "error": page.error,
-			"back": page.back, "forward": page.forward, "driven": app.automation.drives(id) }),
+		Body::Browser(tabs) => {
+			let page = tabs.shown();
+			let all: Vec<_> = tabs
+				.iter()
+				.map(|(_, page)| json!({ "url": page.url, "title": page.title }))
+				.collect();
+			json!({ "url": page.url, "title": page.title,
+				"loading": page.loading.is_some(), "progress": page.loading, "error": page.error,
+				"back": page.back, "forward": page.forward, "driven": app.automation.drives(id),
+				"tabs": all, "tab": tabs.shown_index() })
+		},
 		#[cfg(native)]
 		Body::File(_) => super::fileworld::read(app, id, caps),
 		#[cfg(native)]

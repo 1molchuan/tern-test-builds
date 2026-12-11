@@ -170,7 +170,7 @@ const NATURAL: Size = Size::new(1280.0, 800.0);
 /// The kit browser toolbar's height (`.kit-web-bar`, kit `browser.css`; the
 /// sheet's px, zoomed as [`STRIP`]), shown above the page while a `PiP` is
 /// focused.
-const KIT_BAR: f32 = 34.0;
+const KIT_BAR: f32 = 40.0;
 /// The hairline (px) a browser `PiP`'s page keeps from the card's sides and
 /// bottom, so the card's rim frames the page (`.kit-web-page` margin).
 const EDGE: f32 = 1.0;

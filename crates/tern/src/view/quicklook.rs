@@ -50,7 +50,7 @@ use stencil_editor::{
 	EditorMut, Failure, FileView, Load, Status, human_size as human, markdown::Parsed,
 };
 use stencil_i18n::tr;
-use stencil_kit::browser::{BrowserMut, BrowserView, Page};
+use stencil_kit::browser::{BrowserMut, BrowserView, Page, Tabs};
 use stencil_textbuf::{Rope, encoding};
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, NodeId, TimerId, Ui, css::Property as P,
@@ -521,7 +521,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 				.session
 				.new_page_profile(&cwd, crate::session::hosts::host_of(owner));
 			let page = Page { profile, ..Page::new(url.clone()) };
-			let view = BrowserView::mount(&mut app.ui, card_body, BLOCK, page);
+			let view = BrowserView::mount(&mut app.ui, card_body, BLOCK, Tabs::new(page));
 			if let Some(pop) = app.quicklook.pop.as_mut() {
 				pop.web = Some(view);
 			}

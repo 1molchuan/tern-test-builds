@@ -51,7 +51,10 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use stencil_kit::{ToastLevel, browser::Page};
+use stencil_kit::{
+	ToastLevel,
+	browser::{Page, Tabs},
+};
 #[cfg(desktop)]
 use stencil_plugins::clock::Clock;
 use stencil_surface::Chat;

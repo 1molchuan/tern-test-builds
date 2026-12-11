@@ -43,7 +43,10 @@ use flume::Receiver;
 #[cfg(native)]
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use stencil_kit::{ToastLevel, browser::Page};
+use stencil_kit::{
+	ToastLevel,
+	browser::{Page, Tabs},
+};
 use stencil_math::{DSize, DVec2};
 #[cfg(native)]
 use stencil_thread::Wake;
@@ -536,6 +539,11 @@ pub struct SavedPane {
 	/// grows (0 for older structures, whose windows are never followed).
 	#[serde(default, skip_serializing_if = "is_zero")]
 	pub(crate) sent:           u64,
+	/// A browser block's tabs, once it has more than one (`browser`, `zoom`
+	/// and `sent` stay the shown tab's, which older versions read; `None`:
+	/// one tab, keyed 0, and older structures).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) tabs:           Option<SavedWebTabs>,
 	/// A file block's file and view (`None`: not a file block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -604,6 +612,49 @@ pub struct SavedPane {
 	pub(crate) end_on_success: bool,
 }
 
+/// A browser block's tabs ([`Tabs`]) as saved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWebTabs {
+	/// The key of the tab shown.
+	pub(crate) shown: u64,
+	/// Each tab, in order.
+	pub(crate) list:  Vec<SavedWebTab>,
+}
+
+/// One tab of a browser block, as saved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWebTab {
+	/// Its key ([`Tabs`]), the same in every window.
+	pub(crate) key:  u64,
+	/// Its address.
+	pub(crate) url:  String,
+	/// Its page zoom over the font size's (`None`: 1).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) zoom: Option<f32>,
+	/// How many times it was sent somewhere ([`Page::sent`]).
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub(crate) sent: u64,
+}
+
+impl SavedWebTabs {
+	/// What `tabs` keep: `None` for the one tab keyed 0 every block starts
+	/// with, which the shown tab's fields say all of.
+	fn of(tabs: &Tabs) -> Option<Self> {
+		(tabs.len() > 1 || tabs.shown_key() != 0).then(|| Self {
+			shown: tabs.shown_key(),
+			list:  tabs
+				.iter()
+				.map(|(key, page)| SavedWebTab {
+					key,
+					url: page.url.clone(),
+					zoom: Some(page.zoom).filter(|&zoom| zoom != 1.0),
+					sent: page.sent,
+				})
+				.collect(),
+		})
+	}
+}
+
 /// Whether a count is zero (serde skips writing it).
 #[cfg_attr(native, expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference"))]
 const fn is_zero(n: &u64) -> bool {
@@ -625,6 +676,7 @@ impl SavedPane {
 			private: p.page().is_some_and(|w| w.profile == WebProfile::Private),
 			zoom: p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
 			sent: p.page().map_or_default(|w| w.sent),
+			tabs: p.tabs().and_then(SavedWebTabs::of),
 			file: p.file().map(super::file::FileBlock::saved),
 			procs: p.procs().copied(),
 			git: p.git().cloned(),
@@ -652,10 +704,7 @@ impl SavedPane {
 	pub(crate) fn pane(&self, host: HostId, id: u64) -> Pane {
 		let cwd = self.cwd.clone();
 		let mut pane = if let Some(url) = &self.browser {
-			let zoom = self.zoom.unwrap_or(1.0);
-			let page =
-				Page { profile: self.web_profile(), zoom, sent: self.sent, ..Page::new(url.clone()) };
-			Pane::browser(id, cwd, page)
+			Pane::browser(id, cwd, self.web_tabs(url))
 		} else if let Some(file) = &self.file {
 			Pane::file_block(id, super::file::FileBlock::restore(host, file))
 		} else if let Some(procs) = self.procs {
@@ -713,6 +762,30 @@ impl SavedPane {
 			&& self.plugin.is_none()
 			&& !self.carly
 			&& !self.chooser
+	}
+
+	/// A browser block's tabs as saved, `url` the shown tab's address (its
+	/// only tab's, for structures saving no tabs).
+	fn web_tabs(&self, url: &str) -> Tabs {
+		let profile = self.web_profile();
+		let page = |url: &str, zoom: Option<f32>, sent: u64| Page {
+			profile: profile.clone(),
+			zoom: zoom.unwrap_or(1.0),
+			sent,
+			..Page::new(url.to_owned())
+		};
+		self
+			.tabs
+			.as_ref()
+			.and_then(|tabs| {
+				let list = tabs
+					.list
+					.iter()
+					.map(|tab| (tab.key, page(&tab.url, tab.zoom, tab.sent)))
+					.collect();
+				Tabs::from_list(list, tabs.shown)
+			})
+			.unwrap_or_else(|| Tabs::new(page(url, self.zoom, self.sent)))
 	}
 
 	/// The website data store a browser block keeps its page in.
@@ -3049,6 +3122,30 @@ fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
 	}
 }
 
+/// Brings browser block tabs `mine` to `theirs`, what another window saved:
+/// the tabs it opened, closed or moved and the one it shows, each tab's
+/// zoom, and a tab's address and store only where that window sent it
+/// somewhere since (an address, another website data store). Where that
+/// window's page went on its own (redirects, form posts, links clicked in
+/// it) stays that window's: each window's web view keeps its own cookies,
+/// and loading the other's address here would fight it (a consent page one
+/// window keeps landing on, a POST endpoint fetched again).
+fn follow_tabs(mine: &mut Tabs, theirs: &Tabs) {
+	let list = theirs
+		.iter()
+		.map(|(key, their)| {
+			let page = match mine.get(key) {
+				Some(page) if their.sent <= page.sent => Page { zoom: their.zoom, ..page.clone() },
+				_ => their.clone(),
+			};
+			(key, page)
+		})
+		.collect();
+	if let Some(followed) = Tabs::from_list(list, theirs.shown_key()) {
+		*mine = followed;
+	}
+}
+
 /// Pane `saved` of host `host` as this window shows it after an adopt:
 /// the pane it showed already (taken out of `old`) brought up to date,
 /// else a new one from what was saved, with the screen `daemon` sent for
@@ -3062,24 +3159,16 @@ fn restore_pane(
 ) -> Pane {
 	let id = tagged(host, saved.id);
 	let found = old.iter().position(|p| p.id == id);
-	let profile = saved.web_profile();
 	let mut pane = match found {
 		None => saved.pane(host, id),
 		Some(at) => {
 			let mut pane = old.swap_remove(at);
-			// Another window sent its browser block elsewhere (an
-			// address, another website data store): this one follows.
-			// Where that window's page went on its own (redirects, form
-			// posts, links clicked in it) stays that window's: each
-			// window's web view keeps its own cookies, and loading the
-			// other's address here would fight it (a consent page one
-			// window keeps landing on, a POST endpoint fetched again).
-			if let (Some(web), Some(url)) = (pane.page_mut(), saved.browser) {
-				if saved.sent > web.sent {
-					*web = Page { profile, sent: saved.sent, ..Page::new(url) };
-				}
-				// Or pinched its page.
-				web.zoom = saved.zoom.unwrap_or(1.0);
+			// Another window opened, closed, moved or showed its browser
+			// block's tabs: this one follows.
+			if let Some(url) = &saved.browser
+				&& let Some(tabs) = pane.tabs_mut()
+			{
+				follow_tabs(tabs, &saved.web_tabs(url));
 			}
 			// Another window's file block now shows another file.
 			if let (Some(block), Some(file)) = (pane.file_mut(), saved.file) {
