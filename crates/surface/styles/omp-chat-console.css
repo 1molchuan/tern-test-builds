@@ -1140,6 +1140,7 @@
 }
 .sf-chat-console [data-role='omp.error.action'] {
 	height: var(--sf-lh);
+	gap: var(--sf-cw);
 	padding: 0 6px;
 	border-radius: 3px;
 }
@@ -1596,7 +1597,9 @@
 .sf-chat-console .sf-row[data-role='omp.composer.exit']:hover {
 	background: none;
 }
-.sf-chat-console :is([data-role='omp.composer.exit'], [data-role='omp.hint.retry']) .kbd {
+.sf-chat-console
+	:is([data-role='omp.composer.exit'], [data-role='omp.hint.retry'], [data-role='omp.error.action'])
+	.kbd {
 	height: auto;
 	min-width: 0;
 	padding: 0;
