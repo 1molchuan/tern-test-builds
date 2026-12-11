@@ -178,6 +178,14 @@ impl Screen {
 		self.shell.command_running
 	}
 
+	/// Whether the running command (since its `OSC 133;C`; the pane's
+	/// program without shell integration) began a synchronized update
+	/// (?2026 / BSU): it draws its frames in the cells, not on a surface.
+	#[must_use]
+	pub const fn command_drew(&self) -> bool {
+		self.shell.command_drew
+	}
+
 	/// Where the last command the shell started (`OSC 133;C`) began its
 	/// output: an absolute row, counted as [`Screen::lines_pushed`] counts
 	/// (the live screen's top row is `lines_pushed()`), so a viewer can
@@ -561,6 +569,7 @@ impl Screen {
 					);
 				tracing::debug!("shell command started");
 				self.shell.command_running = true;
+				self.shell.command_drew = false;
 				self.shell.command_input = Some(ShellInput {
 					key_depth:    self.vt.key_flags[0].depth(),
 					paste_events: self.modes.paste_events,

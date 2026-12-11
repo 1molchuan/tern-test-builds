@@ -636,6 +636,10 @@ struct ShellState {
 	/// The absolute row (in [`Screen::lines_pushed`]'s count) the last
 	/// `OSC 133;C` marked as its command's output start.
 	command_row:      Option<u64>,
+	/// The running command (since its `OSC 133;C`; the pane's program without
+	/// shell integration) began a synchronized update: it draws its frames in
+	/// the cells.
+	command_drew:     bool,
 	/// Folded and over-budget command output (see `screen/elide.rs`).
 	elided:           elide::Elided,
 	/// Prompt bars in `history`: (absolute line, bar), oldest first (see
@@ -831,6 +835,7 @@ impl Screen {
 				command_running:  false,
 				command_input:    None,
 				command_row:      None,
+				command_drew:     false,
 				elided:           elide::Elided::default(),
 				bar_index:        bar::BarIndex::default(),
 				bars:             bar::Bars::default(),

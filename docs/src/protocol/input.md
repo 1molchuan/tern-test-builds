@@ -122,8 +122,10 @@ pty as they are typed.
 Before any field exists, Tern holds typing itself for a chat agent it sees
 starting (an agent block, or `omp` or `hermes` run alone or with flags
 first) until the program shows a surface, drawing the text at the terminal
-cursor. It then writes what was typed in typing order, keys encoded as you
-read them by then. If you list the `send` feature, a Return typed during the
+cursor. A program that begins a synchronized update (`CSI ? 2026 h`) draws
+in the cells instead, so Tern stops holding then too. Either way it writes
+what was typed in typing order, keys encoded as you read them by then. If
+you list the `send` feature, a Return typed during the
 launch, and everything typed after it, waits until your focused prompt
 composer reports `sendable:true`, so it submits the text typed before it
 instead of reaching a composer that cannot submit yet. Ctrl+C discards what

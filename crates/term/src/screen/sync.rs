@@ -70,13 +70,17 @@ impl Screen {
 	}
 
 	/// Begins (BSU) or ends (ESU) a synchronized update. Beginning one
-	/// freezes what renderers draw; beginning one while one holds changes
-	/// nothing, as in kitty.
+	/// freezes what renderers draw, unless one already holds (as in kitty),
+	/// and marks the running command as drawing in the cells
+	/// ([`Screen::command_drew`]).
 	pub(super) fn set_synchronized(&mut self, on: bool) {
 		self.modes.synchronized = on;
 		if !on {
 			self.vt.frozen = None;
-		} else if self.vt.frozen.is_none() {
+			return;
+		}
+		self.shell.command_drew = true;
+		if self.vt.frozen.is_none() {
 			self.freeze();
 		}
 	}

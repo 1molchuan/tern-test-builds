@@ -319,6 +319,7 @@ impl Screen {
 		s.look.cursor_shape_set = m.cursor_shape_set;
 		s.shell.last_exit_status = m.last_exit_status;
 		s.shell.command_running = m.command_running;
+		s.shell.command_drew = m.command_drew;
 		let percent = u8::try_from(m.progress_percent)
 			.ok()
 			.filter(|&p| p <= 100)
@@ -436,6 +437,7 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		cursor_shape_set: s.look.cursor_shape_set,
 		last_exit_status: s.shell.last_exit_status,
 		command_running: s.shell.command_running,
+		command_drew: s.shell.command_drew,
 		active_link: s.vt.active_link,
 		link_keys: s.vt.links.keys().map(<[u8]>::to_vec).collect(),
 		surfaces_next: s.tsp.surfaces.next,
@@ -1025,6 +1027,15 @@ mod tests {
 				.any(|c| copy.hyperlink(c.link()) == Some("https://stencil.so"))
 		);
 		assert_eq!(copy.save(), s.save());
+	}
+
+	/// A window attaching after omp drew its terminal interface must not hold
+	/// typing for a surface that never comes.
+	#[test]
+	fn a_snapshot_keeps_that_the_running_command_draws_in_the_cells() {
+		let mut s = Screen::new(80, 24);
+		s.feed(b"\x1b]133;C\x07\x1b[?2026hframe\x1b[?2026l");
+		assert!(round_trip(&s).command_drew());
 	}
 
 	#[test]

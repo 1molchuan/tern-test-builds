@@ -267,6 +267,9 @@ message Screen {
   // says whether one does): the screen as the update began. A reader that
   // finds an update held without it holds the saved screen instead.
   HeldFrame held = 50;
+  // The running command began a synchronized update since it started
+  // (`Screen::command_drew`): it draws its frames in the cells.
+  bool command_drew = 51;
 }
 
 // The frame a held synchronized update draws (`screen/sync.rs`, `Frame`).

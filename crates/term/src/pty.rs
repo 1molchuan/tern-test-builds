@@ -605,6 +605,9 @@ pub struct ScreenSummary<S> {
 	pub live:      bool,
 	/// That live surface is a chat (not just one kept in history).
 	pub live_chat: bool,
+	/// The running command draws its frames in the cells
+	/// ([`Screen::command_drew`]).
+	pub drew:      bool,
 	/// The newest chat, including a closed transcript, and its document stamp.
 	pub chat_doc:  Option<(crate::SurfaceId, u64)>,
 	/// The state and blocker of the current status record.
@@ -619,6 +622,7 @@ impl<'a> ScreenSummary<&'a str> {
 			app:       surfaces.app(),
 			live:      live.is_some(),
 			live_chat: live.is_some_and(crate::Surface::chat),
+			drew:      screen.command_drew(),
 			chat_doc:  surfaces
 				.iter()
 				.rfind(|s| s.chat())
@@ -635,6 +639,7 @@ impl<S> ScreenSummary<S> {
 			app,
 			live: self.live,
 			live_chat: self.live_chat,
+			drew: self.drew,
 			chat_doc: self.chat_doc,
 			status: self.status,
 		}
