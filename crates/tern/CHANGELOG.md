@@ -15,29 +15,32 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Math and TikZ in Markdown**: ```` ```math ```` fences, and ```` ```latex ```` fences holding formulas, show as typeset math; ```` ```tikz ```` fences and LaTeX fences holding a `tikzpicture` show as drawn pictures, in Markdown files and chats
-- Added a `Tern/<version>` User-Agent header to relay WebSocket upgrades
+- **Math and TikZ in Markdown**: ```` ```math ````, ```` ```latex ```` and ```` ```tikz ```` fences show as typeset math and drawn pictures, in files and chats
 
 #### Plugins
 
-- Plugin style sheets support `repeat(auto-fill, …)` and `repeat(auto-fit, …)` in `grid-template-columns` and `grid-template-rows`
-- Plugin style sheets support `resize`: text areas and other scrolling elements get a grip in the corner to drag them bigger or smaller
+- Style sheets support `resize` (a corner grip to drag text areas bigger) and `repeat(auto-fill | auto-fit, …)` grid tracks
 
 #### omp & agent chats
 
-- `tern plain COMMAND` runs a command with its own terminal interface instead of Tern's native one, in any shell including PowerShell: `tern plain claude` skips Tern's chat, `tern plain omp` shows omp's text interface
+- `tern plain COMMAND` runs a command with its own interface instead of Tern's, in any shell: `tern plain claude` skips Tern's chat, `tern plain omp` shows omp's text interface
+
+### Changed
+
+#### omp & agent chats
+
+- `claude`, `codex`, `copilot` and `agy` open in Tern's chat even through an alias, a wrapper function, `env`, `command` or a full path
+- omp's rewind page lists every thought and tool call on its own row, so ↑/↓ step through each one
 
 ### Fixed
 
-- Needs-you cards for an agent waiting on you no longer disappear from the top right while you look at its pane
-- A needs-you card's Options menu in the Notification Center opens in front of the list instead of behind it
+- Needs-you cards stay at the top right while you look at the waiting pane, and their Options menu opens in front of the Notification Center
 
 #### omp & agent chats
 
-- omp’s rewind page shows individual thoughts and tool calls, with one outline that follows your selection as you step through them
-- Claude Code, Codex and other ACP chats fold their work under "Worked for …" as omp's chat does, and list the files a read opened instead of their contents
-- Hovering a file or picture link in a chat no longer opens a second copy of its preview in another chat split beside it
-- File rows in chat tool results show one file icon before the whole linked path instead of a second icon between the directory and filename
+- Claude Code, Codex and other ACP chats fold their work under "Worked for …" like omp's, and list the files a read opened instead of their contents
+- Hovering a link in one chat no longer opens a second preview in the chat split beside it
+- File paths in tool results show one icon before the path instead of a second one mid-path
 
 ## 0.9.52
 
