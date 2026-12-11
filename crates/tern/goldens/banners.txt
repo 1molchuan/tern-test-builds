@@ -1,19 +1,22 @@
-# Notification banners: three panes called from out of sight, stacked at the
-# window's top right under the bar, newest on top: an agent in another
-# session that finished, Claude waiting on you and a long test run that
-# failed, each on its pane's app icon with the alert's badge; the bell counts
-# none of them yet. Then a press drags the top card partway off to the
-# right, and two fingers swiping right over the next one dismiss it (its
-# tab's mark goes too).
+# Notification banners on the desktop announce completed work: three panes
+# finished out of sight, stacked at the window's top right under the bar,
+# newest on top: an agent in another session that finished, Claude done with
+# its turn and a long test run that passed, each on its pane's app icon with
+# the alert's badge; the bell counts none of them yet. A pane that waits on
+# you or failed gets no banner (it becomes a needs-you card). Then a press
+# drags the top card partway off to the right, and two fingers swiping right
+# over the next one dismiss it (its tab's mark goes too).
 ready
 rename "build"
 tab new
 ready
 rename "claude"
 tab 1
-alert done 1 "cargo test --workspace" 84
+alert done 0 "cargo test --workspace" 84
+alert done 1 "cargo clippy --workspace" 31
 tab 2
-alert waiting "Claude needs your permission to use Bash: rm -rf target/debug/incremental"
+alert finished "Removed the stale incremental caches in target/debug/incremental"
+alert waiting "Claude needs your permission to use Bash: cargo test"
 session new "api"
 ready
 alert finished

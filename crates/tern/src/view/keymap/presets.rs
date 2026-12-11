@@ -265,6 +265,8 @@ const CMUX: &[(&str, &str)] = &[
 	("apple:cmd+g", "find_older"),
 	("apple:alt+cmd+g", "find_newer"),
 	("apple:cmd+i", "inbox"),
+	// Its Jump to latest unread.
+	("apple:shift+cmd+u", "peek_next_waiting"),
 ];
 
 /// tmux 3.7's prefix table. Its windows are Tern's tabs, numbered from 0

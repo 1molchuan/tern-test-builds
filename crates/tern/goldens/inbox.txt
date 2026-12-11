@@ -1,5 +1,10 @@
-# The needs-attention inbox: entries from two sessions (the current one
-# first), open under the tab bar's bell with the newest entry selected.
+# The Notification Center: a glass column at the window's right edge over the
+# stage. Working shows an agent at 45% and one with no percentage; the history
+# groups finishes and bells per tab, newest group first: "notes" rang twice
+# (one card, ×2) and finished, folded into a stack with an edge behind it;
+# "web" and "api" finished once each. What waits on you or failed stays out of
+# the history: it shows in Needs you, which holds the first selection. Then a
+# click unfolds the "notes" stack under its header, and Esc folds it back.
 ready
 rename "build"
 alert done 1 "cargo test --workspace" 84
@@ -7,8 +12,13 @@ tab new
 rename "notes"
 alert bell "vim notes.md"
 alert bell "vim notes.md"
+alert finished "Wrote the release notes"
 tab new
 ready
+feed "goldens/fixtures/status-progress.txt"
+tab new
+ready
+feed "goldens/fixtures/status-working.txt"
 session new "api"
 ready
 rename "claude"
@@ -16,6 +26,7 @@ alert waiting "Claude needs your permission to use Bash"
 split right
 ready
 alert exited 130
+alert finished
 tab new
 ready
 rename "web"
@@ -24,3 +35,7 @@ tab new
 ready
 inbox
 shot inbox
+click ".tn-ib-grp.folded .tn-ib-card"
+shot inbox-unfolded
+key Escape
+shot inbox-folded

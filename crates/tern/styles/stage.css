@@ -634,6 +634,43 @@ html.inactive .tn-draft-edge {
 	}
 }
 
+/* a pane that has waited on you 30s or more while it shows unfocused (stage.rs `attn-waiting`, the needs-you ladder): a
+   thin --warn ring round its edge, no band and no bloom, breathing out to half and back every 4s until the pane stops
+   waiting or takes the focus. It stands still while the window is inactive and under reduced motion; more contrast draws
+   it solid. It stands over the agent glow; a recording's red light wins. */
+.tn-pane.attn-waiting:not(.recording) .tn-glow {
+	opacity: 1;
+	visibility: visible;
+	animation: none;
+	:is(.tn-glow-bloom, .tn-glow-band) {
+		display: none;
+	}
+	.tn-glow-ring {
+		background-image: none;
+		background-color: rgb(from var(--warn) r g b/80%);
+		animation: tnAttnBreath 4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+	}
+	html.inactive & .tn-glow-ring {
+		animation-play-state: paused;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.tn-glow-ring {
+			animation: none;
+		}
+	}
+	@media (prefers-contrast: more) {
+		.tn-glow-ring {
+			background-color: var(--warn);
+			animation: none;
+		}
+	}
+}
+@keyframes tnAttnBreath {
+	50% {
+		opacity: 0.5;
+	}
+}
+
 /* a pane whose output is recorded (view/record.rs): the agent glow's edge light in red, --bad into a deeper (light) or
    brighter (dark) red and back, over an agent's glow and a finished turn's ring, so the pane reads as on air in every
    window showing it; paused or full, the light dims and stands. More contrast drops the

@@ -1,10 +1,13 @@
 //! Notification banners: what calls for you out of sight, announced in the
-//! window's top right corner on its way into the needs-attention inbox
+//! window's top right corner on its way into the Notification Center
 //! ([`super::inbox`]).
 //!
-//! An inbox entry that calls for you ([`Alert::is_calling`]: an agent waiting
-//! on you or done with its turn, a long command that finished, a program
-//! that failed; never a bell) slides in from the right as a glass card under
+//! On the desktop a banner announces work that completed
+//! ([`crate::inbox::completes`]: an agent done with its turn, a long command
+//! that succeeded): what waits on you or failed stays on the stage as a
+//! needs-you card until it is resolved instead of passing by. On the phone
+//! every inbox entry that calls for you ([`Alert::is_calling`]: never a
+//! bell) gets one. A banner slides in from the right as a glass card under
 //! the layout's bar (under Carly while she shows), newest on top: the pane's
 //! app icon wearing the alert's badge, the pane's label (and its session when
 //! it is another one) and what happened. A newer entry for a pane whose card
@@ -27,7 +30,8 @@
 //!   while the pointer rests on the card or a finger holds it and while the
 //!   window is in the background; more than [`MAX`] cards send the oldest
 //!   early.
-//! - **Stowed**: opening the inbox puts every card away, its list shows them.
+//! - **Stowed**: opening the Notification Center puts every card away, its
+//!   history shows them.
 //!
 //! Its slot in the stack opens as a card arrives and closes once it left, so
 //! the cards below glide. A pane's toasts give way to its card ([`shows`]).
@@ -41,6 +45,9 @@
 //! offers Open, Dismiss and Mute this tab; the finger sliding on from there
 //! closes the menu and takes the card. One waiting on you arrives with a
 //! warning haptic, a failure with an error one.
+//!
+//! The pane's app icon wearing the alert's badge ([`icon`]) is shared with
+//! the Notification Center's cards.
 
 use stencil_i18n::tr;
 use stencil_kit::{
@@ -51,7 +58,7 @@ use stencil_kit::{
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, PointerButton,
+	Component, Event, EventKind, NodeId, PointerButton, Ui,
 	anim::Fill,
 	css::{Property as P, TimingFunction, TransformFn},
 	ui,
@@ -65,7 +72,7 @@ use super::{
 	touch::{self, Haptic},
 };
 use crate::{
-	inbox::Entry,
+	inbox::{Entry, completes},
 	session::{Alert, Session},
 };
 
@@ -73,7 +80,8 @@ use crate::{
 const MAX: usize = 3;
 /// How long a card stays before it flies into the bell (ms).
 const STAY_MS: f64 = 8_000.0;
-/// How long a card about a program waiting on you stays (ms).
+/// How long a card about a program waiting on you stays (ms; the phone's:
+/// the desktop shows none).
 const WAITING_MS: f64 = 15_000.0;
 /// How far past its height a phone card slides up as it goes (px).
 const GO_PAST: f32 = 48.0;
@@ -186,10 +194,11 @@ pub fn mount(app: &mut Tern) {
 
 /// Brings the cards up to date with the inbox.
 ///
-/// Announces its new calling entries (none while the popover lists them),
-/// fades the cards whose entries went, sends the oldest past [`MAX`] into
-/// the bell. Runs before [`inbox::sync`],
-/// which leaves what the cards hold out of its count ([`held`]).
+/// Announces its new entries a banner is for ([`announces`]; none while the
+/// Notification Center lists them), fades the cards whose entries went,
+/// sends the oldest past [`MAX`] into the bell. Runs before
+/// [`inbox::sync`], which leaves what the cards hold out of its count
+/// ([`held`]).
 pub fn sync(app: &mut Tern) {
 	let next = app.session.inbox.next();
 	if app.banners.stack.cards().is_empty() && app.banners.next == next {
@@ -200,13 +209,14 @@ pub fn sync(app: &mut Tern) {
 	// Before the cards whose entries went fade: a repeat replaces its
 	// pane's entry, and the card showing it takes the new one.
 	if !inbox::is_open(app) {
+		let phone = phone::on(app);
 		let news: Vec<Entry> = app
 			.session
 			.inbox
 			.entries()
 			.iter()
 			.rev()
-			.filter(|e| e.seq >= from && e.alert.is_calling())
+			.filter(|e| e.seq >= from && announces(phone, e.alert))
 			.cloned()
 			.collect();
 		for e in &news {
@@ -234,6 +244,30 @@ pub fn sync(app: &mut Tern) {
 	for slot in up(app) {
 		fill(app, slot);
 	}
+}
+
+/// Whether a banner announces `alert`: on the phone whatever calls for you,
+/// on the desktop only completed work (what needs you stays on the stage).
+const fn announces(phone: bool, alert: Alert) -> bool {
+	if phone {
+		alert.is_calling()
+	} else {
+		completes(alert)
+	}
+}
+
+/// Mounts pane card `face`'s app icon wearing `alert`'s badge into `host`
+/// (emptied first; `.tn-bn-ic` styles it). Banners and the Notification
+/// Center's cards show a pane this way.
+pub(super) fn icon(ui: &mut Ui<Tern>, host: NodeId, face: Option<Card>, alert: Alert) {
+	ui.clear_children(host);
+	if let Some(face) = face {
+		deck::mount(ui, host, &Deck { cards: vec![face], ..Deck::default() }, None);
+	}
+	let (kind, tone) = inbox::look(alert);
+	let badge = ui!(ui, host => <span class="tn-bn-k"/>).root;
+	ui.add_class(badge, tone);
+	Component::<Tern>::mount(kind, ui, badge);
 }
 
 /// The stack (`#banners`), for a card no inbox entry makes (the session
@@ -265,7 +299,8 @@ pub fn shows(app: &Tern, pane: u64) -> bool {
 		.any(|b| b.data.pane == pane && b.is_up())
 }
 
-/// Puts every card away: the inbox popover opens and lists their entries.
+/// Puts every card away: the Notification Center opens and lists their
+/// entries.
 pub fn stow(app: &mut Tern) {
 	for slot in up(app) {
 		banners::fade(app, slot);
@@ -555,20 +590,13 @@ fn fill(app: &mut Tern, slot: NodeId) {
 	let Note { icon, title, sub, body, .. } = b.data;
 	let row = &want.row;
 	let (line, machine) = row.line();
-	let (kind, tone) = inbox::look(row.alert);
 	// The icon wears the session's glyph (`🧪 FLAKY: …`): the title leaves it
 	// out.
 	let label = want
 		.face
 		.map_or_else(|| row.label.clone(), |f| f.beside(row.label.clone()));
 	let ui = &mut app.ui;
-	ui.clear_children(icon);
-	if let Some(face) = want.face {
-		deck::mount(ui, icon, &Deck { cards: vec![face], ..Deck::default() }, None);
-	}
-	let badge = ui!(ui, icon => <span class="tn-bn-k"/>).root;
-	ui.add_class(badge, tone);
-	Component::<Tern>::mount(kind, ui, badge);
+	self::icon(ui, icon, want.face, row.alert);
 	ui.set_text(title, &label);
 	ui.set_text(sub, &want.session);
 	if machine {

@@ -18,9 +18,9 @@
 //! A card leaves one of three ways:
 //! - **Answered**: its program no longer waits (one reporting its status leaves
 //!   `blocked`; one that waited with a notification takes a Return,
-//!   [`sending`]), or it or the command it ran ended ([`Ask::waits`]). The pane
-//!   goes back, and when it was at the front in sight, its inbox entries go
-//!   with it.
+//!   [`sending`]), or it or the command it ran ended ([`Needs::waits`]). The
+//!   pane goes back, and when it was at the front in sight, its inbox entries
+//!   go with it.
 //! - **Later**: Esc ([`escape`]) or its Later button puts the front one off, a
 //!   press on the dim every one; their entries stay in the inbox.
 //! - **Visited**: its Go to tab button or a double click on its header goes to
@@ -30,12 +30,10 @@
 //! says it.
 //!
 //! [`Session::summon`]: crate::session::Session::summon
+//! [`Needs::waits`]: crate::needs::Needs::waits
 
 use stencil_i18n::tr;
-use stencil_term::{
-	Key as TermKey,
-	status::{Records, State},
-};
+use stencil_term::Key as TermKey;
 use stencil_termview::Sending;
 use stencil_ui::{
 	EventKind, InlineStyle, NodeId, TimerId,
@@ -44,10 +42,7 @@ use stencil_ui::{
 };
 
 use super::{Tern, glimpse, phone};
-use crate::{
-	layout::Rect,
-	session::{Alert, Pane, Session},
-};
+use crate::{layout::Rect, session::Alert};
 
 /// Where the front card sits, in fractions of the stage: a glimpse's width,
 /// lowered by the room the cards behind it peek out in.
@@ -64,11 +59,13 @@ pub struct Summons {
 	/// Inbox entries numbered below it were considered already.
 	next:    u64,
 	/// Panes to summon once the typing pauses, oldest first.
-	pending: Vec<Ask>,
-	/// How the summoned panes asked.
-	asks:    Vec<Ask>,
+	pending: Vec<u64>,
 	/// When a key last went to a grid (document clock, ms).
 	typed:   Option<f64>,
+	/// Panes summoned on demand ([`peek`]), with whether each waited on you
+	/// then: one that did goes back once answered, one that did not stays
+	/// until put off or visited.
+	peeked:  Vec<(u64, bool)>,
 	/// The render that summons the pending panes once the typing pauses.
 	wake:    Option<TimerId>,
 	/// `.tn-sm-stack`: the cards behind the front one.
@@ -76,51 +73,6 @@ pub struct Summons {
 	/// What those cards show, nearest first: the pane, its label and what
 	/// it asks.
 	behind:  Vec<(u64, String, String)>,
-}
-
-/// How a pane asked for you, to tell when it is answered.
-#[derive(Clone, Copy, Debug)]
-struct Ask {
-	/// The pane.
-	pane:     u64,
-	/// It asked with a notification, reporting no status: no report will
-	/// say it stopped waiting.
-	notice:   bool,
-	/// Its shell's command count as it asked: that command ending ends the
-	/// wait.
-	command:  u64,
-	/// A Return went to it since (one that asked with a notification).
-	answered: bool,
-}
-
-impl Ask {
-	/// How pane `pane` asks now.
-	fn of(pane: &Pane) -> Self {
-		Self {
-			pane:     pane.id,
-			notice:   !pane.statuses().is_some_and(Records::reported),
-			command:  pane.commands.generation,
-			answered: false,
-		}
-	}
-
-	/// Whether its pane still waits on you in session `s`: its program says
-	/// it is blocked, or, having asked with a notification, took no Return
-	/// and the command it ran goes on. A pane closed, or whose program
-	/// ended, waits on nothing; a status-reporting program back at its
-	/// shell's prompt neither (the prompt drops its `blocked`).
-	fn waits(&self, s: &Session) -> bool {
-		let Some(pane) = s.pane(self.pane).filter(|p| p.term.is_some()) else {
-			return false;
-		};
-		if !self.notice {
-			return pane.state() == Some(State::Blocked);
-		}
-		let commands = &pane.commands;
-		!self.answered
-			&& commands.generation == self.command
-			&& commands.finished != Some(self.command)
-	}
 }
 
 /// Mounts the cards' stack into the stage, after the glimpse's dim, whose
@@ -146,19 +98,23 @@ pub fn mount(app: &mut Tern) {
 		.on(scrim, EventKind::PointerDown, |app: &mut Tern, _| later_all(app));
 }
 
-/// Brings the stack up to date before the stage lays it out: the panes no
-/// longer waiting go back, and the inbox's new waiting entries summon
-/// theirs, into an empty stack once the typing pauses.
+/// Brings the stack up to date before the stage lays it out.
+///
+/// Runs after the needs-you model ([`crate::needs`]): the panes no longer
+/// waiting go back, and the inbox's new waiting entries summon theirs, into
+/// an empty stack once the typing pauses.
 pub fn sync(app: &mut Tern) {
 	let next = app.session.inbox.next();
 	let from = std::mem::replace(&mut app.summon.next, next);
 	let s = &app.session;
-	let asks = &app.summon.asks;
+	app.summon.peeked.retain(|&(id, _)| s.is_summoned(id));
+	let needs = &app.needs.model;
+	let peeked = &app.summon.peeked;
 	let done: Vec<u64> = s
 		.summoned()
 		.iter()
 		.copied()
-		.filter(|&id| !asks.iter().any(|a| a.pane == id && a.waits(s)))
+		.filter(|&id| !needs.waits(id) && !peeked.iter().any(|&(p, waited)| p == id && !waited))
 		.collect();
 	for id in done {
 		// Answered at the front, in sight: what it asked is read.
@@ -168,7 +124,6 @@ pub fn sync(app: &mut Tern) {
 		app.session.send_back(id);
 	}
 	let s = &app.session;
-	app.summon.asks.retain(|a| s.is_summoned(a.pane));
 	let mut pending = std::mem::take(&mut app.summon.pending);
 	if s.settings.agents.summon_needs_attention && !phone::on(app) {
 		let news = s
@@ -178,27 +133,23 @@ pub fn sync(app: &mut Tern) {
 			.rev()
 			.filter(|e| e.seq >= from && e.alert == Alert::Waiting);
 		for e in news {
-			if !pending.iter().any(|a| a.pane == e.pane)
-				&& let Some(pane) = s.pane(e.pane)
-			{
-				pending.push(Ask::of(pane));
+			if !pending.contains(&e.pane) {
+				pending.push(e.pane);
 			}
 		}
 	} else {
 		pending.clear();
 	}
-	pending.retain(|a| {
-		!s.is_summoned(a.pane) && !s.tab().is_some_and(|t| t.holds(a.pane)) && a.waits(s)
-	});
+	let needs = &app.needs.model;
+	pending
+		.retain(|&id| !s.is_summoned(id) && !s.tab().is_some_and(|t| t.holds(id)) && needs.waits(id));
 	let quiet = app.summon.typed.map_or(QUIET_MS, |at| app.ui.now - at);
 	if pending.is_empty() || !s.summoned().is_empty() || quiet >= QUIET_MS {
 		if let Some(timer) = app.summon.wake.take() {
 			app.ui.cancel_timer(timer);
 		}
-		for ask in pending {
-			if app.session.summon(ask.pane) {
-				app.summon.asks.push(ask);
-			}
+		for id in pending {
+			app.session.summon(id);
 		}
 		return;
 	}
@@ -297,8 +248,40 @@ pub fn typed(app: &mut Tern) {
 	app.summon.typed = Some(app.ui.now);
 }
 
-/// `input` is about to go to pane `id`'s program: a Return into a summoned
-/// pane that waited with a notification answers it.
+/// Whether keys go to a terminal: one reached a grid within the last
+/// [`QUIET_MS`]. What arrives meanwhile arrives without motion (the
+/// needs-you cards, [`super::needs`]).
+pub fn typing(app: &Tern) -> bool {
+	app.summon
+		.typed
+		.is_some_and(|at| app.ui.now - at < QUIET_MS)
+}
+
+/// Peeks at pane `pane` on demand: a needs-you card's body, Peek next waiting.
+///
+/// It comes to the middle at the front with the keys, whatever Bring to the
+/// middle says; a pane of the tab shown is focused instead. Esc sends it
+/// back; one waiting on you also goes back once answered. False for an
+/// unknown pane.
+pub fn peek(app: &mut Tern, pane: u64) -> bool {
+	if app.session.pane(pane).is_none() {
+		return false;
+	}
+	if !app.session.tab().is_some_and(|t| t.holds(pane)) {
+		let waited = app.needs.model.waits(pane);
+		app.session.summon(pane);
+		if !app.summon.peeked.iter().any(|&(p, _)| p == pane) {
+			app.summon.peeked.push((pane, waited));
+		}
+	}
+	// Summoned behind others, focusing it brings it to the front.
+	app.session.focus(pane);
+	app.render();
+	true
+}
+
+/// `input` is about to go to pane `id`'s program: a Return into a pane that
+/// waited with a notification answers it ([`crate::needs::Needs::returned`]).
 pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	let submits = match input {
 		Sending::Key(key, _) => key == TermKey::Enter,
@@ -308,15 +291,9 @@ pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	if !submits {
 		return;
 	}
-	let Some(ask) = app
-		.summon
-		.asks
-		.iter_mut()
-		.find(|a| a.pane == id && a.notice && !a.answered)
-	else {
+	if !app.needs.model.returned(id) {
 		return;
-	};
-	ask.answered = true;
+	}
 	// Once the key went: the card goes back on the render after.
 	app.ui.after(0.0, |app: &mut Tern| app.render());
 }
@@ -329,7 +306,7 @@ pub fn shown(app: &Tern) -> bool {
 /// Whether pane `id` is summoned or about to be: its banners and toasts
 /// would only repeat its card.
 pub fn holds(app: &Tern, id: u64) -> bool {
-	app.session.is_summoned(id) || app.summon.pending.iter().any(|a| a.pane == id)
+	app.session.is_summoned(id) || app.summon.pending.contains(&id)
 }
 
 #[cfg(test)]

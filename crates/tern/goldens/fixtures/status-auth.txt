@@ -1,0 +1,2 @@
+\e]2;gh auth login\a\e]7501;state=blocked:kind=auth:app=gh:msg=U2lnbiBpbiB0byBHaXRIdWI6IGVudGVyIEFCQ0QtMTIzNCBhdCBodHRwczovL2dpdGh1Yi5jb20vbG9naW4vZGV2aWNl\a! First copy your one-time code: \e[1mABCD-1234\e[0m
+Open https://github.com/login/device in your browser... \e[?25h

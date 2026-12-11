@@ -1,0 +1,41 @@
+# ⇧⌘I, fully from the keyboard. With needs-you stacks on the stage and the
+# keys in a pane, ⇧⌘I moves the keys to the stacks (the first stack's front
+# card selected, its ring on); ↓ selects the next stack; ⇧⌘I again opens the
+# Notification Center on that same card in Needs you. ↓ past Needs you's last
+# card moves to the history's first card; ↑ goes back up into Needs you's last
+# card. ⇧⌘I closes the Center and the keys return to the stacks; Esc gives
+# them back to the pane. Last, the wait ages 40 s: its pane, shown unfocused,
+# wears the attention ring.
+ready
+rename "claude"
+split right
+ready
+alert waiting "Claude needs your permission to use Bash: cargo test"
+focus left
+alert failed "Rate limited"
+tab new
+ready
+rename "web"
+alert done 0 "npm run build" 12
+tab new
+ready
+key Shift+Meta+i
+shot center-keys-stage
+key Down
+shot center-keys-next
+key Shift+Meta+i
+wait 300
+shot center-keys-open
+key Down
+key Down
+shot center-keys-history
+key Up
+shot center-keys-back
+key Shift+Meta+i
+wait 300
+shot center-keys-closed
+key Escape
+tab 1
+needs age 40
+wait 100
+shot center-keys-ring

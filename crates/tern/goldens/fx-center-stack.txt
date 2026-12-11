@@ -1,0 +1,29 @@
+# A card joining a folded stack, and the selection's hairline gliding. With
+# the column open "web" finishes a build (its card arrives over "notes") and
+# then rings too: the new card comes in from the right as the stack's front
+# while the old front tucks under it as its edge and the count bumps (90 ms
+# in, then at rest). ↓ then moves the selection from "web" to "notes": the
+# hairline glides between the rows (120 ms in, then at rest), no glow, the
+# selected row a shade brighter.
+ready
+size 1440 900
+rename "notes"
+alert finished "Wrote the release notes"
+tab new
+ready
+rename "web"
+key Shift+Meta+i
+wait 700
+freeze-anims
+alert done 0 "npm run build" 12
+motion-at 700
+alert bell "npm run dev"
+motion-at 90
+shot fx-center-join-90
+motion-at 700
+shot fx-center-join-rest
+key Down
+motion-at 120
+shot fx-center-ring-120
+motion-at 700
+shot fx-center-ring-rest

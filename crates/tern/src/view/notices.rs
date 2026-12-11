@@ -416,15 +416,8 @@ fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
 	let Some(asked) = approval(&app.session, pane) else {
 		return false;
 	};
-	let events = asked.events(answer);
-	if events.is_empty() {
+	if !crate::needs::deliver(&mut app.session, pane, &asked, answer) {
 		return false;
-	}
-	let Some(term) = app.session.pane_mut(pane).and_then(|p| p.term.as_mut()) else {
-		return false;
-	};
-	for event in events {
-		term.respond(|s| s.surface_event(&event));
 	}
 	let label = app.session.pane(pane).map_or_default(|p| p.label());
 	let body = if answer == Answer::Deny {

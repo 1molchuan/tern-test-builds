@@ -56,19 +56,33 @@ Tern's chat more tools.
 
 ### When an agent needs you
 
+An agent that waits for you (an approval, a question, a plan to review, a
+sign-in) and a command that failed stay as cards at the window's top right
+until they're resolved, one stack per kind with how long each has waited.
+Click a stack to unfold it; hover a card for **Options**, **›** to open it
+in place and answer there, or **×** to put it off for later. A click on a
+card brings its pane up over the tab you're in, a double click goes to its
+tab. What finished shows as a passing banner instead.
+
+⇧⌘I (Ctrl+Shift+I) moves the keys to the cards: ↑↓ move, Space unfolds a
+stack or opens a card, Enter picks (Allow once, an option, a reply), 1–9
+pick an option, ⌫ puts a card off, O opens its Options and Esc steps back.
+⇧⌘I again opens the Notification Center: everything that needs you, what's
+working now and earlier notifications, grouped per tab. **Peek next
+waiting** ⇧⌘U (Ctrl+Alt+U) brings up the pane that has waited longest.
+
 While Tern is in the background, an agent waiting for you, or finishing its
 turn, can post a system notification: Settings › Agents › Notifications ›
-Needs attention and Turn finished. Agents waiting for you are also in the
-needs-attention inbox, **Show needs-attention inbox** ⇧⌘I (Ctrl+Shift+I).
-On a paired phone they arrive as notifications; see [Remote Hosts and
-Phones](remote.md#phones-and-tablets).
+Needs attention and Turn finished. On a paired phone they arrive as
+notifications; see [Remote Hosts and Phones](remote.md#phones-and-tablets).
 
 An agent in another tab or session that starts waiting for you comes to the
 middle of the window over the tab you are in, with the keys, so you can
 answer it there. Once it no longer waits it goes back where it was. Esc (or
-its bell button) leaves it in the inbox for later, a click on the dim around
-it puts every one off, and its tab button or a double click on its header
-goes to it. Several that wait at once stack, the next ones' cards peeking out
+its bell button) leaves it in the Notification Center for later, a click on
+the dim around it puts every one off, and its tab button or a double click
+on its header goes to it. Several that wait at once stack, the next ones'
+cards peeking out
 above the front one; click one to bring it forward. While you type, a new one
 waits for a pause first. Turn it off under Settings › Agents › Notifications
 › Bring to the middle.

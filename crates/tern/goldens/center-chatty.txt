@@ -1,0 +1,23 @@
+# The Notification Center's chatty tab prompt: a tab that rang the bell ten
+# times out of sight gets a card at the head of the history asking to Keep
+# hearing it or Mute this tab; Keep takes the card away for as long as the
+# window lives.
+ready
+rename "logs"
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+tab new
+ready
+inbox
+shot center-chatty
+click ".tn-ib-chat .tn-ib-act"
+wait 100
+shot center-chatty-kept

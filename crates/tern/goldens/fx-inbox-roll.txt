@@ -1,15 +1,16 @@
-# Inbox count roll: another alert lands while the inbox is open; the bell's pip and the popover's
-# count roll up one digit (frozen ~110 ms in), then at rest.
+# Inbox count roll: a command finishes while the Notification Center is open;
+# the bell's pip rolls up one digit (frozen ~110 ms in) as the history takes
+# the new card, then at rest.
 ready
 rename "build"
-alert done 1 "cargo test --workspace" 84
+alert done 0 "cargo test --workspace" 84
 tab new
 rename "notes"
 alert bell "vim notes.md"
 tab new
 ready
 rename "claude"
-alert waiting "Claude needs your permission to use Bash"
+alert finished "Answered the review"
 tab new
 ready
 rename "web"

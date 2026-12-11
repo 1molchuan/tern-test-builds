@@ -2625,6 +2625,21 @@ pub fn sync(app: &mut Tern) {
 	let dim = app.session.settings.unfocused_dim;
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
+	// Panes that have waited on you long enough to wear the attention ring
+	// while they show unfocused (the needs-you ladder, `inbox::RING_MS`).
+	let now = app.ui.now;
+	let ringing: Vec<u64> = app
+		.stage
+		.panes
+		.iter()
+		.map(|v| v.id)
+		.filter(|&id| {
+			app.needs
+				.model
+				.waiting_since(id)
+				.is_some_and(|since| now - since >= super::inbox::RING_MS)
+		})
+		.collect();
 	let Tern { ui, session, stage, pip, recorder, .. } = app;
 	// The rows' room off the stage's foot, for what clears the home
 	// indicator, and the unfocused panes' wash (stage.css).
@@ -2845,6 +2860,8 @@ pub fn sync(app: &mut Tern) {
 		}
 		ui.toggle_class(view.root, "working", pane.carly_working());
 		ui.toggle_class(view.root, "zoomed", zoomed);
+		let ringed = ringing.contains(&me) && !(on && window_focused);
+		ui.toggle_class(view.root, "attn-waiting", ringed);
 		// A bell rung out of sight ripples once the pane shows.
 		if pane.signals.bells > view.bells && warming.is_none() {
 			view.bells = pane.signals.bells;
@@ -4248,6 +4265,7 @@ pub fn focus_grid(app: &mut Tern) {
 		|| menus::is_open(app)
 		|| find::has_focus(app)
 		|| super::inbox::is_open(app)
+		|| super::needs::focused(app)
 		|| super::peek::is_open(app)
 		|| super::park::raised(app)
 		|| super::quicklook::is_open(app)

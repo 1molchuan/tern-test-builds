@@ -29475,6 +29475,120 @@ vi = "không có khung nào như vậy"
 zh-Hans = "没有此窗格"
 zh-Hant = "沒有此窗格"
 
+[stage.needs.allow_all]
+en = "{count, plural, one {Allow {count}} other {Allow all {count}}}"
+
+[stage.needs.allow_for_this_session]
+en = "Allow for this session"
+
+[stage.needs.allow_once]
+en = "Allow once"
+
+[stage.needs.allowed_for_this_session]
+en = "Allowed for this session"
+
+[stage.needs.allowed_once]
+en = "Allowed once"
+
+[stage.needs.answered]
+en = "Answered"
+
+[stage.needs.approvals]
+en = "Approvals"
+
+[stage.needs.approve]
+en = "Approve"
+
+[stage.needs.approved]
+en = "Approved"
+
+[stage.needs.collapse]
+en = "Collapse"
+
+[stage.needs.copy_code]
+en = "Copy {code}"
+
+[stage.needs.denied]
+en = "Denied"
+
+[stage.needs.deny]
+en = "Deny"
+
+[stage.needs.expand]
+en = "Expand"
+
+[stage.needs.failed]
+en = "Failed"
+
+[stage.needs.go_to_tab]
+en = "Go to tab"
+
+[stage.needs.later]
+en = "Later"
+
+[stage.needs.later_all]
+en = "Later, all of them"
+
+[stage.needs.more]
+en = "{count} more"
+
+[stage.needs.more_label]
+en = "{count, plural, one {{count} more needs you: open the Notification Center ({keys})} other {{count} more need you: open the Notification Center ({keys})}}"
+
+[stage.needs.mute_this_tab]
+en = "Mute this tab"
+
+[stage.needs.n_choices]
+en = "{count, plural, one {{count} choice} other {{count} choices}}"
+
+[stage.needs.needs_you]
+en = "Needs you"
+
+[stage.needs.none_on_stage]
+en = "No needs-you stack shows on the stage"
+
+[stage.needs.open_link]
+en = "Open link"
+
+[stage.needs.options]
+en = "Options"
+
+[stage.needs.peek]
+en = "Peek"
+
+[stage.needs.plans]
+en = "Plans"
+
+[stage.needs.questions]
+en = "Questions"
+
+[stage.needs.reply]
+en = "Reply…"
+
+[stage.needs.send_return]
+en = "Send Return"
+
+[stage.needs.show_less]
+en = "Show less"
+
+[stage.needs.sign_ins]
+en = "Sign-ins"
+
+[stage.needs.snooze]
+en = "Snooze 10 min"
+
+[stage.needs.snoozed_left]
+en = "snoozed · {time} left"
+
+[stage.needs.stack_label]
+en = "{name}, {count, plural, one {{count} item} other {{count} items}}"
+
+[stage.needs.waiting]
+en = "Waiting"
+
+[stage.needs.waiting_min]
+en = "Waiting {minutes} min"
+
 [stage.open.a_preview_shows_one_file]
 en = "a preview shows one file"
 ar = "تعرض المعاينة ملفًا واحدًا"

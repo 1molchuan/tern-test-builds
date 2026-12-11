@@ -1,0 +1,2 @@
+\e]2;🗄 REAS: Migrate the sessions table\a\e]7501;state=blocked:kind=question:app=omp:msg=UmV0cnkgdGhlIG1pZ3JhdGlvbiBvciBhYm9ydD8gKHIvYSk=\aMigration 0042 failed halfway: \e[1m3 of 7\e[0m tables moved.
+Retry the migration or abort? (r/a) \e[?25h

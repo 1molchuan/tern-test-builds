@@ -859,6 +859,9 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("apple:shift+cmd+e", Action::Run(Command::FocusFiles)),
 	("pc:ctrl+digit_0", Action::Run(Command::FocusFiles)),
 	("shift+cmd+i", Action::Run(Command::Inbox)),
+	// Not Ctrl+Shift+U on PCs: that starts IBus's Unicode entry on Linux.
+	("apple:shift+cmd+u", Action::Run(Command::PeekNextWaiting)),
+	("pc:ctrl+alt+u", Action::Run(Command::PeekNextWaiting)),
 	// Chrome's: ⌥⌘I, and F12 everywhere (PCs' Ctrl+Shift+I is the inbox):
 	// in a browser block its page's inspector, elsewhere Tern's own.
 	("apple:alt+cmd+i", Action::Run(Command::InspectPage)),

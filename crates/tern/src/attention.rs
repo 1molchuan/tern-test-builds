@@ -187,8 +187,8 @@ pub enum PromptAction {
 	PermissionOverlay {
 		/// Surface id carrying the permission overlay.
 		surface:      String,
-		/// Node ids of up to [`MAX_OPTIONS`] option buttons, trailing first
-		/// (the default answer first).
+		/// Node ids of its option buttons, trailing first (the default answer
+		/// first; up to [`MAX_OPTIONS`] from [`prompt`]).
 		option_ids:   Vec<String>,
 		/// Node id of the default (accent) button, an allow.
 		allow_btn_id: Option<String>,
@@ -202,7 +202,8 @@ pub enum PromptAction {
 		surface:       String,
 		/// Node id of the `omp.ask.options` list.
 		list_id:       String,
-		/// Node ids of up to [`MAX_OPTIONS`] selectable option rows.
+		/// Node ids of its selectable option rows (up to [`MAX_OPTIONS`] from
+		/// [`prompt`]).
 		option_ids:    Vec<String>,
 		/// Node id of the submit action button.
 		submit_btn_id: String,
@@ -218,7 +219,7 @@ pub enum PromptAction {
 		node_id:       String,
 		/// Question item id at the active step.
 		item_id:       String,
-		/// Wire values of up to [`MAX_OPTIONS`] choices.
+		/// Wire values of its choices (up to [`MAX_OPTIONS`] from [`prompt`]).
 		choice_values: Vec<String>,
 		/// Answers already recorded on the questionnaire.
 		answers:       Map<String, Value>,
@@ -269,8 +270,8 @@ pub enum Answer {
 	Session,
 	/// Deny / cancel.
 	Deny,
-	/// Pick choice `0..=3` of a question or permission overlay
-	/// (`opt:0`..`opt:3`).
+	/// Pick choice N (from 0) of a question or permission overlay; a Lock
+	/// Screen's or notification's are `opt:0`..`opt:3`.
 	Option(u8),
 }
 
@@ -441,8 +442,25 @@ impl Prompt {
 /// a question overlay (`omp.overlay.ask`), a questionnaire (`Kind::Questions`),
 /// or a plan review (`omp.overlay.planReview`). `fallback_msg` supplies text
 /// when the asking node itself carries none.
+///
+/// At most [`MAX_OPTIONS`] options, as a Lock Screen or notification offers
+/// them; [`prompt_all`] reads every one.
 #[must_use]
 pub fn prompt(screen: &Screen, fallback_msg: &str) -> Option<Prompt> {
+	read_prompt(screen, fallback_msg, MAX_OPTIONS)
+}
+
+/// The structured prompt the program of `screen` waits on, with every option.
+///
+/// The desktop's needs-you cards ([`crate::needs`]) answer any of them, where
+/// a Lock Screen offers the first [`MAX_OPTIONS`] ([`prompt`]).
+#[must_use]
+pub fn prompt_all(screen: &Screen, fallback_msg: &str) -> Option<Prompt> {
+	read_prompt(screen, fallback_msg, usize::MAX)
+}
+
+/// [`prompt`] offering at most `cap` options.
+fn read_prompt(screen: &Screen, fallback_msg: &str, cap: usize) -> Option<Prompt> {
 	let surface = screen.surfaces().live()?;
 	let doc = surface.doc();
 	let sf = surface.id();
@@ -453,11 +471,11 @@ pub fn prompt(screen: &Screen, fallback_msg: &str) -> Option<Prompt> {
 	}
 	// 2. Active modal overlays (layer region if present, else whole doc).
 	let scope = doc.get("layer").unwrap_or_else(|| doc.root());
-	if let Some(p) = find_overlay_prompt(doc, scope, sf, fallback_msg) {
+	if let Some(p) = find_overlay_prompt(doc, scope, sf, fallback_msg, cap) {
 		return Some(p);
 	}
 	// 3. Inline `Kind::Questions` questionnaire anywhere in the live surface.
-	find_questions_prompt(doc, doc.root(), sf)
+	find_questions_prompt(doc, doc.root(), sf, cap)
 }
 
 fn find_tool_approval(doc: &Document, sf: &str, fallback_msg: &str) -> Option<Prompt> {
@@ -512,6 +530,7 @@ fn find_overlay_prompt(
 	scope: &Node,
 	sf: &str,
 	fallback_msg: &str,
+	cap: usize,
 ) -> Option<Prompt> {
 	// Permission overlay (`omp.overlay.permission`).
 	if let Some(overlay) = find_node(doc, scope, &|n| role(n).starts_with("omp.overlay.permission"))
@@ -526,7 +545,7 @@ fn find_overlay_prompt(
 		let buttons: Vec<&Node> = action_buttons(doc, overlay).collect();
 		let mut labels = Vec::new();
 		let mut option_ids = Vec::new();
-		for button in buttons.iter().rev().take(MAX_OPTIONS) {
+		for button in buttons.iter().rev().take(cap) {
 			let label = summarize_question(&node_text(doc, button), 28);
 			if !label.is_empty() {
 				labels.push(label);
@@ -576,7 +595,7 @@ fn find_overlay_prompt(
 		let cancel_btn_id = find_action_button(doc, overlay, &["cancel", "decline", "skip"]);
 		let (list_id, labels, item_ids, first_detail) = if !has_input && !has_check && list_count == 1
 		{
-			extract_option_list(doc, overlay)
+			extract_option_list(doc, overlay, cap)
 		} else {
 			(None, Vec::new(), Vec::new(), None)
 		};
@@ -631,7 +650,7 @@ fn find_overlay_prompt(
 	None
 }
 
-fn find_questions_prompt(doc: &Document, scope: &Node, sf: &str) -> Option<Prompt> {
+fn find_questions_prompt(doc: &Document, scope: &Node, sf: &str, cap: usize) -> Option<Prompt> {
 	let node = find_node(doc, scope, &|n| n.kind() == Kind::Questions)?;
 	let props = node.props();
 	let items = props.get("items")?.as_array()?;
@@ -658,7 +677,7 @@ fn find_questions_prompt(doc: &Document, scope: &Node, sf: &str) -> Option<Promp
 	let mut labels = Vec::new();
 	let mut values = Vec::new();
 	if !multi && let Some(choices) = item.get("choices").and_then(Value::as_array) {
-		for c in choices.iter().take(MAX_OPTIONS) {
+		for c in choices.iter().take(cap) {
 			if let (Some(val), Some(lbl)) =
 				(c.get("value").and_then(Value::as_str), c.get("label").and_then(Value::as_str))
 			{
@@ -695,11 +714,12 @@ fn find_questions_prompt(doc: &Document, scope: &Node, sf: &str) -> Option<Promp
 	})
 }
 
-/// An ask sheet's radio list: its id, then up to [`MAX_OPTIONS`] option
-/// labels and row ids (the free-text row left out), and the first detail.
+/// An ask sheet's radio list: its id, then up to `cap` option labels and row
+/// ids (the free-text row left out), and the first detail.
 fn extract_option_list(
 	doc: &Document,
 	overlay: &Node,
+	cap: usize,
 ) -> (Option<String>, Vec<String>, Vec<String>, Option<String>) {
 	let Some(list) = find_node(doc, overlay, &|n| role(n) == "omp.ask.options") else {
 		return (None, Vec::new(), Vec::new(), None);
@@ -728,7 +748,7 @@ fn extract_option_list(
 		}
 		labels.push(lbl);
 		ids.push(child.id().to_owned());
-		if labels.len() >= MAX_OPTIONS {
+		if labels.len() >= cap {
 			break;
 		}
 	}

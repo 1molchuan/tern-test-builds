@@ -264,6 +264,9 @@ pub enum World {
 	/// The inbox: open it, go to its selected entry, clear or close it.
 	#[op(flatten)]
 	Inbox(super::inbox::Op),
+	/// The needs-you cards: age them, put the keys in them.
+	#[op(flatten)]
+	Needs(super::needs::Op),
 	/// Shows tab peek (bare) or Mission Control at rest, or goes back to the
 	/// terminal.
 	///
@@ -827,6 +830,11 @@ impl scenario::World for World {
 				));
 			},
 			Self::Alert(seed) => seed.apply(app).map_err(CommandError::Failed)?,
+			Self::Needs(op) => {
+				app.render();
+				op.run(app).map_err(CommandError::Failed)?;
+				return Ok(Settle::After(SETTLED_MS));
+			},
 			Self::Inbox(op) => {
 				app.render();
 				op.run(app).map_err(CommandError::Failed)?;
@@ -2304,6 +2312,7 @@ impl Tern {
 			"csd": self.ui.has_class(self.ui.root(), "csd"),
 			"focused_element": stencil_harness::dump::focused_json(&self.ui),
 			"inbox": super::inbox::state(self),
+			"needs": super::needs::state(self),
 			"hosts": super::hosts::state(self),
 			"prefs": super::prefs::state(self),
 			"peek": super::peek::state(self),

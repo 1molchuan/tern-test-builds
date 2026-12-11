@@ -7,8 +7,8 @@
 //! `stencil_termview::Grid` per pane, dividers, exit and error cards, the
 //! empty state). Overlays: the ⌘K palette ([`palette`]), the find bar
 //! ([`find`]), the rename field and context menus ([`menus`]), the
-//! needs-attention inbox under its chrome badge ([`inbox`]) with the
-//! banners announcing what lands in it ([`banners`]), the quick
+//! Notification Center its chrome badge opens ([`inbox`]) with the
+//! banners announcing completed work ([`banners`]), the quick
 //! pickers ([`picker`]: interface style, go to directory, insert path,
 //! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
@@ -108,6 +108,7 @@ pub mod menus;
 pub mod monochrome;
 #[cfg(native)]
 pub mod navworld;
+pub mod needs;
 pub mod notebook;
 pub mod notices;
 #[cfg(native)]
@@ -286,6 +287,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("themes.css", "../../styles/themes.css"),
 	sheet!("inbox.css", "../../styles/inbox.css"),
 	sheet!("banners.css", "../../styles/banners.css"),
+	sheet!("needs.css", "../../styles/needs.css"),
 	sheet!("report.css", "../../styles/report.css"),
 	sheet!("peek.css", "../../styles/peek.css"),
 	sheet!("park.css", "../../styles/park.css"),
@@ -554,7 +556,7 @@ pub struct Tern {
 	pub tint:           Option<crate::themes::Variant>,
 	/// The CSS theme laid over [`Self::tint`] ([`crate::themes::Theme::sheet`]).
 	pub overlay:        Option<Arc<str>>,
-	/// The needs-attention inbox: its badges and popover.
+	/// The needs-attention inbox: its badges and the Notification Center.
 	pub inbox:          inbox::Inbox,
 	/// The notification banners announcing new inbox entries.
 	pub banners:        banners::Banners,
@@ -613,6 +615,9 @@ pub struct Tern {
 	pub glimpse:        glimpse::Glimpses,
 	/// Panes waiting on you summoned to the middle ([`summon`]).
 	pub summon:         summon::Summons,
+	/// What waits on you across every tab and session ([`crate::needs`])
+	/// and its cards ([`needs`]); boxed, `Tern::new` builds it on the heap.
+	pub needs:          Box<needs::Needs>,
 	/// A chat composer's draft in the editor ([`draft`]).
 	pub draft:          draft::DraftEditor,
 	/// The panes' pastes whose pictures encode off the UI thread
@@ -1065,6 +1070,7 @@ impl Tern {
 			pip: pip::Pips::default(),
 			glimpse: glimpse::Glimpses::default(),
 			summon: summon::Summons::default(),
+			needs: Box::default(),
 			draft: draft::DraftEditor::default(),
 			pastes: window::Pastes::default(),
 			files: file::Files::default(),
@@ -1141,6 +1147,7 @@ impl Tern {
 		theme_picker::mount(&mut app);
 		glass::mount(&mut app);
 		banners::mount(&mut app);
+		needs::mount(&mut app);
 		notices::mount(&mut app);
 		peek::mount(&mut app);
 		park::mount(&mut app);
@@ -1256,9 +1263,10 @@ impl Tern {
 		hosts::sync(self);
 	}
 
-	/// Syncs the summoned panes, the stage, the secure keyboard entry and the
-	/// window controls.
+	/// Syncs what waits on you, the summoned panes, the stage, the secure
+	/// keyboard entry and the window controls.
 	fn render_stage(&mut self) {
+		self.needs.model.sync(&self.session, self.ui.now);
 		summon::sync(self);
 		stage::sync(self);
 		secure::sync(self);
@@ -1291,6 +1299,7 @@ impl Tern {
 		find::sync(self);
 		palette::sync(self);
 		// Before the badge counts what the banners still hold.
+		needs::sync(self);
 		banners::sync(self);
 		inbox::sync(self);
 		notices::sync(self);

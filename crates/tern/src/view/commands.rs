@@ -1325,12 +1325,20 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.restart_tern"),
 		icon: Icon::Repeat,
 	}],
-	/// Open (or close) the needs-attention inbox.
+	/// Open (or close) the Notification Center (the needs-attention inbox).
 	Inbox => [{
 		id: "inbox",
 		label: "Show needs-attention inbox",
 		localized: stencil_i18n::tr!("core.commands.inbox"),
 		icon: Icon::Bell,
+	}],
+	/// Peek at the pane that has waited on you longest out of sight; again:
+	/// the next one.
+	PeekNextWaiting => [{
+		id: "peek_next_waiting",
+		label: "Peek next waiting",
+		localized: stencil_i18n::tr!("phone.inbox.peek_next_waiting"),
+		icon: Icon::Peek,
 	}],
 	/// Clear every needs-attention entry.
 	ClearInbox => [{
@@ -2962,7 +2970,11 @@ impl Command {
 			},
 			Self::Quit => app.quit = true,
 			Self::Inbox => {
-				super::inbox::toggle(app);
+				super::inbox::shortcut(app);
+				return;
+			},
+			Self::PeekNextWaiting => {
+				super::inbox::peek_next_waiting(app);
 				return;
 			},
 			Self::ClearInbox => {

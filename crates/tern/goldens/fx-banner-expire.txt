@@ -1,6 +1,7 @@
-# Banner expiry: a finished build's banner, its stay over, slides off to the
-# right at full size (frozen 120 ms into the slide), then is gone with its
-# slot closed and the tab bar's bell counting it.
+# Banner expiry: a finished build's banner (on the desktop only completed work
+# gets one), its stay over, slides off to the right at full size (frozen 120 ms
+# into the slide), then is gone with its slot closed and the tab bar's bell
+# counting it.
 ready
 rename "web"
 split right

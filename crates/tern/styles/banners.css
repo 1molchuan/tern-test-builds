@@ -1,6 +1,7 @@
 /* Notification banners (view/banners.rs): glass cards in the window's top
    right corner, under the layout's bar (banners.rs moves the stack under
-   Carly while she shows), newest on top. Each card sits in a one-row grid
+   Carly while she shows), newest on top; on the desktop only for completed
+   work. Each card sits in a one-row grid
    slot that opens as the card slides in from the right and closes once it
    left (faded, or slid off: swiped or timed out), so the cards below
    glide. Sizes follow the font size (zoom). */
@@ -100,6 +101,23 @@
 			0 0 0 1px var(--t2),
 			var(--pop-shadow);
 	}
+	/* on the desktop a banner is the platter the needs-you cards under it
+	   and the Notification Center's cards are (needs.css --plat-*), so the
+	   corner holds one kind of card; the phone keeps its lens */
+	html:not(.tn-phone) & {
+		border-radius: var(--plat-r);
+		background-color: transparent;
+		-webkit-backdrop-filter: var(--plat-filter);
+		backdrop-filter: var(--plat-filter);
+		box-shadow: var(--plat-shadow);
+		-stencil-rim: var(--plat-rim);
+		-stencil-backdrop-sense: none;
+		@media (prefers-contrast: more) {
+			box-shadow:
+				0 0 0 1px var(--t2),
+				var(--plat-shadow);
+		}
+	}
 	/* a swipe or drag holds it: it follows the hand without easing */
 	&.held {
 		transition: none;
@@ -141,7 +159,8 @@
 
 /* the pane's app icon (a one-card Deck: its tile is 74% of --dk, 27px
    centered in the slot as a macOS icon body sits in its 32pt canvas)
-   wearing the alert's badge */
+   wearing the alert's badge (banners.rs icon); the Notification Center's
+   cards wear it too (inbox.css) */
 .tn-bn-ic {
 	position: relative;
 	z-index: 2;

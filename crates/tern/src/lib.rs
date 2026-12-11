@@ -88,6 +88,7 @@ pub mod layout;
 pub mod limits;
 #[cfg(desktop)]
 pub mod managed;
+pub mod needs;
 pub mod notebook;
 #[cfg(desktop)]
 pub mod omp;

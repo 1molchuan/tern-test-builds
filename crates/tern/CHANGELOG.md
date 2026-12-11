@@ -15,6 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Needs-you cards**: what waits on you or failed (approvals, questions, plan reviews, sign-ins, failed commands) stays as a stack of cards at the window's top right until it's resolved, with a timer of how long it has waited; answer it in the card, peek at its pane, snooze it or put it off for later. A pane left waiting 30 seconds keeps a ring round its edge. Finished work still passes by as a banner
+- **Notification Center**: the bell opens a column with what needs you, what's working right now with its progress, and past notifications grouped per tab; a tab that keeps ringing the bell offers to mute it. ⇧⌘I (Ctrl+Shift+I) moves to the needs-you cards, and again opens the Notification Center; everything in both works from the keyboard
+- **Peek next waiting** (⇧⌘U, Ctrl+Alt+U): brings up the pane that has waited on you longest over the current tab; press again for the next one
 - `tern acp --effort <level>` selects the agent's reasoning effort for the session it opens, by id or by name
 - **Mac and PC shortcuts in Screen tabs**: translate shortcuts like ⌘C and Ctrl+C in both directions. Use **Keys** to send them as pressed instead.
 - **Sound in Screen tabs**: hear the other computer’s sound by turning on **Sound** in the toolbar.

@@ -1497,6 +1497,8 @@ impl Doc for Tern {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit_floor(self);
 		stage::fit(self);
+		// Below the banners, which placed themselves in the stage's fit.
+		super::needs::place(self);
 		super::pip::fit(self);
 		tabbar::follow(self);
 		// The cards over the tabs and the widgets, beside what they tell

@@ -12,12 +12,41 @@
 //! from a sequence number, never the clock, so headless runs are
 //! deterministic; the wall time is kept only to show "2m" beside live
 //! entries.
+//!
+//! It also counts the bells each tab rang out of sight while the window
+//! lives: a tab past [`CHATTY`] is chatty, and the Notification Center
+//! asks whether to keep hearing it or mute it ([`Inbox::chatty`]).
 
 use std::time::Duration;
 
 use web_time::Instant;
 
 use crate::session::{Alert, Session, Tab, duration};
+
+/// Bells a tab rings out of sight before the Notification Center asks
+/// whether to mute it ([`Inbox::chatty`]).
+pub const CHATTY: u32 = 10;
+
+/// Whether `alert` says work completed: a program finished, a command
+/// succeeded.
+///
+/// On the desktop only these get a passing banner, and the Notification
+/// Center keeps them in its history with the bells.
+pub const fn completes(alert: Alert) -> bool {
+	matches!(alert, Alert::Finished | Alert::Done(0))
+}
+
+/// Whether `alert` needs you: a program waiting on you or one that failed.
+///
+/// A failed command and a failing exit count. On the desktop these become
+/// needs-you cards that stay until resolved instead of passing banners.
+pub const fn needs_you(alert: Alert) -> bool {
+	match alert {
+		Alert::Waiting | Alert::Failed | Alert::Exited(_) => true,
+		Alert::Done(status) => status != 0,
+		Alert::Bell | Alert::Finished => false,
+	}
+}
 
 /// The detail of a finished command: `cargo test · exit 1 · 12.3s` (the
 /// line and duration when known).
@@ -172,12 +201,23 @@ pub struct Inbox {
 	/// Tabs whose alerts are muted ([`Session::mute_tab`]): nothing they do
 	/// is recorded.
 	muted:   Vec<u64>,
+	/// Bells each tab rang out of sight since the window opened.
+	bells:   Vec<(u64, u32)>,
+	/// Tabs whose chatty prompt was answered Keep: never asked again.
+	kept:    Vec<u64>,
 }
 
 impl Inbox {
 	/// An empty inbox; `clock`: note when entries arrive.
 	pub const fn new(clock: bool) -> Self {
-		Self { entries: Vec::new(), next: 0, clock, muted: Vec::new() }
+		Self {
+			entries: Vec::new(),
+			next: 0,
+			clock,
+			muted: Vec::new(),
+			bells: Vec::new(),
+			kept: Vec::new(),
+		}
 	}
 
 	/// Every entry, newest first.
@@ -282,6 +322,42 @@ impl Inbox {
 		self.muted.contains(&tab)
 	}
 
+	/// Counts a bell tab `tab` rang out of sight.
+	fn ring(&mut self, tab: u64) {
+		match self.bells.iter_mut().find(|(t, _)| *t == tab) {
+			Some((_, n)) => *n = n.saturating_add(1),
+			None => self.bells.push((tab, 1)),
+		}
+	}
+
+	/// How many bells tab `tab` rang out of sight since the window opened.
+	pub fn bells(&self, tab: u64) -> u32 {
+		self
+			.bells
+			.iter()
+			.find(|(t, _)| *t == tab)
+			.map_or(0, |&(_, n)| n)
+	}
+
+	/// The tabs the Notification Center asks about, with their bell counts:
+	/// at least [`CHATTY`] bells, neither kept nor muted, in the order they
+	/// first rang.
+	pub fn chatty(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
+		self
+			.bells
+			.iter()
+			.copied()
+			.filter(|&(tab, n)| n >= CHATTY && !self.kept.contains(&tab) && !self.muted(tab))
+	}
+
+	/// Keeps hearing tab `tab` however chatty it is: its prompt goes for as
+	/// long as the window lives.
+	pub fn keep(&mut self, tab: u64) {
+		if !self.kept.contains(&tab) {
+			self.kept.push(tab);
+		}
+	}
+
 	/// Keeps only the entries whose pane `alive` accepts.
 	pub fn retain_panes(&mut self, alive: impl Fn(u64) -> bool) {
 		self.entries.retain(|e| alive(e.pane));
@@ -306,10 +382,14 @@ impl Session {
 		if self.pane_tab(pane).is_some_and(|t| self.inbox.muted(t.id)) {
 			return;
 		}
+		let tab = self.pane_tab(pane).map(|t| t.id);
 		let Some(p) = self.pane_mut(pane) else {
 			return;
 		};
 		p.signals.alert = Some(alert);
+		if let (Alert::Bell, Some(tab)) = (alert, tab) {
+			self.inbox.ring(tab);
+		}
 		self.inbox.push(pane, alert, detail);
 		self.call_parked(pane, alert);
 		self.version += 1;
@@ -554,5 +634,42 @@ mod tests {
 		assert_eq!(s.pane(id).and_then(|p| p.signals.alert), Some(Alert::Done(1)));
 		s.record(id, Alert::Bell, String::new());
 		assert_eq!(s.inbox.len(), 2);
+	}
+
+	#[test]
+	fn a_tab_past_the_chatty_count_is_asked_about_until_kept_or_muted() {
+		let mut s = session();
+		let id = s.focus_id().expect("a pane");
+		let tab = s.pane_tab(id).map(|t| t.id).expect("its tab");
+		for _ in 1..CHATTY {
+			s.record(id, Alert::Bell, String::new());
+		}
+		s.record(id, Alert::Done(0), String::from("make"));
+		assert_eq!(s.inbox.chatty().count(), 0, "a finish is no bell");
+		s.record(id, Alert::Bell, String::new());
+		assert_eq!(s.inbox.chatty().collect::<Vec<_>>(), [(tab, CHATTY)]);
+		s.inbox.keep(tab);
+		assert_eq!(s.inbox.chatty().count(), 0, "kept");
+		s.inbox.kept.clear();
+		s.mute_tab(tab, true);
+		s.record(id, Alert::Bell, String::new());
+		assert_eq!(s.inbox.bells(tab), CHATTY, "a muted tab's bells go uncounted");
+		assert_eq!(s.inbox.chatty().count(), 0, "muted");
+	}
+
+	#[test]
+	fn failures_and_waits_need_you_and_only_finishes_complete() {
+		for (alert, needs, completes) in [
+			(Alert::Waiting, true, false),
+			(Alert::Failed, true, false),
+			(Alert::Exited(130), true, false),
+			(Alert::Done(1), true, false),
+			(Alert::Done(0), false, true),
+			(Alert::Finished, false, true),
+			(Alert::Bell, false, false),
+		] {
+			assert_eq!(needs_you(alert), needs, "{alert:?}");
+			assert_eq!(super::completes(alert), completes, "{alert:?}");
+		}
 	}
 }
