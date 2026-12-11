@@ -240,7 +240,12 @@ fn a_thought_reads_shell_dollars_as_text_and_tex_apart_from_words_as_math() {
 	let math = all(&pane, "[data-id='reason'] .math");
 	assert_eq!(math, all(&pane, "[data-id='reason'] .math[data-tex='n']"), "only `$n$` typesets");
 	assert_eq!(math.len(), 1);
-	assert_eq!(all(&pane, "[data-id='answer'] .math").len(), 2, "an answer reads pandoc's rules");
+	assert_eq!(
+		all(&pane, "[data-id='answer'] .math"),
+		all(&pane, "[data-id='answer'] .math[data-tex='n']"),
+		"an answer reads pandoc's rules, the words between `$HOME` and `R=$` as text"
+	);
+	assert_eq!(all(&pane, "[data-id='answer'] .math").len(), 1);
 }
 
 #[test]

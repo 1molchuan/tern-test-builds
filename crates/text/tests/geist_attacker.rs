@@ -85,7 +85,9 @@ fn geist_attacker_glyph_ids() {
 
 		for (case, pieces, letter_spacing, expected) in [
 			("native one run", WHOLE, 0.0, JOINED),
-			("native split at t|t", SPLIT, 0.0, SEPARATE),
+			// Pieces of one style shape together: kerning and ligatures cross
+			// them.
+			("native split at t|t", SPLIT, 0.0, JOINED),
 			("native one run, diagram spacing", WHOLE, SPACING, SEPARATE),
 			("native split at t|t, diagram spacing", SPLIT, SPACING, SEPARATE),
 		] {
