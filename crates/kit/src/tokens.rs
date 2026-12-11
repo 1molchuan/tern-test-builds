@@ -108,6 +108,8 @@ pub const TOKENS: &[Token] = &[
 	token("--row-hover", TokenKind::Color, "The plate under a hovered row."),
 	token("--row-cur", TokenKind::Color, "The plate under the current row in a focused list."),
 	token("--row-cur-idle", TokenKind::Color, "The plate under the current row once focus leaves."),
+	token("--row-press", TokenKind::Color, "The plate under a row while pressed."),
+	token("--row-focus", TokenKind::Shadow, "The ring of a row the keyboard is on."),
 	token(
 		"--sel-bg",
 		TokenKind::Color,
