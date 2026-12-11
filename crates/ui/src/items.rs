@@ -1420,12 +1420,8 @@ impl Document {
 			self
 				.virtuals
 				.get(c)
-				.is_some_and(|v| v.last_band != Some(self.item_refresh()))
+				.is_some_and(|v| v.last_band != Some(self.refresh_stamp()))
 		})
-	}
-
-	fn item_refresh(&self) -> u64 {
-		self.refresh_time.map_or(self.frames, f64::to_bits)
 	}
 
 	/// Whether `container`'s mounted items differ from the wanted ones, a
@@ -2026,7 +2022,7 @@ fn fill<A: HasUi>(app: &mut A, c: NodeId) -> bool {
 	let Some(v) = ui.virtuals.get(&c) else {
 		return false;
 	};
-	let refresh = ui.item_refresh();
+	let refresh = ui.refresh_stamp();
 	let Some(builders) = ui.items.get(&c) else {
 		return false;
 	};

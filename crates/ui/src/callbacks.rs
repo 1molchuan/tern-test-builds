@@ -41,6 +41,8 @@ pub(crate) struct Callbacks<A> {
 	timers:   Vec<(f64, u64, Callback<A>)>,
 	/// Results to apply on a frame without scheduling frames while they run.
 	work:     Vec<WorkCallback<A>>,
+	/// Incremental work and the last host refresh on which it ran.
+	refresh:  Vec<(u64, WorkCallback<A>)>,
 	/// Callbacks waiting for WAAPI animations to finish.
 	finish:   HashMap<AnimId, Vec<Callback<A>>>,
 	/// Changes waiting for an extension's frame capture
@@ -58,6 +60,7 @@ impl<A> Default for Callbacks<A> {
 		Self {
 			timers: Vec::new(),
 			work: Vec::new(),
+			refresh: Vec::new(),
 			finish: HashMap::default(),
 			captured: Vec::new(),
 			#[cfg(feature = "capture")]
@@ -82,6 +85,22 @@ impl<A: 'static> Ui<A> {
 	/// the document when its result arrives; waiting alone requests no frames.
 	pub fn after_work(&mut self, f: impl FnMut(&mut A) -> bool + 'static) {
 		self.callbacks.work.push(Box::new(f));
+	}
+
+	/// Runs one slice of `f` on each subsequent host refresh until it returns
+	/// `true`. Unlike timers, these slices progress on a frozen document
+	/// timeline; input and forced layout cannot spend the same refresh twice.
+	pub fn on_refresh(&mut self, f: impl FnMut(&mut A) -> bool + 'static) {
+		let stamp = self.refresh_stamp();
+		self.callbacks.refresh.push((stamp, Box::new(f)));
+		let now = self.now;
+		self.wake_at(now);
+	}
+
+	/// Whether paced item binding or an incremental callback needs another
+	/// host refresh, even when the document's animation timeline is still.
+	pub fn refresh_pending(&self) -> bool {
+		self.item_frame_pending() || !self.callbacks.refresh.is_empty()
 	}
 
 	/// Runs `f` once document time has advanced `ms` past now (DOM
@@ -168,6 +187,11 @@ impl<A: 'static> Ui<A> {
 	pub fn frame_callbacks_pending(&self) -> bool {
 		self.doc.has_finished()
 			|| self.doc.item_frame_due()
+			|| self
+				.callbacks
+				.refresh
+				.iter()
+				.any(|(at, _)| *at != self.refresh_stamp())
 			|| !self.callbacks.captured.is_empty()
 			|| self.shots_pending()
 			|| self.snapshot_callbacks.pending()
@@ -178,6 +202,7 @@ impl<A: 'static> Ui<A> {
 	/// Whether any timer, finish, capture or screenshot callback is pending.
 	pub fn has_callbacks(&self) -> bool {
 		!self.callbacks.timers.is_empty()
+			|| !self.callbacks.refresh.is_empty()
 			|| !self.callbacks.finish.is_empty()
 			|| !self.callbacks.captured.is_empty()
 			|| self.shots_pending()
@@ -214,6 +239,19 @@ pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 		work.retain_mut(|f| !f(app));
 		work.append(&mut app.ui().callbacks.work);
 		app.ui().callbacks.work = work;
+	}
+	if !app.ui().callbacks.refresh.is_empty() {
+		let stamp = app.ui().refresh_stamp();
+		let mut refresh = std::mem::take(&mut app.ui().callbacks.refresh);
+		refresh.retain_mut(|(last, f)| {
+			if *last == stamp {
+				return true;
+			}
+			*last = stamp;
+			!f(app)
+		});
+		refresh.append(&mut app.ui().callbacks.refresh);
+		app.ui().callbacks.refresh = refresh;
 	}
 	let finished = app.ui().take_finished();
 	for anim in finished {

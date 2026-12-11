@@ -272,6 +272,11 @@ impl Document {
 		self.refresh_time = Some(host_ms);
 	}
 
+	/// Identity shared by every layout and callback in the current host refresh.
+	pub(crate) fn refresh_stamp(&self) -> u64 {
+		self.refresh_time.map_or(self.frames, f64::to_bits)
+	}
+
 	/// Moves the document clock to `now_ms` and drops the wake-ups it
 	/// reached ([`Self::wake_at`]). Drivers call it at the start of a frame,
 	/// before the app's tick, so the tick reads the frame's time and asks

@@ -537,7 +537,7 @@ fn update_document<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 	doc.ui().begin_layout_batch();
 	let animating = doc.ui().update(now_ms);
 	let (fitting, _) = update_layout(doc, now_ms);
-	animating || fitting || doc.ui().animating() || doc.ui().item_frame_pending()
+	animating || fitting || doc.ui().animating() || doc.ui().refresh_pending()
 }
 
 fn update_layout<D: Doc>(doc: &mut D, now_ms: f64) -> (bool, bool) {
@@ -731,11 +731,7 @@ impl FrameState {
 		let follow_up = !tick.app && entered;
 		self.invalidated |= follow_up;
 		FrameWork {
-			more: self.continued
-				|| animating
-				|| follow_up
-				|| ui.animating()
-				|| ui.item_frame_pending(),
+			more: self.continued || animating || follow_up || ui.animating() || ui.refresh_pending(),
 			updated,
 			sync: tick.app || fitting || entered,
 			check: tick.check,
