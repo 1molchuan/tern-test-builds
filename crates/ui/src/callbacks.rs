@@ -167,6 +167,7 @@ impl<A: 'static> Ui<A> {
 	/// Whether a frame can deliver callbacks or queued input events now.
 	pub fn frame_callbacks_pending(&self) -> bool {
 		self.doc.has_finished()
+			|| self.doc.item_frame_due()
 			|| !self.callbacks.captured.is_empty()
 			|| self.shots_pending()
 			|| self.snapshot_callbacks.pending()
@@ -261,5 +262,6 @@ pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 	crate::snapshot::run_callbacks(app);
 	crate::input::run_due(app);
 	crate::settle_items(app);
-	app.ui().has_callbacks()
+	let ui = app.ui();
+	ui.item_frame_pending() || ui.has_callbacks()
 }

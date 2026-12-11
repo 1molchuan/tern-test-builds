@@ -263,6 +263,15 @@ impl Document {
 		}
 	}
 
+	/// Sets the host refresh timestamp before input/app work or layout settles.
+	/// Updates belonging to the same refresh share this time. Unlike the
+	/// document timeline it keeps advancing when animation time is frozen.
+	/// Without a separate refresh clock, each [`Self::advance_frame`] is
+	/// one refresh, including when document time stands still.
+	pub fn set_refresh_time(&mut self, host_ms: f64) {
+		self.refresh_time = Some(host_ms);
+	}
+
 	/// Moves the document clock to `now_ms` and drops the wake-ups it
 	/// reached ([`Self::wake_at`]). Drivers call it at the start of a frame,
 	/// before the app's tick, so the tick reads the frame's time and asks

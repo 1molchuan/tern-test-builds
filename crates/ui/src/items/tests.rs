@@ -1,6 +1,6 @@
 //! Virtual containers over laid-out documents: pulled and closure-driven.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use stencil_hash::{HashMap, HashSet};
 
@@ -633,6 +633,187 @@ fn closure_app(len: usize) -> (App, NodeId, NodeId) {
 	app.ui.update(0.0);
 	run_callbacks(&mut app);
 	(app, s, c)
+}
+
+/// Counts both kinds of entering work; shows the bound index as row text.
+fn budget_app(len: usize) -> (App, NodeId, NodeId, Rc<Cell<usize>>) {
+	let (doc, s, c) = scroller(".q{height:20px}");
+	let mut app = App { ui: Ui::new() };
+	app.ui.doc = doc;
+	app.ui.set_uniform_items(c, len, 20.0);
+	app.ui.set_item_overscan(c, 2);
+	app.ui.set_item_bind_budget(c, 4);
+	let binds = Rc::new(Cell::new(0));
+	let mounts = binds.clone();
+	let rebinds = binds.clone();
+	app.ui.set_rebinding_items(
+		c,
+		Items {
+			mount:   Box::new(move |app: &mut App, i| {
+				mounts.set(mounts.get() + 1);
+				let el = app.ui.create(Tag::Div);
+				app.ui.add_class(el, "q");
+				let text = app.ui.create_text(&i.to_string());
+				app.ui.append(el, text);
+				el
+			}),
+			unmount: Box::new(|app, _, el| app.ui.remove(el)),
+		},
+		move |app, i, el| {
+			rebinds.set(rebinds.get() + 1);
+			let text = app.ui.children(el)[0];
+			app.ui.set_text(text, &i.to_string());
+			true
+		},
+	);
+	(app, s, c, binds)
+}
+
+fn refresh(app: &mut App, host_ms: u32) {
+	app.ui.set_refresh_time(f64::from(host_ms));
+	app.ui.update(0.0); // frozen animation timeline
+	run_callbacks(app);
+}
+
+fn check_bound_slots(doc: &Document, c: NodeId) {
+	let mut previous = None;
+	for &el in doc.children(c) {
+		let i = doc
+			.item_index(c, el)
+			.expect("every child still owns a slot");
+		assert!(previous.is_none_or(|p| p < i), "DOM order {previous:?} then {i}");
+		assert_eq!(doc.item_element(c, i), Some(el));
+		assert_eq!(doc.text_content(el), i.to_string());
+		assert!((doc.offset_in(el, c)[1] - doc.item_top(c, i)).abs() <= 1.0, "row {i}");
+		previous = Some(i);
+	}
+}
+
+#[test]
+fn a_large_mount_spends_one_band_per_refresh_and_publishes_full_page_demand() {
+	let (mut app, s, c, binds) = budget_app(1000);
+	refresh(&mut app, 0);
+	let target = app.ui.wanted_items(c);
+	assert_eq!(target.end, app.ui.visible_items(c).end + 2);
+	assert_eq!(app.ui.mounted_items(c), 0..4);
+	assert_eq!(binds.get(), 4);
+	assert!(app.ui.item_frame_pending());
+	assert!(app.ui.app_wake().is_none(), "progress uses display refresh, not an app timer");
+	for _ in 0..3 {
+		app.ui.flush_layout();
+		refresh(&mut app, 0);
+		assert_eq!(binds.get(), 4, "input, forced layout and display share a refresh");
+	}
+	for tick in 1..target.len().div_ceil(4) {
+		let before = binds.get();
+		refresh(&mut app, tick as u32);
+		assert!(binds.get() - before <= 4);
+		assert_eq!(app.ui.wanted_items(c), target);
+		check_bound_slots(&app.ui, c);
+	}
+	assert_eq!(app.ui.mounted_items(c), target);
+	assert!(!app.ui.items_pending(c));
+	assert!(!app.ui.item_frame_pending());
+	// Ordinary overlapping scrolls don't spend several refreshes when the
+	// entering work fits in a band.
+	app.ui.scroll_to(s, 0.0, 60.0, ScrollBehavior::Instant);
+	refresh(&mut app, 10);
+	assert_eq!(app.ui.mounted_items(c), app.ui.wanted_items(c));
+}
+
+#[test]
+fn a_direct_driver_can_finish_a_mount_without_advancing_animation_time() {
+	let (mut app, _, c, binds) = budget_app(1000);
+	app.ui.update(0.0);
+	assert!(run_callbacks(&mut app));
+	let target = app.ui.wanted_items(c);
+	for _ in 1..target.len().div_ceil(4) {
+		let before = binds.get();
+		run_callbacks(&mut app);
+		assert_eq!(binds.get(), before);
+		app.ui.update(0.0);
+		run_callbacks(&mut app);
+	}
+	assert_eq!(app.ui.mounted_items(c), target);
+	assert!(!app.ui.item_frame_pending());
+}
+
+#[test]
+fn opposite_jumps_reclaim_parked_slots_without_relabeling_pins_or_focus() {
+	let (mut app, s, c, binds) = budget_app(1000);
+	for tick in 0..8 {
+		refresh(&mut app, tick);
+	}
+	let pin = app.ui.item_element(c, 1).unwrap();
+	let focus = app.ui.item_element(c, 2).unwrap();
+	let parked = app.ui.item_element(c, 3).unwrap();
+	app.ui.pin_item(c, Some(1));
+	app.ui.set_attr(focus, "tabindex", "0");
+	app.ui.focus(focus);
+	app.ui.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
+	refresh(&mut app, 8);
+	let forward = app.ui.wanted_items(c);
+	assert_eq!(app.ui.mounted_items(c), forward.end - 4..forward.end);
+	assert_eq!(app.ui.item_element(c, 3), Some(parked));
+	check_bound_slots(&app.ui, c);
+
+	// Replace an unfinished forward jump by a backward one on the very
+	// same refresh. It can reclaim existing rows but cannot bind any.
+	let before = binds.get();
+	app.ui.scroll_to(s, 0.0, 4000.0, ScrollBehavior::Instant);
+	refresh(&mut app, 8);
+	assert_eq!(binds.get(), before);
+	let reverse = app.ui.wanted_items(c);
+	refresh(&mut app, 9);
+	assert_eq!(app.ui.mounted_items(c), reverse.start..reverse.start + 4);
+	check_bound_slots(&app.ui, c);
+	for (tick, index) in [(10, 800), (11, 350), (12, 700), (13, 0), (14, 600)] {
+		let before = binds.get();
+		app.ui
+			.scroll_to(s, 0.0, (index * 20) as f32, ScrollBehavior::Instant);
+		refresh(&mut app, tick);
+		assert!(binds.get() - before <= 4);
+		assert!(app.ui.children(c).len() <= app.ui.wanted_items(c).len() + 2);
+		check_bound_slots(&app.ui, c);
+	}
+	for tick in 15..24 {
+		refresh(&mut app, tick);
+	}
+	assert_eq!(app.ui.mounted_items(c), app.ui.wanted_items(c));
+	assert_eq!(app.ui.children(c).len(), app.ui.wanted_items(c).len() + 2);
+	assert_eq!(app.ui.item_element(c, 1), Some(pin));
+	assert_eq!(app.ui.item_element(c, 2), Some(focus));
+	assert_eq!(app.ui.focused(), Some(focus));
+	assert!(!app.ui.items_pending(c));
+	app.ui.pin_item(c, None);
+	app.ui.blur();
+	refresh(&mut app, 24);
+	assert_eq!(app.ui.children(c).len(), app.ui.mounted_items(c).len());
+}
+
+#[test]
+fn a_mapped_fill_survives_count_shrink_and_container_removal() {
+	let (mut app, s, c, _) = budget_app(1_000_000);
+	for tick in 0..8 {
+		refresh(&mut app, tick);
+	}
+	app.ui
+		.scroll_to(s, 0.0, MAX_EXTENT / 2.0, ScrollBehavior::Instant);
+	refresh(&mut app, 8);
+	check_bound_slots(&app.ui, c);
+	app.ui.set_uniform_items(c, 7, 20.0);
+	for tick in 8..12 {
+		refresh(&mut app, tick);
+	}
+	assert_eq!(app.ui.mounted_items(c), 0..7);
+	check_bound_slots(&app.ui, c);
+	app.ui.set_uniform_items(c, 1000, 20.0);
+	refresh(&mut app, 12);
+	assert!(app.ui.items_pending(c));
+	app.ui.remove(c);
+	assert!(!app.ui.item_frame_pending());
+	refresh(&mut app, 13);
+	assert!(!app.ui.items_pending(c));
 }
 
 #[test]

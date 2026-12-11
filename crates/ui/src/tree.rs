@@ -855,6 +855,8 @@ pub struct Document {
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now: f64,
+	/// Refresh timestamp when the driver has a clock independent of `now`.
+	pub(crate) refresh_time: Option<f64>,
 	/// Frames advanced so far ([`Document::frame_count`]).
 	pub(crate) frames: u64,
 	/// Backdrop sensing: where sensing layers' statistics arrive
@@ -918,6 +920,8 @@ pub struct Document {
 	pub(crate) visibility: crate::visibility::VisibilityState,
 	/// Engine virtual containers by container element ([`crate::items`]).
 	pub(crate) virtuals: HashMap<NodeId, crate::items::Virtual>,
+	/// Closure-driven virtuals awaiting another refresh to bind their next band.
+	pub(crate) banded_items: SmallVec<[NodeId; 1]>,
 	/// Nested host layout batches defer persistent item measurements.
 	pub(crate) layout_batch: u32,
 	/// Containers laid out, or whose windows were held, while a batch was
@@ -1076,6 +1080,7 @@ impl Document {
 			color_scheme: css::Scheme::Light,
 			host: crate::HostConfig::default(),
 			now: 0.0,
+			refresh_time: None,
 			frames: 0,
 			senses: crate::sense::Senses::default(),
 			work_wake: Later::default(),
@@ -1106,6 +1111,7 @@ impl Document {
 			native_views: crate::native_view::NativeViews::default(),
 			visibility: crate::visibility::VisibilityState::default(),
 			virtuals: HashMap::default(),
+			banded_items: SmallVec::new(),
 			layout_batch: 0,
 			item_measurements: HashSet::default(),
 			anchors: HashMap::default(),
@@ -1929,6 +1935,7 @@ impl Document {
 		// transfer reads the original sites captured by memo::leaving, not
 		// DOM ancestry, so finding these containers costs no extra tree walk.
 		for container in containers.into_iter().rev() {
+			self.banded_items.retain(|c| *c != container);
 			if let Some(model) = self
 				.virtuals
 				.remove(&container)

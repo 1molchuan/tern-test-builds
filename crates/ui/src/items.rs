@@ -227,63 +227,68 @@ pub enum ItemSelection {
 /// The state of one virtual container.
 pub struct Virtual {
 	/// The items' extents.
-	model:     Model,
+	model:       Model,
 	/// Identifies this model of the items ([`ItemsRevision`]): taken anew
 	/// whenever the model is replaced.
-	instance:  u64,
+	instance:    u64,
 	/// DOM children per item (a grid row's cells).
-	span:      usize,
+	span:        usize,
 	/// The items mounted.
-	window:    Range<usize>,
+	window:      Range<usize>,
 	/// Their elements, `span` per item, in order.
-	elements:  Vec<NodeId>,
+	elements:    Vec<NodeId>,
 	/// Element-to-place bindings, bounded by the mounted window.
-	places:    HashMap<NodeId, usize>,
+	places:      HashMap<NodeId, usize>,
 	/// Their keys (keyed items), to follow them through edits.
-	keys:      Vec<u64>,
+	keys:        Vec<u64>,
 	/// Key-to-place lookup only while edits have broken the mounted keys'
 	/// contiguous order.
-	displaced: HashMap<u64, usize>,
+	displaced:   HashMap<u64, usize>,
 	/// Mounted elements that committed a real measurement, by current key.
-	recorded:  HashMap<NodeId, u64>,
+	recorded:    HashMap<NodeId, u64>,
 	/// The items the clip viewport reaches.
-	wanted:    Range<usize>,
+	wanted:      Range<usize>,
 	/// For dense widgets, refill this many items ahead instead of whole
 	/// viewports.
-	overscan:  Option<usize>,
+	overscan:    Option<usize>,
+	/// Maximum binds per refresh during large closure-driven window changes.
+	bind_budget: usize,
+	/// A partial window still owes the rest of `wanted`.
+	binding:     bool,
+	/// Last refresh to spend a band, including its finishing band.
+	last_band:   Option<u64>,
 	/// The container's resolved CSS padding, shared with emitted geometry.
-	css:       gfx::Insets,
+	css:         gfx::Insets,
 	/// The axis items stack along: 1 the block axis (y), 0 a flex row's
 	/// inline axis (x).
-	axis:      usize,
+	axis:        usize,
 	/// Item px per scrolled px (1 below [`MAX_EXTENT`]).
-	scale:     f32,
+	scale:       f32,
 	/// The viewport's start below the items' origin as last checked: real
 	/// px and item px.
-	view:      (f32, f32),
+	view:        (f32, f32),
 	/// Length of the unexpanded clip along the item axis, zero when clipped
 	/// away.
-	view_len:  f32,
+	view_len:    f32,
 	/// The item kept mounted wherever the window is
 	/// ([`Document::pin_item`]; closure-driven containers).
-	pinned:    Option<usize>,
-	/// Items mounted outside `window` and their elements, ascending: the
-	/// pinned item and, in a copied container, those holding the
-	/// selection's ends ([`Document::set_mounted_items_held`]).
-	held:      SmallVec<[(usize, NodeId); 3]>,
+	pinned:      Option<usize>,
+	/// Items mounted at their own indices outside `window`, ascending: the
+	/// pin, copied-selection ends, and slots a paced fill keeps in place.
+	held:        SmallVec<[(usize, NodeId); 3]>,
 	/// How document text selection affects mounting and copying.
-	selection: ItemSelection,
+	selection:   ItemSelection,
 	/// The items inside this container holding the selection's ends,
 	/// ascending ([`Self::end_items`]).
-	ends:      SmallVec<[usize; 2]>,
+	ends:        SmallVec<[usize; 2]>,
 	/// The item range the document selection covers here (what a
 	/// non-copied selection keeps mounted).
-	covered:   Range<usize>,
+	covered:     Range<usize>,
 	/// Copy text of unmounted covered items, keyed by item key (uniform
 	/// items: their index) with the content stamp it was stored at and
 	/// whether it is set apart by a blank line; a different stamp makes it
 	/// missing again ([`Document::set_item_text`]).
-	texts:     HashMap<u64, (u64, bool, Rc<str>)>,
+	texts:       HashMap<u64, (u64, bool, Rc<str>)>,
 }
 
 impl Virtual {
@@ -300,6 +305,9 @@ impl Virtual {
 			recorded: HashMap::default(),
 			wanted: 0..0,
 			overscan: None,
+			bind_budget: 0,
+			binding: false,
+			last_band: None,
 			css: gfx::Insets::ZERO,
 			axis: 1,
 			scale: 1.0,
@@ -331,12 +339,19 @@ impl Virtual {
 		}
 		let len = self.model.len();
 		let hold = buffer.saturating_mul(2);
-		if self.window.start <= visible.start
-			&& self.window.end >= visible.end
-			&& self.window.start >= visible.start.saturating_sub(hold)
-			&& self.window.end <= visible.end.saturating_add(hold).min(len)
+		// During a banded mount hysteresis holds the full demand, not the
+		// ready prefix/suffix that happened to be bound this refresh.
+		let previous = if self.binding {
+			&self.wanted
+		} else {
+			&self.window
+		};
+		if previous.start <= visible.start
+			&& previous.end >= visible.end
+			&& previous.start >= visible.start.saturating_sub(hold)
+			&& previous.end <= visible.end.saturating_add(hold).min(len)
 		{
-			return self.window.clone();
+			return previous.clone();
 		}
 		visible.start.saturating_sub(buffer)..visible.end.saturating_add(buffer).min(len)
 	}
@@ -383,9 +398,10 @@ impl Virtual {
 	pub(crate) fn groups(&self, children: &[NodeId]) -> SmallVec<[VirtualGroup; 32]> {
 		let mut groups = SmallVec::new();
 		let mut first = 0;
+		let mut held = self.held.iter().peekable();
 		for (end, &child) in children.iter().enumerate() {
 			let place = self.places.get(&child).copied();
-			let index = if let Some(&(index, _)) = self.held.iter().find(|&&(_, el)| el == child) {
+			let index = if let Some(&(index, _)) = held.next_if(|&&(_, el)| el == child) {
 				Some(index)
 			} else if let Some(place) = place
 				&& (place + 1).is_multiple_of(self.span)
@@ -586,7 +602,11 @@ impl Virtual {
 	/// The items the app must mount outside `wanted`, ascending: the pinned
 	/// item and, in a copied container, those holding the selection's ends.
 	fn held_wanted(&self) -> SmallVec<[usize; 3]> {
-		let out_of_window = |i: usize| i < self.model.len() && !self.wanted.contains(&i);
+		self.held_outside(&self.wanted)
+	}
+
+	fn held_outside(&self, window: &Range<usize>) -> SmallVec<[usize; 3]> {
+		let out_of_window = |i: usize| i < self.model.len() && !window.contains(&i);
 		let mut out: SmallVec<[usize; 3]> = SmallVec::new();
 		if let Some(p) = self.pinned.filter(|&p| out_of_window(p)) {
 			out.push(p);
@@ -743,7 +763,7 @@ impl Virtual {
 
 	/// Whether the mounted items (and the held ones) differ from what the
 	/// viewport wants, or a copied selection still lacks item text.
-	fn pending(&self) -> bool {
+	fn pending(&self, doc: &Document) -> bool {
 		if self.wanted != self.window {
 			return true;
 		}
@@ -751,7 +771,19 @@ impl Virtual {
 		if wanted.len() != self.held.len()
 			|| wanted.iter().zip(&self.held).any(|(a, &(b, _))| *a != b)
 		{
-			return true;
+			// A paused pointer or a focused descendant keeps its own slot,
+			// but doesn't keep the refresh loop running. Once released, the
+			// next reconcile drops it like any other surplus row.
+			if self.bind_budget == 0
+				|| wanted
+					.iter()
+					.any(|i| self.held.binary_search_by_key(i, |&(h, _)| h).is_err())
+				|| self.held.iter().any(|&(i, el)| {
+					!wanted.contains(&i)
+						&& (i >= self.model.len() || !doc.contains(el) || !interacting(doc, el))
+				}) {
+				return true;
+			}
 		}
 		!self.missing_texts().is_empty()
 	}
@@ -1031,8 +1063,9 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 			v.buffered_window(buffer)
 		} else {
 			let need = items(along(place.inner.near));
+			let previous = if v.binding { &v.wanted } else { &v.window };
 			v.model
-				.wanted(need, items(along(place.inner.far)), v.window.clone())
+				.wanted(need, items(along(place.inner.far)), previous.clone())
 		};
 		if doc.layout_batch != 0 {
 			let grown = batch_window(wanted.clone(), v.window.clone(), v.model.len());
@@ -1065,6 +1098,9 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 					v.wanted.start.min(held.start)..v.wanted.end.max(held.end)
 				};
 			}
+		}
+		if v.wanted == v.window {
+			v.binding = false;
 		}
 		if mapped_move {
 			doc.mark_layout(c);
@@ -1123,6 +1159,7 @@ impl Document {
 			if self.virtuals.contains_key(&container) {
 				crate::memo::leaving(self, container);
 				self.virtuals.remove(&container);
+				self.banded_items.retain(|c| *c != container);
 				crate::memo::dropped(&mut self.memos, container);
 			} else {
 				self.virtual_toggled(container);
@@ -1240,6 +1277,21 @@ impl Document {
 		}
 	}
 
+	/// Paces large window changes in a uniform [`Ui::set_rebinding_items`]
+	/// container. More than twice `rows` entering items starts a progressive
+	/// fill of at most `rows` window slots per refresh; zero (the default)
+	/// disables pacing. Pins and selection ends stay mounted independently.
+	/// [`Self::wanted_items`] remains the full demand throughout.
+	pub fn set_item_bind_budget(&mut self, container: NodeId, rows: usize) {
+		if let Some(v) = self.virtuals.get_mut(&container) {
+			v.bind_budget = rows;
+			if rows == 0 {
+				v.binding = false;
+				v.last_band = None;
+			}
+		}
+	}
+
 	/// Sets how many consecutive children make one item of `container` (a
 	/// grid row's cells; 1 by default). Pull-mode containers only.
 	pub fn set_item_span(&mut self, container: NodeId, span: usize) {
@@ -1260,6 +1312,7 @@ impl Document {
 	pub fn clear_items(&mut self, container: NodeId) {
 		crate::memo::leaving(self, container);
 		if self.virtuals.remove(&container).is_some() {
+			self.banded_items.retain(|c| *c != container);
 			crate::memo::dropped(&mut self.memos, container);
 			self.virtual_toggled(container);
 			self.mark_layout(container);
@@ -1346,7 +1399,9 @@ impl Document {
 			.map_or_default(|v| v.wanted.clone())
 	}
 
-	/// The items mounted in `container` ([`Self::set_mounted_items`]).
+	/// The contiguous range ready in `container` ([`Self::set_mounted_items`]).
+	/// During a paced fill this can be smaller than [`Self::wanted_items`].
+	/// [`Self::item_element`] also finds individual slots held outside it.
 	pub fn mounted_items(&self, container: NodeId) -> Range<usize> {
 		self
 			.virtuals
@@ -1354,10 +1409,32 @@ impl Document {
 			.map_or_default(|v| v.window.clone())
 	}
 
+	/// Whether a partial closure-driven mount needs another display refresh.
+	/// Drivers sample this after layout/callbacks, without waking an app timer.
+	pub fn item_frame_pending(&self) -> bool {
+		!self.banded_items.is_empty()
+	}
+
+	pub(crate) fn item_frame_due(&self) -> bool {
+		self.banded_items.iter().any(|c| {
+			self
+				.virtuals
+				.get(c)
+				.is_some_and(|v| v.last_band != Some(self.item_refresh()))
+		})
+	}
+
+	fn item_refresh(&self) -> u64 {
+		self.refresh_time.map_or(self.frames, f64::to_bits)
+	}
+
 	/// Whether `container`'s mounted items differ from the wanted ones, a
 	/// held item is missing, or a copied selection still lacks item text.
 	pub fn items_pending(&self, container: NodeId) -> bool {
-		self.virtuals.get(&container).is_some_and(Virtual::pending)
+		self
+			.virtuals
+			.get(&container)
+			.is_some_and(|v| v.pending(self))
 	}
 
 	/// Items outside [`Document::wanted_items`] the app mounts as well,
@@ -1497,7 +1574,15 @@ impl Document {
 				.and_then(|place| v.keys.get(*place / v.span))
 				== Some(&*key)
 		});
-		let old = std::mem::replace(&mut v.held, SmallVec::from_slice(held));
+		let old = if v.bind_budget != 0 && matches!(v.model, Model::Uniform { .. }) {
+			// A uniform item's box is the same in a band or parked. Parent
+			// layout reapplies the slot offsets; its subtree needn't relayout.
+			v.held.clear();
+			v.held.extend_from_slice(held);
+			None
+		} else {
+			Some(std::mem::replace(&mut v.held, SmallVec::from_slice(held)))
+		};
 		debug_assert!(
 			elements
 				.iter()
@@ -1510,9 +1595,13 @@ impl Document {
 				.all(|&(_, el)| self.nodes[el].parent == Some(container)),
 			"held items are the container's children"
 		);
-		if old.as_slice() != held {
+		if let Some(old) = old
+			&& old.as_slice() != held
+		{
 			for &(_, el) in &old {
-				self.mark_layout(el);
+				if self.contains(el) {
+					self.mark_layout(el);
+				}
 			}
 			for &(_, el) in held {
 				self.mark_layout(el);
@@ -1778,7 +1867,9 @@ impl<A: 'static> Ui<A> {
 	/// index in the same fill, without rebuilding its subtree. `rebind`
 	/// rewrites that element for the new index; returning false releases it
 	/// and mounts normally. Held, still-wanted and interacting elements are
-	/// never rebound. No unused element is kept between fills.
+	/// never rebound. With [`Document::set_item_bind_budget`], recyclable
+	/// slots can stay at their old indices until a later band; interacting
+	/// slots stay in place until the interaction ends.
 	pub fn set_rebinding_items(
 		&mut self,
 		container: NodeId,
@@ -1793,6 +1884,7 @@ impl<A: 'static> Ui<A> {
 
 	/// Takes `container`'s mount/release builders back (it stops settling).
 	pub fn take_items(&mut self, container: NodeId) -> Option<Items<A>> {
+		self.doc.banded_items.retain(|c| *c != container);
 		self.items.remove(&container).map(|b| b.items)
 	}
 }
@@ -1817,70 +1909,181 @@ pub fn settle_items<A: HasUi>(app: &mut A) -> bool {
 			.filter(|&c| ui.items_pending(c))
 			.collect();
 		if due.is_empty() {
+			ui.doc.banded_items.clear();
 			return false;
 		}
+		let mut filled = false;
 		for c in due {
-			fill(app, c);
+			filled |= fill(app, c);
+		}
+		if !filled {
+			// A paced container already spent this refresh's band. Running
+			// more layout/callback rounds at the same instant can't advance it.
+			break;
 		}
 	}
 	let ui = app.ui();
 	ui.flush_layout();
-	let pending = ui.items.keys().any(|&c| ui.items_pending(c));
-	if pending {
+	ui.doc.banded_items.clear();
+	let mut app_work = false;
+	for &c in ui.items.keys() {
+		if ui.doc.items_pending(c) {
+			if ui.doc.virtuals[&c].binding {
+				ui.doc.banded_items.push(c);
+			} else {
+				app_work = true;
+			}
+		}
+	}
+	if app_work && ui.app_wake().is_none_or(|at| at > ui.now) {
 		let now = ui.now;
 		ui.wake_at(now);
 	}
-	pending
+	app_work || ui.item_frame_pending()
+}
+
+impl Virtual {
+	/// The next contiguous ready band. Extend from the overlap, or start at
+	/// the opposite end on a jump so slots retain their DOM order. Parked
+	/// slots already belonging to the target cost no binds to reclaim.
+	fn bind_window(&self, refresh: u64, recycling: bool) -> Option<(Range<usize>, bool, bool)> {
+		let wanted = &self.wanted;
+		let start = wanted.start.max(self.window.start);
+		let end = wanted.end.min(self.window.end);
+		let budget = self.bind_budget;
+		let entering = wanted.len() - end.saturating_sub(start);
+		let spent = self.last_band == Some(refresh);
+		if budget == 0
+			|| !recycling
+			|| !matches!(self.model, Model::Uniform { .. })
+			|| (!self.binding && entering <= budget.saturating_mul(2) && (!spent || entering == 0))
+		{
+			return Some((wanted.clone(), false, false));
+		}
+		if spent
+			&& wanted.start <= self.window.start
+			&& self.window.end <= wanted.end
+			&& self.held.iter().all(|&(i, _)| i < self.model.len())
+			&& self
+				.held_outside(&self.window)
+				.iter()
+				.all(|&i| self.element_or_held(i).is_some())
+		{
+			return None;
+		}
+		let descending = if start < end {
+			start > wanted.start
+		} else {
+			(!self.window.is_empty() && self.window.end <= wanted.start)
+				|| (self.window.is_empty() && self.window.start == wanted.end && !self.held.is_empty())
+		};
+		let mut ready = if start < end {
+			start..end
+		} else if descending {
+			wanted.end..wanted.end
+		} else {
+			wanted.start..wanted.start
+		};
+		// If another input supersedes the demand this instant, rows at their
+		// old indices may be reclaimed, but no second band may bind.
+		let mut remaining = if spent { 0 } else { budget };
+		let mut spend = |i| {
+			if self
+				.held
+				.binary_search_by_key(&i, |&(index, _)| index)
+				.is_ok()
+			{
+				true
+			} else if remaining > 0 {
+				remaining -= 1;
+				true
+			} else {
+				false
+			}
+		};
+		while ready.start > wanted.start && spend(ready.start - 1) {
+			ready.start -= 1;
+		}
+		while ready.end < wanted.end && spend(ready.end) {
+			ready.end += 1;
+		}
+		Some((ready, descending, true))
+	}
+}
+
+fn interacting(doc: &Document, el: NodeId) -> bool {
+	let state = doc.node(el).element_state;
+	state.contains(ElementState::HOVER)
+		|| state.contains(ElementState::ACTIVE)
+		|| state.contains(ElementState::FOCUS_WITHIN)
 }
 
 /// Mounts `c`'s wanted items through its closures, releasing the others,
 /// and keeps the held items (the pinned one, and a copied container's
 /// selection-end items) mounted outside the window.
-fn fill<A: HasUi>(app: &mut A, c: NodeId) {
-	let Some(mut builders) = app.ui().items.remove(&c) else {
-		return;
+fn fill<A: HasUi>(app: &mut A, c: NodeId) -> bool {
+	let ui = app.ui();
+	let Some(v) = ui.virtuals.get(&c) else {
+		return false;
 	};
-	let Some(v) = app.ui().virtuals.get(&c) else {
-		app.ui().items.insert(c, builders);
-		return;
+	let refresh = ui.item_refresh();
+	let Some(builders) = ui.items.get(&c) else {
+		return false;
 	};
+	let Some((ready, descending, paced)) = v.bind_window(refresh, builders.rebind.is_some()) else {
+		return false;
+	};
+	let protect = v.bind_budget != 0 && builders.rebind.is_some();
+	let len = v.model.len();
 	let (wanted, window, old, old_held) =
 		(v.wanted.clone(), v.window.clone(), v.elements.clone(), v.held.clone());
-	let held_wanted = app.ui().held_items(c);
+	let held_wanted = v.held_outside(&ready);
+	let mut builders = ui.items.remove(&c).expect("registered items");
 	let ItemBuilders { items, rebind } = &mut builders;
 	let mut outgoing: SmallVec<[(usize, NodeId); 8]> = SmallVec::new();
-	for (i, el) in window
-		.clone()
-		.zip(old.iter().copied())
-		.chain(old_held.iter().copied())
+	let mut held = SmallVec::<[(usize, NodeId); 3]>::new();
+	let (before, after) = old_held.split_at(old_held.partition_point(|&(i, _)| i < window.start));
+	for (i, el) in before
+		.iter()
+		.copied()
+		.chain(window.clone().zip(old.iter().copied()))
+		.chain(after.iter().copied())
 	{
-		if wanted.contains(&i) || held_wanted.contains(&i) {
+		if ready.contains(&i) || held_wanted.contains(&i) {
+			continue;
+		}
+		if wanted.contains(&i) {
+			// A superseding jump reached an already parked item outside the
+			// new contiguous band. Its content and location remain correct.
+			held.push((i, el));
 			continue;
 		}
 		if rebind.is_some() {
 			// A paused scroll holds hover on its old item. Don't lend that
 			// identity (or a pressed/focused subtree) to a different item.
-			let state = app.ui().node(el).element_state;
-			if !state.contains(ElementState::HOVER)
-				&& !state.contains(ElementState::ACTIVE)
-				&& !state.contains(ElementState::FOCUS_WITHIN)
-			{
+			if !interacting(app.ui(), el) {
 				outgoing.push((i, el));
+				continue;
+			}
+			if protect && i < len {
+				held.push((i, el));
 				continue;
 			}
 		}
 		app.ui().detach(el);
 		(items.unmount)(app, i, el);
 	}
-	let mut outgoing = outgoing.into_iter();
+	if !descending {
+		outgoing.reverse();
+	}
 	let mut element = |i: usize| {
 		if window.contains(&i) {
 			return old[i - window.start];
 		}
-		if let Some(&(_, el)) = old_held.iter().find(|&&(index, _)| index == i) {
-			return el;
+		if let Ok(place) = old_held.binary_search_by_key(&i, |&(index, _)| index) {
+			return old_held[place].1;
 		}
-		if let Some((from, el)) = outgoing.next() {
+		if let Some((from, el)) = outgoing.pop() {
 			if rebind.as_mut().expect("recyclable element")(app, i, el) {
 				return el;
 			}
@@ -1889,26 +2092,43 @@ fn fill<A: HasUi>(app: &mut A, c: NodeId) {
 		}
 		(items.mount)(app, i)
 	};
-	let elements: Vec<_> = wanted.clone().map(&mut element).collect();
-	let held: SmallVec<[(usize, NodeId); 3]> =
-		held_wanted.iter().map(|&i| (i, element(i))).collect();
+	let elements: Vec<_> = if descending {
+		let mut elements: Vec<_> = ready.clone().rev().map(&mut element).collect();
+		elements.reverse();
+		elements
+	} else {
+		ready.clone().map(&mut element).collect()
+	};
+	held.extend(held_wanted.iter().map(|&i| (i, element(i))));
+	// Retain no more reusable slots than the unfinished target can consume.
+	// Repeated jumps never stack a new pool onto an abandoned one.
+	let already_held = held.iter().filter(|(i, _)| wanted.contains(i)).count();
+	let mut reserve = wanted.len() - ready.len() - already_held;
 	for (i, el) in outgoing {
-		app.ui().detach(el);
-		(items.unmount)(app, i, el);
+		if reserve > 0 && i < len {
+			held.push((i, el));
+			reserve -= 1;
+		} else {
+			app.ui().detach(el);
+			(items.unmount)(app, i, el);
+		}
 	}
+	held.sort_unstable_by_key(|&(i, _)| i);
 	let ui = app.ui();
-	let (leading, trailing) = held.split_at(held.partition_point(|&(i, _)| i < wanted.start));
+	let (leading, trailing) = held.split_at(held.partition_point(|&(i, _)| i < ready.start));
 	let order = leading
 		.iter()
 		.copied()
-		.chain(wanted.clone().zip(elements.iter().copied()))
+		.chain(ready.clone().zip(elements.iter().copied()))
 		.chain(trailing.iter().copied());
 	if !ui.contains(c) {
 		// A callback removed the container; newly built elements were detached.
 		for (_, el) in order {
-			ui.remove(el);
+			if ui.contains(el) {
+				ui.remove(el);
+			}
 		}
-		return;
+		return true;
 	}
 	// Walk the existing children alongside the desired order. On a jump,
 	// slots rebound in order already stand where they belong.
@@ -1918,7 +2138,7 @@ fn fill<A: HasUi>(app: &mut A, c: NodeId) {
 		if at > 0 && ui.children(c)[at - 1] == el {
 			at -= 1;
 		} else {
-			if !(window.contains(&i) && wanted.contains(&i)) {
+			if !(window.contains(&i) && ready.contains(&i)) {
 				ui.insert_before(c, el, next);
 			}
 			// Inserting a detached element lands at `at`; moving an attached
@@ -1933,6 +2153,13 @@ fn fill<A: HasUi>(app: &mut A, c: NodeId) {
 		}
 		next = Some(el);
 	}
-	ui.mount(c, wanted.start, &elements, held.as_slice());
+	ui.mount(c, ready.start, &elements, held.as_slice());
+	if let Some(v) = ui.virtuals.get_mut(&c) {
+		v.binding = ready != wanted;
+		if paced {
+			v.last_band = Some(refresh);
+		}
+	}
 	ui.items.insert(c, builders);
+	true
 }
