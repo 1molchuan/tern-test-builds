@@ -248,7 +248,30 @@
 	box-shadow: inset 0 0 0 1px rgb(from var(--mode-color) r g b/55%);
 	transition:
 		background-color 0.15s var(--ease),
-		box-shadow 0.15s var(--ease);
+		box-shadow 0.15s var(--ease),
+		opacity 0.15s var(--ease),
+		visibility 0.15s;
+}
+/* outside a compact host's capsule the chip stands at the start of the draft's first line, laid
+   over it: the draft leaves it that room (kinds/editor.rs `fit_lead`) and its later lines run
+   under it. A draft scrolled past its top (`.scrolled`) fades it rather than run under it. */
+.sf-region:not(.sf-compact) {
+	[data-role='omp.composer.line'] {
+		position: relative;
+	}
+	[data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
+		position: absolute;
+		top: 0;
+		left: 0;
+	}
+	[data-role='omp.composer.line'] .sf-ed-lead {
+		margin-right: 10px;
+	}
+	.sf-row[data-role='omp.composer.line']:has(> .sf-editor.scrolled)
+		> [data-role='omp.composer.mode'] {
+		opacity: 0;
+		visibility: hidden;
+	}
 }
 /* icon-only mode chips (bash, python, btw) sit in a near-square box */
 :where([data-role='omp.composer.line'])

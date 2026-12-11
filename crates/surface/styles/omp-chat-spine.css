@@ -909,6 +909,12 @@
 .sf-chat-spine [data-role='omp.composer.line'] {
 	min-height: 40px;
 }
+/* the mode chip as tall as the draft's 21px line (14px/1.5), which it lies over: the line under
+   it starts below its frame */
+.sf-chat-spine [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
+	height: 21px;
+	margin-top: 0;
+}
 .sf-chat-spine .sf-col[data-role^='omp.editor'] .sf-editor {
 	font:
 		14px/1.5 var(--sans),

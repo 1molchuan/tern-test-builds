@@ -1624,7 +1624,8 @@
 	gap: var(--sf-cw);
 	align-items: baseline;
 }
-.sf-chat-console .sf-col[data-role^='omp.editor'] .sf-editor::before {
+.sf-chat-console .sf-col[data-role^='omp.editor'] .sf-editor::before,
+.sf-chat-console .sf-col[data-role^='omp.editor'] .sf-ed-lead::after {
 	content: '❯';
 	flex: none;
 	line-height: var(--sf-lh);
@@ -1632,14 +1633,38 @@
 	user-select: none;
 	-webkit-user-select: none;
 }
-.sf-chat-console .sf-col[data-role='omp.editor.bash'] .sf-editor::before {
+.sf-chat-console .sf-col[data-role='omp.editor.bash'] .sf-editor::before,
+.sf-chat-console .sf-col[data-role='omp.editor.bash'] .sf-ed-lead::after {
 	color: var(--omp-bashMode, var(--warn));
 }
-.sf-chat-console .sf-col[data-role='omp.editor.python'] .sf-editor::before {
+.sf-chat-console .sf-col[data-role='omp.editor.python'] .sf-editor::before,
+.sf-chat-console .sf-col[data-role='omp.editor.python'] .sf-ed-lead::after {
 	color: var(--omp-pythonMode, var(--sf-info));
 }
-.sf-chat-console .sf-col[data-role='omp.editor.btw-ask'] .sf-editor::before {
+.sf-chat-console .sf-col[data-role='omp.editor.btw-ask'] .sf-editor::before,
+.sf-chat-console .sf-col[data-role='omp.editor.btw-ask'] .sf-ed-lead::after {
 	color: var(--omp-btwMode, var(--accent));
+}
+/* a mode chip leads the prompt, the ❯ after it: the chip in the box's first cell, the ❯ in the
+   draft's lead past it (kinds/editor.rs `fit_lead`, the field `.leads`) rather than the field's
+   own, so the draft's later lines run from the box's edge, under both */
+.sf-chat-console:not(.sf-compact) [data-role='omp.composer.line'] {
+	> [data-role='omp.composer.mode'] {
+		top: calc((40px - var(--sf-lh)) / 2);
+		left: 12px;
+	}
+	.sf-ed-lead {
+		position: relative;
+		margin-right: calc(3 * var(--sf-cw));
+	}
+	.sf-ed-lead::after {
+		position: absolute;
+		top: 0;
+		left: calc(100% + var(--sf-cw));
+	}
+	.sf-editor.leads::before {
+		content: none;
+	}
 }
 .sf-chat-console [data-role='omp.composer.line'] > [data-role='omp.composer.mode'],
 .sf-chat-console .sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {

@@ -21,12 +21,12 @@
 //! characters, transparent, so every offset holds, and a caret between them
 //! splits the run and shows them as typed.
 //!
-//! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
-//! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-lead?, span.sf-ed-prompt,
-//! runs…, span.sf-ed-ahead?, [span.sf-ed-preedit, span.sf-caret,
-//! span.sf-ed-preedit] | [span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph],
-//! runs…, span.sf-ed-eol?]`, then `span.sf-ed-mode[data-mode]` and
-//! `span.sf-ed-thumb` (a capped field's resting scrollbar thumb,
+//! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code.
+//! leads.scrolled] > div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-lead?,
+//! span.sf-ed-prompt, runs…, span.sf-ed-ahead?, [span.sf-ed-preedit,
+//! span.sf-caret, span.sf-ed-preedit] | [span.sf-caret, span.sf-ed-ghost |
+//! span.sf-ed-ph], runs…, span.sf-ed-eol?]`, then `span.sf-ed-mode[data-mode]`
+//! and `span.sf-ed-thumb` (a capped field's resting scrollbar thumb,
 //! [`place_thumb`]). A run is bare text or a token span
 //! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
 //! colored it; selected runs sit in `span.sf-ed-sel`; `span.sf-ed-eol` holds
@@ -3354,12 +3354,16 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 
 /// Leaves the start of the text's first line to the element just before
 /// field `el` in its row when a style lays that element over the line, out
-/// of flow (Reader's composer mode chip, `position: absolute` at the row's
-/// start): `span.sf-ed-lead`, first in `flow`, reaches to the element's
-/// right edge and its `margin-right` (the stylesheet's) keeps the gap, so
-/// the text starts after the element and its later lines run under it.
+/// of flow (the composer's mode chip, `position: absolute` at the row's
+/// start, `omp-composer.css`): `span.sf-ed-lead`, first in `flow`, reaches
+/// to the element's right edge and its `margin-right` (the stylesheet's)
+/// keeps the gap, so the text starts after the element and its later lines
+/// run under it. The field is `.leads` meanwhile (Console moves its `❯`
+/// into that gap).
 fn fit_lead<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, flow: NodeId, ed: &mut Ed) {
-	let Some(width) = lead_width(cx.ui, el, flow) else {
+	let width = lead_width(cx.ui, el, flow);
+	cx.ui.toggle_class(el, "leads", width.is_some());
+	let Some(width) = width else {
 		if let Some(lead) = ed.lead.take() {
 			cx.ui.remove(lead);
 			ed.lead_w = 0.0;
@@ -3417,7 +3421,7 @@ fn lead_end<A: 'static>(ui: &Ui<A>, flow: NodeId, lead: NodeId) -> Option<Vec2> 
 
 /// Marks field `el` `.scrolled` while it has a lead ([`fit_lead`]) and its
 /// text is scrolled past the top: the element laid over the first line
-/// steps aside (`omp-chat-reader.css`) rather than cover the lines below.
+/// steps aside (`omp-composer.css`) rather than cover the lines below.
 fn mark_scrolled<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &Ed) {
 	let on = ed.lead.is_some() && ed.scroll.is_some_and(|s| ui.node(s).scroll.y > 0.0);
 	ui.toggle_class(el, "scrolled", on);
