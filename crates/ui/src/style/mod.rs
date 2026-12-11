@@ -2307,14 +2307,25 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 			spelling_changed(doc, node, SpellScope::Field);
 		}
 	}
-	let tested = doc.styles.deps.selector_attrs.contains(&name);
-	if !tested
-		&& (name.is("title") || name.is("lang") || name.is("dir") || name.text().starts_with("aria-"))
-	{
-		// Their consumers read these attributes directly, not as part of style.
-		doc.changed(node);
-	} else if !svg || tested {
+	let metadata =
+		name.is("title") || name.is("lang") || name.is("dir") || name.text().starts_with("aria-");
+	if (!metadata && !svg) || doc.styles.deps.tests_attr(doc, node, name) {
 		doc.mark_style(node);
+	} else if [&doc.nodes[node].style.before, &doc.nodes[node].style.after]
+		.into_iter()
+		.flatten()
+		.any(|s| {
+			matches!(s.get(Property::Content), Value::Content(items)
+			if items.iter().any(|item| matches!(item, ContentItem::Attr(attr) if name.is(attr))))
+		}) {
+		// Generated text can read the attribute without an attribute selector.
+		doc.mark_own_style(node);
+		if svg && !metadata {
+			// Geometry can read the same attribute independently of style.
+			doc.mark_paint(node);
+		}
+	} else if metadata {
+		doc.changed(node);
 	} else if presentation_property(tag, name).is_some()
 		|| name.is("marker")
 		|| name.is("overflow")

@@ -2046,6 +2046,69 @@ fn ancestor_state_attribute_and_id_changes_re_match_their_subjects() {
 }
 
 #[test]
+fn attribute_changes_only_restyle_elements_that_can_supply_the_selector_input() {
+	let mut doc = doc_with(
+		":where(.surface) :where(button, [role=button], [role=tab]):where([disabled], \
+		 [aria-busy=true]) .cell { margin-left:3px }
+		 .label::before { content:attr(aria-busy) }",
+	);
+	let body = doc.body();
+	let surface = el(&mut doc, body, Tag::Div, "surface");
+	let row = el(&mut doc, surface, Tag::Div, "");
+	let cell = el(&mut doc, row, Tag::Span, "cell");
+	doc.set_attr(row, "role", "row");
+	for busy in [Some("true"), Some("false"), None] {
+		let work = restyled_by(&mut doc, |doc| match busy {
+			Some(busy) => doc.set_attr(row, "aria-busy", busy),
+			None => doc.remove_attr(row, "aria-busy"),
+		});
+		assert!(work.is_empty(), "a row is neither a button nor a tab: {work:?}");
+	}
+	doc.set_attr(row, "role", "tab");
+	for (busy, left) in [(Some("true"), 3.0), (Some("false"), 0.0), (Some("true"), 3.0), (None, 0.0)]
+	{
+		match busy {
+			Some(busy) => doc.set_attr(row, "aria-busy", busy),
+			None => doc.remove_attr(row, "aria-busy"),
+		}
+		assert_eq!(px(&style(&mut doc, cell), Property::MarginLeft), left);
+	}
+
+	let label = el(&mut doc, body, Tag::Div, "label");
+	doc.set_attr(label, "aria-busy", "idle");
+	restyle(&mut doc);
+	let before = generated(&doc, label, PseudoElement::Before).unwrap();
+	doc.set_attr(label, "aria-busy", "working");
+	restyle(&mut doc);
+	assert_eq!(first_text(&doc, before).as_deref(), Some("working"));
+}
+
+#[test]
+fn attribute_guards_belong_to_the_element_a_relational_argument_tests() {
+	let mut doc = doc_with(
+		".panel:has(> .input:not([aria-invalid=true])) { padding-left:1px }
+		 .output:not(.input[aria-busy=true] + .output) { margin-top:2px }
+		 .output:nth-child(2 of [aria-current]) { margin-left:3px }",
+	);
+	let body = doc.body();
+	let panel = el(&mut doc, body, Tag::Div, "panel");
+	let input = el(&mut doc, panel, Tag::Div, "input");
+	let output = el(&mut doc, panel, Tag::Div, "output");
+	doc.set_attr(output, "aria-current", "true");
+	for (attr, subject, property, off, on) in [
+		("aria-invalid", panel, Property::PaddingLeft, 1.0, 0.0),
+		("aria-busy", output, Property::MarginTop, 2.0, 0.0),
+		("aria-current", output, Property::MarginLeft, 0.0, 3.0),
+	] {
+		assert_eq!(px(&style(&mut doc, subject), property), off, "{attr} initially absent");
+		doc.set_attr(input, attr, "true");
+		assert_eq!(px(&style(&mut doc, subject), property), on, "{attr} set");
+		doc.remove_attr(input, attr);
+		assert_eq!(px(&style(&mut doc, subject), property), off, "{attr} removed");
+	}
+}
+
+#[test]
 fn a_state_on_an_is_compound_is_tested_only_on_elements_meeting_an_alternative() {
 	let mut doc = doc_with(":is(.a,[data-r]):hover{opacity:.5}.x :is(.b,span):hover{opacity:.25}");
 	let body = doc.body();

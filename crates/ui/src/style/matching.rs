@@ -341,6 +341,23 @@ pub(super) enum BucketKey {
 	Attr(Atom),
 }
 
+impl BucketKey {
+	/// Whether `node` could have supplied this bucket in the rule index.
+	fn matches(&self, doc: &Document, node: NodeId) -> bool {
+		let n = &doc.nodes[node];
+		match self {
+			Self::Root => node == doc.root(),
+			Self::Id(want) => with_attribute_text(n.attr(Atom::ID), |v| v == Some(want.as_ref())),
+			Self::Value(name, want) => {
+				with_attribute_text(n.attr(*name), |v| v == Some(want.as_ref()))
+			},
+			Self::Class(c) => n.has_class(*c),
+			Self::Tag(t) => n.tag() == Some(*t),
+			Self::Attr(a) => n.attr(*a).is_some_and(|v| *v != AttrValue::Bool(false)),
+		}
+	}
+}
+
 /// Where the rule index files a selector ([`CompiledSelector::filing`]).
 pub(super) enum Filing {
 	/// Under each key of its subject compound.
@@ -1285,10 +1302,9 @@ pub(super) struct AncestorDeps {
 	/// arguments. These need a style mark on the element whose flag flipped;
 	/// an argument needs one on its anchors instead.
 	state_compounds:     [RelaxedSet; STATES.len()],
-	/// Attribute names any selector tests, on any compound (`id` included):
-	/// changing another attribute of an SVG element cannot change what it
-	/// matches, so [`super::attr_changed`] skips the re-match.
-	pub selector_attrs:  HashSet<Atom>,
+	/// Per tested attribute (`id` included), buckets of the elements whose
+	/// change may flip a selector. None means a test has no independent key.
+	selector_attrs:      HashMap<Atom, Option<SmallVec<[BucketKey; 2]>>>,
 	/// Attribute names with an exact value tested by an ancestor filter.
 	pub bloom_values:    BloomValues,
 	/// Selector prefixes up to a subject or ancestor compound that tests the
@@ -1348,6 +1364,16 @@ impl AncestorDeps {
 	/// Whether some selector tests `class`.
 	pub(super) fn tests_class(&self, class: Atom) -> bool {
 		self.classes.contains(&class)
+	}
+
+	/// Whether a selector could test `name` on this element, regardless of
+	/// its old or new value.
+	pub(super) fn tests_attr(&self, doc: &Document, node: NodeId, name: Atom) -> bool {
+		self.selector_attrs.get(&name).is_some_and(|keys| {
+			keys
+				.as_ref()
+				.is_none_or(|keys| keys.iter().any(|key| key.matches(doc, node)))
+		})
 	}
 
 	/// Whether a state flip on `node` needs a style mark there, apart from
@@ -1966,7 +1992,7 @@ impl CompiledSelector {
 			.iter()
 			.map(|(combinator, compound)| {
 				let compiled = CompiledCompound::new(compound);
-				compiled.record_names(deps);
+				compiled.record_names(&compiled, deps);
 				compiled.record_empty(&Relaxed::default(), &mut deps.empty);
 				compiled.each_state(&Relaxed::default(), &mut |i, source| {
 					deps.state_compounds[i].insert(source);
@@ -2042,8 +2068,8 @@ impl CompiledSelector {
 	pub(super) fn filing(&self) -> (Filing, ElementState, bool) {
 		let mut keys = SmallVec::new();
 		let filing = match &*self.parts {
-			[.., (_, subject)] if subject.buckets(&mut keys) => Filing::Subject(keys),
-			[.., (_, parent), (Combinator::Child, _)] if parent.buckets(&mut keys) => {
+			[.., (_, subject)] if subject.buckets(&mut keys, None) => Filing::Subject(keys),
+			[.., (_, parent), (Combinator::Child, _)] if parent.buckets(&mut keys, None) => {
 				Filing::Parent(keys)
 			},
 			_ => Filing::Universal,
@@ -2340,13 +2366,15 @@ impl CompiledCompound {
 	/// compound matches: its most selective key, `:root`'s, or else the
 	/// buckets of every alternative of an `:is()` they all have (one that can
 	/// match nothing has none). False, leaving `out` as it was, when it may
-	/// match any element.
-	fn buckets(&self, out: &mut SmallVec<[BucketKey; 2]>) -> bool {
-		let value = self
-			.attrs
-			.iter()
-			.find(|(_, a)| a.op == css::AttrOp::Equals && !a.case_insensitive);
-		let key = if let Some(id) = &self.id {
+	/// match any element. For attribute invalidation `except` is the attribute
+	/// being changed: no requirement on its presence or value is stable.
+	fn buckets(&self, out: &mut SmallVec<[BucketKey; 2]>, except: Option<Atom>) -> bool {
+		let value = self.attrs.iter().find(|(name, a)| {
+			Some(*name) != except && a.op == css::AttrOp::Equals && !a.case_insensitive
+		});
+		let key = if let Some(id) = &self.id
+			&& except != Some(Atom::ID)
+		{
 			BucketKey::Id(id.clone())
 		} else if let Some((name, a)) = value {
 			BucketKey::Value(*name, a.value.as_str().into())
@@ -2354,7 +2382,7 @@ impl CompiledCompound {
 			BucketKey::Class(class)
 		} else if let Some(tag) = self.tag {
 			BucketKey::Tag(tag)
-		} else if let Some((name, _)) = self.attrs.first() {
+		} else if let Some((name, _)) = self.attrs.iter().find(|(name, _)| Some(*name) != except) {
 			BucketKey::Attr(*name)
 		} else if self.pseudo.contains(&CompiledPseudo::Root) {
 			BucketKey::Root
@@ -2364,11 +2392,8 @@ impl CompiledCompound {
 					return false;
 				};
 				let start = out.len();
-				let keyed = list
-					.iter()
-					.filter(|alt| !alt.never())
-					.all(|alt| alt.own().buckets(out));
-				if !keyed || out.len() == start {
+				let mut alts = list.iter().filter(|alt| !alt.never()).peekable();
+				if alts.peek().is_none() || !alts.all(|alt| alt.own().buckets(out, except)) {
 					out.truncate(start);
 					return false;
 				}
@@ -2381,32 +2406,43 @@ impl CompiledCompound {
 		true
 	}
 
-	/// Files every class and attribute name tested, including those tested
-	/// only inside `:has()` arguments.
-	fn record_names(&self, deps: &mut AncestorDeps) {
+	/// Files the inputs a change may flip. An alternative's own compound
+	/// tests its host: either's other requirements can rule an element out.
+	/// Context compounds, relative arguments and `of S` filters may test a
+	/// different element and must not require anything of the outer host.
+	fn record_names(&self, host: &Self, deps: &mut AncestorDeps) {
 		deps.classes.extend(self.classes.iter().copied());
-		deps
-			.selector_attrs
-			.extend(self.attrs.iter().map(|(name, _)| *name));
-		if self.id.is_some() {
-			deps.selector_attrs.insert(Atom::ID);
+		let id = self.id.is_some().then_some(Atom::ID);
+		for name in self.attrs.iter().map(|(name, _)| *name).chain(id) {
+			let guards = deps
+				.selector_attrs
+				.entry(name)
+				.or_insert_with(|| Some(SmallVec::new()));
+			if let Some(keys) = guards
+				&& !host.buckets(keys, Some(name))
+				&& (std::ptr::eq(host, self) || !self.buckets(keys, Some(name)))
+			{
+				*guards = None;
+			}
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
-					list
-						.iter()
-						.flat_map(Alternative::compounds)
-						.for_each(|c| c.record_names(deps));
+					for alt in list {
+						for (_, c) in &alt.0[..alt.0.len() - 1] {
+							c.record_names(c, deps);
+						}
+						alt.own().record_names(host, deps);
+					}
 				},
 				CompiledPseudo::Has(list) => {
 					list
 						.iter()
 						.flat_map(Relative::compounds)
-						.for_each(|c| c.record_names(deps));
+						.for_each(|c| c.record_names(c, deps));
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
-					list.iter().for_each(|c| c.record_names(deps));
+					list.iter().for_each(|c| c.record_names(c, deps));
 				},
 				_ => {},
 			}
