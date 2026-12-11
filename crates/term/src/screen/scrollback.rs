@@ -17,12 +17,10 @@
 //! its oldest ones to the scrollback limit (`skip`).
 //!
 //! A page also notes its [`Landmarks`], the lines that anchor surfaces or
-//! carry prompt bars, and snapshots carry them: lines leave through
+//! carry command marks, and snapshots carry them: lines leave through
 //! [`Scrollback::drop_front`] without being unpacked, and a restore finds
-//! what the screen indexes on the side ([`Scrollback::landmarks`]) by
-//! unpacking only the pages with a prompt bar. The exit statuses of those
-//! bars, which packed lines leave out ([`super::pack`]), are among the
-//! landmarks too, and go back on the bars as a page unpacks.
+//! what the screen indexes on the side ([`Scrollback::landmarks`]) without
+//! unpacking cold pages that already have landmarks.
 //!
 //! Sealing a page visits only the pages that need it: those unpacked beyond
 //! the [`OPEN_PAGES`] most recently read and those whose packing is still
@@ -42,9 +40,8 @@ use super::{
 	packer::{Buffer, Packed},
 };
 use crate::{
-	cell::{Cell, Line},
+	cell::{Cell, CommandMark, Line},
 	pb::term as pb,
-	prompt_bar::RowBar,
 	surface::SurfaceId,
 };
 
@@ -62,16 +59,14 @@ const SPARE_PAGES: usize = 8;
 const OPEN_PAGES: usize = 16;
 
 /// The lines of a page that the screen indexes on the side (surface
-/// anchors, prompt bars), by index within the page, ascending: what a page
+/// anchors, command marks), by index within the page, ascending: what a page
 /// tells without being unpacked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Landmarks {
 	/// Lines anchoring a surface, with it.
-	anchors:  Box<[(u8, SurfaceId)]>,
-	/// Lines with a prompt bar above them.
-	bars:     Box<[u8]>,
-	/// Those of them whose command finished, with its exit status.
-	statuses: Box<[(u8, i32)]>,
+	anchors:       Box<[(u8, SurfaceId)]>,
+	/// Lines with a command mark, with its value.
+	command_marks: Box<[(u8, CommandMark)]>,
 }
 
 impl Landmarks {
@@ -79,16 +74,12 @@ impl Landmarks {
 	fn of(lines: &[Line]) -> Self {
 		let at = (0u8..).zip(lines);
 		Self {
-			anchors:  at
+			anchors:       at
 				.clone()
 				.filter_map(|(at, line)| Some((at, line.surface?)))
 				.collect(),
-			bars:     at
-				.clone()
-				.filter_map(|(at, line)| line.bar.as_ref().map(|_| at))
-				.collect(),
-			statuses: at
-				.filter_map(|(at, line)| Some((at, line.bar.as_ref()?.status()?)))
+			command_marks: at
+				.filter_map(|(at, line)| Some((at, line.command_mark()?)))
 				.collect(),
 		}
 	}
@@ -97,16 +88,19 @@ impl Landmarks {
 impl From<&Landmarks> for pb::Landmarks {
 	fn from(l: &Landmarks) -> Self {
 		Self {
-			anchors:  l
+			anchors:       l
 				.anchors
 				.iter()
 				.map(|&(line, key)| pb::landmarks::Anchor { line: line.into(), surface: key.get() })
 				.collect(),
-			bars:     l.bars.iter().copied().map(u32::from).collect(),
-			statuses: l
-				.statuses
+			command_marks: l
+				.command_marks
 				.iter()
-				.map(|&(line, status)| pb::BarStatus { line: line.into(), status })
+				.map(|&(line, mark)| pb::landmarks::CommandMark {
+					line:        line.into(),
+					status:      mark.status,
+					duration_ms: mark.duration_ms,
+				})
 				.collect(),
 		}
 	}
@@ -115,8 +109,8 @@ impl From<&Landmarks> for pb::Landmarks {
 impl TryFrom<pb::Landmarks> for Landmarks {
 	type Error = Corrupt;
 
-	/// Refuses a line past the page, lines out of order, a surface handle of
-	/// 0 and a status for a line without a bar.
+	/// Refuses a line past the page, lines out of order, or a surface handle of
+	/// 0.
 	fn try_from(m: pb::Landmarks) -> Result<Self, Corrupt> {
 		let line = |v: u32| {
 			u8::try_from(v)
@@ -129,33 +123,32 @@ impl TryFrom<pb::Landmarks> for Landmarks {
 			.into_iter()
 			.map(|a| Ok((line(a.line)?, SurfaceId::new(a.surface).ok_or(Corrupt)?)))
 			.collect::<Result<_, Corrupt>>()?;
-		let bars: Box<[u8]> = m.bars.into_iter().map(line).collect::<Result<_, _>>()?;
-		let statuses: Box<[(u8, i32)]> = m
-			.statuses
+		let command_marks: Box<[(u8, CommandMark)]> = m
+			.command_marks
 			.into_iter()
-			.map(|s| Ok((line(s.line)?, s.status)))
+			.map(|cm| {
+				Ok((line(cm.line)?, CommandMark {
+					status:      cm.status,
+					duration_ms: cm.duration_ms,
+				}))
+			})
 			.collect::<Result<_, Corrupt>>()?;
-		let ascending = anchors.is_sorted_by(|a, b| a.0 < b.0)
-			&& bars.is_sorted_by(|a, b| a < b)
-			&& statuses.is_sorted_by(|a, b| a.0 < b.0);
-		if !ascending
-			|| statuses
-				.iter()
-				.any(|(at, _)| bars.binary_search(at).is_err())
-		{
+		let ascending =
+			anchors.is_sorted_by(|a, b| a.0 < b.0) && command_marks.is_sorted_by(|a, b| a.0 < b.0);
+		if !ascending {
 			return Err(Corrupt);
 		}
-		Ok(Self { anchors, bars, statuses })
+		Ok(Self { anchors, command_marks })
 	}
 }
 
 /// What a line holds that the screen indexes on the side, as
 /// [`Scrollback::landmarks`] reports it.
-pub(crate) enum Landmark<'a> {
+pub(crate) enum Landmark {
 	/// The line anchors this surface.
 	Anchor(SurfaceId),
-	/// This prompt bar is drawn above the line.
-	Bar(&'a RowBar),
+	/// This command mark is attached to the line.
+	CommandMark(CommandMark),
 }
 
 /// A cold page.
@@ -196,8 +189,7 @@ impl Page {
 		self.lines.get_or_init(|| self.unpack())
 	}
 
-	/// The packed lines, decoded, with the exit statuses their landmarks
-	/// keep for their bars (blank lines for a page that does not unpack).
+	/// The packed lines, decoded (blank lines for a page that does not unpack).
 	fn unpack(&self) -> Vec<Line> {
 		let _span = tracing::trace_span!("scrollback_unpack").entered();
 		self
@@ -210,23 +202,11 @@ impl Page {
 						tracing::warn!(error = %e, "cannot decompress scrollback page");
 					})
 					.ok()?;
-				let mut lines = pack::decode_lines(&raw)
+				pack::decode_lines(&raw)
 					.inspect_err(|e| {
 						tracing::warn!(error = %e, "cannot decode scrollback page");
 					})
-					.ok()?;
-				let statuses = self.landmarks.iter().flat_map(|known| {
-					known
-						.statuses
-						.iter()
-						.map(|&(at, status)| (usize::from(at), status))
-				});
-				pack::set_bar_statuses(&mut lines, statuses)
-					.inspect_err(|e| {
-						tracing::warn!(error = %e, "scrollback page statuses miss its bars");
-					})
-					.ok()?;
-				Some(lines)
+					.ok()
 			})
 			.filter(|lines| {
 				if lines.len() != PAGE {
@@ -293,14 +273,6 @@ const fn field_len(value: usize) -> usize {
 /// The encoded bytes of a `bytes` value of `len`: its length prefix too.
 const fn bytes_len(len: usize) -> usize {
 	encoded_len_varint(len as u64) + len
-}
-
-/// The encoded bytes of a repeated `BarStatus` field holding `statuses`.
-fn statuses_len(statuses: &[pb::BarStatus]) -> usize {
-	statuses
-		.iter()
-		.map(|s| field_len(bytes_len(s.encoded_len())))
-		.sum()
 }
 
 /// Notes the page `name` as the most recently read of the unpacked `open`
@@ -622,18 +594,17 @@ impl Scrollback {
 	}
 
 	/// Calls `f` with the index of every line anchoring a surface or carrying
-	/// a prompt bar, and which, oldest first: what a restore indexes on the
-	/// side. A cold page is decoded for it (and for it only, when not
-	/// unpacked already) when it has a bar, whose value only its lines hold,
-	/// or when its landmarks are unknown, which it learns on the way.
-	pub(crate) fn landmarks(&mut self, mut f: impl FnMut(usize, Landmark<'_>)) {
+	/// a command mark, and which, oldest first: what a restore indexes on the
+	/// side. A cold page is decoded only when its landmarks are unknown, which
+	/// it learns on the way.
+	pub(crate) fn landmarks(&mut self, mut f: impl FnMut(usize, Landmark)) {
 		/// Reports `line`'s landmarks as line `index`'s.
-		fn report(f: &mut impl FnMut(usize, Landmark<'_>), index: usize, line: &Line) {
+		fn report(f: &mut impl FnMut(usize, Landmark), index: usize, line: &Line) {
 			if let Some(key) = line.surface {
 				f(index, Landmark::Anchor(key));
 			}
-			if let Some(bar) = &line.bar {
-				f(index, Landmark::Bar(bar));
+			if let Some(mark) = line.command_mark() {
+				f(index, Landmark::CommandMark(mark));
 			}
 		}
 		let skip = self.skip;
@@ -642,12 +613,32 @@ impl Scrollback {
 			let index = |at: usize| i * PAGE + at - skip;
 			if page.lines.get().is_none()
 				&& let Some(known) = &page.landmarks
-				&& known.bars.is_empty()
 			{
-				for &(at, key) in &known.anchors {
-					let at = usize::from(at);
-					if at >= from {
-						f(index(at), Landmark::Anchor(key));
+				// Merge anchors and command marks in ascending line order.
+				let (mut ai, mut ci) = (0, 0);
+				while ai < known.anchors.len() || ci < known.command_marks.len() {
+					let next_a = known.anchors.get(ai).map(|&(at, _)| usize::from(at));
+					let next_c = known.command_marks.get(ci).map(|&(at, _)| usize::from(at));
+					match (next_a, next_c) {
+						(Some(a), Some(c)) if a <= c => {
+							if a >= from {
+								f(index(a), Landmark::Anchor(known.anchors[ai].1));
+							}
+							ai += 1;
+						},
+						(Some(a), None) => {
+							if a >= from {
+								f(index(a), Landmark::Anchor(known.anchors[ai].1));
+							}
+							ai += 1;
+						},
+						(_, Some(c)) => {
+							if c >= from {
+								f(index(c), Landmark::CommandMark(known.command_marks[ci].1));
+							}
+							ci += 1;
+						},
+						(None, None) => break,
 					}
 				}
 				continue;
@@ -807,7 +798,6 @@ impl Scrollback {
 			hot_lines: wire_size(self.hot.len()),
 			hot: pack::pack_lines(&self.hot).into_vec(),
 			landmarks,
-			hot_statuses: pack::bar_statuses(&self.hot),
 		}
 	}
 
@@ -818,11 +808,9 @@ impl Scrollback {
 	/// tail is written even when it alone is over `cap`.
 	pub(crate) fn save_within(&self, cap: usize) -> pb::History {
 		let hot = pack::pack_lines(&self.hot).into_vec();
-		let hot_statuses = pack::bar_statuses(&self.hot);
 		let fixed = field_len(encoded_len_varint(u64::from(wire_size(self.skip))))
 			+ field_len(encoded_len_varint(u64::from(wire_size(self.hot.len()))))
-			+ field_len(bytes_len(hot.len()))
-			+ statuses_len(&hot_statuses);
+			+ field_len(bytes_len(hot.len()));
 		let mut left = cap.saturating_sub(fixed);
 		let (mut pages, mut landmarks) = (Vec::new(), Vec::new());
 		for page in self.pages.iter().rev() {
@@ -848,7 +836,6 @@ impl Scrollback {
 			hot_lines: wire_size(self.hot.len()),
 			hot,
 			landmarks,
-			hot_statuses,
 		}
 	}
 
@@ -877,11 +864,9 @@ impl Scrollback {
 		};
 		let tail_from = end - tail.len();
 		let hot = pack::pack_lines(tail.iter().copied()).into_vec();
-		let hot_statuses = pack::bar_statuses(tail.iter().copied());
 		let fixed = field_len(encoded_len_varint(u64::from(wire_size(self.skip))))
 			+ field_len(encoded_len_varint(u64::from(wire_size(tail.len()))))
-			+ field_len(bytes_len(hot.len()))
-			+ statuses_len(&hot_statuses);
+			+ field_len(bytes_len(hot.len()));
 		let mut left = cap.saturating_sub(fixed);
 		let (mut pages, mut landmarks) = (Vec::new(), Vec::new());
 		while first > 0 {
@@ -914,7 +899,6 @@ impl Scrollback {
 			hot_lines: wire_size(tail.len()),
 			hot,
 			landmarks,
-			hot_statuses,
 		};
 		(history, start)
 	}
@@ -924,10 +908,9 @@ impl Scrollback {
 	/// landmarks learn theirs in [`Scrollback::landmarks`].
 	///
 	/// # Errors
-	/// When the hot tail does not unpack or its statuses name a line without
-	/// a bar, `skip` is past the first page, or the landmarks are not one per
-	/// page or name lines out of order, past the page, a surface handle of 0
-	/// or a status for a line without a bar.
+	/// When the hot tail does not unpack, `skip` is past the first page, or
+	/// the landmarks are not one per page or name lines out of order, past the
+	/// page, or a surface handle of 0.
 	pub(crate) fn restore(history: pb::History) -> Result<Self, Corrupt> {
 		let skip = usize::try_from(history.skip).map_err(|_| Corrupt)?;
 		let count = history.pages.len();
@@ -947,11 +930,10 @@ impl Scrollback {
 				Ok(Page { packed, lines: OnceCell::new(), landmarks })
 			})
 			.collect::<Result<_, Corrupt>>()?;
-		let mut hot = pack::unpack_lines(&history.hot)?;
+		let hot = pack::unpack_lines(&history.hot)?;
 		if hot.len() != usize::try_from(history.hot_lines).map_err(|_| Corrupt)? {
 			return Err(Corrupt);
 		}
-		pack::set_bar_statuses(&mut hot, pack::status_pairs(&history.hot_statuses))?;
 		let skip = if count == 0 { 0 } else { skip };
 		let mut out = Self { pages, skip, ..Self::new() };
 		for line in hot {
@@ -1051,7 +1033,7 @@ impl Scrollback {
 			let Some(known) = &self.pages[safe].landmarks else {
 				break;
 			};
-			if !known.anchors.is_empty() || !known.bars.is_empty() {
+			if !known.anchors.is_empty() || !known.command_marks.is_empty() {
 				break;
 			}
 			safe += 1;
@@ -1110,13 +1092,8 @@ impl Scrollback {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
-
 	use super::*;
-	use crate::{
-		cell::{Color, Pen},
-		prompt_bar::{BarState, PromptBar},
-	};
+	use crate::cell::{Color, Pen};
 
 	/// A one-cell line reading `n`'s last digit.
 	fn line(n: usize) -> Line {
@@ -1277,13 +1254,13 @@ mod tests {
 	}
 
 	/// What [`Scrollback::landmarks`] reports: each line index with the
-	/// surface it anchors, or `None` for a prompt bar.
+	/// surface it anchors, or `None` for a command mark.
 	fn landmarks(sb: &mut Scrollback) -> Vec<(usize, Option<SurfaceId>)> {
 		let mut out = Vec::new();
 		sb.landmarks(|at, mark| {
 			out.push((at, match mark {
 				Landmark::Anchor(key) => Some(key),
-				Landmark::Bar(_) => None,
+				Landmark::CommandMark(_) => None,
 			}));
 		});
 		out
@@ -1296,26 +1273,24 @@ mod tests {
 			.enumerate()
 			.flat_map(|(at, l)| {
 				let anchor = l.surface.map(|key| (at, Some(key)));
-				anchor.into_iter().chain(l.bar.map(|_| (at, None)))
+				anchor
+					.into_iter()
+					.chain(l.command_mark().map(|_| (at, None)))
 			})
 			.collect()
 	}
 
 	/// Four cold pages and a hot tail of lines anchoring surfaces (every
 	/// line `n` with `n % 50 == 7`, its surface numbered `n`) and two
-	/// prompt bars (one on the third page, one in the tail), the oldest ten
+	/// command marks (one on the third page, one in the tail), the oldest ten
 	/// lines dropped.
 	fn landmarked() -> Scrollback {
-		let mut bar = RowBar::new(
-			Arc::new(PromptBar::from_json(r#"{"v":1}"#).expect("a bar")),
-			BarState::Collapsed,
-		);
-		bar.set_status(1);
+		let mark = CommandMark { status: Some(1), duration_ms: Some(250) };
 		let mut sb = Scrollback::new();
 		for n in 0..(PAGE * 5) {
 			let mut l = line(n);
 			l.surface = SurfaceId::new(u32::try_from(n).unwrap_or(1)).filter(|_| n % 50 == 7);
-			l.bar = (n == PAGE * 2 + 9 || n == PAGE * 4 + 1).then(|| bar.clone());
+			l.set_command_mark((n == PAGE * 2 + 9 || n == PAGE * 4 + 1).then_some(mark));
 			sb.push_back(l);
 		}
 		for _ in 0..10 {
@@ -1325,28 +1300,23 @@ mod tests {
 	}
 
 	#[test]
-	fn landmarks_come_through_snapshots_without_unpacking_pages_without_bars() {
+	fn landmarks_come_through_snapshots_without_unpacking_pages() {
 		let mut sb = landmarked();
 		let expected = landmarks_of_lines(&sb);
-		assert!(expected.contains(&(PAGE * 2 - 1, None)), "a cold bar");
+		assert!(expected.contains(&(PAGE * 2 - 1, None)), "a cold command mark");
 		let saved = sb.save();
 		// An older writer's snapshot: the pages are unpacked to find them.
 		let mut older = saved.clone();
 		older.landmarks.clear();
-		// The second page has anchors and no bar, so restoring never reads
-		// its bytes.
+		// The second page has landmarks already, so restoring never reads its
+		// bytes.
 		let mut garbled = saved.clone();
 		garbled.pages[1] = vec![0xff; 8];
 		let mut older = Scrollback::restore(older).expect("restores");
 		for s in [&mut sb, &mut older, &mut Scrollback::restore(garbled).expect("restores")] {
 			assert_eq!(landmarks(s), expected);
 		}
-		// All but the bars' exit statuses, which it never had.
-		let mut learned = saved.landmarks.clone();
-		for marks in &mut learned {
-			marks.statuses.clear();
-		}
-		assert_eq!(older.save().landmarks, learned, "an older snapshot's pages learn them");
+		assert_eq!(older.save().landmarks, saved.landmarks, "an older snapshot's pages learn them");
 		// Whole pages kept (here all but the oldest) keep theirs.
 		let mut part =
 			Scrollback::restore(sb.save_within(saved.encoded_len() - 1)).expect("restores");
@@ -1376,7 +1346,13 @@ mod tests {
 		let mut short = saved.clone();
 		short.landmarks.pop();
 		let mut past = saved.clone();
-		past.landmarks[0].bars.push(wire_size(PAGE));
+		past.landmarks[0]
+			.command_marks
+			.push(pb::landmarks::CommandMark {
+				line:        wire_size(PAGE),
+				status:      Some(0),
+				duration_ms: None,
+			});
 		let mut unordered = saved.clone();
 		unordered.landmarks[0].anchors.reverse();
 		let mut unnamed = saved;

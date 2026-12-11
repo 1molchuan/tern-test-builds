@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle};
+use stencil_term::ClipboardPolicy;
 use stencil_termview::{Pointer, Scrollbar as GridScrollbar};
 use stencil_window::grammar::Grammar;
 
@@ -304,55 +304,13 @@ pub enum AgentPlacement {
 	NewTab,
 }
 
-/// Every element a [`Settings::prompt_parts`] layout may list: the
+/// Every element a [`Settings::prompt_layout`] may list: the
 /// names of Tern's prompt segments, in the designer's order.
 pub fn prompt_segment_names() -> Vec<&'static str> {
 	stencil_prompt::Engine::catalog()
 		.iter()
 		.map(|segment| segment.name())
 		.collect()
-}
-
-/// A prompt style's label for the picker and the palette.
-pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
-	match style {
-		PromptStyle::Imported => "Your p10k config",
-		PromptStyle::Tern => "Tern",
-		PromptStyle::Lean => "Lean",
-		PromptStyle::Classic => "Classic",
-		PromptStyle::Rainbow => "Rainbow",
-		PromptStyle::Pure => "Pure",
-		PromptStyle::Starship => "Starship",
-		PromptStyle::Spaceship => "Spaceship",
-		PromptStyle::Robbyrussell => "Robby Russell",
-		PromptStyle::Agnoster => "Agnoster",
-		PromptStyle::Catppuccin => "Catppuccin Powerline",
-		PromptStyle::Gruvbox => "Gruvbox Rainbow",
-		PromptStyle::Pastel => "Pastel Powerline",
-		PromptStyle::Tokyonight => "Tokyo Night",
-	}
-}
-
-/// The prompt style name in the active locale.
-pub fn localized_prompt_style_label(style: PromptStyle) -> std::borrow::Cow<'static, str> {
-	match style {
-		PromptStyle::Imported => stencil_i18n::tr!("core.settings_prompt_style.your_p10k_config"),
-		PromptStyle::Tern => stencil_i18n::tr!("core.settings_prompt_style.tern"),
-		PromptStyle::Lean => stencil_i18n::tr!("core.settings_prompt_style.lean"),
-		PromptStyle::Classic => stencil_i18n::tr!("core.settings_prompt_style.classic"),
-		PromptStyle::Rainbow => stencil_i18n::tr!("core.settings_prompt_style.rainbow"),
-		PromptStyle::Pure => stencil_i18n::tr!("core.settings_prompt_style.pure"),
-		PromptStyle::Starship => stencil_i18n::tr!("core.settings_prompt_style.starship"),
-		PromptStyle::Spaceship => stencil_i18n::tr!("core.settings_prompt_style.spaceship"),
-		PromptStyle::Robbyrussell => stencil_i18n::tr!("core.settings_prompt_style.robby_russell"),
-		PromptStyle::Agnoster => stencil_i18n::tr!("core.settings_prompt_style.agnoster"),
-		PromptStyle::Catppuccin => {
-			stencil_i18n::tr!("core.settings_prompt_style.catppuccin_powerline")
-		},
-		PromptStyle::Gruvbox => stencil_i18n::tr!("core.settings_prompt_style.gruvbox_rainbow"),
-		PromptStyle::Pastel => stencil_i18n::tr!("core.settings_prompt_style.pastel_powerline"),
-		PromptStyle::Tokyonight => stencil_i18n::tr!("core.settings_prompt_style.tokyo_night"),
-	}
 }
 
 impl Settings {
@@ -380,18 +338,6 @@ impl Settings {
 	/// home ([`start_folder_in`]).
 	pub fn start_folder_dir(&self) -> PathBuf {
 		start_folder_in(&self.start_folder, &crate::session::home_dir())
-	}
-
-	/// The native prompt style new shells start with; `None` when
-	/// [`Settings::native_prompt`] is off.
-	pub fn prompt(&self) -> Option<PromptStyle> {
-		self.native_prompt.then_some(self.prompt_style)
-	}
-
-	/// How native prompt bars look: [`Settings::prompt_style`] with
-	/// [`Settings::prompt_parts`] (what every pane's daemon is told).
-	pub fn prompt_config(&self) -> PromptConfig {
-		PromptConfig { style: self.prompt_style, parts: self.prompt_parts.clone() }
 	}
 
 	/// What programs may do with the clipboard: write it unless

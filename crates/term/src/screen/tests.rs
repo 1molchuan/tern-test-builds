@@ -188,14 +188,11 @@ fn erase_line_and_display() {
 
 #[test]
 fn whole_line_el_preserves_the_prompt_and_tabs_over_erased_text() {
-	let mut s =
-		screen(12, 2, "\x1b_npp;p;{\"v\":1,\"left\":[]}\x1b\\\x1b]133;A\x07\x1b[32m1234567890123");
-	let bar = s.grid[0].bar.clone().expect("bar anchored at the prompt");
+	let mut s = screen(12, 2, "\x1b]133;A\x07\x1b[32m1234567890123");
 	assert!(s.grid[0].wrapped);
 	s.select((0, 1), (0, 2));
 	s.feed(b"\x1b[H\x1b[m\x1b[2K\tX");
 	let row = &s.grid[0];
-	assert_eq!(row.bar.as_ref(), Some(&bar));
 	assert_eq!(row.prompt, Prompt::Start);
 	assert!(!row.wrapped);
 	assert!(s.selection_text().is_none());
@@ -203,6 +200,33 @@ fn whole_line_el_preserves_the_prompt_and_tabs_over_erased_text() {
 	assert_eq!(&row.cells()[..8], &[space; 8]);
 	assert_eq!(row.cell(8).ch(), 'X');
 	assert_eq!(&row.cells()[9..], &[Cell::BLANK; 3]);
+}
+
+#[test]
+fn osc133_command_marks_record_status_and_duration_across_grid_and_scrollback() {
+	let mut s = Screen::with_config(20, 3, Config { scrollback_lines: 50, ..Config::default() });
+	// First command: fails with exit status 42, scrolls into history.
+	s.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07");
+	assert_eq!(s.row_command_mark(0), Some(CommandMark { status: None, duration_ms: None }));
+	assert_eq!(s.command_marks().collect::<Vec<_>>(), vec![(0, CommandMark {
+		status:      None,
+		duration_ms: None,
+	})]);
+	s.feed(b"err1\r\nerr2\r\nerr3\r\nerr4\r\n\x1b]133;D;42\x07");
+	// Prompt row scrolled into history; command_marks still holds its status +
+	// duration.
+	let marks: Vec<_> = s.command_marks().collect();
+	assert_eq!(marks.len(), 1);
+	assert!(marks[0].0 < 0, "scrolled into history: {marks:?}");
+	assert_eq!(marks[0].1.status, Some(42));
+	assert!(marks[0].1.duration_ms.is_some());
+	// Second command on the active grid: succeeds with 0.
+	s.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ok\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
+	let marks: Vec<_> = s.command_marks().collect();
+	assert_eq!(marks.len(), 2);
+	assert_eq!(marks[0].1.status, Some(42));
+	assert_eq!(marks[1].1.status, Some(0));
+	assert!(marks[1].0 >= 0, "second command on grid: {marks:?}");
 }
 
 #[test]

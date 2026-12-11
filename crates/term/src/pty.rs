@@ -86,10 +86,6 @@ use crate::{Config, TermProgram, shell, terminfo};
 /// kitty gives up on it and clears the mode.
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long a bar predicted for the next prompt (an Enter on an empty native
-/// prompt) waits for that prompt before the bar it superseded is put back.
-const PREDICTION_TIMEOUT: Duration = Duration::from_secs(1);
-
 /// Why a terminal could not start.
 #[cfg(native)]
 #[derive(Debug, thiserror::Error)]
@@ -130,17 +126,8 @@ pub enum ShellIntegration {
 	Disabled,
 	/// Install the scripts and set `KITTY_SHELL_INTEGRATION` to these flags
 	/// (`enabled`, `no-cursor`, `no-title`, `no-cwd`, `no-prompt-mark`,
-	/// `no-ssh`, `native-prompt=<style>`).
+	/// `no-bridge`, `wsl`). Disabling prompt marks also disables the bridge.
 	Flags(String),
-	/// [`Self::Enabled`], and the shell hands its prompt to the terminal in
-	/// this style (flag `native-prompt=<style>`): it sends the prompt's
-	/// information line as [`crate::PromptBar`]s. A preset applies to every
-	/// zsh, bash, fish, nushell and PowerShell, which also get
-	/// `TERN_PROMPT_COLUMNS` (the preset's
-	/// [`crate::PromptConfig::prompt_columns`]);
-	/// [`crate::PromptStyle::Imported`] applies only where zsh runs
-	/// powerlevel10k.
-	NativePrompt(crate::PromptStyle),
 }
 
 #[cfg(native)]
@@ -151,7 +138,6 @@ impl ShellIntegration {
 			Self::Enabled => Cow::Borrowed("enabled"),
 			Self::Disabled => Cow::Borrowed("disabled"),
 			Self::Flags(flags) => Cow::Borrowed(flags),
-			Self::NativePrompt(style) => Cow::Owned(format!("enabled native-prompt={}", style.name())),
 		}
 	}
 }
@@ -671,9 +657,6 @@ pub struct Terminal {
 	/// The held synchronized update ([`Screen::held_frame`]) and when the
 	/// pump first saw it, for [`SYNC_TIMEOUT`].
 	held_update:     Option<(u64, Instant)>,
-	/// When the screen predicted the next prompt's bar (an Enter on an empty
-	/// prompt) and still waits for that prompt.
-	predicted_at:    Option<Instant>,
 	/// When a command lens's native view may show the output that arrived
 	/// within its last tick ([`Screen::lens_wait`]).
 	lens_at:         Option<Instant>,
@@ -684,18 +667,6 @@ pub struct Terminal {
 	/// typed input answers it instead of reaching the program.
 	#[cfg(unix)]
 	asking:          Option<crate::kitten::Ask>,
-	/// Input typed for the shell's first prompt, oldest first, held back
-	/// until that prompt takes input ([`Terminal::expect_prompt`]).
-	held:            Option<Vec<Held>>,
-}
-
-/// Input held back for a shell's first prompt ([`Terminal::expect_prompt`]).
-enum Held {
-	/// Typed bytes.
-	Keys(Vec<u8>),
-	/// A paste ([`Terminal::paste`]): its text and the clipboard's other
-	/// flavors.
-	Paste(String, Vec<(String, Vec<u8>)>),
 }
 
 impl std::fmt::Debug for Terminal {
@@ -857,10 +828,6 @@ impl Terminal {
 		if let Some(token) = resume_token {
 			screen.set_resume_token(token);
 		}
-		// A preset's bars are Tern's to draw, in its style.
-		if let ShellIntegration::NativePrompt(style) = shell_integration {
-			screen.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
-		}
 		Ok(Self {
 			backend:             Backend::Pty(local),
 			state:               parse::Lease::new(screen),
@@ -869,12 +836,10 @@ impl Terminal {
 			held_button:         None,
 			focus:               None,
 			held_update:         None,
-			predicted_at:        None,
 			lens_at:             None,
 			untold:              false,
 			#[cfg(unix)]
 			asking:              None,
-			held:                None,
 		})
 	}
 
@@ -909,11 +874,9 @@ impl Terminal {
 			held_button: None,
 			focus: None,
 			held_update: None,
-			predicted_at: None,
 			lens_at: None,
 			untold: false,
 			asking: None,
-			held: None,
 		})
 	}
 
@@ -936,71 +899,10 @@ impl Terminal {
 			held_button:         None,
 			focus:               None,
 			held_update:         None,
-			predicted_at:        None,
 			lens_at:             None,
 			untold:              false,
 			#[cfg(unix)]
 			asking:              None,
-			held:                None,
-		}
-	}
-
-	/// Takes the program for a shell about to draw its first prompt, on a
-	/// screen showing nothing yet: input typed before that prompt takes it
-	/// is held back, and the screen draws the prompt it predicts on the
-	/// cursor's row with that input in it (a preset native prompt's bar
-	/// included), until the shell's input starts (`OSC 133;B`) and gets what
-	/// was held. Sent sooner, it would reach a pseudoterminal that still
-	/// echoes input itself, above where the prompt goes (zsh marks such a
-	/// partial line with an inverse `%` and starts its prompt below it).
-	/// Output that rules the prompt out there (text on or below the cursor's
-	/// row, the cursor off a row's start, the alternate screen) sends what
-	/// was held at once, as does a startup file asking a question. ^C
-	/// discards what was typed, as at a prompt; with nothing typed it reaches
-	/// the program, interrupting a startup that hangs. Nothing happens on a
-	/// screen that shows anything from the cursor on, or a prompt.
-	pub fn expect_prompt(&mut self) {
-		if self.held.is_none() && self.state.screen_mut().expect_prompt() {
-			self.held = Some(Vec::new());
-		}
-	}
-
-	/// Holds `bytes`, typed for the shell's first prompt, until that prompt
-	/// takes input ([`Self::expect_prompt`]); false when they go now.
-	fn hold(&mut self, bytes: &[u8]) -> bool {
-		let Some(held) = &mut self.held else {
-			return false;
-		};
-		if bytes == b"\x03" {
-			if held.is_empty() {
-				return false;
-			}
-			held.clear();
-			self.state.screen_mut().ahead_discard();
-			return true;
-		}
-		match held.last_mut() {
-			Some(Held::Keys(keys)) => keys.extend_from_slice(bytes),
-			_ => held.push(Held::Keys(bytes.to_vec())),
-		}
-		let screen = self.state.screen_mut();
-		screen.ahead_type(bytes);
-		screen.prompt_bar_keys(bytes);
-		true
-	}
-
-	/// Output was parsed: sends the input held for the shell's first prompt
-	/// once the screen no longer waits for that prompt to take it (its
-	/// input started, or output ruled it out).
-	fn release_held(&mut self) {
-		if self.state.screen_mut().ahead_output() {
-			return;
-		}
-		for input in self.held.take().unwrap_or_default() {
-			match input {
-				Held::Keys(bytes) => self.send(&bytes),
-				Held::Paste(text, flavors) => self.paste(&text, flavors),
-			}
 		}
 	}
 
@@ -1126,16 +1028,14 @@ impl Terminal {
 		}
 	}
 
-	/// When the held synchronized update times out, a predicted prompt's
-	/// bar does ([`Screen::prompt_bar_predicted`]), or a command lens's
+	/// When the held synchronized update times out or a command lens's
 	/// native view may catch up with output that then paused (a prompt
 	/// waiting for input), so the host can wake and call [`Terminal::pump`]
 	/// then; None when nothing waits.
 	#[must_use]
 	pub fn sync_deadline(&self) -> Option<Instant> {
 		let sync = self.held_update.map(|(_, start)| start + SYNC_TIMEOUT);
-		let predicted = self.predicted_at.map(|at| at + PREDICTION_TIMEOUT);
-		sync.into_iter().chain(predicted).chain(self.lens_at).min()
+		sync.into_iter().chain(self.lens_at).min()
 	}
 
 	/// [`Terminal::pump`], copying the parsed output to `tee` when given.
@@ -1172,31 +1072,12 @@ impl Terminal {
 		}
 		self.flush_replies();
 		self.answer_kittens();
-		if changed {
-			self.release_held();
-		}
 		// A lens view the tick held back shows though no more output comes.
 		changed |= self.state.screen_mut().lens_fed();
 		self.lens_at = self
 			.screen()
 			.lens_wait()
 			.map(|ms| Instant::now() + Duration::from_millis(ms));
-		// A predicted prompt that doesn't come in time isn't coming: the bar
-		// it superseded is live again.
-		if self.screen().prompt_bar_predicted() {
-			let now = Instant::now();
-			match self.predicted_at {
-				Some(at) if now.duration_since(at) >= PREDICTION_TIMEOUT => {
-					self.state.screen_mut().cancel_prompt_bar_prediction();
-					self.predicted_at = None;
-					changed = true;
-				},
-				Some(_) => {},
-				None => self.predicted_at = Some(now),
-			}
-		} else {
-			self.predicted_at = None;
-		}
 		match self.screen().held_frame() {
 			Some(frame) => {
 				let now = Instant::now();
@@ -1228,12 +1109,6 @@ impl Terminal {
 		if self.answer_question(bytes) {
 			return;
 		}
-		if self.hold(bytes) {
-			return;
-		}
-		// An Enter on an empty native prompt shows the next prompt's bar as
-		// soon as the shell accepts it.
-		self.state.screen_mut().prompt_bar_keys(bytes);
 		self.send(bytes);
 	}
 
@@ -1250,16 +1125,6 @@ impl Terminal {
 	/// the flavors are dropped. A remote terminal hands the paste to the far
 	/// end ([`Link::paste`]).
 	pub fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
-		self.state.screen_mut().prompt_bar_keys(b"");
-		// Pasted for the first prompt: pasted into it once it takes input,
-		// bracketed as it asks then.
-		if let Some(held) = &mut self.held {
-			held.push(Held::Paste(text.to_owned(), flavors));
-			let screen = self.state.screen_mut();
-			screen.scroll_display(i32::MIN);
-			screen.ahead_type(text.as_bytes());
-			return;
-		}
 		#[cfg_attr(
 			wasm,
 			expect(irrefutable_let_patterns, reason = "every terminal is remote on the web")
@@ -1622,11 +1487,6 @@ impl Terminal {
 			{
 				tracing::debug!(status, "remote terminal exited");
 			}
-			// No prompt comes from a program that exited.
-			if self.status.is_some() {
-				self.held = None;
-				self.state.screen_mut().ahead_end();
-			}
 		}
 		let status = self.status?;
 		match &self.backend {
@@ -1641,10 +1501,13 @@ impl Terminal {
 		self.screen().title()
 	}
 
-	/// Whether the program waits for a password: its pseudoterminal is in a
-	/// mode only password reads use ([`reads_password`]), or a `kitten ssh`
-	/// askpass asks for a hidden answer on the screen. A remote terminal asks
-	/// its far end ([`Link::password_input`]).
+	/// Whether the program waits for a password, from its pseudoterminal's
+	/// modes ([`reads_password`]) or a hidden `kitten ssh` askpass question.
+	/// A remote terminal asks its far end ([`Link::password_input`]).
+	///
+	/// The shell bridge also reads whole lines without echo. Exclude only
+	/// its idle read: `OSC 133;C` clears [`Screen::bridge_ready`] before
+	/// the command runs, so `sudo` and `ssh` prompts still count.
 	///
 	/// A heuristic, polled (nothing signals a termios change): a program
 	/// reading a password in raw mode looks like any full-screen program and
@@ -1658,7 +1521,8 @@ impl Terminal {
 					.asking
 					.as_ref()
 					.is_some_and(|ask| ask.hidden() && ask.waiting())
-					|| local.termios().is_some_and(|attrs| reads_password(&attrs))
+					|| (!self.screen().bridge_ready()
+						&& local.termios().is_some_and(|attrs| reads_password(&attrs)))
 			},
 			#[cfg(windows)]
 			Backend::Pty(_) => false,
@@ -1970,11 +1834,6 @@ impl Terminal {
 	}
 }
 
-/// The variable that tells the shell how many blank columns a native
-/// prompt takes ([`crate::PromptConfig::prompt_columns`]).
-#[cfg(native)]
-const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
-
 /// Adds the terminal's variables to the child's native environment.
 ///
 /// kitty's set is the terminal name and its generated terminfo entry, a
@@ -1985,8 +1844,7 @@ const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
 /// names itself (`Config::term_program`) adds `TERM_PROGRAM` and
 /// `TERM_PROGRAM_VERSION`. The starting variables matter: `shell::inject`
 /// reads `HOME`, `ZDOTDIR` and `XDG_DATA_DIRS` to decide how to reach each
-/// shell, and a preset native prompt adds `TERN_PROMPT_COLUMNS`
-/// (`TERN_PROMPT_FILE` and `TERN_PROMPT_ENV` are never inherited either).
+/// shell (`TERN_PROMPT_FILE` and `TERN_PROMPT_ENV` are never inherited).
 #[cfg(native)]
 fn child_env(
 	env: &mut Env,
@@ -2006,26 +1864,17 @@ fn child_env(
 	env.set("KITTY_WINDOW_ID", next_window_id().to_string());
 	env.set("KITTY_PID", std::process::id().to_string());
 	env.set("KITTY_SHELL_INTEGRATION", shell_integration.flags().as_ref());
-	// The blank columns a preset's prompt takes, a pane's prompt control file
-	// and engine environment, and any outer terminal's OSC 7577 resume token
-	// or one-time resume file. Never inherited.
+	// A pane's prompt control file and engine environment, and any outer
+	// terminal's OSC 7577 resume token or one-time resume file. Never
+	// inherited.
 	env.remove(&[
-		PROMPT_COLUMNS,
+		"TERN_PROMPT_COLUMNS",
 		"TERN_PROMPT_FILE",
 		"TERN_PROMPT_ENV",
 		PATH_PREPEND_ENV,
 		crate::resume::TOKEN_ENV,
 		crate::resume::RESUME_FILE_ENV,
 	]);
-	// The preset as it comes; the control file the daemon writes before the
-	// spawn has the user's parts.
-	if let ShellIntegration::NativePrompt(style) = shell_integration
-		&& *style != crate::PromptStyle::Imported
-	{
-		let columns =
-			crate::PromptConfig { style: *style, ..crate::PromptConfig::default() }.prompt_columns();
-		env.set(PROMPT_COLUMNS, columns.to_string());
-	}
 	if let Some(program) = term_program {
 		env.set("TERM_PROGRAM", &program.name);
 		env.set("TERM_PROGRAM_VERSION", &program.version);
@@ -2143,7 +1992,8 @@ impl CacheFiles {
 /// `None` when it could not be written, in which case the child runs without
 /// `TERMINFO`, as `TERM=xterm-256color`.
 #[cfg(native)]
-fn terminfo_dir() -> Option<&'static Path> {
+#[must_use]
+pub fn terminfo_dir() -> Option<&'static Path> {
 	static FILES: std::sync::LazyLock<CacheFiles> = std::sync::LazyLock::new(|| {
 		CacheFiles::new(
 			"terminfo",
@@ -2171,29 +2021,15 @@ fn shell_dir() -> Option<&'static Path> {
 	FILES.dir()
 }
 
-/// `ssh` with `args`, as the integrated shells' `ssh` function runs it
-/// (`shell/ssh/ssh.sh`); plain `ssh` when the scripts cannot be written.
-///
-/// The first session with a pseudoterminal on a host copies the terminfo
-/// entry `TERM` names there; a host that cannot take it, and any host when
-/// the entry is not here to copy, gets `TERM=xterm-256color`. `TERMINFO`
-/// names the entry's directory unless the
-/// environment names one. For ssh started where that function is not
-/// (`tern ssh` from scripts, tmux bindings, `command ssh`).
+/// `ssh` with `args`, with `TERMINFO` pointing at the compiled terminfo
+/// entry when `TERMINFO` is unset in the environment and `TERN_RESUME_TOKEN`
+/// stripped.
 #[cfg(unix)]
 pub fn ssh_command<S: AsRef<std::ffi::OsStr>>(
 	args: impl IntoIterator<Item = S>,
 ) -> std::process::Command {
-	let Some(dir) = shell_dir() else {
-		let mut command = std::process::Command::new("ssh");
-		command.env_remove(crate::resume::TOKEN_ENV).args(args);
-		return command;
-	};
-	let mut command = std::process::Command::new("sh");
-	command
-		.env_remove(crate::resume::TOKEN_ENV)
-		.arg(dir.join("ssh/ssh.sh"))
-		.args(args);
+	let mut command = std::process::Command::new("ssh");
+	command.env_remove(crate::resume::TOKEN_ENV).args(args);
 	if std::env::var_os("TERMINFO").is_none()
 		&& let Some(terminfo) = terminfo_dir()
 	{

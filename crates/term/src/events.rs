@@ -139,13 +139,9 @@ pub enum Event {
 	/// filter of its request's popover ([`crate::completion::find`]); they
 	/// replace those it showed.
 	CompletionFound(crate::completion::Found),
-	/// The shell reported its state for a native prompt: at a new prompt
-	/// (`npp;s`, `new_prompt`) or while it is up (`npp;m`). Tern's segment
-	/// engine watches it.
-	PromptState {
-		/// What the shell reported.
-		state:      crate::prompt_bar::model::ShellState,
-		/// It is the next prompt's (`s`), not a change while it is up (`m`).
-		new_prompt: bool,
-	},
+	/// APC `tbr;r;<json>`: a bridged shell is idle at its read loop and
+	/// reported its prompt-ready state.
+	BridgeReady(crate::bridge::BridgeReady),
+	/// APC `tbr;c;<json>`: a bridged shell answered a completion query.
+	BridgeCompletion(crate::bridge::BridgeCompletion),
 }

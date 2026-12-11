@@ -31,12 +31,12 @@ use std::{
 
 use flume::RecvTimeoutError;
 use parking_lot::Mutex;
-use stencil_term::{ShellState, Values};
 use stencil_thread::{Builder, Qos, Wake};
 
 use crate::{
 	Cx, Host, Out, Segment, Watch,
 	cx::{Caches, Deps, Stamp},
+	model::{ShellState, Values},
 	segments,
 };
 

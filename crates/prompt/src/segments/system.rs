@@ -18,9 +18,8 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_term::prompt_bar::model::Generic;
 
-use crate::{Cx, Family, Out, Segment, Watch};
+use crate::{Cx, Family, Out, Segment, Watch, model::Generic};
 
 /// p10k's dark-scheme `_p9k_color1` (the color segments put on a light
 /// background).

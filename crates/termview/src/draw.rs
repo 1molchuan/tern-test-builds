@@ -50,7 +50,6 @@ impl Grid {
 		self.view.pos = Pos::default();
 		self.view.spot = None;
 		self.view.clamped = false;
-		self.drawn.bars.hide(ui);
 		if let Some(inline) = &mut self.fingers.inline {
 			inline.hide(ui);
 		}
@@ -118,9 +117,6 @@ impl Grid {
 		frame.clip_h = Some(px(self.view.view_h));
 		frame.rows.resize_with(n, Row::default);
 		let mut tops = Vec::with_capacity(n);
-		let mut bars = Vec::new();
-		// Styled and shaped bars: (top, runs, a shaped bar's plates).
-		let mut styled = Vec::new();
 		for (i, row) in frame.rows.iter_mut().enumerate() {
 			#[expect(clippy::cast_possible_truncation, reason = "i <= screen.rows(), a u16")]
 			let v = i as u16;
@@ -128,16 +124,11 @@ impl Grid {
 			let top = px(self.view.layout.y(range) - self.view.scroll);
 			tops.push(top);
 			let shown = self.shows(range, top, m.h);
-			let bar = screen.prompt_bar(v);
 			let runs = || {
-				let runs = if offset == 0 {
+				if offset == 0 {
 					self.typing.predict.overlay(v, drawn.runs(v))
 				} else {
 					drawn.runs(v)
-				};
-				match &bar {
-					Some(bar) => prompt::with_prompt(bar, runs, screen.cols()),
-					None => runs,
 				}
 			};
 			changed |= if !shown {
@@ -147,38 +138,6 @@ impl Grid {
 			} else {
 				row.set(runs())
 			};
-			// A bar takes the gap's last row (a spaced one has a blank row above
-			// it); a collapsed one has no gap and shows only its prefix.
-			let gap = px(self.view.layout.y(range) - f64::from(m.h) - self.view.scroll);
-			if range < self.view.layout.end
-				&& if self.view.pixels {
-					gap + m.h > 0.0 && gap < px(self.view.view_h)
-				} else {
-					gap >= -0.5 && gap + m.h <= px(self.view.view_h) + 0.5
-				}
-				&& let Some(bar) = bar.filter(|bar| bar.state != BarState::Collapsed)
-			{
-				match &bar.bar.look {
-					BarLook::Styled(look) => {
-						styled.push((gap, prompt::styled_runs(look, screen.cols()), None));
-					},
-					BarLook::Shaped(look) => {
-						let past = bar.state == BarState::Past;
-						let (runs, plates) = prompt::shaped_runs(look, screen.cols(), past);
-						styled.push((gap, runs, Some(plates)));
-					},
-					BarLook::Native { .. } => bars.push((gap, bar)),
-				}
-			}
-		}
-		// Styled and shaped bars paint as rows of their own after the grid's.
-		frame.rows.resize_with(n + styled.len(), Row::default);
-		for ((top, runs, plates), row) in styled.into_iter().zip(&mut frame.rows[n..]) {
-			changed |= match plates {
-				Some(plates) => row.set_shaped(runs, plates),
-				None => row.set(runs),
-			};
-			tops.push(top);
 		}
 		// Rows the cursor shows on: whole, in the viewport.
 		let on_view = |tops: &[f32], r: u16| {
@@ -264,11 +223,6 @@ impl Grid {
 		}
 		// The touch selection's handles and menu anchor follow the rows.
 		touchsel::place(self, ui, screen);
-		self.drawn.bars.clip(ui, px(self.view.view_h));
-		self
-			.drawn
-			.bars
-			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
 		// What the program asks for (shells' integration: a bar at every
 		// prompt) against the host's pick.
 		let program = drawn

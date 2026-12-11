@@ -184,21 +184,17 @@ impl Shown<'_> {
 					frozen.selection,
 					frozen.marker.is_some(),
 					frozen.marker_version,
-					self.screen.cols(),
 				)
 			}),
 			None => self.screen.row_stamp(row),
 		}
 	}
 
-	/// [`Screen::runs`] of what shows, with the text typed for a first prompt
-	/// drawn ahead of the shell (`screen/ahead.rs`).
+	/// [`Screen::runs`] of what shows.
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let Some(frozen) = self.frozen else {
-			let mut runs = self.screen.runs(row);
-			self.screen.ahead_text(row, &mut runs);
-			return runs;
+			return self.screen.runs(row);
 		};
 		frozen
 			.frame

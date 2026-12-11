@@ -11,9 +11,12 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_term::prompt_bar::model::{Context, Dir, Vcs};
 
-use crate::{CoreFact, Cx, Family, Out, Segment, Watch, cx::Stamp};
+use crate::{
+	CoreFact, Cx, Family, Out, Segment, Watch,
+	cx::Stamp,
+	model::{Context, Dir, Vcs},
+};
 
 /// The core family's segments, in the order the designer lists them.
 pub(crate) fn all() -> Vec<&'static dyn Segment> {
@@ -36,7 +39,7 @@ pub(crate) fn all() -> Vec<&'static dyn Segment> {
 	]
 }
 
-/// The elements the looks draw from [`stencil_term::ShellState`].
+/// The elements the looks draw from [`crate::ShellState`].
 #[cfg(test)]
 pub(crate) const STATE_ELEMENTS: [&str; 4] = [STATUS.name, DURATION.name, JOBS.name, VI_MODE.name];
 

@@ -347,7 +347,6 @@ impl Daemon {
 				pixels: (saved.width, saved.height),
 				args: saved.args,
 				keep_open: saved.keep_open,
-				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
 				handles: HandleTracker { handle },

@@ -178,6 +178,20 @@ impl Screen {
 		self.shell.command_running
 	}
 
+	/// Whether a 3-opcode shell bridge (`tbr;r;`) has announced itself on this
+	/// screen.
+	#[must_use]
+	pub const fn bridge_active(&self) -> bool {
+		self.shell.bridge_active
+	}
+
+	/// Whether the bridged shell is currently idle at its read loop waiting
+	/// for a bridge frame (set on `tbr;r;`, cleared on `OSC 133;C`).
+	#[must_use]
+	pub const fn bridge_ready(&self) -> bool {
+		self.shell.bridge_ready
+	}
+
 	/// Whether the running command (since its `OSC 133;C`; the pane's
 	/// program without shell integration) began a synchronized update
 	/// (?2026 / BSU): it draws its frames in the cells, not on a surface.
@@ -313,7 +327,6 @@ impl Screen {
 			path: self.shell.cwd.clone(),
 			host: self.shell.cwd_host.clone(),
 		});
-		self.prompt_bar_cwd();
 	}
 
 	/// OSC 8: `params;url`, where `params` is a colon separated list that may
@@ -526,8 +539,6 @@ impl Screen {
 					// The shell prints a prompt, so a surface's program is
 					// gone; giving its anchor back can move the cursor too.
 					self.discard_surfaces();
-					// The prompt's bar goes above its first row.
-					self.prompt_bar_start();
 					// Rows below the prompt the last program's cursor left
 					// are no longer in use.
 					self.scroll.reached = 0;
@@ -535,6 +546,7 @@ impl Screen {
 				self.grid[self.cursor.row].prompt = kind;
 			},
 			b'B' => {
+				self.shell.bridge_ready = false;
 				self.shell.prompt_redraw = false;
 				self.shell.prompt_input = self
 					.prompt_row()
@@ -550,13 +562,17 @@ impl Screen {
 							(below, self.cursor.col)
 						}
 					});
-				self.prompt_bar_input();
 			},
 			b'C' => {
+				self.shell.bridge_ready = false;
 				self.shell.prompt_input = None;
 				self.shell.prompt_redraw = false;
-				// The bar stays live over the command; updates stop.
-				self.prompt_bar_command();
+				// Attach a running command mark to the prompt's first row (or
+				// the command row if no prompt start is on the grid).
+				let mark_row = self.prompt_start_row().unwrap_or(self.cursor.row);
+				self.grid[mark_row].set_command_mark(Some(crate::cell::CommandMark::default()));
+				self.shell.command_mark_row = Some(self.scroll.pushed + mark_row as u64);
+				self.shell.command_started_at = Some(web_time::Instant::now());
 				self.grid[self.cursor.row].prompt = Prompt::Output;
 				self.shell.command_row = Some(self.scroll.pushed + self.cursor.row as u64);
 				// Everything after `C;` starts with `cmdline=` or
@@ -599,13 +615,17 @@ impl Screen {
 		}
 		self.shell.command_running = false;
 		self.shell.last_exit_status = exit_status;
-		// The bar of the prompt it ran at, still live over it, keeps how it
-		// ended.
-		self.edit_live_bar(|slot| {
-			if let Some(bar) = slot {
-				bar.set_status(exit_status);
-			}
-		});
+		let duration_ms = self
+			.shell
+			.command_started_at
+			.take()
+			.map(|started| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+		if let Some(abs) = self.shell.command_mark_row.take() {
+			self.set_command_mark_at(abs, crate::cell::CommandMark {
+				status: Some(exit_status),
+				duration_ms,
+			});
+		}
 		// Long output folds.
 		self.elide_finished();
 		// Input modes a killed program changed and never reset go back to the

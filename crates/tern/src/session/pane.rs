@@ -144,6 +144,18 @@ impl Body {
 	}
 }
 
+/// Active shell-bridge state reported by a pane's shell (`tbr;r;…`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeState {
+	/// Parsed shell dialect.
+	pub dialect:    stencil_term::ShellDialect,
+	/// Most recent prompt-ready payload.
+	pub last_ready: stencil_term::BridgeReady,
+	/// Active shell aliases and wrapper functions (updated incrementally
+	/// whenever `ready.aliases` or `ready.wrappers` is `Some`).
+	pub defs:       stencil_term::ShellDefs,
+}
+
 /// One block: a program on a pseudoterminal, a web page (a browser block),
 /// a file (a file block), the processes (a task-manager block) or another
 /// block kind (git, SQLite, notebook, board): its [`Body`].
@@ -185,6 +197,11 @@ pub struct Pane {
 	/// What the tmux client running in it shows, as its daemon reports
 	/// ([`tmux`]); `None` while none runs there.
 	pub tmux:                 Option<tmux::Tmux>,
+	/// Active shell-bridge state when the pane's shell speaks Tern's `tbr;`
+	/// protocol.
+	pub bridge:               Option<BridgeState>,
+	/// Prompt segment values computed by `stencil_prompt::Engine` for this pane.
+	pub prompt_values:        Option<stencil_prompt::Values>,
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
 	pub end_on_success:       bool,
@@ -409,6 +426,8 @@ impl Pane {
 			note: None,
 			plugin: None,
 			tmux: None,
+			bridge: None,
+			prompt_values: None,
 			end_on_success: false,
 			echo: RefCell::new(None),
 			place: RefCell::new(None),

@@ -613,7 +613,6 @@ impl Daemon {
 			pixels: (0, 0),
 			args: vec![format!("%{tmux}")],
 			keep_open: false,
-			prompt: None,
 			wrote_at: Instant::now(),
 			window,
 			handles: HandleTracker::new(),

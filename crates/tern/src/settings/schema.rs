@@ -7,7 +7,6 @@ use serde::{
 	de::{self, DeserializeSeed, MapAccess, Visitor},
 };
 use serde_json::{Value, json};
-use stencil_term::prompt_bar::design::Parts;
 
 use super::Settings;
 
@@ -39,14 +38,11 @@ pub fn shape(key: &str) -> Shape {
 	let mut shape = Shape::default();
 	let path: Vec<_> = key.split('.').collect();
 	match path.as_slice() {
-		// `prompt_parts` reads through a lenient wrapper serde can't see
-		// into: the parts themselves are probed.
-		["prompt_parts"] => {
-			shape.kind = "object";
+		// `prompt_layout` is stored as a whole `{left, right}` table rather
+		// than a pruned section of individual settings.
+		["prompt_layout"] => {
+			shape.kind = "table";
 			shape.owner = "Settings";
-		},
-		["prompt_parts", rest @ ..] => {
-			let _ = Parts::deserialize(Probe { path: rest, shape: &mut shape });
 		},
 		_ => {
 			let _ = Settings::deserialize(Probe { path: &path, shape: &mut shape });
@@ -225,7 +221,6 @@ pub fn doc(owner: &str, field: &str) -> String {
 		include_str!("disasm.rs"),
 		include_str!("notebook.rs"),
 		include_str!("sqlite.rs"),
-		include_str!("../../../term/src/prompt_bar/design.rs"),
 		#[cfg(hosts)]
 		include_str!("cloud.rs"),
 		include_str!("../../../git/src/settings.rs"),

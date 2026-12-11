@@ -5,7 +5,7 @@
 //!
 //! A surface occupies one grid row, its anchor; the pane draws the block in
 //! that row's place. A gap is drawn *above* a row and adds its whole height
-//! without taking a grid row (a prompt's bar, [`stencil_term::PromptBar`]).
+//! without taking a grid row.
 //! Everything that converts between pixels and rows goes through [`Layout`]:
 //! content y of a row, the row under a content y, the scroll extent. Rows
 //! are kitty "range rows" (grid rows from the top of the live screen,
@@ -288,13 +288,13 @@ mod tests {
 	}
 
 	#[test]
-	fn the_tail_shows_the_live_bar_unless_that_hides_the_cursor_row() {
+	fn the_tail_shows_the_pinned_row_unless_that_hides_the_cursor_row() {
 		let l = layout();
-		// The end at the bottom: the bar above row 5 is in view.
+		// The end at the bottom: the gap above row 5 is in view.
 		assert_eq!(l.tail(100.0, Some(5), Some(5)), 89.0);
-		// A short view: raised to the bar above row 5.
+		// A short view: raised to the gap above row 5.
 		assert_eq!(l.tail(35.0, Some(5), Some(5)), 149.0);
-		// The cursor two rows below the bar: its row stays at the bottom.
+		// The cursor two rows below the gap: its row stays at the bottom.
 		assert_eq!(l.tail(25.0, Some(5), Some(6)), 154.0);
 		assert_eq!(l.tail(35.0, None, None), l.max_scroll(35.0));
 	}

@@ -94,25 +94,38 @@ impl Handler for Screen {
 		self.dcs_dispatch(data);
 	}
 
-	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
-	/// prompt's rows, completion requests (`cmp;`) to the host as
+	/// TSP messages (`tsp;`) go to the surfaces, shell-bridge messages
+	/// (`tbr;`) to [`Event::BridgeReady`](crate::Event::BridgeReady) and
+	/// [`Event::BridgeCompletion`](crate::Event::BridgeCompletion), completion
+	/// requests (`cmp;`) to the host as
 	/// [`Event::Completion`](crate::Event::Completion) (their ends as
 	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded), what a
 	/// filter found as
 	/// [`Event::CompletionFound`](crate::Event::CompletionFound)), references
 	/// to relayed images (`tern;img;`) to the images, the rest to the
-	/// graphics protocol. Anything but a prompt bar ends a lens capture
-	/// first.
+	/// graphics protocol.
 	fn apc(&mut self, data: &[u8]) -> Chunk {
 		self.reach();
-		let bar = data.strip_prefix(crate::prompt_bar::PREFIX);
-		if self.shell.lens.is_some() && bar.is_none() {
+		if self.shell.lens.is_some() {
 			self.lens_abort();
 		}
 		if let Some(inner) = data.strip_prefix(crate::surface::wire::PREFIX) {
 			self.surface_apc(inner);
-		} else if let Some(inner) = bar {
-			self.prompt_bar_apc(inner);
+		} else if let Some(inner) = data.strip_prefix(crate::bridge::APC_PREFIX) {
+			if !self.alt_screen()
+				&& let Some(msg) = crate::bridge::parse_apc(inner)
+			{
+				match msg {
+					crate::bridge::BridgeMessage::Ready(ready) => {
+						self.shell.bridge_active = true;
+						self.shell.bridge_ready = true;
+						self.events.push(crate::Event::BridgeReady(ready));
+					},
+					crate::bridge::BridgeMessage::Completion(comp) => {
+						self.events.push(crate::Event::BridgeCompletion(comp));
+					},
+				}
+			}
 		} else if let Some(inner) = data.strip_prefix(crate::completion::PREFIX) {
 			if let Some(request) = crate::completion::Request::parse_message(inner) {
 				self.events.push(crate::Event::Completion(request));

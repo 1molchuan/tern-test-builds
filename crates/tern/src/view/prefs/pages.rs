@@ -619,9 +619,7 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.native_prompt,
 		|s, v| s.native_prompt = v,
 	);
-	super::prompt::build(app, sec);
 	super::segments::build(app, sec);
-	super::prompt::build_collapse(app, sec);
 	security(app);
 
 	let sec = section(app, &stencil_i18n::tr!("prefs.pages.built_in"));

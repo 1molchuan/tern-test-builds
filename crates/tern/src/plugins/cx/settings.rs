@@ -185,15 +185,8 @@ mod tests {
 			json!({"keymap": "Typo"}),
 			#[cfg(desktop)]
 			json!({"cloud.size": "Typo"}),
-			json!({"prompt_style": "Typo"}),
-			json!({"prompt_parts.palette": "Typo"}),
-			json!({"prompt_parts": {"shape": "zigzag"}}),
-			json!({"prompt_parts.char": "custom:abc"}),
-			json!({"prompt_parts.icons": "yes"}),
-			json!({"prompt_parts.collapse": null}),
-			json!({"prompt_parts.no_such_part": "x"}),
-			json!({"prompt_parts.layout": {"left": ["no_such_segment"]}}),
-			json!({"prompt_parts.layout": ["dir"]}),
+			json!({"prompt_layout": {"left": ["no_such_segment"]}}),
+			json!({"prompt_layout": ["dir"]}),
 			json!({"adjust_cell_height": "tall"}),
 			json!({"carly.model": false}),
 			json!({"keybinds": {"cmd+shift+h": "not_a_real_action"}}),
@@ -215,19 +208,8 @@ mod tests {
 			assert_eq!(description["default"], values[key], "{key}");
 		}
 		assert_eq!(describe(&app, "opacity").unwrap()["range"], json!({"min": 0, "max": 100}));
-		assert_eq!(
-			describe(&app, "prompt_parts.shape").unwrap()["enum"],
-			json!(["auto", "rounded", "pill", "arrow", "slanted", "square", "chips", "fade"])
-		);
-		let palette = describe(&app, "prompt_parts.palette").unwrap();
-		assert_eq!(palette["type"], "enum");
-		assert_eq!(palette["nullable"], true);
-		assert!(palette["enum"].as_array().unwrap().contains(&json!("nord")));
-		assert_eq!(palette["doc"], "The colors.");
-		assert_eq!(describe(&app, "prompt_parts.icons").unwrap()["type"], "boolean");
-		let segments = describe(&app, "prompt_parts.layout").unwrap();
+		let segments = describe(&app, "prompt_layout").unwrap();
 		assert_eq!(segments["type"], "table");
-		assert_eq!(segments["nullable"], true);
 		assert!(
 			segments["elements"]
 				.as_array()
@@ -241,26 +223,15 @@ mod tests {
 	}
 
 	#[test]
-	fn prompt_parts_take_known_names_custom_characters_layouts_and_null() {
+	fn prompt_layout_takes_known_segment_names() {
 		let mut app = settings_app();
 		let patch = json!({
-			"prompt_parts.palette": "nord",
-			"prompt_parts.char": "custom:»",
-			"prompt_parts.icons": false,
-			"prompt_parts.layout": {"left": ["dir", "vcs"], "right": ["kubecontext"]},
+			"prompt_layout": {"left": ["dir", "vcs"], "right": ["kubecontext"]},
 		});
-		set_many(&mut app, patch.as_object().unwrap()).expect("known parts");
-		let parts = &app.session.settings.prompt_parts;
-		assert_eq!(parts.palette, Some(stencil_term::prompt_bar::design::Palette::Nord));
-		assert_eq!(parts.char, stencil_term::prompt_bar::design::PromptChar::custom("»"));
-		assert_eq!(parts.icons, Some(false));
-		let layout = parts.layout.clone().expect("stored");
+		set_many(&mut app, patch.as_object().unwrap()).expect("known layout");
+		let layout = &app.session.settings.prompt_layout;
 		assert_eq!(layout.left, ["dir", "vcs"]);
 		assert_eq!(layout.right, ["kubecontext"]);
-		let reset = json!({"prompt_parts.palette": null, "prompt_parts.layout": null});
-		set_many(&mut app, reset.as_object().unwrap()).expect("null");
-		assert_eq!(app.session.settings.prompt_parts.palette, None);
-		assert_eq!(app.session.settings.prompt_parts.layout, None);
 	}
 
 	#[test]

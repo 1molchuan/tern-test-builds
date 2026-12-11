@@ -125,12 +125,30 @@ impl Session {
 						pane.dir.path = path;
 						self.prompts.observe(pane.id, &pane.dir.path, None, false);
 					},
-					// A pane running here (a mirror's shell is the daemon's
-					// to observe).
-					ShellEvent::PromptState { state, new_prompt } => {
+					ShellEvent::BridgeReady(ready) => {
+						let dialect = stencil_term::ShellDialect::parse_name(&ready.shell)
+							.or_else(|| pane.bridge.as_ref().map(|b| b.dialect))
+							.unwrap_or(stencil_term::ShellDialect::Zsh);
+						let mut defs = pane.bridge.as_ref().map_or_default(|b| b.defs.clone());
+						if let Some(aliases) = &ready.aliases {
+							defs.aliases = aliases.clone();
+						}
+						if let Some(wrappers) = &ready.wrappers {
+							defs.wrappers = wrappers.clone();
+						}
+						if !ready.cwd.is_empty() {
+							pane.dir.reported = true;
+							pane.dir.path = PathBuf::from(&ready.cwd);
+						}
+						let shell_state = shell_events::shell_state_from_ready(&ready);
 						self
 							.prompts
-							.observe(pane.id, &pane.dir.path, Some(state), new_prompt);
+							.observe(pane.id, &pane.dir.path, Some(shell_state), true);
+						pane.bridge = Some(BridgeState { dialect, last_ready: ready, defs });
+						self.out.completions.push(Completing::Moved(pane.id));
+					},
+					ShellEvent::BridgeCompletion(comp) => {
+						self.out.bridge_completions.push((pane.id, comp));
 					},
 					ShellEvent::CommandStarted { cmdline } => {
 						pane.commands.handles.command_started();

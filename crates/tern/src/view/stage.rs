@@ -484,67 +484,69 @@ struct Wait {
 /// One mounted pane.
 struct PaneView {
 	/// Pane id.
-	id:       u64,
+	id:           u64,
 	/// `.tn-pane`.
-	root:     NodeId,
+	root:         NodeId,
 	/// `.tn-head`.
-	bar:      NodeId,
+	bar:          NodeId,
 	/// Header glyph (`.tn-glyph`).
-	glyph:    NodeId,
+	glyph:        NodeId,
 	/// Header picture-in-picture button (pop out, or return to split).
-	pipb:     NodeId,
+	pipb:         NodeId,
 	/// Header title.
-	title:    NodeId,
+	title:        NodeId,
 	/// Header working directory.
-	cwd:      NodeId,
+	cwd:          NodeId,
 	/// Header git part.
-	git:      super::place::GitPart,
+	git:          super::place::GitPart,
 	/// Header status (running dot, failed exit).
-	status:   NodeId,
+	status:       NodeId,
 	/// Header grid size.
-	size:     NodeId,
+	size:         NodeId,
 	/// Header zoom button.
-	zoom:     NodeId,
+	zoom:         NodeId,
 	/// `.tn-prog`, the progress bar.
-	progress: NodeId,
+	progress:     NodeId,
 	/// `.tn-card` host.
-	card:     NodeId,
+	card:         NodeId,
 	/// `.tn-wait`, what it waits on from its host.
-	wait:     NodeId,
+	wait:         NodeId,
 	/// The floating control while its output is recorded ([`super::record`]).
-	rec:      super::record::Pill,
+	rec:          super::record::Pill,
 	/// `.tn-body`, which a ripple distorts.
-	inner:    NodeId,
+	inner:        NodeId,
 	/// What shows its body.
-	body:     BodyView,
+	body:         BodyView,
+	/// Renderer-owned native prompt bar and command editor for shell panes.
+	prompt_input: Option<super::prompt_input::PromptInput>,
 	/// Views of its program's surfaces.
-	surfaces: super::surface::Views,
+	surfaces:     super::surface::Views,
 	/// A developer crash cover when no live screen surface fills the pane.
-	crash:    Option<Crash>,
+	crash:        Option<Crash>,
 	/// Bells already flashed.
-	bells:    u32,
+	bells:        u32,
 	/// Ends the ripple (and bell flash) under way.
-	ripple:   Option<TimerId>,
+	ripple:       Option<TimerId>,
 	/// Agent turns already marked ([`finish`]).
-	turns:    u32,
+	turns:        u32,
 	/// Ends the finished turn's ring under way.
-	finish:   Option<TimerId>,
+	finish:       Option<TimerId>,
 	/// The header last shown.
-	head:     Option<Head>,
+	head:         Option<Head>,
 	/// The card last shown.
-	shown:    Option<Card>,
+	shown:        Option<Card>,
 	/// What it last showed it waits on.
-	waited:   Option<Wait>,
+	waited:       Option<Wait>,
 	/// Progress last shown (the bar mounts hidden: none).
-	prog:     Option<(ProgressState, u8)>,
+	prog:         Option<(ProgressState, u8)>,
 	/// The theme of its omp profile laid over its body ([`sync_profiles`]);
 	/// `None`: the window's.
-	profile:  Option<crate::themes::Variant>,
+	profile:      Option<crate::themes::Variant>,
 	/// What it draws over its grid for a tmux client in it.
-	tmux:     super::tmux::Layer,
+	tmux:         super::tmux::Layer,
 	/// Laid out at its place in its tab since it mounted: shown, or warmed
 	/// up out of sight ([`Warming`]).
-	warm:     bool,
+	warm:         bool,
 }
 
 /// A full-pane surface view, retired when Reload recovers it.
@@ -992,17 +994,46 @@ impl Stage {
 		self.pane(id).and_then(|v| v.surfaces.float_height(ui))
 	}
 
+	/// Pane `id`'s native prompt input, when it is a shell pane.
+	pub(super) fn prompt_input(&self, id: u64) -> Option<&super::prompt_input::PromptInput> {
+		self.pane(id).and_then(|v| v.prompt_input.as_ref())
+	}
+
+	/// Pane `id`'s native prompt input, mutably.
+	pub(super) fn prompt_input_mut(
+		&mut self,
+		id: u64,
+	) -> Option<&mut super::prompt_input::PromptInput> {
+		self.pane_mut(id).and_then(|v| v.prompt_input.as_mut())
+	}
+
+	/// Every mounted pane that owns a native prompt input.
+	pub(super) fn prompt_input_panes(&self) -> impl Iterator<Item = u64> + '_ {
+		self
+			.panes
+			.iter()
+			.filter(|v| v.prompt_input.is_some())
+			.map(|v| v.id)
+	}
+
 	/// Pane `id`'s caret (viewport px): its program's focused surface
 	/// editor's (omp's composer, drawn natively while the program hides the
-	/// terminal cursor), else the terminal cursor's cell; `None` while
-	/// neither shows. Glance `PiPs` and the parked pile fade out of its way
-	/// ([`super::pip::typed`], [`super::park::dodge`]).
+	/// terminal cursor), else its active native prompt input's caret, else the
+	/// terminal cursor's cell; `None` while none shows. Glance `PiPs` and the
+	/// parked pile fade out of its way ([`super::pip::typed`],
+	/// [`super::park::dodge`]).
 	pub fn caret(
 		&self,
 		ui: &mut stencil_ui::Ui<Tern>,
 		id: u64,
 		term: &Terminal,
 	) -> Option<gfx::Rect> {
+		if let Some(pi) = self.prompt_input(id)
+			&& pi.is_active()
+			&& let Some(rect) = pi.caret_rect(ui)
+		{
+			return Some(rect);
+		}
 		let editor = self
 			.surfaces(id)
 			.and_then(|v| v.live(term))
@@ -1808,6 +1839,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	super::files::drag::attach_pane_body(ui, r.body, id);
 	super::panedrag::attach_pane(ui, r.root, id);
 	super::pip::attach(ui, r.root, id);
+	let prompt_input = matches!(body, BodyView::Grid(_))
+		.then(|| super::prompt_input::PromptInput::mount(ui, r.root, id));
 	app.stage.push_pane(PaneView {
 		id,
 		root: r.root,
@@ -1826,6 +1859,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		rec,
 		inner: r.body,
 		body,
+		prompt_input,
 		surfaces: super::surface::Views::default(),
 		crash: None,
 		bells: 0,
@@ -1964,6 +1998,11 @@ fn head_double_click(app: &mut Tern, id: u64) {
 
 /// Pane `id` becomes the focused pane: something happened in its body
 /// ([`mount_pane`]'s listeners).
+/// Makes pane `id` the focused pane (called from `.tn-pi` capture handlers).
+pub(super) fn claim_pane(app: &mut Tern, id: u64) {
+	claim(app, id);
+}
+
 fn claim(app: &mut Tern, id: u64) {
 	if app.session.focus_id() != Some(id) && super::phone_peek::peeked(app) != Some(id) {
 		app.session.focus(id);
@@ -2888,6 +2927,7 @@ pub fn sync(app: &mut Tern) {
 	super::disasm::sync(app);
 	super::carly::block::sync(app);
 	super::termlinks::sync(app);
+	let pi_focus = super::prompt_input::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
 	}
@@ -2909,7 +2949,7 @@ pub fn sync(app: &mut Tern) {
 	super::draft::sync(app);
 	// A chrome control the keyboard moved to keeps the keys until another tab
 	// or pane takes the focus: a shell reporting a job done must not take them.
-	if refocused || !super::tabbar::keyed_on_chrome(app) {
+	if refocused || pi_focus || !super::tabbar::keyed_on_chrome(app) {
 		focus_grid(app);
 	}
 	// The find bar closes with its pane, now that the panes and `PiPs` are
@@ -4274,6 +4314,7 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::annotate::is_open(app)
 		|| super::glass::is_open(app)
 		|| super::hosts::popover_open(app)
+		|| super::complete::is_open(app)
 		|| super::prefs::has_focus(app)
 		|| super::files::has_focus(app)
 		|| super::phone_sheet::is_open(app)
@@ -4470,6 +4511,14 @@ pub fn focus_grid(app: &mut Tern) {
 		// block (a disclosure, a bubble's selection) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
+		}
+		return;
+	}
+	if let Some(pi) = stage.prompt_input(id)
+		&& pi.is_active()
+	{
+		if !pi.holds_focus(ui) {
+			pi.focus(ui);
 		}
 		return;
 	}

@@ -743,7 +743,6 @@ mod bench {
 				rows: ROWS,
 				theme: None,
 				keep_open: false,
-				prompt: None,
 				plugin: None,
 				limits: None,
 			};

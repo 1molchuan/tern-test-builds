@@ -60,13 +60,17 @@ use std::cmp::Ordering;
 
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_files::sort::natural_cmp;
+use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_icons::Entry;
 use stencil_kit::{
 	Completion, CompletionPointer, KeyOutcome, ListboxReveal, ListboxRow, mark_hits,
 };
 use stencil_math::Size;
-use stencil_term::completion::{self, Found, Item, ItemKind, Request};
+use stencil_term::{
+	BridgeCompletion,
+	completion::{self, Found, Group, Item, ItemKind, Request},
+};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
@@ -115,28 +119,53 @@ const SINK_MS: f64 = 250.0;
 #[derive(Default)]
 pub struct Complete {
 	/// `#cmp`, the glass card; `[hidden]` while closed.
-	root:   NodeId,
+	root:    NodeId,
 	/// The word being completed, before the filter.
-	prefix: NodeId,
+	prefix:  NodeId,
 	/// The filter field.
-	input:  NodeId,
+	input:   NodeId,
 	/// How many candidates match (rolls as the filter narrows or widens).
-	found:  NodeId,
+	found:   NodeId,
 	/// ` of 48` after `found` while a filter narrows them, else empty.
-	of:     NodeId,
+	of:      NodeId,
 	/// The mounted completion list.
-	list:   Option<Completion<Tern>>,
+	list:    Option<Completion<Tern>>,
 	/// The open request (`None`: closed).
-	open:   Option<Open>,
+	open:    Option<Open>,
+	/// Pending Tier 2 shell-bridge completion when Tier 1 had zero items.
+	pending: Option<PendingBridge>,
 	/// The pane whose body the phone sheet lifts clear of the cursor's row
 	/// (`.tn-pane.cmp-lift`).
-	lifted: Option<u64>,
+	lifted:  Option<u64>,
+}
+
+/// Where an accepted or dismissed completion writes back to.
+#[derive(Clone, Copy, Debug)]
+enum Sink {
+	/// Legacy / raw PTY APC `cmp;` sink.
+	Pty,
+	/// Renderer-owned native command editor sink.
+	Native { word_start: usize, cursor: usize, anchor: Rect },
+}
+
+/// A Tier 2 shell-bridge completion request waiting to open the popover once
+/// candidates arrive (when Tier 1 produced zero items).
+struct PendingBridge {
+	pane:       u64,
+	id:         u64,
+	word_start: usize,
+	cursor:     usize,
+	anchor:     Rect,
+	prefix:     String,
+	line:       String,
 }
 
 /// An open popover.
 struct Open {
 	/// The pane whose shell asked.
 	pane:      u64,
+	/// Where results go (raw PTY vs native command editor).
+	sink:      Sink,
 	/// What it asked with, the candidates the shell found for `found_for`
 	/// in place of its own.
 	request:   Request,
@@ -201,14 +230,15 @@ pub fn mount(app: &mut Tern) {
 		</div>
 	);
 	app.complete = Complete {
-		root:   r.root,
-		prefix: r.prefix,
-		input:  r.input,
-		found:  r.found,
-		of:     r.of,
-		list:   None,
-		open:   None,
-		lifted: None,
+		root:    r.root,
+		prefix:  r.prefix,
+		input:   r.input,
+		found:   r.found,
+		of:      r.of,
+		list:    None,
+		open:    None,
+		pending: None,
+		lifted:  None,
 	};
 }
 
@@ -228,10 +258,21 @@ pub const fn is_settled(app: &Tern) -> bool {
 /// pane is gone or ended and dismisses one whose pane lost focus.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_sync").entered();
+	for (pane, comp) in app.session.out.take_bridge_completions() {
+		merge_bridge(app, pane, comp);
+	}
 	for event in app.session.out.take_completions() {
 		match event {
 			Completing::Asked { pane, request } => open(app, pane, request),
 			Completing::Moved(pane) => {
+				if app
+					.complete
+					.pending
+					.as_ref()
+					.is_some_and(|p| p.pane == pane)
+				{
+					app.complete.pending = None;
+				}
 				if app.complete.open.as_ref().is_some_and(|o| o.pane == pane) {
 					close(app);
 				}
@@ -249,6 +290,16 @@ pub fn sync(app: &mut Tern) {
 			},
 		}
 	}
+	if let Some(p) = &app.complete.pending
+		&& (app
+			.session
+			.pane(p.pane)
+			.is_none_or(|pane| pane.term.is_none())
+			|| app.session.focus_id() != Some(p.pane)
+			|| !app.session.window_focused)
+	{
+		app.complete.pending = None;
+	}
 	let Some(pane) = app.complete.open.as_ref().map(|o| o.pane) else {
 		return;
 	};
@@ -259,9 +310,159 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Shows `request` from pane `pane`'s native command editor, anchored at
+/// `anchor` (the editor's caret rect in viewport coordinates).
+pub fn open_native(
+	app: &mut Tern,
+	pane: u64,
+	word_start: usize,
+	cursor: usize,
+	anchor: Rect,
+	request: Request,
+) {
+	open_with(app, pane, request, Sink::Native { word_start, cursor, anchor });
+}
+
+/// Records a pending Tier 2 shell-bridge completion when Tier 1 returned zero
+/// candidates so [`merge_bridge`] opens the popover automatically when the
+/// shell answers.
+#[allow(clippy::too_many_arguments, reason = "pending native completion metadata")]
+pub fn register_pending(
+	app: &mut Tern,
+	pane: u64,
+	id: u64,
+	word_start: usize,
+	cursor: usize,
+	anchor: Rect,
+	prefix: String,
+	line: String,
+) {
+	app.complete.pending =
+		Some(PendingBridge { pane, id, word_start, cursor, anchor, prefix, line });
+}
+
+/// Merges Tier 2 shell-bridge candidates (`BridgeCompletion`) into an open
+/// native completion popover (or opens one if a matching pending request was
+/// registered).
+pub fn merge_bridge(app: &mut Tern, pane: u64, comp: BridgeCompletion) {
+	let merged_open = if let Some(o) = &mut app.complete.open
+		&& o.pane == pane
+		&& matches!(o.sink, Sink::Native { .. })
+		&& o.request.id == comp.id
+	{
+		merge_into_request(&mut o.request, &comp);
+		o.total = o.request.items.len();
+		true
+	} else {
+		false
+	};
+	if merged_open {
+		render(app);
+		if phone::on(app) {
+			dock(app);
+		}
+		return;
+	}
+	if app
+		.complete
+		.pending
+		.as_ref()
+		.is_some_and(|p| p.pane == pane && p.id == comp.id)
+	{
+		let Some(pending) = app.complete.pending.take() else {
+			return;
+		};
+		if comp.items.is_empty()
+			|| app.session.focus_id() != Some(pane)
+			|| !app.session.window_focused
+		{
+			return;
+		}
+		let mut request = Request {
+			id:     comp.id,
+			prefix: pending.prefix,
+			line:   pending.line,
+			cursor: pending.cursor,
+			groups: Vec::new(),
+			items:  Vec::new(),
+			more:   false,
+			finds:  false,
+		};
+		merge_into_request(&mut request, &comp);
+		open_native(app, pane, pending.word_start, pending.cursor, pending.anchor, request);
+	}
+}
+
+/// Converts a bridge item's optional kind tag to [`ItemKind`].
+fn bridge_item_kind(kind: Option<&str>) -> ItemKind {
+	match kind.unwrap_or_default() {
+		"file" => ItemKind::File,
+		"dir" => ItemKind::Dir,
+		"link" => ItemKind::Link,
+		"exec" => ItemKind::Exec,
+		"command" => ItemKind::Command,
+		"builtin" => ItemKind::Builtin,
+		"alias" => ItemKind::Alias,
+		"function" => ItemKind::Function,
+		"option" => ItemKind::Option,
+		"value" => ItemKind::Value,
+		"branch" => ItemKind::Branch,
+		"tag" => ItemKind::Tag,
+		"remote" => ItemKind::Remote,
+		"host" => ItemKind::Host,
+		"user" => ItemKind::User,
+		"process" => ItemKind::Process,
+		"env" => ItemKind::Env,
+		_ => ItemKind::Other,
+	}
+}
+
+/// Appends deduplicated groups and items from `comp` into `request`.
+fn merge_into_request(request: &mut Request, comp: &BridgeCompletion) {
+	let mut group_map: Vec<usize> = Vec::with_capacity(comp.groups.len());
+	for g in &comp.groups {
+		let idx = request
+			.groups
+			.iter()
+			.position(|existing| existing.name == g.name)
+			.unwrap_or_else(|| {
+				let idx = request.groups.len();
+				request
+					.groups
+					.push(Group { name: g.name.clone(), sorted: g.sorted });
+				idx
+			});
+		group_map.push(idx);
+	}
+	let mut seen: HashSet<(Option<usize>, String)> = request
+		.items
+		.iter()
+		.map(|it| (it.group, it.word.clone()))
+		.collect();
+	for item in &comp.items {
+		let group = item.group.and_then(|g| group_map.get(g).copied());
+		if !seen.insert((group, item.word.clone())) {
+			continue;
+		}
+		request.items.push(Item {
+			word: item.word.clone(),
+			desc: item.desc.clone(),
+			group,
+			kind: bridge_item_kind(item.kind.as_deref()),
+			suffix: item.suffix.clone(),
+		});
+	}
+	request.more |= comp.more;
+}
+
 /// Shows `request` from pane `pane`'s shell, replacing an open popover (its
 /// widget asked again, so it waits no more). Input outside it dismisses it.
 fn open(app: &mut Tern, pane: u64, request: Request) {
+	open_with(app, pane, request, Sink::Pty);
+}
+
+fn open_with(app: &mut Tern, pane: u64, request: Request, sink: Sink) {
+	app.complete.pending = None;
 	let c = &app.complete;
 	let (root, prefix, input) = (c.root, c.prefix, c.input);
 	let ui = &mut app.ui;
@@ -279,6 +480,7 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	app.ui.light_dismiss(root, keys, dismiss);
 	app.complete.open = Some(Open {
 		pane,
+		sink,
 		total: request.items.len(),
 		request,
 		found_for: String::new(),
@@ -330,18 +532,23 @@ fn position(app: &mut Tern) {
 	let Some(o) = &app.complete.open else {
 		return;
 	};
-	let (pane, back) = (o.pane, o.request.prefix.chars().count());
+	let (pane, back, sink) = (o.pane, o.request.prefix.chars().count(), o.sink);
 	let Tern { ui, stage, session, complete, .. } = app;
 	let root = complete.root;
 	let z = ui.zoom_of(root);
-	let cell = session
-		.pane(pane)
-		.and_then(|p| p.term.as_ref())
-		.and_then(|t| t.screen().cursor_cell());
-	let anchor = cell.and_then(|(row, col)| {
-		let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
-		stage.grid(pane)?.cell_rect(ui, row, start, 1)
-	});
+	let anchor = match sink {
+		Sink::Native { anchor, .. } => Some(anchor),
+		Sink::Pty => {
+			let cell = session
+				.pane(pane)
+				.and_then(|p| p.term.as_ref())
+				.and_then(|t| t.screen().cursor_cell());
+			cell.and_then(|(row, col)| {
+				let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
+				stage.grid(pane)?.cell_rect(ui, row, start, 1)
+			})
+		},
+	};
 	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	let bounds = Rect::new(0.0, 0.0, vw, vh);
@@ -379,7 +586,7 @@ fn position(app: &mut Tern) {
 /// top of the pane, then lifts the pane's body (`.tn-pane.cmp-lift`) as far
 /// as the sheet would cover the cursor's row.
 fn dock(app: &mut Tern) {
-	let Some(pane) = app.complete.open.as_ref().map(|o| o.pane) else {
+	let Some((pane, sink)) = app.complete.open.as_ref().map(|o| (o.pane, o.sink)) else {
 		return;
 	};
 	let Tern { ui, stage, session, complete, regions, home_indicator, .. } = app;
@@ -391,11 +598,14 @@ fn dock(app: &mut Tern) {
 	let vh = ui.viewport.h;
 	let panel = ui.rect(regions.panel);
 	let bottom = (vh - (panel.y + panel.h)).max(*home_indicator as f32);
-	let cell = session
-		.pane(pane)
-		.and_then(|p| p.term.as_ref())
-		.and_then(|t| t.screen().cursor_cell())
-		.and_then(|(row, col)| stage.grid(pane)?.cell_rect(ui, row, col, 1));
+	let cell = match sink {
+		Sink::Native { anchor, .. } => Some(anchor),
+		Sink::Pty => session
+			.pane(pane)
+			.and_then(|p| p.term.as_ref())
+			.and_then(|t| t.screen().cursor_cell())
+			.and_then(|(row, col)| stage.grid(pane)?.cell_rect(ui, row, col, 1)),
+	};
 	let row_h = cell.map_or(touch::ROW / 2.0, |c| c.h);
 	// The cursor's row stays in sight under the top of the pane.
 	let room = vh - bottom - panel.y - row_h - SHEET_GAP;
@@ -493,32 +703,71 @@ fn send(app: &mut Tern, pane: u64, bytes: &[u8]) {
 }
 
 /// Closes, telling the shell nothing was picked (`cmp;none`) and what the
-/// word became.
+/// word became (or splicing typed filter text back into the native prompt
+/// editor).
 fn dismiss(app: &mut Tern) {
 	let Some(o) = &app.complete.open else {
 		return;
 	};
-	let (pane, bytes) = (o.pane, completion::dismiss(o.request.id, &query(app, &o.request)));
-	close(app);
-	send(app, pane, &bytes);
+	let pane = o.pane;
+	match o.sink {
+		Sink::Pty => {
+			let bytes = completion::dismiss(o.request.id, &query(app, &o.request));
+			close(app);
+			send(app, pane, &bytes);
+		},
+		Sink::Native { word_start, cursor, .. } => {
+			let typed = app.ui.input_value(app.complete.input).to_owned();
+			let q = (!typed.is_empty()).then(|| query(app, &o.request));
+			close(app);
+			if let Some(q) = q {
+				super::prompt_input::apply_completion(app, pane, word_start, cursor, &q);
+			}
+		},
+	}
 }
 
-/// Picks row `i` (`cmp;pick`); with no rows, dismisses.
+/// Picks row `i` (`cmp;pick` or native editor splice); with no rows, dismisses.
 fn accept(app: &mut Tern, i: usize) {
 	let Some(o) = &app.complete.open else {
 		return;
 	};
 	let pane = o.pane;
-	let picked = o.hits.get(i).map(|h| {
-		completion::pick(o.request.id, &o.request.items[h.item].word, &query(app, &o.request))
-	});
-	match picked {
-		Some(bytes) => {
-			touch::haptic(app, Haptic::Light);
-			close(app);
-			send(app, pane, &bytes);
+	match o.sink {
+		Sink::Pty => {
+			let picked = o.hits.get(i).map(|h| {
+				completion::pick(o.request.id, &o.request.items[h.item].word, &query(app, &o.request))
+			});
+			match picked {
+				Some(bytes) => {
+					touch::haptic(app, Haptic::Light);
+					close(app);
+					send(app, pane, &bytes);
+				},
+				None => dismiss(app),
+			}
 		},
-		None => dismiss(app),
+		Sink::Native { word_start, cursor, .. } => {
+			let picked = o.hits.get(i).map(|h| {
+				let item = &o.request.items[h.item];
+				(item.word.clone(), item.kind, item.suffix.clone())
+			});
+			match picked {
+				Some((word, kind, suffix)) => {
+					touch::haptic(app, Haptic::Light);
+					let dialect = super::prompt_input::dialect_of(app, pane);
+					let replacement = super::prompt_input::format_completion_replacement(
+						dialect,
+						&word,
+						kind,
+						suffix.as_deref(),
+					);
+					close(app);
+					super::prompt_input::apply_completion(app, pane, word_start, cursor, &replacement);
+				},
+				None => dismiss(app),
+			}
+		},
 	}
 }
 
@@ -779,10 +1028,14 @@ fn run(app: &mut Tern, act: Act) {
 		},
 		Act::Dismiss => dismiss(app),
 		Act::Erase => {
-			let pane = app.complete.open.as_ref().map(|o| o.pane);
+			let target = app.complete.open.as_ref().map(|o| (o.pane, o.sink));
 			dismiss(app);
-			if let Some(pane) = pane {
-				send(app, pane, b"\x7f");
+			match target {
+				Some((pane, Sink::Pty)) => send(app, pane, b"\x7f"),
+				Some((pane, Sink::Native { cursor, .. })) => {
+					super::prompt_input::erase_before(app, pane, cursor);
+				},
+				None => {},
 			}
 		},
 		Act::Clear => {
@@ -1237,5 +1490,59 @@ mod tests {
 		assert_eq!(act(Key::Char('w'), ctrl, false), Some(Act::Clear));
 		assert_eq!(act(Key::Backspace, none, true), Some(Act::Erase));
 		assert_eq!(act(Key::Backspace, none, false), None, "⌫ edits a non-empty filter");
+	}
+
+	#[test]
+	fn merge_into_request_deduplicates_and_remaps_bridge_groups() {
+		use stencil_term::{BridgeCompletion, BridgeGroup, BridgeItem};
+
+		let mut req =
+			request("ch", vec![item("checkout", Some("switch branches"), Some(0))], &["subcommands"]);
+		let comp = BridgeCompletion {
+			id:     1,
+			groups: vec![BridgeGroup { name: "subcommands".to_owned(), sorted: true }, BridgeGroup {
+				name:   "options".to_owned(),
+				sorted: false,
+			}],
+			items:  vec![
+				BridgeItem {
+					word:   "checkout".to_owned(),
+					desc:   Some("duplicate".to_owned()),
+					group:  Some(0),
+					kind:   Some("command".to_owned()),
+					suffix: None,
+				},
+				BridgeItem {
+					word:   "cherry-pick".to_owned(),
+					desc:   Some("apply commits".to_owned()),
+					group:  Some(0),
+					kind:   Some("command".to_owned()),
+					suffix: None,
+				},
+				BridgeItem {
+					word:   "--check".to_owned(),
+					desc:   Some("check whitespace".to_owned()),
+					group:  Some(1),
+					kind:   Some("option".to_owned()),
+					suffix: Some(" ".to_owned()),
+				},
+			],
+			more:   true,
+		};
+		super::merge_into_request(&mut req, &comp);
+		assert_eq!(req.groups.len(), 2);
+		assert_eq!(req.groups[0].name, "subcommands");
+		assert_eq!(req.groups[1].name, "options");
+		assert!(!req.groups[1].sorted);
+		assert_eq!(req.items.len(), 3);
+		assert_eq!(req.items[0].word, "checkout");
+		assert_eq!(req.items[1].word, "cherry-pick");
+		assert_eq!(req.items[1].group, Some(0));
+		assert_eq!(req.items[1].kind, ItemKind::Command);
+		assert_eq!(req.items[2].word, "--check");
+		assert_eq!(req.items[2].group, Some(1));
+		assert_eq!(req.items[2].kind, ItemKind::Option);
+		assert_eq!(req.items[2].suffix.as_deref(), Some(" "));
+		assert!(req.more);
 	}
 }

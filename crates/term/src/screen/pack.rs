@@ -2,10 +2,10 @@
 //! cold pages ([`super::scrollback`]) and screen snapshots
 //! ([`super::snapshot`]).
 //!
-//! A line is a flag byte (soft wrap, prompt mark, surface anchor, prompt
-//! bar, live bar, collapsed bar), the anchored surface's handle and the
-//! prompt bar's JSON when there are any, its cell count and then segments
-//! of cells sharing a pen, hyperlink and mark. A plain segment (narrow
+//! A line is a flag byte (soft wrap, prompt mark, surface anchor, optional
+//! command mark; legacy prompt-bar bits are skipped on decode), the anchored
+//! surface's handle and command mark when present, its cell count and then
+//! segments of cells sharing a pen, hyperlink and mark. A plain segment (narrow
 //! characters without combining marks or text sizing) stores its characters
 //! as one UTF-8 string, so ordinary text costs about a byte a cell against a
 //! [`Cell`]'s 24 in memory; other cells are stored one by one. Integers are
@@ -14,24 +14,14 @@
 //! Live scrollback pages compress these bytes with LZ4 (fast enough to keep
 //! up with the screen); snapshots store them deflated ([`Codec`]), the
 //! format they always had.
-//!
-//! The exit status a prompt bar keeps once its command finished
-//! ([`RowBar::status`]) is not in the packed lines, so every build reads
-//! another's lines: it goes on the side, as [`bar_statuses`] lists it and
-//! [`set_bar_statuses`] puts it back (snapshots carry it in fields of
-//! their own, which builds that predate it skip).
-
-use std::sync::Arc;
 
 use stencil_color::Rgb8;
 
 use crate::{
 	cell::{
-		Attrs, Cell, Color, Line, Multicell, OutputTab, Pen, Prompt, Style, Underline, Width,
-		ascii_segment, push_utf8, segment_len, utf8_len,
+		Attrs, Cell, Color, CommandMark, Line, Multicell, OutputTab, Pen, Prompt, Style, Underline,
+		Width, ascii_segment, push_utf8, segment_len, utf8_len,
 	},
-	pb::term as pb,
-	prompt_bar::{BarState, PromptBar, RowBar},
 	surface::SurfaceId,
 };
 
@@ -57,12 +47,16 @@ const SEG_LINK: u8 = 1 << 2;
 const SEG_MARK: u8 = 1 << 3;
 /// Line flag: the line anchors a surface, whose handle follows.
 const LINE_SURFACE: u8 = 1 << 3;
-/// Line flag: a prompt bar is drawn above the line, whose JSON follows.
+/// Legacy line flag (no longer written): a prompt bar JSON string follows
+/// and is skipped on decode for snapshot compatibility.
 const LINE_BAR: u8 = 1 << 4;
-/// Line flag: that prompt bar is the live one.
-const LINE_LIVE: u8 = 1 << 5;
-/// Line flag: that prompt bar is collapsed (neither flag: past).
-const LINE_COLLAPSED: u8 = 1 << 6;
+/// Line flag: a [`CommandMark`] follows (flag byte + optional status /
+/// duration).
+const LINE_COMMAND_MARK: u8 = 1 << 7;
+/// [`CommandMark`] flag: exit status follows as zigzag int.
+const MARK_STATUS: u8 = 1;
+/// [`CommandMark`] flag: `duration_ms` follows as varint u64.
+const MARK_DURATION: u8 = 1 << 1;
 
 /// Lines being packed ([`encode_lines`]).
 #[derive(Default)]
@@ -90,6 +84,11 @@ impl Writer {
 	/// A `usize` as a varint.
 	fn size(&mut self, v: usize) {
 		self.uint(u64::try_from(v).unwrap_or(u64::MAX));
+	}
+
+	/// A zigzag-encoded signed value.
+	fn int(&mut self, v: i64) {
+		self.uint(((v << 1) ^ (v >> 63)).cast_unsigned());
 	}
 
 	/// A length-prefixed byte string.
@@ -139,18 +138,24 @@ impl Writer {
 		} else {
 			0
 		};
-		let bar = match line.bar.as_ref().map(|bar| bar.state) {
-			None => 0,
-			Some(BarState::Live) => LINE_BAR | LINE_LIVE,
-			Some(BarState::Past) => LINE_BAR,
-			Some(BarState::Collapsed) => LINE_BAR | LINE_COLLAPSED,
+		let mark = if line.command_mark().is_some() {
+			LINE_COMMAND_MARK
+		} else {
+			0
 		};
-		self.u8(u8::from(line.wrapped) | (prompt << 1) | anchor | bar);
+		self.u8(u8::from(line.wrapped) | (prompt << 1) | anchor | mark);
 		if let Some(surface) = line.surface {
 			self.uint(u64::from(surface.get()));
 		}
-		if let Some(bar) = &line.bar {
-			self.str(bar.bar.json());
+		if let Some(mark) = line.command_mark() {
+			let flags = u8::from(mark.status.is_some()) | (u8::from(mark.duration_ms.is_some()) << 1);
+			self.u8(flags);
+			if let Some(status) = mark.status {
+				self.int(i64::from(status));
+			}
+			if let Some(duration_ms) = mark.duration_ms {
+				self.uint(duration_ms);
+			}
 		}
 		self.size(line.cells().len());
 		let mut style = Style::DEFAULT;
@@ -348,17 +353,25 @@ impl<'a> Reader<'a> {
 		} else {
 			Some(SurfaceId::new(self.u32()?).ok_or(Corrupt)?)
 		};
-		let bar = if flags & LINE_BAR == 0 {
+		// Skip legacy prompt-bar JSON payload if present in an older snapshot.
+		if flags & LINE_BAR != 0 {
+			let _ = self.str()?;
+		}
+		let command_mark = if flags & LINE_COMMAND_MARK == 0 {
 			None
 		} else {
-			let state = if flags & LINE_LIVE != 0 {
-				BarState::Live
-			} else if flags & LINE_COLLAPSED != 0 {
-				BarState::Collapsed
+			let mflags = self.u8()?;
+			let status = if mflags & MARK_STATUS != 0 {
+				Some(i32::try_from(self.int()?).map_err(|_| Corrupt)?)
 			} else {
-				BarState::Past
+				None
 			};
-			Some(RowBar::new(Arc::new(PromptBar::restore(self.str()?).ok_or(Corrupt)?), state))
+			let duration_ms = if mflags & MARK_DURATION != 0 {
+				Some(self.uint()?)
+			} else {
+				None
+			};
+			Some(CommandMark { status, duration_ms })
 		};
 		let count = self.size()?;
 		let mut line = Line::from_cells(Vec::with_capacity(count.min(self.buf.len())));
@@ -455,7 +468,7 @@ impl<'a> Reader<'a> {
 		line.wrapped = flags & 1 != 0;
 		line.prompt = prompt;
 		line.surface = surface;
-		line.bar = bar;
+		line.set_command_mark(command_mark);
 		Ok(line)
 	}
 }
@@ -516,41 +529,6 @@ pub(crate) fn unpack_lines(packed: &[u8]) -> Result<Vec<Line>, Corrupt> {
 	decode_lines(&Codec::Deflate.decompress(packed)?)
 }
 
-/// The exit statuses `lines`' prompt bars keep, each with its line's index:
-/// what packing the lines leaves out (see the module docs).
-pub(crate) fn bar_statuses<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<pb::BarStatus> {
-	(0u32..)
-		.zip(lines)
-		.filter_map(|(line, l)| Some(pb::BarStatus { line, status: l.bar.as_ref()?.status()? }))
-		.collect()
-}
-
-/// Gives `lines`' prompt bars back the exit statuses [`bar_statuses`] took.
-///
-/// # Errors
-/// When a status names a line past `lines` or one without a prompt bar.
-pub(crate) fn set_bar_statuses(
-	lines: &mut [Line],
-	statuses: impl IntoIterator<Item = (usize, i32)>,
-) -> Result<(), Corrupt> {
-	for (at, status) in statuses {
-		let bar = lines
-			.get_mut(at)
-			.and_then(|l| l.bar.as_mut())
-			.ok_or(Corrupt)?;
-		bar.set_status(status);
-	}
-	Ok(())
-}
-
-/// The `(line, status)` pairs of `statuses` (a snapshot's), for
-/// [`set_bar_statuses`].
-pub(crate) fn status_pairs(statuses: &[pb::BarStatus]) -> impl Iterator<Item = (usize, i32)> {
-	statuses
-		.iter()
-		.map(|s| (usize::try_from(s.line).unwrap_or(usize::MAX), s.status))
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -575,35 +553,30 @@ mod tests {
 	}
 
 	#[test]
-	fn a_bars_exit_status_goes_beside_the_packed_lines() {
-		let bar = |status: Option<i32>| {
-			let mut bar = RowBar::new(
-				Arc::new(PromptBar::from_json(r#"{"v":1}"#).expect("a bar")),
-				BarState::Past,
-			);
-			if let Some(status) = status {
-				bar.set_status(status);
-			}
-			let mut line = Line::from_cells(Vec::new());
-			line.bar = Some(bar);
-			line
-		};
-		let finished = [bar(Some(-2)), bar(None), bar(Some(130))];
-		let unfinished = [bar(None), bar(None), bar(None)];
-		// The packed lines are those of a build that knows no statuses.
-		assert_eq!(pack_lines(&finished), pack_lines(&unfinished));
-		let statuses = bar_statuses(&finished);
-		assert_eq!(statuses, [pb::BarStatus { line: 0, status: -2 }, pb::BarStatus {
-			line:   2,
-			status: 130,
-		}]);
-		let mut lines = unpack_lines(&pack_lines(&finished)).expect("unpacks");
-		set_bar_statuses(&mut lines, status_pairs(&statuses)).expect("bars to set");
-		assert_eq!(lines, finished);
-		let stray = [pb::BarStatus { line: 3, status: 1 }];
-		assert_eq!(set_bar_statuses(&mut lines, status_pairs(&stray)), Err(Corrupt));
-		let mut plain = vec![Line::from_cells(Vec::new())];
-		assert_eq!(set_bar_statuses(&mut plain, [(0, 1)]), Err(Corrupt));
+	fn command_marks_round_trip_in_packed_lines() {
+		let mut a = Line::from_cells(Vec::new());
+		a.set_command_mark(Some(CommandMark { status: Some(-2), duration_ms: Some(1540) }));
+		let mut b = Line::from_cells(Vec::new());
+		b.set_command_mark(Some(CommandMark { status: None, duration_ms: None }));
+		let mut c = Line::from_cells(Vec::new());
+		c.set_command_mark(Some(CommandMark { status: Some(130), duration_ms: None }));
+		let lines = [a, b, c];
+		let packed = pack_lines(&lines);
+		assert_eq!(unpack_lines(&packed), Ok(lines.to_vec()));
+	}
+
+	#[test]
+	fn legacy_line_bar_payload_is_skipped_on_decode() {
+		let mut w = Writer::default();
+		// Flag byte with LINE_BAR set (and Prompt::Start = 1 << 1), followed by
+		// legacy bar JSON string and 0 cells.
+		w.u8(LINE_BAR | (1 << 1));
+		w.str(r#"{"v":1,"left":[]}"#);
+		w.size(0);
+		let decoded = decode_lines(&w.0).expect("decodes legacy line");
+		assert_eq!(decoded.len(), 1);
+		assert_eq!(decoded[0].prompt, Prompt::Start);
+		assert_eq!(decoded[0].command_mark(), None);
 	}
 
 	#[test]

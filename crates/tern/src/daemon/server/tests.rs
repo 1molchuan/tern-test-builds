@@ -2146,7 +2146,6 @@ fn a_load_session_measures_the_panes_programs_alone() {
 			rows: 24,
 			theme: None,
 			keep_open: false,
-			prompt: None,
 			plugin: None,
 			limits: None,
 		}),
@@ -2533,7 +2532,6 @@ fn the_socket_is_private_and_requests_wait_for_the_hello() {
 		rows:      24,
 		theme:     Some(Box::default()),
 		keep_open: false,
-		prompt:    None,
 		plugin:    None,
 		limits:    None,
 	};
@@ -2616,7 +2614,6 @@ fn a_spawn_never_replaces_a_running_pane() {
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -2650,7 +2647,7 @@ fn a_spawn_never_replaces_a_running_pane() {
 
 /// The values window replies carry for `pane`, oldest first.
 #[cfg(unix)]
-fn values_of(replies: &[Reply], pane: u64) -> Vec<Arc<stencil_term::Values>> {
+fn values_of(replies: &[Reply], pane: u64) -> Vec<Arc<stencil_prompt::Values>> {
 	replies
 		.iter()
 		.filter_map(|r| match r {
@@ -2719,7 +2716,6 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -2852,7 +2848,6 @@ fn a_password_prompt_at_the_end_of_a_long_burst_reaches_the_windows() {
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -2914,7 +2909,6 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -3004,7 +2998,6 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -3071,9 +3064,7 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 
 #[cfg(unix)]
 #[test]
-fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new_configs() {
-	use stencil_term::{Layout, PromptConfig};
-
+fn a_bridged_panes_prompt_values_are_computed_by_the_daemon_and_reach_every_window() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let git = |args: &[&str]| {
 		let out = std::process::Command::new("git")
@@ -3101,21 +3092,29 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 	let (spawner, mirror) = (join(&mut daemon, 1), join(&mut daemon, 2));
 	daemon.note(Note::Request(1, hello.clone()));
 	daemon.note(Note::Request(2, hello));
-	let lean = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
-	daemon.note(Note::Request(1, Request::PromptConfig(lean.clone())));
 	heard(&spawner);
 	heard(&mirror);
-	// A "shell" reporting its state at its prompt, as a preset's does.
-	let state = stencil_term::ShellState {
-		env: [
+
+	// A "shell" reporting its bridge-ready state (`tbr;r;<json>`).
+	let ready = stencil_term::BridgeReady {
+		v:           1,
+		shell:       String::from("zsh"),
+		cwd:         root.to_string_lossy().into_owned(),
+		status:      0,
+		pipestatus:  Vec::new(),
+		duration_ms: 0,
+		jobs:        0,
+		uid:         None,
+		env:         [
 			(String::from("PATH"), std::env::var("PATH").unwrap_or_default()),
 			(String::from("HOME"), String::from("/nonexistent-home")),
 		]
 		.into(),
-		..Default::default()
+		aliases:     None,
+		wrappers:    None,
 	};
-	let json = serde_json::to_string(&state).expect("state JSON");
-	let prompt = format!("\x1b_npp;s;{json}\x1b\\\x1b]133;A\x07");
+	let json = serde_json::to_string(&ready).expect("ready JSON");
+	let prompt = format!("\x1b_tbr;r;{json}\x1b\\\x1b]133;A\x07");
 	let pane = 5;
 	let spawn = Spawn {
 		pane,
@@ -3128,36 +3127,19 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: Some(PromptStyle::Lean),
 		plugin: None,
 		limits: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
-	assert!(daemon.prompts.tracks(pane), "a preset's pane is computed");
-	assert_eq!(daemon.panes[&pane].term.screen().prompt_config().style, PromptStyle::Lean);
-	// Its shell follows its control file.
-	let control = prompt::control_dir(&socket).join(pane.to_string());
-	let says = || std::fs::read_to_string(&control).unwrap_or_default();
-	let line = crate::session::prompt::control_line;
-	assert_eq!(says(), line(&lean));
+	assert!(daemon.prompts.tracks(pane), "a native-prompt pane is computed");
 
-	// The branch, computed off the loop, reaches both windows and the
-	// daemon's own screen, whose live bar draws from it.
 	let on_trunk =
-		|v: &stencil_term::Values| v.core.vcs.as_ref().is_some_and(|vcs| vcs.branch == "trunk");
-	let seen = run_until(&mut daemon, &wakeup, &[&spawner, &mirror], |daemon, seen| {
-		let bar_on_trunk = daemon.panes[&pane]
-			.term
-			.screen()
-			.prompt_bars()
+		|v: &stencil_prompt::Values| v.core.vcs.as_ref().is_some_and(|vcs| vcs.branch == "trunk");
+	let seen = run_until(&mut daemon, &wakeup, &[&spawner, &mirror], |_, seen| {
+		seen
 			.iter()
-			.any(|(_, bar)| bar.live() && bar.bar.json().contains("\"trunk\""));
-		bar_on_trunk
-			&& seen
-				.iter()
-				.all(|replies| values_of(replies, pane).iter().any(|v| on_trunk(v)))
+			.all(|replies| values_of(replies, pane).iter().any(|v| on_trunk(v)))
 	});
-	// Computed for the pane's directory.
 	let computed = values_of(&seen[0], pane);
 	assert!(
 		computed
@@ -3167,72 +3149,26 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 		"{computed:?}"
 	);
 
-	// A new layout reaches the existing pane: its screen, the engine
-	// (which computes the time now) and every window.
-	let layout = Layout { left: vec![String::from("dir")], right: vec![String::from("time")] };
-	let mut config = lean;
-	config.parts.layout = Some(layout);
-	daemon.note(Note::Request(1, Request::PromptConfig(config.clone())));
-	assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), config);
-	let seen = run_until(&mut daemon, &wakeup, &[&spawner, &mirror], |_, seen| {
+	// Updating prompt layout recomputes segments for existing panes.
+	daemon.note(Note::Request(
+		1,
+		Request::PromptLayout(vec![String::from("dir"), String::from("time")]),
+	));
+	let _ = run_until(&mut daemon, &wakeup, &[&spawner, &mirror], |_, seen| {
 		seen.iter().all(|replies| {
 			values_of(replies, pane)
 				.iter()
 				.any(|v| !v.core.time.is_empty())
 		})
 	});
-	for replies in &seen {
-		assert!(
-			replies.contains(&Reply::PromptConfig { pane, config: config.clone() }),
-			"{replies:?}"
-		);
-	}
-	// The same config again changes nothing.
-	daemon.note(Note::Request(1, Request::PromptConfig(config.clone())));
-	assert!(
-		!heard(&mirror)
-			.iter()
-			.any(|r| matches!(r, Reply::PromptConfig { .. }))
-	);
 
-	// A preview shows on the pane (any style, whatever its shell started
-	// with) and every window until it ends, without becoming the config.
-	for style in [PromptStyle::Rainbow, PromptStyle::Imported] {
-		let preview = PromptConfig { style, ..config.clone() };
-		daemon.note(Note::Request(1, Request::PromptPreview(Some(preview.clone()))));
-		assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), preview);
-		assert_eq!(says(), line(&preview));
-		assert!(heard(&mirror).contains(&Reply::PromptConfig { pane, config: preview }));
-	}
-	daemon.note(Note::Request(1, Request::PromptPreview(None)));
-	assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), config);
-	assert_eq!(says(), line(&config));
-	assert!(heard(&mirror).contains(&Reply::PromptConfig { pane, config: config.clone() }));
-	// A part that widens the prompt reaches the shell's next prompt.
-	let mut wide = config.clone();
-	wide.parts.char =
-		Some(stencil_term::prompt_bar::design::PromptChar::custom("λλ").expect("two columns"));
-	daemon.note(Note::Request(1, Request::PromptPreview(Some(wide.clone()))));
-	assert_eq!(says(), format!("lean\t{}\n", wide.prompt_columns()));
-	daemon.note(Note::Request(1, Request::PromptPreview(None)));
-	// A commit ends a preview and is what the pane restarts with.
-	let rainbow = PromptConfig { style: PromptStyle::Rainbow, ..config };
-	daemon.note(Note::Request(1, Request::PromptPreview(Some(rainbow.clone()))));
-	daemon.note(Note::Request(1, Request::PromptConfig(rainbow.clone())));
-	assert!(daemon.defaults.looks.preview.is_none());
-	assert_eq!(daemon.panes[&pane].prompt, Some(PromptStyle::Rainbow));
-	assert_eq!(says(), line(&rainbow));
-
-	// A pane that ends stops being computed, and its control file goes.
+	// A pane that ends stops being computed.
 	daemon.note(Note::Request(1, Request::Kill { pane }));
 	assert!(!daemon.prompts.tracks(pane));
-	assert!(!control.exists());
 }
 
 #[test]
 fn a_network_window_leaves_the_looks_to_this_machines_window() {
-	use stencil_term::PromptConfig;
-
 	let (_wakeup, notes) = channel().expect("channel");
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 	let chain = Identity::chain(
@@ -3250,24 +3186,22 @@ fn a_network_window_leaves_the_looks_to_this_machines_window() {
 	let (_local, _phone) = (join(&mut daemon, 1), join(&mut daemon, 2));
 	daemon.note(Note::Request(1, hello(None)));
 	daemon.note(Note::Request(2, hello(Some(chain))));
-	let lean = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
-	daemon.note(Note::Request(1, Request::PromptConfig(lean.clone())));
+	let local_layout = vec![String::from("dir"), String::from("vcs")];
+	daemon.note(Note::Request(1, Request::PromptLayout(local_layout.clone())));
 	daemon.note(Note::Request(1, Request::Scrollback { lines: 5_000 }));
 
-	// The phone attaching says its own (the defaults): this machine's
-	// window's stay.
-	daemon.note(Note::Request(2, Request::PromptConfig(PromptConfig::default())));
-	daemon.note(Note::Request(2, Request::PromptPreview(Some(PromptConfig::default()))));
+	// The phone attaching says its own: this machine's window's stay.
+	let phone_layout = vec![String::from("dir")];
+	daemon.note(Note::Request(2, Request::PromptLayout(phone_layout.clone())));
 	daemon.note(Note::Request(2, Request::Scrollback { lines: 100 }));
-	assert_eq!(daemon.defaults.looks.prompt, lean);
-	assert!(daemon.defaults.looks.preview.is_none());
+	assert_eq!(daemon.defaults.looks.prompt_layout.elements(), local_layout);
 	assert_eq!(daemon.defaults.looks.scrollback, 5_000);
 
 	// Once no window of this machine is attached, the phone's apply.
 	daemon.note(Note::Gone(1));
-	daemon.note(Note::Request(2, Request::PromptConfig(PromptConfig::default())));
+	daemon.note(Note::Request(2, Request::PromptLayout(phone_layout.clone())));
 	daemon.note(Note::Request(2, Request::Scrollback { lines: 100 }));
-	assert_eq!(daemon.defaults.looks.prompt, PromptConfig::default());
+	assert_eq!(daemon.defaults.looks.prompt_layout.elements(), phone_layout);
 	assert_eq!(daemon.defaults.looks.scrollback, 100);
 }
 
@@ -3309,7 +3243,6 @@ fn a_pane_two_windows_show_takes_one_windows_size_and_its_surface_hears_only_tha
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -3399,7 +3332,6 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		pixels: (0, 0),
 		args: Vec::new(),
 		keep_open: false,
-		prompt: None,
 		wrote_at: Instant::now(),
 		window: window.to_owned(),
 		handles: HandleTracker::new(),
@@ -4550,7 +4482,6 @@ fn a_pane_a_pulling_window_starts_is_in_sync_there_and_reaches_the_others_blank(
 		rows: 24,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};

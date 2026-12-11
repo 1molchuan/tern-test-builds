@@ -32,6 +32,7 @@ mod i18n;
 mod omp;
 mod plain;
 mod prompt;
+mod session;
 mod transcript;
 mod view;
 
@@ -40,13 +41,17 @@ use std::{io::Write as _, path::PathBuf, process::Command};
 use serde_json::json;
 use tern_sdk::{Font, Input, Options, Session, Surface, SurfaceOptions};
 
-pub use self::transcript::End;
 use self::{
 	field::Field,
 	omp::{Omp, Said},
 	plain::Printer,
-	transcript::{Ask, Phase},
+	transcript::Ask,
 	view::Msg,
+};
+pub use self::{
+	session::AskSession,
+	transcript::{Doing, End, Entry, Live, Phase, Proposal, Step, StepState, Stream, Verdict},
+	view::{Status, status, tail},
 };
 
 /// The model omp answers with unless a request names another.
@@ -98,6 +103,9 @@ pub enum Error {
 		/// Why it failed.
 		source: std::io::Error,
 	},
+	/// `omp` could not be started for an in-pane session.
+	#[error("{0}")]
+	Start(String),
 }
 
 /// Asks `request`'s question: in a flow surface when the terminal speaks

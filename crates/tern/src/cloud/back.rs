@@ -801,7 +801,6 @@ fn return_run(
 		rows: 40,
 		theme: None,
 		keep_open: true,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	});

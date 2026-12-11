@@ -1651,7 +1651,6 @@ mod tests {
 			rows:             screen.rows(),
 			exited:           None,
 			keep_open:        false,
-			prompt:           None,
 			screen:           Bytes::from(screen.save()),
 			history:          Bytes::from(screen.save_history()),
 			plugin:           None,

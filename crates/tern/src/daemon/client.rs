@@ -42,8 +42,8 @@ use stencil_screen::{Mirror, proto as screen};
 #[cfg(target_os = "macos")]
 use stencil_sys::user::Env;
 use stencil_term::{
-	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, RelayedBlob,
-	RelayedImage, Screen, Sight, Terminal,
+	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, RelayedBlob, RelayedImage,
+	Screen, Sight, Terminal,
 };
 
 #[cfg(unix)]
@@ -406,28 +406,6 @@ fn unanswered(error: &io::Error) -> bool {
 	matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-/// What the daemon's prompt engine sent for a pane ([`Update::Prompt`]):
-/// the latest of each kind.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PromptNews {
-	/// The values its bar shows now.
-	pub values: Option<Arc<stencil_term::Values>>,
-	/// How its bar looks now.
-	pub config: Option<PromptConfig>,
-}
-
-impl PromptNews {
-	/// Applies it to the pane's screen (its bars re-render).
-	pub fn apply(self, screen: &mut Screen) {
-		if let Some(config) = self.config {
-			screen.set_prompt_config(config);
-		}
-		if let Some(values) = self.values {
-			screen.set_prompt_values(values);
-		}
-	}
-}
-
 /// News from the daemon the session applies on the UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {
@@ -548,8 +526,8 @@ pub enum Update {
 	/// with what each shows now (JSON list of
 	/// `stencil_plugins::widget::HostWidget`).
 	Widgets(String),
-	/// The daemon's prompt engine computed pane `pane`'s bar afresh, or its
-	/// prompt config changed: apply [`Client::take_prompt`] to its screen.
+	/// The daemon's prompt engine computed pane `pane`'s segment values afresh:
+	/// store [`Client::take_prompt`] on the pane.
 	Prompt {
 		/// The pane.
 		pane: u64,
@@ -1332,22 +1310,11 @@ impl Client {
 			panes.pull.spawned(pane);
 			inbox
 		};
-		// The daemon's screen takes the config shown now; its values follow.
-		let (surfaces, prompt) = {
-			let looks = &self.shared.session.lock().looks;
-			let shown = spawn
-				.prompt
-				.is_some()
-				.then(|| looks.preview.as_ref().unwrap_or(&looks.prompt).clone());
-			(looks.surfaces, shown)
-		};
+		let surfaces = self.shared.session.lock().looks.surfaces;
 		let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 		screen.set_surface_env(surfaces);
 		// A plugin block draws only surfaces, with program surfaces off too.
 		screen.set_block_surfaces(spawn.plugin.is_some());
-		if let Some(prompt) = prompt {
-			screen.set_prompt_config(prompt);
-		}
 		self.shared.send(&Request::Spawn(spawn));
 		Terminal::remote(screen, PaneLink { pane, shared: Arc::clone(&self.shared) }, &inbox)
 	}
@@ -1358,18 +1325,13 @@ impl Client {
 	/// screen gets the ones the window last gave ([`Client::surfaces`]), as
 	/// a pane this window started has them.
 	pub fn take_terminal(&self, pane: u64, config: Config) -> Option<Terminal> {
-		let (Pending { screen, size, inbox }, news) = {
+		let Pending { screen, size, inbox } = {
 			let mut panes = self.shared.panes.lock();
-			let state = panes.map.get_mut(&pane)?;
-			let pending = state.pending.take()?;
-			(pending, state.prompt.take())
+			panes.map.get_mut(&pane)?.pending.take()?
 		};
 		let mut screen = Screen::restore(&screen, config.clone())
 			.unwrap_or_else(|_| Screen::with_config(size.0, size.1, config));
 		screen.set_surface_env(self.shared.session.lock().looks.surfaces);
-		if let Some(news) = news {
-			news.apply(&mut screen);
-		}
 		Some(Terminal::remote(screen, PaneLink { pane, shared: Arc::clone(&self.shared) }, &inbox))
 	}
 
@@ -1452,36 +1414,16 @@ impl Client {
 		}
 	}
 
-	/// What the daemon's prompt engine sent for pane `pane` since the last
-	/// call ([`Update::Prompt`]) or since its screen came; `None` when
-	/// nothing did.
-	pub fn take_prompt(&self, pane: u64) -> Option<PromptNews> {
+	/// What the daemon's prompt engine computed for pane `pane` since the last
+	/// call ([`Update::Prompt`]); `None` when nothing arrived.
+	pub fn take_prompt(&self, pane: u64) -> Option<Arc<stencil_prompt::Values>> {
 		self.shared.panes.lock().map.get_mut(&pane)?.prompt.take()
 	}
 
-	/// Gives every native prompt of the daemon `config`, and those started
-	/// from now on, ending any preview ([`Client::prompt_preview`]).
-	pub fn prompt_config(&self, config: PromptConfig) {
-		{
-			let looks = &mut self.shared.session.lock().looks;
-			looks.prompt.clone_from(&config);
-			looks.preview = None;
-		}
-		self.shared.send(&Request::PromptConfig(config));
-	}
-
-	/// Shows every native prompt of the daemon (and those started
-	/// meanwhile) as `preview` says, without it being the config
-	/// ([`Client::prompt_config`]); `None` ends the preview.
-	pub fn prompt_preview(&self, preview: Option<PromptConfig>) {
-		self
-			.shared
-			.session
-			.lock()
-			.looks
-			.preview
-			.clone_from(&preview);
-		self.shared.send(&Request::PromptPreview(preview));
+	/// Tells the daemon which prompt segments its prompt engine should compute
+	/// for every pane ([`wire::PROMPT_LAYOUT_LEVEL`]).
+	pub fn prompt_layout(&self, elements: Vec<String>) {
+		self.shared.send(&Request::PromptLayout(elements));
 	}
 
 	/// Starts `spawn`'s program in the daemon without a terminal here (a

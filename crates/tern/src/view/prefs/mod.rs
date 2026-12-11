@@ -76,7 +76,6 @@ mod notebooks;
 mod pages;
 mod phone;
 mod plugins;
-mod prompt;
 mod remote;
 mod segments;
 
@@ -381,12 +380,8 @@ pub struct Prefs {
 	countdown:      host::Countdown,
 	/// The phone's edge pull (Back's twin).
 	edge:           phone::Edge,
-	/// The Terminal page's prompt style and shape pickers.
-	prompt:         prompt::Picker,
 	/// The Terminal page's prompt segment designer.
 	segments:       segments::Designer,
-	/// What the prompt pickers preview on every terminal.
-	prompt_preview: prompt::Preview,
 	/// The adapter the window renders with, once the driver said
 	/// ([`set_gpu`]).
 	gpu:            Option<stencil_ui::gfx::GpuInfo>,
@@ -665,7 +660,6 @@ impl PrefsApp for Tern {
 	/// search results build every page, and the pages after Terminal would
 	/// drop its pickers before they drew.
 	fn clearing(&mut self) {
-		self.prefs.prompt = prompt::Picker::default();
 		git::clearing(self);
 		remote::clearing(self);
 	}
@@ -699,9 +693,7 @@ impl PrefsApp for Tern {
 		self.prefs.peek = Peek::default();
 		sync_look(self);
 		self.prefs.host = None;
-		prompt::end_preview(self);
 		self.prefs.seen = None;
-		self.prefs.prompt = prompt::Picker::default();
 		if self.prefs.preview.take().is_some() {
 			Self::render(self);
 		}
@@ -1001,7 +993,6 @@ pub fn sync(app: &mut Tern) {
 	}
 	kit::sync(app);
 	if open {
-		prompt::sync(app);
 		segments::sync(app);
 	}
 	if let Some((scroll, top)) = rescroll {
@@ -1063,7 +1054,6 @@ pub fn state(app: &Tern) -> Value {
 			"query": p.kit.query(),
 			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
 			"peek": p.peek.on,
-			"prompt_preview": prompt::state(app),
 			"look": appearance::state(app),
 		}),
 	}

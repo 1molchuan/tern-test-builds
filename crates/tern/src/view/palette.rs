@@ -1337,25 +1337,12 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				stencil_i18n::tr!("core.palette.off_new_blocks")
 			})
 			.into_owned(),
-			Command::PromptStyle => {
-				crate::settings::localized_prompt_style_label(s.settings.prompt_style).into_owned()
-			},
-			Command::PromptPart(part) => part
-				.current(&s.settings.prompt_config().resolve())
-				.title()
-				.into_owned(),
-			Command::PromptCollapse => (if s.settings.prompt_parts.collapse {
-				stencil_i18n::tr!("core.palette.on")
-			} else {
-				stencil_i18n::tr!("core.palette.off")
-			})
-			.into_owned(),
-			Command::PromptSegments => match &s.settings.prompt_parts.layout {
-				None => stencil_i18n::tr!("core.palette.the_style_s").into_owned(),
-				Some(layout) => stencil_i18n::tr!(
+			Command::PromptSegments => {
+				let layout = &s.settings.prompt_layout;
+				stencil_i18n::tr!(
 					"core.palette.segment_count",
 					count = layout.left.len() + layout.right.len()
-				),
+				)
 			},
 			Command::NextLayout => s.settings.layout.localized_label().into_owned(),
 			Command::Layout(layout) if layout == s.settings.layout => {

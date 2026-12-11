@@ -8,10 +8,9 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use stencil_term::prompt_bar::model::Generic;
 
 use super::*;
-use crate::{Family, Watch};
+use crate::{Family, Watch, model::Generic};
 
 /// A test segment: a name, a watch and a compute function.
 struct Probe {

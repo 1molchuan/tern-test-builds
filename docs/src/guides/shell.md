@@ -1,105 +1,86 @@
 # Shell Integration
 
-Tern's shell integration makes the shell in a pane tell Tern where each
-prompt and command begins and ends, how a command ended, which directory
-the shell is in and what the title should be. Blocks, command lenses, the
-native prompt, `command_started`/`command_finished` hooks and the busy
-state of a pane all come from it. Nothing needs installing: Tern hands the
-integration to the shells it knows as it starts them, after your own
-startup files.
+Tern's shell integration connects the shell in a pane to Tern with a small,
+uniform bridge (and standard OSC 133 / OSC 7 marks in raw mode). Blocks,
+command lenses, the native prompt and input layer, native completion,
+`command_started`/`command_finished` hooks and the busy state of a pane all
+come from it. Nothing needs installing: Tern hands the integration to the
+shells it knows as it starts them, after your own startup files.
 
 ## Shells
 
-| Shell | How Tern starts it integrated | Native prompt |
+| Shell | How Tern starts it integrated | Native prompt & input |
 | --- | --- | --- |
-| zsh | `ZDOTDIR` points at the integration, which reads your files from where zsh would have (a zsh with no startup files at all is left alone, so `zsh-newuser-install` still runs) | Every preset; your own powerlevel10k configuration (**Your p10k config**) |
-| bash | `--rcfile` for an interactive shell, `ENV` with `--posix` for a login shell; the integration reads your profile and `.bashrc` | Every preset |
-| fish | The integration's directory on `XDG_DATA_DIRS` (`vendor_conf.d`) | Every preset |
-| PowerShell | `-NoExit -Command` after your profiles | Every preset |
-| nushell | `-e "source …/tern-integration.nu"`, which nu runs once it has read `env.nu`, `config.nu`, its autoload directories and, for a login shell, `login.nu` | Every preset |
-| xonsh | `--rc` with the integration, which reads your run control files first | No |
+| zsh | `ZDOTDIR` points at the integration, which reads your files from where zsh would have (a zsh with no startup files at all is left alone, so `zsh-newuser-install` still runs) | Yes |
+| bash | `--rcfile` for an interactive shell, `ENV` with `--posix` for a login shell; the integration reads your profile and `.bashrc` | Yes (including macOS bash 3.2) |
+| fish | The integration's directory on `XDG_DATA_DIRS` (`vendor_conf.d`) | Yes |
+| PowerShell | `-NoExit -Command` after your profiles | Yes |
+| nushell | `-e "source …/tern-integration.nu"`, which nu runs once it has read `env.nu`, `config.nu`, its autoload directories and, for a login shell, `login.nu` | Yes |
+| xonsh | `--rc` with the integration, which reads your run control files first | Yes |
 | cmd | `PROMPT` reports the directory | No |
-| WSL (`wsl.exe`) | Starts your distribution's login shell, integrated when it is bash or zsh | As bash or zsh |
+| WSL (`wsl.exe`) | Starts your distribution's login shell, integrated when it is bash, zsh or fish | As bash, zsh or fish |
 
 A shell started with a command or a script (`-c`, a file) is left as it is:
 only a shell that will show a prompt is integrated. So is a shell started
 with options Tern doesn't know to be harmless.
 
-Every integrated shell reports, besides the marks:
+With **Native prompt** on (Settings › Terminal › Prompt), Tern renders the
+prompt bar and command editor natively in the pane while the shell is idle,
+without hooking the shell's line editor:
 
-- the directory (OSC 7), as a `cd` happens where the shell allows it, else
-  at the next prompt;
-- the window title: the directory, or the command that runs (xonsh keeps
-  its own);
-- a bar cursor at the prompt and a block cursor while a command runs;
-- with **Command lenses** on, pager variables (`GIT_PAGER=cat`,
-  `MANPAGER=cat`, …) for the commands a lens reads, put back once the
-  command is done;
-- with **Native prompt** on (Settings › Terminal › Prompt), the shell's
-  state (exit status, duration, jobs, the variables the prompt's parts
-  read) at every prompt, and blank columns where Tern draws the prompt.
+- the prompt bar shows your chosen segments (Settings › Terminal › Prompt ›
+  Segments), computed off-thread from the directory, git state, tool
+  versions, cloud contexts and shell state (exit status, duration, jobs);
+- syntax highlighting, multiline editing, shell history (`↑`/`↓` and
+  `Ctrl+R` fuzzy search), native Tab completion (instant Rust providers for
+  files, `PATH`, aliases, env, git and `tern`, plus on-demand shell
+  completion queries) and `?` questions for omp all run natively in Tern;
+- before running a command, Tern's Rust command engine resolves aliases,
+  single-command wrapper functions, `VAR=val`/`env`/`command` prefixes and
+  absolute paths for ACP agent CLIs (`claude`, `codex`, `copilot`, `agy`),
+  command-lens pager variables (`GIT_PAGER=cat`, `MANPAGER=cat`, …), and
+  `ssh` terminfo forwarding — keeping your original typed line verbatim in
+  history and OSC 133;C so alias expansions and secrets never leak;
+- Enter on a blank line keeps the prompt and the previous exit status.
+  While a command runs, its submitted line replaces the editor below the
+  prompt bar and keystrokes go straight to the terminal. Full-screen
+  programs get the whole pane.
 
-It also wraps `ssh` to carry Tern's terminfo entry to the host, and, while
-agent CLIs open as ACP chats, `claude`, `codex`, `copilot` and `agy`.
-`tern`'s own command line completes through the Tern that started the
-shell. A line that starts with `?` asks omp ([below](#asking-omp-with-)).
+Turn **Native prompt** off (or pass `no-bridge` in `KITTY_SHELL_INTEGRATION`)
+to use your shell's own prompt and line editor directly, keeping standard
+OSC 133 prompt/command marks, OSC 7 directory reports, window titles and
+cursor shape.
 
 ### Asking omp with `?`
 
-In zsh, bash (4.4 or later), fish, PowerShell and xonsh, a line that
-starts with `?` is a question for omp rather than a command:
-`? find the biggest files here`, `? why did that fail`. Enter
-leaves the line on screen as you typed it and runs nothing; the answer
-comes as that line's output, in the pane:
+In any shell running with Tern's native input layer, a line that starts with
+`?` is a question for omp rather than a command: `? find the biggest files
+here`, `? why did that fail`. It runs directly inside the pane without
+sending anything to the shell:
 
 - omp's thoughts stream in italics, then fold to *Thought for 1.2s*;
-- a question omp needs answered shows in bold, with a field for your
-  answer under it;
+- a question omp needs answered shows in bold; reply right in the prompt
+  editor;
 - an answer shows in bold, and that's the end of it;
 - a command omp proposes shows in a card with what it does. Enter (or
-  **Use**) puts it on your next prompt in place of the `?` line, to run or
-  edit; type what to change instead and Enter, and omp proposes again.
-  Escape leaves without it.
+  **Use**) places it directly into the prompt editor to run or edit; type
+  what to change instead and Enter, and omp proposes again. Escape dismisses
+  it.
 
-`?` alone asks for the question in the pane. In nushell, `?` at an empty
-prompt does that; elsewhere in a line it types a `?`. cmd has no line
-editor to take the `?` from. omp sees the directory, the
-shell, and the last command you ran with its exit status; it may read and
-search files there, but runs nothing. It uses the `@smol` model with low
-thinking: set `TERN_ASK_MODEL` and `TERN_ASK_THINKING` to change them. The
-same exchange is `tern ask QUESTION` in any shell, which prints a command
-you take rather than placing it on the prompt.
+omp sees the directory, the shell, and the last command you ran with its
+exit status; it may read and search files there, but runs nothing. It uses
+the `@smol` model with low thinking: set `TERN_ASK_MODEL` and
+`TERN_ASK_THINKING` to change them. The same exchange is `tern ask QUESTION`
+in any shell, which prints a command you take rather than placing it in the
+editor.
 
 ### nushell
 
-nushell needs nothing in its configuration. The integration:
-
-- takes over `PROMPT_COMMAND`, `PROMPT_COMMAND_RIGHT`, the prompt
-  indicators (vi modes too) and the multiline indicator, and their
-  `TRANSIENT_` twins when you set those. Your own prompt is still drawn,
-  inside the marks; a prompt you set later, by hand or from a hook, is
-  yours again from the next prompt on. With the native prompt in a preset,
-  nu draws only the blank columns Tern draws over.
-- turns off nu's own prompt marks, directory and title reports
-  (`$env.config.shell_integration.osc133`, `osc7`, `osc9_9` and `osc2`),
-  which Tern's take the place of: nu's command mark carries no command
-  line, which lenses and blocks need.
-- adds its hooks around yours: the end of the last command before your
-  `pre_prompt` hooks, the prompt's reports after them, the command line
-  after your `pre_execution` hooks.
-- wraps your external completer
-  (`$env.config.completions.external.completer`) to complete `tern`'s
-  command line, and hands every other command line to yours.
-- defines `ssh` (on macOS and Linux) and, while agent CLIs open as ACP
-  chats, `claude`, `codex`, `copilot` and `agy`. They take the place of
-  commands of those names that your configuration defines.
-
-A configuration that set up the native prompt by hand (a `pre_prompt` hook
-printing the `npp` state, a `PROMPT_COMMAND` that reads `TERN_PROMPT_FILE`)
-can go. Native completion (Settings › Terminal › Native completion) is
-zsh, bash and fish only; `cd dir; program` reports `dir` when the next
-prompt comes, as nu has no hook between the commands of a line. The
-integration needs nushell 0.103 or later.
+nushell needs nothing in its configuration. The integration turns off nu's
+own prompt marks, directory and title reports
+(`$env.config.shell_integration.osc133`, `osc7`, `osc9_9` and `osc2`) in
+favor of Tern's bridge (or raw OSC 133 / OSC 7 marks when `no-bridge` is
+set). The integration needs nushell 0.103 or later.
 
 ## Detecting Tern from a shell
 

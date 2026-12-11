@@ -3,7 +3,7 @@
 # The timeline is frozen; `motion-at 1000` ends the arrivals and the last
 # overlay's exit before each shot.
 ready
-feed "goldens/fixtures/prompt-native.txt"
+feed "goldens/fixtures/shell-prompt.txt"
 font 18
 layout float
 increase-contrast on

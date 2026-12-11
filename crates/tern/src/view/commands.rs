@@ -22,7 +22,7 @@ use crate::{
 	session::Scroll,
 	settings::{
 		self, BlockKind, FocusEdge, Headings, Layout, MarkdownColors, PaneHeaders, TabOrientation,
-		ThemePref, prompt::Part as PromptPart,
+		ThemePref,
 	},
 	widgets::Look,
 };
@@ -1099,102 +1099,12 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.native_prompt"),
 		icon: Icon::Terminal,
 	}],
-	/// Open Settings at the Prompt section to pick the native prompt's style.
-	PromptStyle => [{
-		id: "prompt_style",
-		label: "Prompt style…",
-		localized: stencil_i18n::tr!("core.commands.prompt_style"),
-		icon: Icon::Ink,
-	}],
-	/// Move this part of the native prompt's design to its next option.
-	PromptPart(PromptPart) => [
-		(PromptPart::Palette) => {
-			id: "prompt_part:palette",
-			label: "Prompt: next colors",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_palette"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Fill) => {
-			id: "prompt_part:fill",
-			label: "Prompt: next fill",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_fill"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Shape) => {
-			id: "prompt_part:shape",
-			label: "Prompt: next shape",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_shape"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Frame) => {
-			id: "prompt_part:frame",
-			label: "Prompt: next frame",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_frame"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::LineEnd) => {
-			id: "prompt_part:line_end",
-			label: "Prompt: frame line end on or off",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_line_end"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Gap) => {
-			id: "prompt_part:gap",
-			label: "Prompt: next gap",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_gap"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Char) => {
-			id: "prompt_part:char",
-			label: "Prompt: next prompt character",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_char"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Separator) => {
-			id: "prompt_part:separator",
-			label: "Prompt: next separators",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_separator"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Git) => {
-			id: "prompt_part:git",
-			label: "Prompt: next git format",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_git"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Dir) => {
-			id: "prompt_part:dir",
-			label: "Prompt: next directory format",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_dir"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Icons) => {
-			id: "prompt_part:icons",
-			label: "Prompt: icons on or off",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_icons"),
-			icon: Icon::Ink,
-		},
-		(PromptPart::Clock) => {
-			id: "prompt_part:clock",
-			label: "Prompt: next clock",
-			localized: stencil_i18n::tr!("core.commands.prompt_part_clock"),
-			icon: Icon::Ink,
-		},
-	],
 	/// Open Settings at the native prompt's segment designer.
 	PromptSegments => [{
 		id: "prompt_segments",
 		label: "Prompt segments…",
 		localized: stencil_i18n::tr!("core.commands.prompt_segments"),
 		icon: Icon::ListOrdered,
-	}],
-	/// Collapse past native prompts to their prompt character, or keep a dim
-	/// copy of each bar.
-	PromptCollapse => [{
-		id: "prompt_collapse",
-		label: "Collapse past prompts",
-		localized: stencil_i18n::tr!("core.commands.prompt_collapse"),
-		icon: Icon::Terminal,
 	}],
 	/// Switch to the next layout.
 	NextLayout => [{
@@ -2928,16 +2838,6 @@ impl Command {
 			Self::ComposerText => s.toggle_composer_text(),
 			Self::Chat(chat) => s.set_surface_chat(chat),
 			Self::NativePrompt => s.toggle_native_prompt(),
-			Self::PromptStyle => {
-				prefs::open(app, Some(prefs::Page::Terminal));
-				return;
-			},
-			Self::PromptPart(part) => s.set_prompt_parts(part.next(&s.settings.prompt_config())),
-			Self::PromptCollapse => {
-				let mut parts = s.settings.prompt_parts.clone();
-				parts.collapse = !parts.collapse;
-				s.set_prompt_parts(parts);
-			},
 			Self::PromptSegments => {
 				prefs::open_prompt_segments(app);
 				return;

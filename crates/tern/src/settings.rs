@@ -26,8 +26,7 @@ use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
 	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
-	SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars, prompt_segment_names,
-	prompt_style_label, start_folder_in,
+	SplitDir, TabDir, acp_var, pane_vars, prompt_segment_names, start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -35,7 +34,6 @@ use stencil_macros::Sides;
 use stencil_math::Size;
 use stencil_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 use stencil_sys::user::Env;
-use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
 pub use theme::{
@@ -119,31 +117,13 @@ pub const MAX_FRAMES_QUEUED: u8 = 3;
 /// Longest [`CursorSettings::glide`] (ms).
 pub const MAX_CURSOR_GLIDE: u16 = 240;
 
-/// [`Settings::prompt_parts`]: anything that isn't parts loads the preset as
-/// it comes (each part already reads leniently on its own).
-fn prompt_parts_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Parts, D::Error> {
+/// [`Settings::prompt_layout`]: anything that isn't a layout loads the default.
+fn prompt_layout_lenient<'de, D: Deserializer<'de>>(
+	d: D,
+) -> Result<stencil_prompt::Layout, D::Error> {
 	let value = serde_json::Value::deserialize(d)?;
-	Ok(Parts::deserialize(value).unwrap_or_default())
-}
-
-/// [`Settings::prompt_style`] stored by [`PromptStyle::name`]; an unknown
-/// name loads the default.
-mod prompt_style_serde {
-	use serde::{Deserialize, Deserializer, Serializer};
-	use stencil_term::PromptStyle;
-
-	#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's `with` passes a reference")]
-	pub fn serialize<S: Serializer>(style: &PromptStyle, s: S) -> Result<S::Ok, S::Error> {
-		s.serialize_str(style.name())
-	}
-
-	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PromptStyle, D::Error> {
-		let value = serde_json::Value::deserialize(d)?;
-		Ok(value
-			.as_str()
-			.and_then(PromptStyle::parse)
-			.unwrap_or_default())
-	}
+	Ok(stencil_prompt::Layout::deserialize(value)
+		.unwrap_or_else(|_| stencil_prompt::Layout::default_layout()))
 }
 
 /// [`Settings::adjust_cell_width`] and [`Settings::adjust_cell_height`]: a
@@ -753,24 +733,12 @@ pub struct Settings {
 	/// restore after a crash. Clear (⇧⌘K) and a program's `ESC [3J` drop the
 	/// scrollback and its pages in the daemon and every window.
 	pub scrollback_lines:        usize,
-	/// Shells draw their prompt as a native bar in [`Self::prompt_style`]
-	/// (zsh, bash, fish, nushell and PowerShell; `Imported` only where zsh runs
-	/// powerlevel10k); applies to shells started afterwards.
+	/// Shells run Tern's native prompt and input layer (off: raw shell prompt);
+	/// applies to shells started afterwards.
 	pub native_prompt:           bool,
-	/// The native prompt's preset (what [`Self::prompt_parts`] start from),
-	/// or the user's p10k config.
-	#[serde(with = "prompt_style_serde")]
-	pub prompt_style:            PromptStyle,
-	/// The native prompt's parts the user picked over the preset: colors,
-	/// fill, shape, frame and its line ends, gap, prompt character,
-	/// separators, git, directory and clock formats, icons, a blank line
-	/// before each prompt, the segments (p10k element names for the left and
-	/// right sides) and whether past prompts collapse to their prompt
-	/// character. Each part left out (`null`) takes the preset's; picking a
-	/// preset clears them. Don't apply to "Your p10k config"; apply at once
-	/// to every pane and every bar on screen.
-	#[serde(deserialize_with = "prompt_parts_lenient")]
-	pub prompt_parts:            Parts,
+	/// The native prompt's segments: element names for the left and right sides.
+	#[serde(deserialize_with = "prompt_layout_lenient")]
+	pub prompt_layout:           stencil_prompt::Layout,
 	/// Where new tabs start.
 	pub new_tabs:                TabDir,
 	/// The folder on this machine where windows, sessions and tabs start
@@ -1217,8 +1185,7 @@ impl Default for Settings {
 			shell:                   String::new(),
 			scrollback_lines:        crate::profile::SCROLLBACK_LINES,
 			native_prompt:           true,
-			prompt_style:            PromptStyle::default(),
-			prompt_parts:            Parts::default(),
+			prompt_layout:           stencil_prompt::Layout::default_layout(),
 			new_tabs:                TabDir::default(),
 			start_folder:            String::new(),
 			new_blocks:              NewBlocks::default(),
@@ -1889,7 +1856,6 @@ pub mod disasm;
 mod keybinds;
 mod layout;
 pub mod notebook;
-pub mod prompt;
 pub(crate) mod schema;
 mod shell;
 pub mod side;

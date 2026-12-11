@@ -215,7 +215,7 @@ impl Screen {
 	pub(super) fn push_history(&mut self, mut line: Line) {
 		line.truncate(line.content_len());
 		let anchor = line.surface;
-		self.bar_line_pushed(self.scroll.pushed, &line);
+		self.command_mark_line_pushed(self.scroll.pushed, &line);
 		self.scroll.history.push_back(line);
 		self.scroll.pushed += 1;
 		self.scroll.cleared = false;
@@ -256,7 +256,7 @@ impl Screen {
 			if let Some(key) = anchor {
 				self.surface_evicted(key);
 			}
-			self.bar_index_trim();
+			self.command_marks_trim();
 			self.elide_trim();
 		}
 		if self.scroll.offset > 0 {
@@ -314,7 +314,7 @@ impl Screen {
 			}
 			self.scroll.history.shrink_to_fit();
 		}
-		self.bar_index_trim();
+		self.command_marks_trim();
 	}
 
 	/// Clears the scrollback and the pager history (CSI 3 J), keeping the
@@ -324,7 +324,7 @@ impl Screen {
 		self.scroll.history.clear();
 		self.scroll.deferred_history = None;
 		self.surface_history_cleared();
-		self.bar_history_cleared();
+		self.command_marks_history_cleared();
 		self.shell.elided.clear();
 		self.scroll.pager = Vec::new();
 		self.scroll.offset = 0;

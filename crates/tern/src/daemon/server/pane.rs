@@ -46,8 +46,6 @@ pub(super) struct Pane {
 	pub(super) args:        Vec<String>,
 	/// It stays after its program exits, until killed.
 	pub(super) keep_open:   bool,
-	/// The native prompt style its shell started with.
-	pub(super) prompt:      Option<PromptStyle>,
 	/// When its program last wrote (or started).
 	pub(super) wrote_at:    Instant,
 	/// The window key whose windows show it.

@@ -2469,13 +2469,11 @@ impl Session {
 				},
 				Update::Effects(json) => self.hear_effects(&json),
 				Update::Widgets(json) => self.hear_widgets(host, &json),
-				// A pane whose screen has not come yet takes it with its
-				// screen.
 				Update::Prompt { pane } => {
-					if let Some(term) = self.pane_mut(tag(pane)).and_then(|p| p.term.as_mut())
-						&& let Some(news) = daemon.take_prompt(pane)
+					if let Some(p) = self.pane_mut(tag(pane))
+						&& let Some(values) = daemon.take_prompt(pane)
 					{
-						news.apply(term.screen_mut());
+						p.prompt_values = Some((*values).clone());
 					}
 				},
 				#[cfg(native)]

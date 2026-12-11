@@ -858,7 +858,6 @@ fn send_tab(
 			rows: APPLY_ROWS,
 			theme: None,
 			keep_open: true,
-			prompt: None,
 			plugin: None,
 			limits: None,
 		});

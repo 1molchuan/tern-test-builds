@@ -4,12 +4,10 @@
 
 use std::time::Duration;
 
-use stencil_term::{
-	Values,
-	prompt_bar::model::{Context, Core, Dir, Generic, Vcs},
+use crate::{
+	Cx,
+	model::{Context, Core, Dir, Generic, Values, Vcs},
 };
-
-use crate::Cx;
 
 /// One element of the prompt bar, computed by Tern off the UI thread.
 ///

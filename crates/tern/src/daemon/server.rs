@@ -76,10 +76,11 @@ use flume::RecvTimeoutError;
 use flume::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_lens::Registry;
+use stencil_prompt::ShellState;
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
-	CellSize, Inbox, MouseEvent, PromptStyle, RelayedBlob, RelayedImage, ShellIntegration,
-	ShellState, SpawnOptions, SurfaceBlind, SurfaceClock, SurfaceEnv, SurfaceId, Tee, Terminal,
+	CellSize, Inbox, MouseEvent, RelayedBlob, RelayedImage, ShellIntegration, SpawnOptions,
+	SurfaceBlind, SurfaceClock, SurfaceEnv, SurfaceId, Tee, Terminal,
 };
 
 use super::{
@@ -752,10 +753,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	daemon.defaults.looks.surfaces = surfaces_of(&settings);
 	daemon.defaults.looks.scrollback = settings.scrollback_lines;
 	daemon.defaults.lenses.set_off(&settings.lenses_disabled);
-	daemon.defaults.looks.prompt = settings.prompt_config();
-	// Control files of panes an earlier daemon ran: those handed over or
-	// restored below get theirs again.
-	daemon.prompts.clear_files();
+	daemon.defaults.looks.native_prompt = settings.native_prompt;
+	daemon.defaults.looks.prompt_layout = settings.prompt_layout.clone();
 	daemon.load_plugins(&settings);
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if process {
@@ -1063,7 +1062,7 @@ impl Daemon {
 				#[cfg(desktop)]
 				account: None,
 			},
-			prompts: crate::session::prompt::Prompts::in_dir(prompt::control_dir(socket)),
+			prompts: crate::session::prompt::Prompts::default(),
 			#[cfg(hosts)]
 			agents: Agents {
 				#[cfg(hosts)]
@@ -1207,7 +1206,6 @@ impl Daemon {
 				| Reply::Tmux { .. }
 				| Reply::KeepOpen { .. }
 				| Reply::PromptValues { .. }
-				| Reply::PromptConfig { .. }
 				| Reply::LensView { .. }
 				| Reply::Exited { .. }
 		);
@@ -1680,8 +1678,8 @@ impl Daemon {
 			}
 			(events, hooks, observed)
 		};
-		if let Some((state, new_prompt)) = observed {
-			self.prompt_observe(id, state, new_prompt);
+		if let Some((cwd, state, new_prompt)) = observed {
+			self.prompt_observe(id, cwd.as_deref(), state, new_prompt);
 		}
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
@@ -2369,8 +2367,7 @@ impl Daemon {
 			| Request::Lenses { .. }
 			| Request::NativePrompt(_)
 			| Request::Surfaces { .. }
-			| Request::PromptConfig(_)
-			| Request::PromptPreview(_)
+			| Request::PromptLayout(_)
 				if !self.sets_looks(from) =>
 			{
 				tracing::debug!(client = from, "network window's look ignored");
@@ -2646,8 +2643,7 @@ impl Daemon {
 			Request::Omp { id, json } => self.omp_request(from, id, &json),
 			Request::Notebook { id, json } => self.notebook_request(from, id, &json),
 			Request::Sqlite { id, json } => self.sqlite_request(from, id, &json),
-			Request::PromptConfig(config) => self.set_prompt_config(config),
-			Request::PromptPreview(preview) => self.set_prompt_preview(preview),
+			Request::PromptLayout(elements) => self.set_prompt_layout(elements),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
 			Request::File(request) => self.file(from, request),
 			Request::Canvas(request) => self.canvas(from, request),
@@ -3486,10 +3482,10 @@ impl Daemon {
 		// A host preference: this machine's own switch.
 		env.push(crate::settings::acp_var(&settings.agents));
 		// A native prompt's shell reports the variables the engine's segments
-		// read and follows its control file.
-		if spawn.prompt.is_some() {
-			let shown = self.shown_prompt().clone();
-			env.extend(self.prompts.prepare(spawn.pane, &shown));
+		// read via `TERN_PROMPT_ENV`.
+		let native_prompt = self.defaults.looks.native_prompt;
+		if native_prompt {
+			env.push(crate::session::prompt::prompt_env());
 		}
 		if let Some(path) = resume_file {
 			env.push((
@@ -3533,9 +3529,11 @@ impl Daemon {
 				self.defaults.looks.scrollback,
 				self.lenses_for(spawn.pane),
 			),
-			shell_integration: spawn
-				.prompt
-				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
+			shell_integration: if native_prompt {
+				ShellIntegration::Enabled
+			} else {
+				ShellIntegration::Flags(String::from("enabled no-bridge"))
+			},
 			base_env:          base_env.as_deref(),
 			env:               &env,
 			resume:            !stencil_sys::user::is_elevated(),
@@ -3571,7 +3569,6 @@ impl Daemon {
 			pixels: (0, 0),
 			args,
 			keep_open: spawn.keep_open,
-			prompt: spawn.prompt,
 			wrote_at: Instant::now(),
 			window,
 			handles: HandleTracker::new(),
@@ -3643,8 +3640,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Omp { .. } => "omp",
 		Request::Notebook { .. } => "notebook",
 		Request::Sqlite { .. } => "sqlite",
-		Request::PromptConfig(_) => "prompt_config",
-		Request::PromptPreview(_) => "prompt_preview",
+		Request::PromptLayout(_) => "prompt_layout",
 		Request::Screen { .. } => "screen",
 		Request::File(_) => "file",
 		Request::Canvas(_) => "canvas",
@@ -3832,12 +3828,15 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
 					hooks.push(Hook::Cwd(cwd.clone()));
 				}
 				heard.push(Event::CwdChanged { pane: id, cwd, followed: false });
-				observed.get_or_insert((None, false));
+				observed.get_or_insert((None, None, false));
 			},
-			ShellEvent::PromptState { state, new_prompt } => {
-				let seen = observed.get_or_insert((None, false));
-				*seen = (Some(state), seen.1 || new_prompt);
+			ShellEvent::BridgeReady(ready) => {
+				let cwd = (!ready.cwd.is_empty()).then(|| PathBuf::from(&ready.cwd));
+				let state = crate::session::shell_events::shell_state_from_ready(&ready);
+				let seen = observed.get_or_insert((None, None, false));
+				*seen = (cwd.or_else(|| seen.0.take()), Some(state), true);
 			},
+			ShellEvent::BridgeCompletion(_) => {},
 			ShellEvent::Bell => heard.push(Event::Bell { pane: id }),
 			ShellEvent::Status(update) => {
 				pane.attention.reported(update);
@@ -3917,9 +3916,10 @@ fn apply_resume_report(pane: &mut Pane, report: stencil_term::resume::Report) ->
 }
 
 /// What the prompt engine observes of a pane's output ([`answer`]): when
-/// its directory changed or its shell reported its state, the last state
-/// reported (if any) and whether a new prompt came.
-type Observed = Option<(Option<ShellState>, bool)>;
+/// its directory changed or its shell reported its bridge-ready state, the
+/// directory (if reported), the last state reported (if any) and whether a
+/// new prompt came.
+type Observed = Option<(Option<PathBuf>, Option<ShellState>, bool)>;
 
 /// Why a request about a pane that does not exist fails.
 const NO_PANE: &str = "no such pane in this session daemon";

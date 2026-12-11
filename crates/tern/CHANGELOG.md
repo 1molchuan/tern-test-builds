@@ -13,6 +13,16 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- **Native prompt and input**: the prompt bar stays in place across commands. Tern’s editor has syntax highlighting, multiline editing, history (↑/↓, Ctrl+R) and a Tab completion menu, including in bash 3.2 on macOS and zsh with Powerlevel10k
+- `?` questions for omp run inside the pane and put the proposed command in the editor
+- Turn Native prompt off to use your shell's own prompt and line editor
+
+### Removed
+
+- The powerline prompt styles and shapes, and **Your p10k config**: Settings › Terminal › Prompt now picks the segments Tern shows (a style you picked before goes back to the default)
+
 ## 0.9.53
 
 ### Added

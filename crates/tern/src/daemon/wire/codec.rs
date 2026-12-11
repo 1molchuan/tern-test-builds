@@ -137,11 +137,8 @@ impl From<&Request> for pb::Request {
 			Request::Sqlite { id, json } => {
 				Kind::Sqlite(request::Sqlite { id: *id, request: json.clone() })
 			},
-			Request::PromptConfig(config) => {
-				Kind::PromptConfig(request::PromptConfig { json: json_of(config) })
-			},
-			Request::PromptPreview(preview) => {
-				Kind::PromptPreview(request::PromptPreview { json: preview.as_ref().map(json_of) })
+			Request::PromptLayout(elements) => {
+				Kind::PromptLayout(request::PromptLayout { elements: elements.clone() })
 			},
 			Request::File(request) => Kind::File(crate::pb::files::Request::from(request)),
 			Request::Canvas(request) => Kind::Canvas(crate::pb::canvas::Request::from(request)),
@@ -361,11 +358,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Omp(m) => Self::Omp { id: m.id, json: m.request },
 			Kind::Notebook(m) => Self::Notebook { id: m.id, json: m.request },
 			Kind::Sqlite(m) => Self::Sqlite { id: m.id, json: m.request },
-			Kind::PromptConfig(m) => Self::PromptConfig(from_json(&m.json)?),
-			Kind::PromptPreview(m) => Self::PromptPreview(match m.json {
-				Some(json) => Some(from_json(&json)?),
-				None => None,
-			}),
+			Kind::PromptLayout(m) => Self::PromptLayout(m.elements),
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Canvas(m) => Self::Canvas(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
@@ -590,9 +583,6 @@ impl From<&Reply> for pb::Reply {
 			Reply::PromptValues { pane, values } => {
 				Kind::PromptValues(reply::PromptValues { pane: *pane, values: json_of(&**values) })
 			},
-			Reply::PromptConfig { pane, config } => {
-				Kind::PromptConfig(reply::PromptConfig { pane: *pane, json: json_of(config) })
-			},
 			Reply::Inspect { id, inspect } => Kind::Inspect(reply::Inspect::from((*id, inspect))),
 			&Reply::LayoutSwapped { id, swapped, revision } => {
 				Kind::LayoutSwapped(reply::LayoutSwapped { id, swapped, revision })
@@ -798,9 +788,6 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::PromptValues(m) => {
 				Self::PromptValues { pane: m.pane, values: Arc::new(from_json(&m.values)?) }
 			},
-			Kind::PromptConfig(m) => {
-				Self::PromptConfig { pane: m.pane, config: from_json(&m.json)? }
-			},
 			Kind::Inspect(m) => {
 				let (id, inspect) = m.try_into()?;
 				Self::Inspect { id, inspect }
@@ -997,7 +984,6 @@ impl Reply {
 			| Self::PasswordInput { pane, .. }
 			| Self::Tmux { pane, .. }
 			| Self::PromptValues { pane, .. }
-			| Self::PromptConfig { pane, .. }
 			| Self::LensView { pane, .. }
 			| Self::Synced { pane, .. } => Some(Route::Pane(*pane)),
 			Self::Screen { id, event: stencil_screen::proto::Event::Audio { .. } } => {
@@ -1061,7 +1047,6 @@ impl From<&PaneState> for pb::PaneState {
 			rows:             u32::from(pane.rows),
 			exited:           pane.exited,
 			keep_open:        pane.keep_open,
-			prompt:           pane.prompt.map(prompt_code),
 			screen:           pane.screen.clone(),
 			history:          pane.history.clone(),
 			plugin:           pane.plugin.as_ref().map(pb::PluginLaunch::from),
@@ -1092,7 +1077,6 @@ impl TryFrom<pb::PaneState> for PaneState {
 			rows:             u16_of(pb.rows)?,
 			exited:           pb.exited,
 			keep_open:        pb.keep_open,
-			prompt:           pb.prompt.as_deref().map(prompt_of),
 			screen:           pb.screen,
 			history:          pb.history,
 			plugin:           pb.plugin.map(PluginLaunch::from),

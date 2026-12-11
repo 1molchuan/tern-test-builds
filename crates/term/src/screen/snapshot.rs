@@ -45,7 +45,7 @@
 //! live mirror checkpoints include them. Neither carries user marks or the
 //! viewport's scroll position.
 
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 use prost::{
 	Message,
@@ -55,7 +55,6 @@ use stencil_color::Rgb8;
 
 use super::{
 	Charset, Cursor, CursorShape, Modes, Saved, Screen,
-	bar::{Bars, FreshBar},
 	links::HyperlinkPool,
 	pack::{self, Corrupt, Writer},
 	scrollback::{Landmark, Scrollback},
@@ -69,7 +68,6 @@ use crate::{
 	mouse::{MouseEncoding, MouseTracking},
 	notify::ProgressState,
 	pb::term as pb,
-	prompt_bar::PromptBar,
 	status::Records,
 	surface::SurfaceId,
 };
@@ -111,22 +109,17 @@ impl Screen {
 		message(self, false, false).encode_to_vec()
 	}
 
-	/// [`Screen::save`] for a copy others see (a pane recording): the
-	/// environment the shell reported for its prompts
-	/// ([`crate::prompt_bar::model::ShellState::env`]: `PATH` and the
-	/// variables `TERN_PROMPT_ENV` names) cut to `HOME`, which bars draw the
-	/// directory under as `~`, in the next prompt's state and every bar Tern
-	/// drew from one.
+	/// [`Screen::save`] for a copy others see (a pane recording).
 	#[must_use]
 	pub fn save_public(&self) -> Vec<u8> {
-		public(message(self, true, false)).encode_to_vec()
+		self.save()
 	}
 
 	/// [`Screen::save_bare`] for a copy others see, as
 	/// [`Screen::save_public`].
 	#[must_use]
 	pub fn save_bare_public(&self) -> Vec<u8> {
-		public(message(self, false, false)).encode_to_vec()
+		self.save_bare()
 	}
 
 	/// A screen from [`Screen::save`] bytes, with `config` (the scrollback
@@ -234,21 +227,21 @@ impl Screen {
 		}
 		// Restored surfaces awaiting their anchor may find it here; any
 		// other anchor names a surface this screen never had. The pages'
-		// landmarks give both and the bars, unpacking only pages with a bar.
+		// landmarks give both and the command marks without unpacking.
 		let awaiting = std::mem::take(&mut self.tsp.surfaces.awaiting);
 		let mut stray = false;
 		let mut found: Vec<(usize, SurfaceId)> = Vec::new();
-		let mut bars = VecDeque::new();
+		let mut marks = VecDeque::new();
 		older.landmarks(|index, mark| match mark {
 			Landmark::Anchor(key) if awaiting.contains(&key) => found.push((index, key)),
 			Landmark::Anchor(_) => stray = true,
-			Landmark::Bar(bar) => bars.push_back((index as u64, bar.clone())),
+			Landmark::CommandMark(mark) => marks.push_back((index as u64, mark)),
 		});
 		if stray {
 			older.drop_anchors(|key| !awaiting.contains(&key));
 		}
 		let added = u64::try_from(older.len()).unwrap_or(u64::MAX);
-		self.bar_history_prepending(added, bars);
+		self.command_marks_history_prepending(added, marks);
 		self.scroll.history.prepend(older);
 		self.scroll.pushed += added;
 		self.renumber(0);
@@ -283,9 +276,9 @@ impl Screen {
 		let (cols, rows) = (usize::from(c), usize::from(rw));
 		let mut s = Self::with_config(c, rw, config);
 		s.scroll.blocks = true;
-		s.grid = grid_of(&m.grid, &m.grid_statuses, rows, cols)?;
+		s.grid = grid_of(&m.grid, rows, cols)?;
 		if let Some(main) = &m.main_stash {
-			s.scroll.main_stash = Some(grid_of(main, &m.main_stash_statuses, rows, cols)?);
+			s.scroll.main_stash = Some(grid_of(main, rows, cols)?);
 			s.gfx.alt_active = true;
 		}
 		s.cursor = cursor_of(m.cursor.unwrap_or_default(), rows, cols)?;
@@ -335,31 +328,6 @@ impl Screen {
 			.prompt_input
 			.map(|p| Ok::<_, Corrupt>((size_of(p.below)?, size_of(p.col)?)))
 			.transpose()?;
-		let bar = |json: Option<String>| {
-			json
-				.map(|json| PromptBar::restore(&json).map(Arc::new).ok_or(Corrupt))
-				.transpose()
-		};
-		fn json<T: serde::de::DeserializeOwned>(json: Option<String>) -> Result<Option<T>, Corrupt> {
-			json
-				.map(|json| serde_json::from_str(&json).map_err(|_| Corrupt))
-				.transpose()
-		}
-		let fresh = bar(m.fresh_prompt_bar)?
-			.zip(m.fresh_prompt_cwd)
-			.map(|(bar, cwd)| FreshBar { cwd, bar });
-		s.shell.bars = Bars {
-			fresh,
-			current: bar(m.prompt_bar)?,
-			next: bar(m.prompt_bar_next)?,
-			next_state: json(m.prompt_state_next)?,
-			up: m.prompt_bar_up,
-			config: json(m.prompt_config)?.unwrap_or_default(),
-			values: Arc::new(json(m.prompt_values)?.unwrap_or_default()),
-			// A prediction is this screen's own (its input): a restored
-			// provisional bar is the live one.
-			..Bars::default()
-		};
 		s.restore_surfaces(m.surfaces_next, &m.surfaces, true);
 		if m.cell_width > 0 && m.cell_height > 0 {
 			let cell = crate::CellSize::new(m.cell_width, m.cell_height);
@@ -451,40 +419,11 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 			.shell
 			.prompt_input
 			.map(|(below, col)| pb::PromptInput { below: size_code(below), col: size_code(col) }),
-		prompt_bar: s
-			.shell
-			.bars
-			.current
-			.as_ref()
-			.map(|bar| bar.json().to_owned()),
-		prompt_bar_next: s.shell.bars.next.as_ref().map(|bar| bar.json().to_owned()),
-		prompt_bar_up: s.shell.bars.up,
-		prompt_config: Some(serde_json::to_string(&s.shell.bars.config).unwrap_or_default()),
-		prompt_state_next: s
-			.shell
-			.bars
-			.next_state
-			.as_ref()
-			.and_then(|state| serde_json::to_string(state).ok()),
-		prompt_values: Some(serde_json::to_string(&*s.shell.bars.values).unwrap_or_default()),
 		progress: progress_code(progress),
 		progress_percent: u32::from(percent),
 		status,
 		status_reported,
 		status_mapped,
-		grid_statuses: pack::bar_statuses(&s.grid),
-		main_stash_statuses: s
-			.scroll
-			.main_stash
-			.as_ref()
-			.map_or_default(pack::bar_statuses),
-		fresh_prompt_bar: s
-			.shell
-			.bars
-			.fresh
-			.as_ref()
-			.map(|fresh| fresh.bar.json().to_owned()),
-		fresh_prompt_cwd: s.shell.bars.fresh.as_ref().map(|fresh| fresh.cwd.clone()),
 		parser: live.then(|| s.parser.save_state()).flatten(),
 		graphics_main: live.then(|| s.gfx.main.save_snapshot()).flatten(),
 		graphics_alt: live.then(|| s.gfx.alt.save_snapshot()).flatten(),
@@ -498,7 +437,6 @@ impl From<&Frame> for pb::HeldFrame {
 	fn from(f: &Frame) -> Self {
 		Self {
 			grid:             grid_code(&f.lines),
-			grid_statuses:    pack::bar_statuses(&f.lines),
 			cursor_row:       f.cursor.map(|(row, _)| u32::from(row)),
 			cursor_col:       f.cursor.map_or(0, |(_, col)| u32::from(col)),
 			show_cursor:      f.show_cursor,
@@ -523,56 +461,13 @@ fn frame_of(h: pb::HeldFrame, rows: usize, cols: usize) -> Result<Frame, Corrupt
 		.map(|row| Ok((cell(row, rows)?, cell(h.cursor_col, cols)?)))
 		.transpose()?;
 	Ok(Frame {
-		lines: grid_of(&h.grid, &h.grid_statuses, rows, cols)?.into(),
+		lines: grid_of(&h.grid, rows, cols)?.into(),
 		cursor,
 		show_cursor: h.show_cursor,
 		shape: shape_of(h.cursor_shape)?,
 		shape_set: h.cursor_shape_set,
 		blink: h.cursor_blink,
 	})
-}
-
-/// `m` for a copy others see ([`Screen::save_public`]): the shell's
-/// environment cut to `HOME` in the next prompt's state, the current, next
-/// and fresh bars, and the bars on the rows of the grid, the alternate
-/// screen's stash and a held frame.
-fn public(mut m: pb::Screen) -> pb::Screen {
-	for json in [&mut m.prompt_bar, &mut m.prompt_bar_next, &mut m.fresh_prompt_bar]
-		.into_iter()
-		.flatten()
-	{
-		if let Some(bar) = PromptBar::restore(json).and_then(|bar| bar.public()) {
-			bar.json().clone_into(json);
-		}
-	}
-	m.prompt_state_next = m
-		.prompt_state_next
-		.and_then(|json| crate::prompt_bar::public_state(json.as_bytes()));
-	for grid in [Some(&mut m.grid), m.main_stash.as_mut(), m.held.as_mut().map(|h| &mut h.grid)]
-		.into_iter()
-		.flatten()
-	{
-		public_grid(grid);
-	}
-	m
-}
-
-/// The packed lines of `grid` with their bars' environment cut to `HOME`;
-/// as they are when no bar has more, or they do not unpack.
-fn public_grid(grid: &mut Vec<u8>) {
-	let Ok(mut lines) = pack::decode_lines(grid) else {
-		return;
-	};
-	let mut changed = false;
-	for row in lines.iter_mut().filter_map(|line| line.bar.as_mut()) {
-		if let Some(bar) = row.bar.public() {
-			row.bar = Arc::new(bar);
-			changed = true;
-		}
-	}
-	if changed {
-		*grid = grid_code(&lines);
-	}
 }
 
 /// `lines` packed, uncompressed.
@@ -582,19 +477,12 @@ fn grid_code<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<u8> {
 	w.0
 }
 
-/// The `rows` lines of a packed grid, each fitted to `cols` cells, with the
-/// exit statuses of their prompt bars.
-fn grid_of(
-	packed: &[u8],
-	statuses: &[pb::BarStatus],
-	rows: usize,
-	cols: usize,
-) -> Result<VecDeque<Line>, Corrupt> {
+/// The `rows` lines of a packed grid, each fitted to `cols` cells.
+fn grid_of(packed: &[u8], rows: usize, cols: usize) -> Result<VecDeque<Line>, Corrupt> {
 	let mut lines = pack::decode_lines(packed)?;
 	if lines.len() != rows {
 		return Err(Corrupt);
 	}
-	pack::set_bar_statuses(&mut lines, pack::status_pairs(statuses))?;
 	for line in &mut lines {
 		line.fit(cols);
 	}

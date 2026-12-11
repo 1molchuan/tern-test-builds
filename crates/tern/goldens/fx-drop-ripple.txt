@@ -2,7 +2,7 @@
 # from the drop point, smaller than a bell's (150/400 ms into the 0.7 s run), fading out over the
 # tail (580/680 ms).
 ready
-feed "goldens/fixtures/prompt-native.txt"
+feed "goldens/fixtures/shell-prompt.txt"
 freeze-anims
 drop ".tn-pane.on .tn-body" file "/tmp/notes.md"
 motion-at 150

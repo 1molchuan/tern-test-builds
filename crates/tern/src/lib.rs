@@ -64,6 +64,7 @@ pub mod canvas;
 pub mod changelog;
 #[cfg(desktop)]
 pub mod cloud;
+pub mod complete_engine;
 #[cfg(desktop)]
 pub mod completion;
 #[cfg(desktop)]

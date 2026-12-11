@@ -213,20 +213,8 @@ message Screen {
   bool cleared = 28;
   // Where the shell's input starts (`OSC 133;B`); absent without one.
   PromptInput prompt_input = 29;
-  // The current prompt bar's JSON (`screen/bar.rs`), kept apart from its
-  // row; absent without one.
-  optional string prompt_bar = 30;
-  // The next prompt's bar (`npp;p`), not attached yet.
-  optional string prompt_bar_next = 31;
-  // The current bar's prompt is up (from `OSC 133;A` to `C`).
-  bool prompt_bar_up = 32;
-  // How Tern draws the native prompt's bars (`PromptConfig` as JSON).
-  optional string prompt_config = 33;
-  // The next prompt's shell state (`npp;s`, `ShellState` as JSON), not
-  // attached yet.
-  optional string prompt_state_next = 34;
-  // The values Tern's segments computed for the pane (`Values` as JSON).
-  optional string prompt_values = 35;
+  reserved 30 to 35;
+  reserved "prompt_bar", "prompt_bar_next", "prompt_bar_up", "prompt_config", "prompt_state_next", "prompt_values";
   // The progress the running program reported (`OSC 9;4`) and has not
   // cleared since (`Screen::progress`): a window attaching mid-work learns
   // it from here, as the program reports it only as its work starts.
@@ -242,15 +230,8 @@ message Screen {
   bool status_reported = 39;
   // The root record is `OSC 9;4` progress standing in.
   bool status_mapped = 40;
-  // The exit statuses of the finished commands at `grid`'s and
-  // `main_stash`'s prompt bars, which the packed lines leave out.
-  repeated BarStatus grid_statuses = 41;
-  repeated BarStatus main_stash_statuses = 42;
-  // The shell's own bar (`npp;p`, its JSON) of the screen's latest prompt
-  // in a fresh shell's state, and the directory it showed in
-  // (`Screen::fresh_prompt_bar`); absent without one.
-  optional string fresh_prompt_bar = 43;
-  optional string fresh_prompt_cwd = 44;
+  reserved 41 to 44;
+  reserved "grid_statuses", "main_stash_statuses", "fresh_prompt_bar", "fresh_prompt_cwd";
   // Mid-sequence parser state (live mirror checkpoints): when set, the
   // restored screen resumes parsing an unfinished UTF-8 or escape sequence
   // from the very next byte. Unset in disk state files and at clean
@@ -274,9 +255,10 @@ message Screen {
 
 // The frame a held synchronized update draws (`screen/sync.rs`, `Frame`).
 message HeldFrame {
-  // The `rows` lines, packed like `Screen.grid`, and their bars' statuses.
+  // The `rows` lines, packed like `Screen.grid`.
   bytes grid = 1;
-  repeated BarStatus grid_statuses = 2;
+  reserved 2;
+  reserved "grid_statuses";
   // The cursor's cell, shown or hidden; absent when it was off the screen.
   optional uint32 cursor_row = 3;
   uint32 cursor_col = 4;
@@ -405,15 +387,6 @@ message Graphics {
   repeated GraphicsImage images = 3;
 }
 
-// The exit status a finished command's prompt bar keeps (`RowBar::status`),
-// by the index of the bar's line among the packed lines it goes with. The
-// packed lines leave it out, so builds that predate it read them all the
-// same, only without it.
-message BarStatus {
-  uint32 line = 1;
-  sint32 status = 2;
-}
-
 // Where the shell's input line starts: rows below the prompt's first row
 // and a column.
 message PromptInput {
@@ -439,8 +412,8 @@ message History {
   // without unpacking the pages. Empty from writers that predate it, which
   // the reader then unpacks every page for.
   repeated Landmarks landmarks = 6;
-  // The exit statuses of the finished commands at `hot`'s prompt bars.
-  repeated BarStatus hot_statuses = 7;
+  reserved 7;
+  reserved "hot_statuses";
 }
 
 // The lines of a cold page that a restore indexes on the side, by index
@@ -452,11 +425,15 @@ message Landmarks {
     // The surface's handle (never 0).
     uint32 surface = 2;
   }
+  // A command exit status and duration attached to a row (`OSC 133;C`/`D`).
+  message CommandMark {
+    uint32 line = 1;
+    optional sint32 status = 2;
+    optional uint64 duration_ms = 3;
+  }
   repeated Anchor anchors = 1;
-  // The lines with a prompt bar above them. A page with none is never
-  // unpacked to restore it.
-  repeated uint32 bars = 2;
-  // The exit statuses of the finished commands at those bars, which the
-  // page's packed lines leave out.
-  repeated BarStatus statuses = 3;
+  reserved 2, 3;
+  reserved "bars", "statuses";
+  // The lines with a command mark attached.
+  repeated CommandMark command_marks = 4;
 }

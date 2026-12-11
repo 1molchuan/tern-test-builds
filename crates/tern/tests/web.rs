@@ -428,7 +428,6 @@ fn the_api_scripts_what_windows_show_and_pushes_events() {
 		rows:      24,
 		theme:     None,
 		keep_open: false,
-		prompt:    None,
 		plugin:    None,
 		limits:    None,
 	});
@@ -528,7 +527,6 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 		rows:      24,
 		theme:     None,
 		keep_open: false,
-		prompt:    None,
 		plugin:    None,
 		limits:    None,
 	}));

@@ -993,6 +993,17 @@ fn hosts(answer: &mut Answer) {
 	}
 }
 
+/// Returns the `tern __complete` wire lines for `words` (the arguments after
+/// `tern`).
+pub(crate) fn complete_words(words: &[String]) -> String {
+	let current = words.last().map_or_default(|word| unquote(word));
+	let (want, window) = want(words);
+	let answer = answer(want, current, window);
+	let mut out = Vec::new();
+	let _ = answer.write(&mut out);
+	String::from_utf8(out).unwrap_or_default()
+}
+
 /// Runs `tern __complete WORD…` (the process's arguments).
 pub fn main() -> ExitCode {
 	let words: Vec<String> = std::env::args_os()

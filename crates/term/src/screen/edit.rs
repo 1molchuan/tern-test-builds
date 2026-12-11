@@ -396,7 +396,6 @@ impl Screen {
 		} else {
 			self.cursor_vertical(1, false, false);
 		}
-		self.prompt_bar_newline();
 	}
 
 	/// LF/VT/FF: index, plus a carriage return in LNM mode.
@@ -438,7 +437,7 @@ impl Screen {
 				.saturating_sub(1)
 				.min(self.scroll.history.len());
 			self.surface_line_popped(line);
-			self.bar_index_trim();
+			self.command_marks_trim();
 			self.elide_trim();
 		}
 		line
@@ -533,7 +532,7 @@ impl Screen {
 			}
 			line.wrapped = false;
 			line.prompt = Prompt::None;
-			line.bar = None;
+			line.set_command_mark(None);
 		}
 	}
 
@@ -683,7 +682,8 @@ impl Screen {
 	/// is left.
 	pub(super) fn full_reset(&mut self) {
 		self.surfaces_reset();
-		self.shell.bars = bar::Bars::default();
+		self.shell.command_started_at = None;
+		self.shell.command_mark_row = None;
 		if self.alt_screen() {
 			self.toggle_alt(true);
 		}

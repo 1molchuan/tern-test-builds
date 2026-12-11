@@ -53,11 +53,12 @@ impl Screen {
 			for (abs, _) in &mut self.tsp.anchors {
 				*abs = abs.wrapping_add_signed(delta);
 			}
-			for (abs, _) in &mut *self.shell.bar_index {
-				*abs = abs.wrapping_add_signed(delta);
-			}
+			self.command_marks_shift(delta);
 			self.elide_shift(delta);
 			if let Some(row) = &mut self.shell.command_row {
+				*row = row.wrapping_add_signed(delta);
+			}
+			if let Some(row) = &mut self.shell.command_mark_row {
 				*row = row.wrapping_add_signed(delta);
 			}
 			self.selection = SelectionState::None;
@@ -86,7 +87,7 @@ impl Screen {
 			if let Some((abs, _)) = self.tsp.anchors.front() {
 				max_prefix = max_prefix.min(usize::try_from(abs.saturating_sub(oldest)).unwrap_or(0));
 			}
-			if let Some((abs, _)) = self.shell.bar_index.front() {
+			if let Some((abs, _)) = self.shell.command_marks.entries.front() {
 				max_prefix = max_prefix.min(usize::try_from(abs.saturating_sub(oldest)).unwrap_or(0));
 			}
 			if let Some(prefix) = self.scroll.history.split_cold_prefix(keep, max_prefix) {
@@ -205,7 +206,7 @@ impl Screen {
 				if let Some(mut line) = main_grid.pop_front() {
 					line.truncate(line.content_len());
 					let anchor = line.surface;
-					self.bar_line_pushed(self.scroll.pushed, &line);
+					self.command_mark_line_pushed(self.scroll.pushed, &line);
 					self.scroll.history.push_back(line);
 					self.scroll.pushed += 1;
 					if let Some(key) = anchor {
@@ -254,7 +255,7 @@ impl Screen {
 			};
 			let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
 			main_grid = out.grid_from(split);
-			let Rewrapped { history, surfaces, bars, .. } = out;
+			let Rewrapped { history, surfaces, command_marks, .. } = out;
 			// The rewrap changes how many lines the scrollback holds, not how
 			// many left it before: absolute numbers keep counting from there, so
 			// `pushed` never falls below the scrollback's length.
@@ -264,7 +265,7 @@ impl Screen {
 			}
 			self.scroll.history = history;
 			self.surface_history_rebuilt(surfaces);
-			self.bar_history_rebuilt(bars);
+			self.command_marks_history_rebuilt(command_marks);
 			self.elide_rebuilt(&track[3..]);
 			(main_len, grid_start, main_fitted)
 		};
@@ -387,7 +388,6 @@ impl Screen {
 				*row = line;
 			}
 		}
-		self.ahead_resized();
 	}
 
 	/// Takes the rows of the prompt the cursor is on out of the grid, blanking

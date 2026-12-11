@@ -7,7 +7,10 @@ fn saves_only_values_off_their_defaults() {
 	settings.cursor.glide = 120;
 	settings.sqlite.drop.quoted = false;
 	settings.files.auto_save = AutoSave::AfterDelay(1200);
-	settings.prompt_parts.icons = Some(false);
+	settings.prompt_layout = stencil_prompt::Layout {
+		left:  vec![String::from("dir")],
+		right: vec![String::from("time")],
+	};
 	settings
 		.keybinds
 		.insert(String::from("ctrl+a"), Binding::One(String::from("new_tab")));
@@ -19,7 +22,7 @@ fn saves_only_values_off_their_defaults() {
 			"cursor": {"glide": 120},
 			"sqlite": {"drop": {"quoted": false}},
 			"files": {"auto_save": {"after_delay": 1200}},
-			"prompt_parts": {"icons": false},
+			"prompt_layout": {"left": ["dir"], "right": ["time"]},
 			"keybinds": {"ctrl+a": "new_tab"},
 		})
 	);
@@ -90,7 +93,7 @@ fn every_section_reads_left_out_fields_as_the_defaults() {
 	let defaults = serde_json::to_value(Settings::default()).expect("json");
 	let mut paths = Vec::new();
 	sections(&defaults, "", &mut paths);
-	for known in ["cursor", "prompt_parts", "files", "sqlite", "sqlite.drop", "carly", "agents"] {
+	for known in ["cursor", "files", "sqlite", "sqlite.drop", "carly", "agents"] {
 		assert!(paths.iter().any(|path| path == known), "{known} in {paths:?}");
 	}
 	for path in paths {
@@ -146,18 +149,9 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 		widgets: crate::widgets::classic(),
 		overscroll: false,
 		native_prompt: false,
-		prompt_style: PromptStyle::Starship,
-		prompt_parts: Parts {
-			palette: Some(stencil_term::prompt_bar::design::Palette::Nord),
-			shape: stencil_term::PromptShape::Chips,
-			char: stencil_term::prompt_bar::design::PromptChar::custom("»"),
-			icons: Some(false),
-			collapse: false,
-			layout: Some(stencil_term::Layout {
-				left:  vec![String::from("dir"), String::from("vcs")],
-				right: vec![String::from("kubecontext")],
-			}),
-			..Parts::default()
+		prompt_layout: stencil_prompt::Layout {
+			left:  vec![String::from("dir"), String::from("vcs")],
+			right: vec![String::from("kubecontext")],
 		},
 		msaa: Msaa::X4,
 		keymap: KeymapPreset::Tmux,
@@ -171,20 +165,19 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 	write(&dir, changes).expect("save");
 	assert_eq!(Settings::load_from(&dir), settings);
 	let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
-	assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
-	assert!(saved.contains(r#""palette": "nord""#), "{saved}");
-	assert!(saved.contains(r#""char": "custom:»""#), "{saved}");
+	assert!(saved.contains(r#""kubecontext""#), "{saved}");
 	assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
 	assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
 	assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
 	assert!(saved.contains(r#""pointer_shape": "arrow""#), "{saved}");
 	assert!(saved.contains(r#""scrollbar": "always""#), "{saved}");
-	assert_eq!(settings.prompt(), None);
+	assert!(!settings.native_prompt);
 	assert_eq!(settings.render_options().msaa, 4);
 	std::fs::write(
 		dir.join(FILE),
 		br#"{"font_size": 400, "frames_queued": 0, "prompt_look": "native", "prompt_style": "bogus", "keymap": "zellij",
 		"prompt_parts": {"palette": "blob", "fill": "text", "shape": "zigzag", "layout": ["dir"]},
+		"prompt_layout": ["dir"],
 		"keybinds": {"ctrl+a": "edit.select_all", "cmd+d": ["split_right", "new_tab"], "ctrl+b": []}}"#,
 	)
 	.expect("write");
@@ -197,14 +190,10 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 	assert_eq!(loaded.frames_queued, 1);
 	assert_eq!(loaded.theme, ThemePref::Light);
 	assert_eq!(loaded.keymap, KeymapPreset::Tern);
-	assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));
-	let parts = &loaded.prompt_parts;
-	assert_eq!(parts.palette, None, "an unknown palette is the preset's");
-	assert_eq!(parts.fill, Some(stencil_term::prompt_bar::design::Fill::Text));
-	assert_eq!(parts.layout, None);
-	assert!(parts.collapse);
-	let odd: Settings = serde_json::from_str(r#"{"prompt_parts":"classic"}"#).expect("parse");
-	assert_eq!(odd.prompt_parts, Parts::default());
+	assert!(loaded.native_prompt);
+	assert_eq!(loaded.prompt_layout, stencil_prompt::Layout::default_layout());
+	let odd: Settings = serde_json::from_str(r#"{"prompt_layout":"classic"}"#).expect("parse");
+	assert_eq!(odd.prompt_layout, stencil_prompt::Layout::default_layout());
 	std::fs::write(dir.join(FILE), b"not json").expect("write");
 	assert_eq!(Settings::load_from(&dir), Settings::default());
 	let _ = std::fs::remove_dir_all(&dir);

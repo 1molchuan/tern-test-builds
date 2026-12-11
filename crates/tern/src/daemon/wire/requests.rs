@@ -343,14 +343,10 @@ pub enum Request {
 		/// The request (JSON).
 		json: String,
 	},
-	/// How every pane's Tern-rendered prompt looks from now on (level 20):
-	/// panes started with a native prompt style and those started later
-	/// take it. Windows send it on attach and when the settings change.
-	PromptConfig(PromptConfig),
-	/// Every native prompt shows this config without it being the config
-	/// (level 20): the user hovers a choice. `None` shows the config
-	/// again; so does a [`Request::PromptConfig`].
-	PromptPreview(Option<PromptConfig>),
+	/// Which prompt segments the daemon's prompt engine computes for every pane
+	/// ([`PROMPT_LAYOUT_LEVEL`]): element names from
+	/// `stencil_prompt::Engine::catalog()`.
+	PromptLayout(Vec<String>),
 	/// A file message for the daemon's file hub.
 	File(crate::files::wire::Request),
 	/// A canvas message for the daemon's canvas hub (level 22).

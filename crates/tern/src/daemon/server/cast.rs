@@ -9,10 +9,7 @@
 //! recording starts, and resumes, with a keyframe: the screen's snapshot
 //! plus the blobs its surfaces name, which the snapshot does not carry.
 //!
-//! A clip keeps of the environment the shell reports with its native
-//! prompt's state (`PATH`, `TERN_PROMPT_ENV`'s variables) only `HOME`, for
-//! the `~` its bars draw: the output goes through an [`EnvFilter`],
-//! keyframes are [`Screen::save_public`].
+//! Keyframes use [`Screen::save_public`].
 //!
 //! Past the clip's limits it takes nothing more and its windows hear it is
 //! full; it ends when a window stops it (that window gets the clip), discards
@@ -30,7 +27,7 @@ use flume::{Receiver, Sender};
 use serde::Serialize;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::HashMap;
-use stencil_term::{RelayedBlob, Screen, prompt_bar::EnvFilter};
+use stencil_term::{RelayedBlob, Screen};
 
 use super::{Client, Daemon, KeyState, Note, Notes, Outbox, Pane, Reply, queue};
 use crate::daemon::wire::{self, RecordAction, RecordPhase, RecordState};
@@ -97,8 +94,6 @@ pub(super) struct Encoder {
 	plain:   usize,
 	/// The limits it keeps to.
 	limits:  Limits,
-	/// Takes the shell's environment but `HOME` out of the output.
-	filter:  EnvFilter,
 	/// The incomplete UTF-8 sequence that ended the last output, which the
 	/// next one completes.
 	carry:   Vec<u8>,
@@ -144,7 +139,6 @@ impl Encoder {
 			gz: GzEncoder::new(Vec::new(), Compression::default()),
 			plain: 0,
 			limits,
-			filter: EnvFilter::default(),
 			carry: Vec::new(),
 			ms: 0,
 			written: 0,
@@ -182,7 +176,6 @@ impl Encoder {
 	) -> Result<(), Full> {
 		self.at(ms);
 		self.carry.clear();
-		self.filter = EnvFilter::default();
 		let ms = self.ms;
 		let mut lines = vec![json_line(&(ms, "k", STANDARD.encode(snapshot)))];
 		let mut text = String::new();
@@ -201,21 +194,13 @@ impl Encoder {
 		self.append(&lines)
 	}
 
-	/// Output the program wrote at `ms`, the shell's environment cut to
-	/// `HOME`: `o` events of its UTF-8 text, an incomplete sequence at its
-	/// end carried into the next output, and `x` events of a piece that is
-	/// not UTF-8 even so.
+	/// Output the program wrote at `ms`: `o` events of its UTF-8 text, an
+	/// incomplete sequence at its end carried into the next output, and `x`
+	/// events of a piece that is not UTF-8 even so.
 	///
 	/// # Errors
 	/// [`Full`] when it does not fit the limits (nothing of it is written).
 	pub(super) fn output(&mut self, ms: u64, bytes: &[u8]) -> Result<(), Full> {
-		let mut filtered = Vec::with_capacity(bytes.len());
-		self.filter.filter(bytes, &mut filtered);
-		self.output_filtered(ms, &filtered)
-	}
-
-	/// [`Encoder::output`] of `bytes` already filtered.
-	fn output_filtered(&mut self, ms: u64, bytes: &[u8]) -> Result<(), Full> {
 		self.at(ms);
 		let mut lines = Vec::new();
 		for piece in bytes.chunks(OUTPUT_PIECE) {
@@ -244,15 +229,12 @@ impl Encoder {
 		self.append(&[line])
 	}
 
-	/// The clip: what the filter held back goes in, what is left of an
-	/// incomplete sequence as an `x` event, then the gzip stream ends.
+	/// The clip: what is left of an incomplete sequence goes in as an `x`
+	/// event, then the gzip stream ends.
 	///
 	/// # Errors
 	/// When the stream cannot be finished.
 	pub(super) fn finish(mut self) -> io::Result<Vec<u8>> {
-		let mut held = Vec::new();
-		self.filter.finish(&mut held);
-		let _ = self.output_filtered(self.ms, &held);
 		if !self.carry.is_empty() {
 			let tail = std::mem::take(&mut self.carry);
 			let line = json_line(&(self.ms, "x", STANDARD.encode(&tail)));
@@ -969,27 +951,6 @@ mod tests {
 		// What never completed goes in at the end.
 		assert_eq!(events[4], json!([8, "x", STANDARD.encode(b"\xe2\x82")]));
 		assert_eq!(events.len(), 5);
-	}
-
-	#[test]
-	fn the_shells_environment_but_home_stays_out_of_the_clip() {
-		let mut encoder = encoder();
-		encoder.keyframe(0, &[], &[]).expect("fits");
-		encoder
-			.output(1, b"$ \x1b_npp;s;{\"status\":3,\"env\":{\"HOME\":\"/u\",\"TOKEN\":\"s3")
-			.expect("fits");
-		encoder.output(2, b"cret\"}}\x1b\\ls\r\n").expect("fits");
-		// Unfinished when the recording ends: never taken by the terminal.
-		encoder
-			.output(3, b"\x1b_npp;m;{\"env\":{\"TOKEN\":\"s3cret\"")
-			.expect("fits");
-		let events = events(encoder);
-		assert_eq!(events[1], json!([1, "o", "$ "]));
-		assert_eq!(
-			events[2],
-			json!([2, "o", "\x1b_npp;s;{\"status\":3,\"env\":{\"HOME\":\"/u\"}}\x1b\\ls\r\n"])
-		);
-		assert_eq!(events.len(), 3);
 	}
 
 	#[test]

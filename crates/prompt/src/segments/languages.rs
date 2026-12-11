@@ -24,9 +24,7 @@ use std::{
 	sync::Arc,
 };
 
-use stencil_term::prompt_bar::model::Generic;
-
-use crate::{Cx, Family, Out, Segment, Watch};
+use crate::{Cx, Family, Out, Segment, Watch, model::Generic};
 
 /// Every segment of this family, in the designer's order.
 pub fn all() -> Vec<&'static dyn Segment> {

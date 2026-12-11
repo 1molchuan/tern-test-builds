@@ -147,6 +147,7 @@ pub mod power_off;
 pub mod prefs;
 pub mod procs;
 pub mod profiler;
+pub mod prompt_input;
 #[cfg(native)]
 pub mod push;
 #[cfg(native)]
@@ -368,6 +369,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("glimpse.css", "../../styles/glimpse.css"),
 	sheet!("draft.css", "../../styles/draft.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
+	sheet!("prompt-input.css", "../../styles/prompt-input.css"),
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("signin.css", "../../styles/signin.css"),
 	sheet!("update.css", "../../styles/update.css"),
@@ -672,6 +674,9 @@ pub struct Tern {
 	pub asks:           ask::Asks,
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
 	pub close_window:   bool,
+	/// Last observed `settings.native_prompt` value, so toggling it off writes
+	/// `bridge::encode_raw()` to live bridged panes once.
+	native_prompt_seen: bool,
 	/// The window's questions and offers about this machine's daemon
 	/// ([`DaemonPrompts`]).
 	#[cfg(native)]
@@ -1002,6 +1007,7 @@ impl Tern {
 		let git = git::Git::default();
 		#[cfg(unix)]
 		let home = session.private_home();
+		let native_prompt_seen = session.settings.native_prompt;
 		let mut app = Self {
 			ui,
 			session,
@@ -1098,6 +1104,7 @@ impl Tern {
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
 			close_window: false,
+			native_prompt_seen,
 			#[cfg(native)]
 			daemon_ux: DaemonPrompts::default(),
 			#[cfg(native)]
@@ -1266,6 +1273,11 @@ impl Tern {
 	/// Syncs what waits on you, the summoned panes, the stage, the secure
 	/// keyboard entry and the window controls.
 	fn render_stage(&mut self) {
+		let native_prompt = self.session.settings.native_prompt;
+		if self.native_prompt_seen && !native_prompt {
+			prompt_input::exit_raw_bridges(self);
+		}
+		self.native_prompt_seen = native_prompt;
 		self.needs.model.sync(&self.session, self.ui.now);
 		summon::sync(self);
 		stage::sync(self);
@@ -1488,6 +1500,8 @@ impl Tern {
 		// traffic is source-gated above; her tool waits can depend on PTYs,
 		// browser scripts or files and must see every drain.
 		carly::poll_shared(self);
+		// In-pane ? Ask sessions stream frames on their own reader threads.
+		prompt_input::poll(self);
 		// Read git objects have landed before media resolves their handles.
 		surface_media::poll(self);
 		surface_read::poll(self);
@@ -1770,16 +1784,6 @@ impl TermHost for Tern {
 		let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
 		menu.selected = menu.selected || composer::accepts(self, copy);
 		menus::pane_menu(self, id, menu);
-	}
-
-	/// Tern's Python, Node and Go marks.
-	fn prompt_glyphs() -> stencil_termview::PromptGlyphs {
-		use stencil_tern_icons::Icon;
-		stencil_termview::PromptGlyphs {
-			python: Icon::AppPython.any(),
-			node:   Icon::AppNode.any(),
-			go:     Icon::AppGo.any(),
-		}
 	}
 
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {

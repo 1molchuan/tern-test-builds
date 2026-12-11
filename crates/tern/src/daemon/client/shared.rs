@@ -186,9 +186,9 @@ pub(super) struct PaneState {
 	/// Whether this window reads its checkout and shows it itself, as it
 	/// last said ([`PaneLink::tell_checkout`]).
 	pub(super) checkout: Option<bool>,
-	/// What the daemon's prompt engine sent for it since the session last
-	/// took it ([`Client::take_prompt`]) or its screen came.
-	pub(super) prompt:   Option<PromptNews>,
+	/// What the daemon's prompt engine computed for it since the session last
+	/// took it ([`Client::take_prompt`]).
+	pub(super) prompt:   Option<Arc<stencil_prompt::Values>>,
 	/// It stays after its program exits.
 	pub(super) kept:     bool,
 	/// Its program waits for a password.
@@ -726,7 +726,6 @@ impl Shared {
 			| Reply::PasswordInput { .. }
 			| Reply::Tmux { .. }
 			| Reply::PromptValues { .. }
-			| Reply::PromptConfig { .. }
 			| Reply::Plugins { id: 0, .. }
 			| Reply::BrowserCall { .. }
 			| Reply::ControlCall { .. }
@@ -881,25 +880,7 @@ impl Shared {
 			Reply::Tmux { pane, view } => self.push(Update::Tmux { pane, view }),
 			Reply::PromptValues { pane, values } => {
 				let mut panes = self.panes.lock();
-				panes
-					.map
-					.entry(pane)
-					.or_default()
-					.prompt
-					.get_or_insert_default()
-					.values = Some(values);
-				drop(panes);
-				self.push(Update::Prompt { pane });
-			},
-			Reply::PromptConfig { pane, config } => {
-				let mut panes = self.panes.lock();
-				panes
-					.map
-					.entry(pane)
-					.or_default()
-					.prompt
-					.get_or_insert_default()
-					.config = Some(config);
+				panes.map.entry(pane).or_default().prompt = Some(values);
 				drop(panes);
 				self.push(Update::Prompt { pane });
 			},

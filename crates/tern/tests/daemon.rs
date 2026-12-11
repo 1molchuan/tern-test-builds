@@ -200,7 +200,6 @@ fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
 		rows: 10,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	}
@@ -555,7 +554,6 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 		rows: 10,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -1062,7 +1060,6 @@ fn the_daemon_answers_the_surface_hello_without_further_input_and_names_tern() {
 		rows: 10,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
@@ -1088,7 +1085,6 @@ fn a_second_window_sees_the_same_pane_live_and_its_input_reaches_the_program() {
 		rows: 10,
 		theme: None,
 		keep_open: false,
-		prompt: None,
 		plugin: None,
 		limits: None,
 	};
