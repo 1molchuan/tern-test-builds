@@ -652,6 +652,21 @@
 		0 0 0 1px var(--l3),
 		var(--sf-lift);
 }
+/* pictures a reply shows one after another (omp's `omp.embeds`): side by side, two to a row (three
+   when there are three), each centered in its cell at its own ratio; one alone, or any on a phone,
+   keeps the column */
+.sf-col[data-role='omp.embeds'] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px 12px;
+	align-items: center;
+	html:not(.tn-phone) &:has(> :nth-child(2)) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	html:not(.tn-phone) &:has(> :nth-child(3):last-child) {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
 /* what the turn's reads showed the agent (omp's read gallery): cards like the web search's sources,
    each a picture whole on a quiet ground over its name; resting on one shows it larger (the peek
    card below), a click opens the lightbox, stepping through the grid. Other files read (a PDF, a

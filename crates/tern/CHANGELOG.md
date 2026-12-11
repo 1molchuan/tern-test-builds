@@ -63,6 +63,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Pictures one after another in an omp reply sit side by side
 - **Branches on omp's rewind page (Esc Esc)**: a turn where the conversation branches carries a ringed branch mark with the number of branches; at that turn the branches spread out as cards in depth, the one you're on in front and the others further back on either side, and ← → (or a click on a card) slide them. The Branches box and the bar along the bottom are gone
 - Compaction dividers show the expand arrow inside the pill, after the label and token counts. Dividers without details show no arrow.
 - Thought details fold when the next tool call or reply appears; click a thought step to reopen it
