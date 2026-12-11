@@ -178,6 +178,46 @@ impl<T> RowCache<T> {
 		start..end.max(start)
 	}
 
+	/// The next uncached page in the direction a loaded viewport is moving,
+	/// once less than a viewport (at most half a page) remains in its run.
+	/// Read ahead at most two viewports, even when pages are large. A
+	/// stationary viewport never speculates; reads stop at the next run and
+	/// the query limit.
+	pub fn prefetch(
+		&self,
+		visible: Range<usize>,
+		previous: usize,
+		chunk: usize,
+		total: usize,
+	) -> Option<Range<usize>> {
+		let visible = visible.start..visible.end.min(total);
+		if visible.is_empty() || visible.start == previous {
+			return None;
+		}
+		let i = self.holding(visible.start)?;
+		let run = &self.segments[i];
+		if visible.end > run.end() {
+			return None;
+		}
+		let chunk = chunk.min(visible.len().saturating_mul(2));
+		let reach = visible.len().min(chunk / 2);
+		let page = if visible.start > previous && run.end() - visible.end <= reach {
+			let edge = run.end();
+			let limit = self
+				.segments
+				.get(i + 1)
+				.map_or(total, |next| next.begin.min(total));
+			edge..edge.saturating_add(chunk).min(limit)
+		} else if visible.start < previous && visible.start - run.begin <= reach {
+			let edge = run.begin;
+			let floor = i.checked_sub(1).map_or(0, |p| self.segments[p].end());
+			edge.saturating_sub(chunk).max(floor)..edge
+		} else {
+			return None;
+		};
+		(!page.is_empty()).then_some(page)
+	}
+
 	/// The page to load so `visible` rows can show (DB4S
 	/// `triggerCacheLoad`): a window of `chunk` rows centered on `visible`
 	/// (always covering it; near the top it starts at row 0 and keeps its
@@ -287,6 +327,24 @@ mod tests {
 		assert_eq!(c.missing(5..30), 10..30);
 		assert_eq!(c.missing(22..45), 25..40);
 		assert_eq!(c.missing(12..12), 12..12);
+	}
+
+	#[test]
+	fn moving_toward_a_cache_edge_prefetches_only_the_next_gap() {
+		let mut cache = RowCache::new();
+		for row in (0..32).chain(48..96).chain(110..128) {
+			cache.set(row, ());
+		}
+		assert_eq!(cache.prefetch(84..92, 83, 32, 128), Some(96..110));
+		assert_eq!(cache.prefetch(50..58, 51, 32, 128), Some(32..48));
+		assert_eq!(cache.prefetch(84..92, 83, 32, 100), Some(96..100));
+		assert_eq!(cache.prefetch(45..55, 60, 32, 44), None);
+		assert_eq!(cache.prefetch(94..96, 93, 50_000, 128), Some(96..100));
+		assert_eq!(cache.prefetch(84..92, 84, 32, 128), None);
+		assert_eq!(cache.prefetch(60..68, 59, 32, 128), None);
+		assert_eq!(cache.prefetch(92..100, 91, 32, 128), None);
+		assert_eq!(cache.prefetch(120..128, 119, 32, 128), None);
+		assert_eq!(cache.prefetch(0..8, 1, 32, 128), None);
 	}
 
 	#[test]

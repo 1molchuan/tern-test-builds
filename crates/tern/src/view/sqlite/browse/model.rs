@@ -197,6 +197,8 @@ pub struct QueryModel {
 	count:      Option<RowCount>,
 	/// Pages in flight.
 	fetches:    Vec<Fetch>,
+	/// First mounted row at the last page request, for directional read-ahead.
+	last_view:  Option<usize>,
 	/// The count in flight.
 	counting:   Option<Ticket>,
 	/// Every row is wanted once the count is known.
@@ -231,6 +233,7 @@ impl Default for QueryModel {
 			kept_count: None,
 			count:      None,
 			fetches:    Vec::new(),
+			last_view:  None,
 			counting:   None,
 			want_all:   false,
 			error:      None,
@@ -259,6 +262,7 @@ impl QueryModel {
 		let generation = self.generation;
 		db.stale(self.model, generation);
 		self.fetches.clear();
+		self.last_view = None;
 		self.counting = None;
 		self.want_all = false;
 		self.error = None;
@@ -514,15 +518,27 @@ impl QueryModel {
 			_ => None,
 		};
 		let chunk = db.chunk(source.chunk);
-		let Some(page) = self.cache.needed(rows, chunk, total) else {
+		if rows.is_empty() {
+			return;
+		}
+		let previous = self.last_view.replace(rows.start);
+		let Some(page) = self.cache.needed(rows.clone(), chunk, total).or_else(|| {
+			if !self.fetches.is_empty() {
+				return None;
+			}
+			self.cache.prefetch(rows.clone(), previous?, chunk, total?)
+		}) else {
 			return;
 		};
-		if self
-			.fetches
-			.iter()
-			.any(|f| f.range.start <= page.start && page.end <= f.range.end)
-		{
-			return;
+		if !self.fetches.is_empty() {
+			let missing = self.cache.missing(rows);
+			if self
+				.fetches
+				.iter()
+				.any(|f| f.range.start <= missing.start && missing.end <= f.range.end)
+			{
+				return;
+			}
 		}
 		self.fetch(db, page, None);
 	}
@@ -898,6 +914,21 @@ mod tests {
 		m.load_all(&db);
 		settle(&mut m, &db);
 		assert!(m.complete());
+	}
+
+	#[test]
+	fn continuous_scroll_has_the_next_page_before_its_first_row_shows() {
+		let db = db(200);
+		let mut m = QueryModel::new();
+		m.start(&db, source(64), false);
+		settle(&mut m, &db);
+		m.need(&db, 0..24);
+		m.need(&db, 22..46);
+		m.need(&db, 48..72); // Cross the edge while read-ahead is still in flight.
+		settle(&mut m, &db);
+		assert_eq!(m.value(64, 0), Some(&Value::Integer(65)));
+		assert_eq!(m.value(111, 0), Some(&Value::Integer(112)));
+		assert_eq!(m.value(112, 0), None);
 	}
 
 	#[test]
