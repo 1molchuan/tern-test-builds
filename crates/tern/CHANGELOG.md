@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.52
+
 ### Added
 
 - **Needs-you cards**: approvals, questions, sign-ins and failed commands wait at the top right until you handle them; answer, peek or snooze from the card
