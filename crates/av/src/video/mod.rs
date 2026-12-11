@@ -25,12 +25,11 @@ mod portable;
 #[cfg(target_os = "windows")]
 mod windows;
 
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
 	path::PathBuf,
-	sync::{
-		Arc,
-		atomic::{AtomicU64, Ordering},
-	},
+	sync::atomic::{AtomicU64, Ordering},
 };
 
 use stencil_color::{PremulRgba8, Rgba8};
@@ -347,6 +346,10 @@ impl VideoPlayer {
 pub(crate) struct TempMediaFile {
 	path: PathBuf,
 }
+
+/// The web plays from memory and writes no temporary file.
+#[cfg(target_arch = "wasm32")]
+pub(crate) enum TempMediaFile {}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for TempMediaFile {
