@@ -639,7 +639,7 @@ fn tool<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node) -> Menu {
 /// Retry a medium impact, its Copy error and Switch model a light one; a tap
 /// picking a turn on omp's rewind page (`rewind-pick`) a selection tick.
 pub fn feel(node: &Node, act: &str) -> Option<Haptic> {
-	if act == "rewind-pick" {
+	if act == crate::rewind::PICK {
 		return Some(Haptic::Selection);
 	}
 	(Props(node.props()).str("role") == Some("omp.error.action")).then_some(if act == "retry" {

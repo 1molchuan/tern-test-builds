@@ -130,6 +130,7 @@
 use std::{
 	cmp::Reverse,
 	hash::{Hash, Hasher},
+	iter,
 	rc::Rc,
 };
 
@@ -152,6 +153,7 @@ use crate::{
 	icons,
 	kinds::{self, chips, md::Seat, media},
 	props::Props,
+	rewind,
 	text::{self, Span},
 	thoughts,
 	view::{self, Cx, State},
@@ -383,6 +385,26 @@ impl Head {
 			})
 			.collect();
 		(plan, held)
+	}
+
+	/// The run's blocks in order, each with whether the held steps' line
+	/// stands for it: every block of a step it holds whole, and those of a
+	/// thought it holds in part whose rails it holds ([`Step::covers`]).
+	fn blocks(&self) -> impl Iterator<Item = (&str, bool)> {
+		self
+			.steps
+			.iter()
+			.zip(self.plan().0)
+			.flat_map(|(step, Plan { show, held })| {
+				step.ids.iter().enumerate().map(move |(j, id)| {
+					let gone = match show {
+						Show::Gone => true,
+						Show::Inline => step.covers(j, held),
+						_ => false,
+					};
+					(id.as_str(), gone)
+				})
+			})
 	}
 }
 
@@ -894,6 +916,14 @@ impl Mark {
 			}
 		}
 		dropped.unwrap_or_default().then_some(Self::Drop)
+	}
+
+	/// Whether `node` wears the pick, or one of its parts does (omp marks a
+	/// reply's parts one by one).
+	fn picked(doc: &Document, node: &Node) -> bool {
+		iter::once(node)
+			.chain(doc.children(node))
+			.any(|n| Self::of(n) == Some(Self::Pick))
 	}
 
 	/// What a run's head wears: `drop` when every step is dropped.
@@ -2230,6 +2260,34 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 	true
 }
 
+/// Where ↑ (`up`) or ↓ takes omp's rewind page while its pick is among the
+/// steps a head holds in one line (`+58`): the node a click on picks the
+/// item before the line, or the first the run shows after it, so one press
+/// passes every step the line holds ([`rewind::skip_held`]). `None` when the
+/// pick is elsewhere or nothing there takes a pick.
+pub(crate) fn past_held<'d>(st: &State, doc: &'d Document, up: bool) -> Option<&'d Node> {
+	st.transcript.folds.values().find_map(|head| {
+		let mut blocks = head
+			.blocks()
+			.filter_map(|(id, gone)| Some((doc.get(id)?, gone)))
+			.peekable();
+		let mut first = None;
+		let mut picked = false;
+		while let Some((node, _)) = blocks.next_if(|&(_, gone)| gone) {
+			first.get_or_insert(node);
+			picked |= Mark::picked(doc, node);
+		}
+		if !picked {
+			return None;
+		}
+		if up {
+			rewind::before(doc, first?)
+		} else {
+			blocks.find_map(|(node, _)| rewind::item(doc, node, true))
+		}
+	})
+}
+
 /// Marks the blocks of the run at `key` as its head shows them, and its
 /// head and lines. A block that showed closes before it folds
 /// ([`Motion::closes`]), keeping its look meanwhile; one the user unfolds
@@ -2324,24 +2382,13 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 				}
 			}
 		}
-		let covered = |block: usize| {
-			let mut end = None;
-			let mut sum = 0;
-			for body in &step.bodies {
-				sum += body.steps;
-				if body.block == block {
-					end = Some(sum);
-				}
-			}
-			end.is_some_and(|end| end <= held)
-		};
 		let mut closing = false;
 		for (j, id) in step.ids.iter().enumerate() {
 			let el = st.nodes.get(id).map(|m| m.el);
 			if !model && el.is_none() {
 				continue;
 			}
-			let folded = !show.blocks() || notes.contains(id) || (held > 0 && covered(j));
+			let folded = !show.blocks() || notes.contains(id) || step.covers(j, held);
 			let (mut was, mut closes) = (false, false);
 			if let Some(el) = el {
 				if folded {
@@ -3046,6 +3093,22 @@ impl Step {
 	/// at least one.
 	fn units(&self) -> usize {
 		self.bodies.iter().map(|b| b.steps).sum::<usize>().max(1)
+	}
+
+	/// Whether its block `block` (an index into [`Self::ids`]) folds into
+	/// the head's line while the head holds the first `held` steps of its
+	/// rails (a thought shown in part): every rail the block reads is among
+	/// them.
+	fn covers(&self, block: usize, held: usize) -> bool {
+		let mut end = None;
+		let mut sum = 0;
+		for body in &self.bodies {
+			sum += body.steps;
+			if body.block == block {
+				end = Some(sum);
+			}
+		}
+		held > 0 && end.is_some_and(|end| end <= held)
 	}
 
 	/// Its icon: the tool's, a brain for thoughts, an event's own.

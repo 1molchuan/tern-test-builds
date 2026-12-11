@@ -14046,6 +14046,65 @@ fn rewind_marks_reach_the_folded_work_without_regrouping_it() {
 }
 
 #[test]
+fn rewind_steps_past_the_held_steps_line_in_one_press() {
+	let pickable = |mut block: Value, mark: Option<&str>| {
+		block["p"]["actions"] = json!({"click": "rewind-pick"});
+		if let Some(m) = mark {
+			block["p"]["mark"] = json!(m);
+		}
+		block
+	};
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s2", "mode": "screen", "role": "omp.rewind"})));
+	// Eight calls: the head holds the first three in one line, the pick on
+	// the second of them.
+	let mut blocks = vec![pickable(json!({"id": "q", "k": "md", "p": {"text": "Why?"}}), None)];
+	for i in 0..8 {
+		let mark = match i {
+			0 => None,
+			1 => Some("pick"),
+			_ => Some("drop"),
+		};
+		blocks.push(pickable(bash(&format!("t{i}"), &format!("Step {i}"), "done"), mark));
+	}
+	blocks.push(pickable(answer("a"), Some("drop")));
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf": "s2", "s": 1, "ops": [["add", "main", "s2", null,
+			{"id": "main", "k": "col", "c": blocks}]]}),
+	));
+	pane.sync();
+	assert_eq!(pane.child_text(all(&pane, ".sf-work-more")[0], "sf-work-more-count"), "+3");
+	let picked = |pane: &mut Pane, up: bool| -> Option<String> {
+		let surface = pane.screen.surfaces().live().expect("the page");
+		if !pane.view.skip_held(surface, up) {
+			return None;
+		}
+		pane.sync();
+		let events = pane.events();
+		assert_eq!(events.len(), 1, "{events:?}");
+		assert_eq!(events[0]["act"], "rewind-pick");
+		events[0]["id"].as_str().map(str::to_owned)
+	};
+	assert_eq!(picked(&mut pane, true).as_deref(), Some("q"), "↑ picks the prompt above the line");
+	assert_eq!(picked(&mut pane, false).as_deref(), Some("t3"), "↓ picks the first step shown");
+	// On a step the run shows, the keys are omp's.
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf": "s2", "s": 2, "ops": [
+			["set", "t1", {"mark": null}],
+			["set", "t3", {"mark": "pick"}],
+		]}),
+	));
+	pane.sync();
+	assert_eq!(picked(&mut pane, true), None);
+	assert_eq!(picked(&mut pane, false), None);
+}
+
+#[test]
 fn a_cancelled_run_folds_its_last_step_at_once() {
 	let mut pane = Pane::new();
 	pane.work = true;

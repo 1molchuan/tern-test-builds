@@ -86,7 +86,7 @@ versions (`src/changelog.rs`).
 - `@file` mentions open when clicked
 - Pasted screenshots keep full quality
 - Subagent chats open at their latest message and look like the main chat
-- The rewind page highlights exactly what you're on, even folded tool calls
+- The rewind page highlights exactly what you're on, even folded tool calls, and ↑/↓ pass a folded `+N` group in one press
 - Typing in a draft no longer pushes the last word onto a new line
 - Long inline code wraps with the surrounding text
 - Menus in omp's settings no longer open under the settings below them

@@ -2585,6 +2585,68 @@ pub fn leaves_agent(app: &Tern, press: &KeyPress) -> bool {
 		.is_some_and(|view| view.leaves_agent(&app.ui, surface))
 }
 
+/// Whether `press` is one [`skip_held`] takes from the focused pane's
+/// program: a plain ↑ or ↓ on omp's rewind page while its pick is among the
+/// steps a work fold holds in one line ([`View::skips_held`]).
+pub fn skips_held(app: &Tern, press: &KeyPress) -> bool {
+	let Some(up) = held_step(press) else {
+		return false;
+	};
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Some(term) = app.session.pane(id).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	let Some(surface) = term.screen().surfaces().live() else {
+		return false;
+	};
+	app.stage
+		.surfaces(id)
+		.and_then(|views| views.live(term))
+		.is_some_and(|view| view.skips_held(surface, up))
+}
+
+/// Takes `press` when [`skips_held`] says so: the rewind page's pick moves
+/// past the held steps' line in one press ([`View::skip_held`]), where omp
+/// would step it through each of them. Whether it took `press`.
+pub fn skip_held(app: &mut Tern, press: &KeyPress) -> bool {
+	let Some(up) = held_step(press) else {
+		return false;
+	};
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Tern { session, stage, .. } = app;
+	let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	let Some(surface) = term.screen().surfaces().live() else {
+		return false;
+	};
+	let skipped = stage
+		.surfaces_mut(id)
+		.and_then(|(_, views)| views.live_mut(term))
+		.is_some_and(|view| view.skip_held(surface, up));
+	if skipped {
+		app.render();
+	}
+	skipped
+}
+
+/// Whether `press` is a plain ↑ (`Some(true)`) or ↓, the keys
+/// [`skip_held`] reads.
+fn held_step(press: &KeyPress) -> Option<bool> {
+	if press.mods != Modifiers::default() {
+		return None;
+	}
+	match press.key {
+		Key::Up => Some(true),
+		Key::Down => Some(false),
+		_ => None,
+	}
+}
+
 /// Takes `press` when [`leaves_agent`] says so: omp goes back to its main
 /// session through its viewing row's way back ([`View::pop`]), as
 /// `esc main` does, the program getting no key. Whether it took `press`.

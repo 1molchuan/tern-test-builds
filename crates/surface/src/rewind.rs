@@ -43,18 +43,18 @@
 use stencil_i18n::tr;
 use stencil_kit::card_stack;
 use stencil_term::{
-	Document, Key, Kind, Node,
+	Document, Key, Kind, Node, Surface,
 	surface::part::{self, Chat},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{EventKind, HasUi, Modifiers, NodeId, Tag, Ui};
 
 use crate::{
-	Haptic, Output,
+	Haptic, Output, fold,
 	kinds::chips,
 	props::Props,
 	text,
-	view::{Cx, State},
+	view::{Cx, State, queue_act},
 };
 
 /// The page's `o` role.
@@ -73,23 +73,30 @@ const HERE: &str = "omp.rewind.here";
 /// The mark beside a turn where the conversation branches (`⑂₃`), in
 /// `main` right before the turn's first block.
 const FORK: &str = "omp.rewind.fork";
+/// The click action omp gives the page's items and the blocks around them:
+/// it moves the pick to the item, or to the item before a block that is
+/// none (a reply's `col`: its last part).
+pub const PICK: &str = "rewind-pick";
 
 /// The phone's rewind controls while drawn ([`crate::view::State`]).
 #[derive(Default)]
 pub struct Rewind {
 	/// The steppers step every target (Every step) rather than prompts.
-	every: bool,
+	every:   bool,
 	/// The active branch at a fork, while the page shows one: from the
 	/// document, or the pill last tapped until omp redraws.
-	fork:  Option<usize>,
+	fork:    Option<usize>,
 	/// The document version [`Self::fork`] was read at.
-	seen:  u64,
+	seen:    u64,
+	/// A stepper pressed since the last sync, which presses its key there
+	/// unless [`skip_held`] steps instead.
+	stepped: Option<Dir>,
 	/// The pad in the bar.
-	pad:   Option<Pad>,
+	pad:     Option<Pad>,
 	/// The pills over the strip.
-	pills: Option<Pills>,
+	pills:   Option<Pills>,
 	/// The strip stacked as a deck.
-	deck:  Option<Deck>,
+	deck:    Option<Deck>,
 }
 
 /// A fork's strip stacked as a deck of its branch columns.
@@ -191,6 +198,14 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.get("dock")
 		.filter(|_| on)
 		.and_then(|dock| find(doc, dock, &|n: &Node| role(n) == Some(BAR)));
+	if let Some(dir) = cx.st.chrome.rewind.stepped.take() {
+		let key = step(dir, cx.st.chrome.rewind.every, cx.st.chrome.rewind.fork);
+		// A skip's pick plays its own tick ([`crate::hold::feel`]).
+		if !(matches!(key, Key::Up | Key::Down) && skip_held(cx.st, cx.surface, key == Key::Up)) {
+			cx.st.out.push(Output::Press(vec![key]));
+			cx.st.out.push(Output::Haptic(Haptic::Selection));
+		}
+	}
 	sync_forks(cx, page);
 	sync_pad(cx, bar) | sync_pills(cx, strip) | sync_deck(cx, fork)
 }
@@ -391,9 +406,8 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 	for (b, dir) in steppers {
 		cx.on(b, EventKind::Click, move |st, _, ev| {
 			ev.stop();
-			let key = step(dir, st.chrome.rewind.every, st.chrome.rewind.fork);
-			st.out.push(Output::Press(vec![key]));
-			st.out.push(Output::Haptic(Haptic::Selection));
+			st.chrome.rewind.stepped = Some(dir);
+			st.dirty = true;
 		});
 	}
 	for (b, on) in [(prompts, false), (every, true)] {
@@ -573,6 +587,60 @@ pub fn is_caption(block: &Node) -> bool {
 /// ([`crate::fold`]) passes over it.
 pub fn is_fork(block: &Node) -> bool {
 	role(block) == Some(FORK)
+}
+
+/// Where ↑ (`up`) or ↓ takes the page while its pick is among the steps a
+/// work fold holds in one line (`+58`): the node whose click picks the item
+/// past the line ([`fold::past_held`]), where omp would step through every
+/// step it holds, a press each. `None` off the page or elsewhere on it: the
+/// key is omp's.
+pub fn past_held<'d>(st: &State, surface: &'d Surface, up: bool) -> Option<&'d Node> {
+	if surface.role() != Some(PAGE) {
+		return None;
+	}
+	fold::past_held(st, surface.doc(), up)
+}
+
+/// Takes ↑ (`up`) or ↓ where [`past_held`] has a node: picks it on the next
+/// sync. False when the key is omp's.
+pub fn skip_held(st: &mut State, surface: &Surface, up: bool) -> bool {
+	let Some(node) = past_held(st, surface, up) else {
+		return false;
+	};
+	queue_act(st, node.id(), None, PICK, Modifiers::default());
+	true
+}
+
+/// The node whose click picks the item right before `node`: the nearest
+/// earlier sibling taking a pick ([`item`], its last part), of `node` or of
+/// its nearest ancestor under `main` that has one.
+pub fn before<'d>(doc: &'d Document, mut node: &'d Node) -> Option<&'d Node> {
+	while node.id() != "main" {
+		let parent = doc.get(node.parent()?)?;
+		let kids: Vec<&Node> = doc.children(parent).collect();
+		let at = kids.iter().position(|k| k.id() == node.id())?;
+		if let Some(found) = kids[..at].iter().rev().find_map(|k| item(doc, k, false)) {
+			return Some(found);
+		}
+		node = parent;
+	}
+	None
+}
+
+/// The node of `node` whose click picks its first item (`first`) or its
+/// last: that part of a reply taking a pick, else `node` when it takes one.
+pub fn item<'d>(doc: &'d Document, node: &'d Node, first: bool) -> Option<&'d Node> {
+	let mut parts = doc.children(node).filter(|k| picks(k));
+	let part = if first { parts.next() } else { parts.last() };
+	part.or_else(|| picks(node).then_some(node))
+}
+
+/// Whether a click on `node` moves the page's pick ([`PICK`]).
+fn picks(node: &Node) -> bool {
+	Props(node.props())
+		.obj("actions")
+		.and_then(|a| a.str("click"))
+		== Some(PICK)
 }
 
 /// The first node under `root` (itself included), depth first, that `want`s.

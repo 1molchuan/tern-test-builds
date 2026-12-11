@@ -1297,6 +1297,13 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		ev.stop();
 		return;
 	}
+	// omp's rewind page passing the steps a work fold holds in one line, a
+	// press for them all rather than one each.
+	if super::surface::skip_held(app, &press) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let m = ev.mods;
 	app.input.taps.arm(&press, ev.time);
 	let (resolved, after) = advance(app, &press);
