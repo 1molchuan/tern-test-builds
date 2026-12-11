@@ -453,7 +453,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		} else {
 			ps.asked = None;
 		}
-		let entries = if let Some((at, size)) = window {
+		let mut entries = if let Some((at, size)) = window {
 			let mut entries = vec![Entry::Pending; size];
 			for (slot, o) in entries.iter_mut().skip(at).zip(order) {
 				if let Some(id) = loaded(o) {
@@ -489,13 +489,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ids.sort_by_key(|(i, _)| *i);
 			ids.into_iter().map(|(_, id)| Entry::Item(id)).collect()
 		};
-		ps.entries = if ps.up { upward(entries) } else { entries };
+		if ps.up {
+			entries.reverse();
+		}
+		ps.entries = entries;
 		ps.first_group = if ps.windowed {
 			None
 		} else {
-			ps.entries
-				.iter()
-				.position(|e| matches!(e, Entry::Group { .. }))
+			ps.entries.iter().position(Entry::is_group)
 		};
 		// A window moving over the same list is no new row set.
 		let new_set =
@@ -511,8 +512,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.generation += 1;
 		// The heads ride on the first group header when the list opens
 		// with one; otherwise they get their own row.
-		let own_row =
-			ps.inline || (ps.heads && !matches!(ps.entries.first(), Some(Entry::Group { .. })));
+		let own_row = ps.inline || (ps.heads && !ps.entries.first().is_some_and(Entry::is_group));
 		ui.toggle_class(dom.colhead, "sf-hidden", !own_row);
 	}
 	ps.arrive = arrive;

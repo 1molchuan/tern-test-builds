@@ -78,6 +78,7 @@ versions (`src/changelog.rs`).
 - An agent chat's model picker is omp's model switcher, rising from the composer: ← and → set the thinking level, which applies once the model you pick does
 - An agent chat's thinking level shows as a ring in the model chip, as in omp's compact bar; click the ring to step it
 - Each helper call in omp's eval cells reads as one line with its icon, the file, command or call it acted on, and its outcome (sizes, match counts, exit codes, failures in red) instead of raw `key=value` fields; expanded cells list the names a call returned, and the agents a cell waits on show as agent rows
+- omp's `@` mention list names each group under its rows, as the list reads up from the search bar, so the group at the top no longer looks like the whole list's title
 
 ### Fixed
 

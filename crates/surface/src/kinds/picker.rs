@@ -39,8 +39,9 @@
 //! its drawing ([`view::elide`], `.sq-held`), and the pill draws the caret.
 //! With `flow: "up"` (`.flow-up`) the list reads up from the bar and the
 //! sheet rises unless a compact host seats the composer at the top. The
-//! first entry is the bottom row ([`upward`]), and rows coming into sight
-//! as typing refines them fade up.
+//! list reads mirrored: the first entry is the bottom row and each group's
+//! header sits under its items, and rows coming into sight as typing
+//! refines them fade up.
 //!
 //! `layout: "tiles"` draws the items left to right as tiles instead of the
 //! list (`div.pk-tiles`), the lit one's (`selected`) or the hovered one's
@@ -52,7 +53,8 @@
 //! heights per layout and are the keyed items of an engine virtual container
 //! (`div.pk-rows`; the fit mounts the rows it wants, in order),
 //! one selection bar slides between rows, and the group of the first
-//! visible row sticks to the top. Column heads ride on the first group
+//! visible row sticks to the top (in a list reading up, the group of the
+//! last visible row to the bottom). Column heads ride on the first group
 //! header and the sticky copy (their own `pk-colhead` row only when the list
 //! opens without a group); the current item's check keeps a slot on every
 //! row (`.has-cur`) so facts stay aligned.
@@ -665,6 +667,12 @@ enum Entry {
 	Pending,
 }
 
+impl Entry {
+	const fn is_group(&self) -> bool {
+		matches!(self, Self::Group { .. })
+	}
+}
+
 /// Whether `new` only moves the window `old` showed of one list: as long,
 /// and every entry loaded in both the same item.
 fn window_moved(old: &[Entry], new: &[Entry]) -> bool {
@@ -673,24 +681,6 @@ fn window_moved(old: &[Entry], new: &[Entry]) -> bool {
 			(Entry::Item(a), Entry::Item(b)) => a == b,
 			_ => true,
 		})
-}
-
-/// `entries` as a list reading up from its bar draws them, top to bottom:
-/// the groups last first and each one's items last first, every group's
-/// header still over its items, so the first item is the bottom row.
-fn upward(entries: Vec<Entry>) -> Vec<Entry> {
-	let mut groups: Vec<Vec<Entry>> = Vec::new();
-	for entry in entries {
-		match (&entry, groups.last_mut()) {
-			(Entry::Item(_), Some(group)) => group.push(entry),
-			_ => groups.push(vec![entry]),
-		}
-	}
-	for group in &mut groups {
-		let head = usize::from(matches!(group.first(), Some(Entry::Group { .. })));
-		group[head..].reverse();
-	}
-	groups.into_iter().rev().flatten().collect()
 }
 
 // ---------------------------------------------------------------- state
@@ -1031,8 +1021,9 @@ struct PickerState {
 	barred:       bool,
 	/// The scope bar, once a `search: "bar"` built it.
 	bar:          Option<bar::Bar>,
-	/// The list reads up from the bar (`flow: "up"`): the first entry sits
-	/// by it, at the bottom ([`upward`]), and the sheet always rises.
+	/// The list reads up from the bar (`flow: "up"`): `entries` run in
+	/// reverse, so the first sits by it at the bottom and each group's
+	/// header under its items, and the sheet always rises.
 	up:           bool,
 	/// The list's visible height at the last fit: a list reading up reveals
 	/// its selection again when it changes.
@@ -1386,44 +1377,61 @@ impl PickerState {
 		}
 	}
 
-	/// Shows the group of the first visible row stuck to the top while its
-	/// header is scrolled away, and none once the next group's header comes
-	/// within a header's height of the top: that header, in sight, names the
-	/// rows under it (the copy would cover it with the group above).
+	/// Shows the group of the rows at the list's edge stuck to it while
+	/// that group's header is scrolled away: the first visible row's at the
+	/// top ([`Self::stuck_top`]), or in a list reading up, whose headers sit
+	/// under their items, the last visible row's at the bottom
+	/// ([`Self::stuck_bottom`]).
 	fn sticky<A: 'static>(&self, ui: &mut Ui<A>) {
 		let Some(dom) = self.dom else { return };
-		if self.entries.is_empty() {
-			ui.add_class(dom.sticky, "sf-hidden");
-			return;
-		}
-		let top = Self::rows_scroll(ui, dom);
-		let first = ui
-			.item_at(dom.rows, top.max(0.0))
-			.unwrap_or(0)
-			.min(self.entries.len() - 1);
-		let header = |g: usize| ui.item_top(dom.rows, g + 1) - ui.item_top(dom.rows, g);
-		let next = self.entries[first + 1..]
-			.iter()
-			.position(|e| matches!(e, Entry::Group { .. }))
-			.map(|k| first + 1 + k);
-		let group = self.entries[..=first]
-			.iter()
-			.enumerate()
-			.rev()
-			.find_map(|(g, e)| match e {
-				Entry::Group { label, count } => Some((g, label, *count)),
-				Entry::Item(_) | Entry::Pending => None,
-			})
-			.filter(|(g, ..)| ui.item_top(dom.rows, *g) < top)
-			.filter(|(g, ..)| next.is_none_or(|n| ui.item_top(dom.rows, n) >= top + header(*g)));
-		match group {
-			Some((_, label, count)) => {
-				let heads = (self.heads && !self.inline).then_some(self.columns.as_slice());
-				draw_group(ui, dom.sticky, label, count, heads);
+		let stuck = if self.up {
+			self.stuck_bottom(ui, dom)
+		} else {
+			self.stuck_top(ui, dom)
+		};
+		match stuck.map(|g| &self.entries[g]) {
+			Some(Entry::Group { label, count }) => {
+				// A list reading up has its column heads on a row of their own.
+				let heads = (self.heads && !self.inline && !self.up).then_some(self.columns.as_slice());
+				draw_group(ui, dom.sticky, label, *count, heads);
 				ui.remove_class(dom.sticky, "sf-hidden");
 			},
-			None => ui.add_class(dom.sticky, "sf-hidden"),
+			_ => ui.add_class(dom.sticky, "sf-hidden"),
 		}
+	}
+
+	/// The header of the first visible row's group while it is above the
+	/// top, unless the next group's header is within a header's height of
+	/// the top: that header, in sight, names the rows under it (the copy
+	/// would cover it with the group above).
+	fn stuck_top<A: 'static>(&self, ui: &Ui<A>, dom: Dom) -> Option<usize> {
+		let end = self.entries.len().checked_sub(1)?;
+		let top = Self::rows_scroll(ui, dom);
+		let first = ui.item_at(dom.rows, top.max(0.0)).unwrap_or(0).min(end);
+		let g = self.entries[..=first].iter().rposition(Entry::is_group)?;
+		let next = self.entries[first + 1..]
+			.iter()
+			.position(Entry::is_group)
+			.map(|k| first + 1 + k);
+		let header = ui.item_top(dom.rows, g + 1) - ui.item_top(dom.rows, g);
+		(ui.item_top(dom.rows, g) < top
+			&& next.is_none_or(|n| ui.item_top(dom.rows, n) >= top + header))
+		.then_some(g)
+	}
+
+	/// In a list reading up: the header under the last visible row's group
+	/// while it is below the bottom, unless the previous group's header is
+	/// within a header's height of the bottom, naming the rows over it.
+	fn stuck_bottom<A: 'static>(&self, ui: &Ui<A>, dom: Dom) -> Option<usize> {
+		let end = self.entries.len().checked_sub(1)?;
+		let bottom = Self::rows_scroll(ui, dom) + ui.client_size(dom.scroll).h;
+		let last = ui.item_at(dom.rows, bottom).unwrap_or(end).min(end);
+		let g = last + self.entries[last..].iter().position(Entry::is_group)?;
+		let prev = self.entries[..last].iter().rposition(Entry::is_group);
+		let header = ui.item_top(dom.rows, g + 1) - ui.item_top(dom.rows, g);
+		(ui.item_top(dom.rows, g + 1) > bottom
+			&& prev.is_none_or(|p| ui.item_top(dom.rows, p + 1) <= bottom - header))
+		.then_some(g)
 	}
 }
 

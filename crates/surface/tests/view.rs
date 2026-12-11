@@ -4,6 +4,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	fmt::Write as _,
+	iter,
 	rc::Rc,
 };
 
@@ -15847,6 +15848,134 @@ fn a_sheet_by_the_composer_hugs_the_rows_a_query_leaves() {
 	pane.frame(json!([["set", "pk", {"query": "", "items": rows(12), "selected": "i0"}]]));
 	settle(&mut pane);
 	assert!((pane.app.ui.rect(sheet).h - full.h).abs() < 0.5);
+}
+
+#[test]
+fn a_list_reading_up_names_each_group_under_its_items() {
+	// omp's `@` list reads up from its bar, the first item by it: a group's
+	// header over its items read as the whole list's. Each header sits under
+	// its items instead, and the group of the bottom rows sticks to the
+	// bottom while its header is scrolled away under it.
+	fn settle(pane: &mut Pane) {
+		pane.sync();
+		pane.now += 2000.0;
+		pane.app.ui.update(pane.now);
+		pane.sync();
+	}
+	let ids = |p: &'static str| (0..20).map(move |i| format!("{p}{i}"));
+	let items: Vec<Value> = ids("m")
+		.chain(ids("f"))
+		.map(|id| json!({"id": id, "label": id}))
+		.collect();
+	let order: Vec<Value> = iter::once(json!({"group": "models", "label": "Models"}))
+		.chain(ids("m").map(Value::from))
+		.chain([json!({"group": "files", "label": "Files"})])
+		.chain(ids("f").map(Value::from))
+		.collect();
+	let mut pane = Pane::new();
+	// As a pane lays the chat out: the composer at the bottom, the layer over
+	// everything.
+	let ui = &mut pane.app.ui;
+	ui.set_viewport(1200.0, 700.0, 1.0);
+	ui.set_style(pane.host, "height:560px".to_owned());
+	let layer = ui.children(ui.body())[2];
+	ui.set_style(layer, "position:absolute;left:0;top:0;width:1200px;height:700px".to_owned());
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "@", "cursor": 1}},
+			]},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pk", "k": "picker", "p": {
+				"modal": false,
+				"size": "md",
+				"search": "bar",
+				"flow": "up",
+				"anchor": {"caret": "ed"},
+				"query": "",
+				"scopes": [
+					{"id": "files", "label": "Files", "icon": "file"},
+					{"id": "models", "label": "Models", "icon": "cpu"},
+				],
+				"items": items,
+				"order": order,
+				"selected": "m0",
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	settle(&mut pane);
+	let [scroll] = all(&pane, ".pk-scroll")[..] else {
+		panic!("one list")
+	};
+	let [sticky] = all(&pane, ".pk-sticky")[..] else {
+		panic!("one sticky header")
+	};
+	// The mounted rows top to bottom, headers as `[label]`.
+	let rows = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let mut rows: Vec<(f32, String)> = all(pane, ".pk-rows > .pk-row")
+			.into_iter()
+			.map(|r| {
+				let text = ui.text_content(r);
+				(
+					ui.rect_now(r).y,
+					if ui.has_class(r, "grp") {
+						format!("[{text}]")
+					} else {
+						text
+					},
+				)
+			})
+			.collect();
+		rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+		rows.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
+	};
+	// The sticky header's label, or none while it hides.
+	let stuck = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		(!ui.has_class(sticky, "sf-hidden")).then(|| {
+			let (s, list) = (ui.rect_now(sticky), ui.rect_now(scroll));
+			assert!((s.bottom() - list.bottom()).abs() < 0.5, "{s:?} holds {list:?}'s bottom");
+			ui.text_content(sticky)
+		})
+	};
+	let shown = rows(&pane);
+	assert!(shown.ends_with(&["m1".into(), "m0".into(), "[Models]".into()]), "{shown:?}");
+	assert_eq!(stuck(&pane), None, "every header in sight names its rows");
+
+	// The list scrolled so `y` is the Files header's bottom less the view's.
+	let scroll_by_files = |pane: &mut Pane, y: f32| {
+		let ui = &mut pane.app.ui;
+		let list = ui.children(scroll)[0];
+		// The Files header is entry 20 reading up: 20 files over it.
+		let bottom = ui.offset_in(list, scroll)[1] + ui.item_top(list, 21);
+		let at = bottom - ui.client_size(scroll).h + y;
+		ui.scroll_to(scroll, 0.0, at, ScrollBehavior::Instant);
+		settle(pane);
+	};
+	// Its header 10px under the bottom: the files over it are named there.
+	scroll_by_files(&mut pane, -10.0);
+	assert_eq!(stuck(&pane).as_deref(), Some("Files"));
+	let shown = rows(&pane);
+	let files = shown
+		.iter()
+		.position(|r| r == "[Files]")
+		.expect("the Files header mounted");
+	assert!(shown[..files].iter().all(|r| r.starts_with('f')), "{shown:?}");
+	assert!(
+		shown[files + 1..]
+			.iter()
+			.all(|r| r.starts_with('m') || r == "[Models]"),
+		"{shown:?}"
+	);
+	// The header two rows up: the models at the bottom are named there.
+	scroll_by_files(&mut pane, 80.0);
+	assert_eq!(stuck(&pane).as_deref(), Some("Models"));
+	// The header just over the bottom edge names the files itself.
+	scroll_by_files(&mut pane, 10.0);
+	assert_eq!(stuck(&pane), None);
 }
 
 #[test]

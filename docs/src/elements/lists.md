@@ -1403,7 +1403,10 @@ selectable list in your own layout use [`list`](#list).
 - **Rows** are virtualized with fixed heights per layout: `rows` 36px,
   `cards` 54px, `timeline` 26px (34px for `node = "user"`), `tree` 24px; group
   headers 32px. One selection bar (`.pk-selbar`) slides between rows. The
-  group of the first visible row sticks to the top (`.pk-sticky`). Match
+  group of the first visible row sticks to the top (`.pk-sticky`). A list
+  reading up from its bar (`flow = "up"`) is mirrored: each group's header
+  sits under its items, and the group of the last visible row sticks to the
+  bottom. Match
   `hits` draw bold in the label, without the tint `list` uses.
 - **Keeping the selection in view.** The list scrolls to the selection when
   it opens, when the layout changes, when `selected` changes, and when rows

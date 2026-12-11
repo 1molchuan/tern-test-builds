@@ -3143,6 +3143,9 @@
 	backdrop-filter: none;
 	box-shadow: 0 1px 0 var(--l1);
 }
+.sf-chat-console .sf-picker.flow-up .pk-row.grp {
+	padding-top: 5px;
+}
 
 /* rows: the gutter holds the selection's ❯; the bar is the accent strip between hairlines */
 .sf-chat-console .sf-picker .pk-row {

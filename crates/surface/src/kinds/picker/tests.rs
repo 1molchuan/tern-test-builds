@@ -87,19 +87,6 @@ fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 }
 
 #[test]
-fn a_list_reading_up_keeps_each_group_header_over_its_items() {
-	let g = |l: &str| Entry::Group { label: vec![Span::plain(l)], count: None };
-	let i = |id: &str| Entry::Item(id.to_owned());
-	// The first item is the bottom row; each group's header stays over its
-	// items.
-	let up = upward(vec![g("Files"), i("a"), i("b"), g("Sessions"), i("c")]);
-	assert_eq!(up, vec![g("Sessions"), i("c"), g("Files"), i("b"), i("a")]);
-	// Items before any header read up too, under the groups.
-	let up = upward(vec![i("a"), i("b"), g("More"), i("c")]);
-	assert_eq!(up, vec![g("More"), i("c"), i("b"), i("a")]);
-}
-
-#[test]
 fn a_sheet_with_a_scope_bar_never_covers_the_composer() {
 	let layer = gfx::Size { w: 900.0, h: 600.0 };
 	let composer = gfx::Rect { x: 40.0, y: 10.0, w: 820.0, h: 420.0 };

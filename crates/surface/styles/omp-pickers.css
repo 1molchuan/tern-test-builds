@@ -1591,6 +1591,18 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
+/* a list reading up from its bar (`flow: "up"`) mirrors its groups: each header sits under its
+   items with the label by them, and the sticky copy holds the bottom edge */
+.sf-picker.flow-up .pk-row.grp {
+	align-items: flex-start;
+	padding-top: 7px;
+	padding-bottom: 0;
+}
+.sf-picker.flow-up .pk-sticky {
+	top: auto;
+	bottom: 0;
+	box-shadow: 0 -1px 0 var(--l1);
+}
 
 /* lead: icon, mark, dot */
 .pk-lead {

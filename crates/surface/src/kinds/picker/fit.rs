@@ -206,18 +206,22 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			let s = ui.node(dom.scroll).scroll;
 			(s.x, s.y)
 		};
-		let last = ps.entries.len().checked_sub(1);
 		let at = match ps.selected_index() {
-			// A list reading up shows its end by the bar, its padding too,
-			// while the row by the bar (or none) is selected.
-			i if ps.up && (i.is_none() || i == last) => Some(ui.scroll_size(dom.scroll).h - view_h),
+			// A list reading up shows its end by the bar, its padding and
+			// the header under the first group too, while the row by the
+			// bar (or none) is selected.
+			i if ps.up && i.is_none_or(|i| ps.entries[i + 1..].iter().all(Entry::is_group)) => {
+				Some(ui.scroll_size(dom.scroll).h - view_h)
+			},
 			Some(i) => {
 				let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);
 				let kz = ps.kz(zoom);
 				let h = ps.entry_h(i) * kz;
-				// Keep the sticky header's height clear above the row.
+				// Keep the sticky header's height clear on its side of the
+				// row: above it, or under it in a list reading up.
 				let group = ps.density().group_h() * kz;
-				Some(list::reveal_offset(y - group, h + group, current, view_h, RevealAt::Nearest))
+				let top = if ps.up { y } else { y - group };
+				Some(list::reveal_offset(top, h + group, current, view_h, RevealAt::Nearest))
 			},
 			None => None,
 		};
@@ -336,7 +340,7 @@ fn fitted_height<A: 'static>(
 		let height = |i| ui.item_top(dom.rows, i + 1) - ui.item_top(dom.rows, i);
 		let results: f32 = (0..ps.entries.len())
 			.map(|n| if ps.up { ps.entries.len() - 1 - n } else { n })
-			.filter(|&i| !matches!(ps.entries[i], Entry::Group { .. }))
+			.filter(|&i| !ps.entries[i].is_group())
 			.take(usize::from(limit))
 			.map(height)
 			.sum();
