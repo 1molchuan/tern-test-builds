@@ -192,7 +192,7 @@ impl Styles {
 	/// Sends the undecided conditions painting met to the engine (one
 	/// batch at a time; later ones wait for the next call).
 	pub fn resolve(&mut self, db: &dyn Engine) {
-		if self.pending.is_some() {
+		if self.pending.is_some() || self.asked.get_mut().is_empty() {
 			return;
 		}
 		let mut asked: Vec<Undecided> = std::mem::take(self.asked.get_mut())

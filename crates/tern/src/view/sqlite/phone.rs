@@ -35,6 +35,7 @@ use stencil_i18n::tr;
 use stencil_kit::grid::{CellStyle, Grid, GridEvent};
 use stencil_ui::{NodeId, Ui};
 use stencil_window::grammar::Grammar;
+pub(super) use table::follow_idx;
 
 use super::{SqliteView, browse, structure::StructureView};
 use crate::{

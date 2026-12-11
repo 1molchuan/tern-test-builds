@@ -53,6 +53,8 @@ pub struct TablePage {
 	idx:      NodeId,
 	/// Its text.
 	idx_t:    NodeId,
+	/// The one-based row number currently written on the chip.
+	idx_row:  usize,
 	/// Its action pill.
 	pub pill: Pill,
 	/// What the chips last showed.
@@ -143,6 +145,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, body: NodeId, id: u64) -> TableP
 		chips: r.chips,
 		idx: idx.root,
 		idx_t: idx.t,
+		idx_row: 0,
 		pill,
 		shown: None,
 		wired: Vec::new(),
@@ -404,18 +407,12 @@ fn wire(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 				super::open_row(app, id, row);
 			}
 		});
-		ui.on(tab.grid.scroller(), EventKind::Scroll, move |app: &mut Tern, _| {
-			let Tern { ui, stage, .. } = app;
-			if let Some(view) = stage.sqlite_mut(id) {
-				place_idx(ui, view);
-			}
-		});
 	}
 }
 
 /// Puts the index chip beside the rows in view, at the scroll's share of
 /// the grid's height, naming the first row in view.
-fn place_idx(ui: &mut Ui<Tern>, view: &SqliteView) {
+fn place_idx(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 	let idx = view.phone.table.idx;
 	let Some(tab) = view.browse.tab() else {
 		ui.add_class(idx, "off");
@@ -435,7 +432,29 @@ fn place_idx(ui: &mut Ui<Tern>, view: &SqliteView) {
 	let y = HEAD + 6.0 + room * (top / max).clamp(0.0, 1.0);
 	ui.style(idx).var("--sqp-idx-y", Length::Px(y));
 	let first = tab.grid.visible_rows().start + 1;
-	ui.set_text(view.phone.table.idx_t, &browse::thousands(first));
+	let page = &mut view.phone.table;
+	if page.idx_row != first {
+		ui.set_text(page.idx_t, &browse::thousands(first));
+		page.idx_row = first;
+	}
+}
+
+/// The grid followed its viewport. Move the chip and, while a finger
+/// scrubs it, tick on the hundred the grid actually reached.
+pub(in crate::view::sqlite) fn follow_idx(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	place_idx(&mut app.ui, view);
+	let page = &mut view.phone.table;
+	let bucket = page.idx_row.saturating_sub(1) / 100;
+	if let Some(d) = page.drag.as_mut()
+		&& d.moved
+		&& d.bucket != bucket
+	{
+		d.bucket = bucket;
+		touch::haptic(app, Haptic::Selection);
+	}
 }
 
 /// A press on the index chip: it may drag.
@@ -468,10 +487,10 @@ fn idx_down(app: &mut Tern, id: u64, ev: &mut Event) {
 /// The chip follows the finger 1:1; the rows scroll by the same share,
 /// with a selection tick every hundred rows.
 fn idx_move(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
-	let Some(d) = view.phone.table.drag else {
+	let Some(d) = view.phone.table.drag.as_mut() else {
 		return;
 	};
 	let Some(tab) = view.browse.tab() else {
@@ -487,27 +506,9 @@ fn idx_move(app: &mut Tern, id: u64, ev: &Event) {
 	let room = (client - HEAD - CHIP_H - FOOT).max(1.0);
 	let top = (d.top0 + dy / room * max).clamp(0.0, max);
 	let left = app.ui.node(scroller).scroll[0];
+	d.moved = true;
 	app.ui
 		.scroll_to(scroller, left, top, stencil_ui::ScrollBehavior::Auto);
-	let first = app
-		.stage
-		.sqlite(id)
-		.and_then(|v| v.browse.tab())
-		.map_or(0, |t| t.grid.visible_rows().start);
-	let mut tick = false;
-	if let Some(view) = app.stage.sqlite_mut(id)
-		&& let Some(d) = view.phone.table.drag.as_mut()
-	{
-		d.moved = true;
-		if first / 100 != d.bucket {
-			d.bucket = first / 100;
-			tick = true;
-		}
-	}
-	if tick {
-		touch::haptic(app, Haptic::Selection);
-	}
-	app.render();
 }
 
 /// The finger lifts: a tap opens Go to row.

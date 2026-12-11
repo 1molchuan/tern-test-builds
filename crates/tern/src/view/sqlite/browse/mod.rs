@@ -130,8 +130,8 @@ struct Shown {
 	schema:  u64,
 	/// The tab titles and the current one.
 	tabs:    (Vec<String>, usize),
-	/// The record label.
-	label:   String,
+	/// The range, count and locale the record label shows.
+	label:   Option<(RecordRange, u64)>,
 	/// The statistics line.
 	stats:   String,
 	/// The state card ("" when the grid shows).
@@ -909,6 +909,11 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 		tint: phone.tint.as_ref(),
 	};
 	f(GridCtx { ui, grid: &mut grid.grid, model: &mut cells });
+	// Scrolling can paint cached cells (including newly mounted rows)
+	// without an app sync. Submit any conditions their paint couldn't decide.
+	if let Some(db) = db.as_deref() {
+		styles.resolve(db);
+	}
 }
 
 /// Runs `f` with the current tab's grid and model of block `id`.
@@ -1240,7 +1245,17 @@ fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], i
 		grid.set_activate(true);
 		ui.add_class(grid.root(), "sq-br-grid");
 		ui.set_attr(grid.root(), "aria-label", want.table.to_string());
-		ui.on(grid.scroller(), EventKind::Scroll, |app: &mut Tern, _| app.render());
+		// Grid::mount registered its scroll listener first: the range, page
+		// requests and inline editor already follow the new viewport.
+		ui.on(grid.scroller(), EventKind::Scroll, move |app: &mut Tern, _| {
+			follow_viewport(app, id, uid);
+		});
+		ui.observe_size(grid.scroller(), move |app, _, size| {
+			if size.w > 0.0 && size.h > 0.0 {
+				with_grid(app, id, uid, &mut |ctx| ctx.grid.sync(ctx.ui, ctx.model));
+				follow_viewport(app, id, uid);
+			}
+		});
 		browse.tabs.push(Tab {
 			uid,
 			table: want.table.clone(),
@@ -1262,33 +1277,70 @@ fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], i
 	}
 }
 
-/// "1 – 50 of 3,201" (DB4S `updateRecordsetLabel`).
-fn record_label(tab: &Tab) -> String {
-	let visible = tab.grid.visible_rows();
-	let rows = tab.model.rows();
-	let from = if rows == 0 {
-		0
-	} else {
-		visible.start.min(rows - 1) + 1
+/// What the record label names: the first and last records on screen
+/// (one-based), and the row count before and after the configured limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RecordRange {
+	from:  usize,
+	to:    usize,
+	count: RowCount,
+	rows:  usize,
+}
+
+impl RecordRange {
+	fn of(tab: &Tab) -> Self {
+		let visible = tab.grid.visible_rows();
+		let rows = tab.model.rows();
+		let from = visible.start.saturating_add(1).min(rows);
+		Self { from, to: visible.end.min(rows), count: tab.model.count(), rows }
+	}
+
+	/// "1 – 50 of 3,201" (DB4S `updateRecordsetLabel`).
+	fn label(self) -> String {
+		let Self { from, to, count, rows } = self;
+		match count {
+			RowCount::Unknown => tr!("sqlite.browse.determining_row_count").into_owned(),
+			RowCount::Partial(n) => {
+				format!("{} – {} of ≥ {}", thousands(from), thousands(to), thousands(n))
+			},
+			RowCount::Complete(n) => {
+				let mut text = tr!(
+					"sqlite.browse.value_1_value_2_of_value_3",
+					value_1 = stencil_i18n::Arg::display(&(thousands(from))),
+					value_2 = stencil_i18n::Arg::display(&(thousands(to))),
+					value_3 = stencil_i18n::Arg::display(&(thousands(n)))
+				);
+				if rows < n {
+					write!(text, " (clipped at {} rows)", thousands(rows)).ok();
+				}
+				text
+			},
+		}
+	}
+}
+
+/// Updates only the controls that move with the grid. A late event from
+/// the previously shown tab must not move this tab's controls.
+fn follow_viewport(app: &mut Tern, id: u64, uid: u32) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
 	};
-	let to = visible.end.min(rows);
-	match tab.model.count() {
-		RowCount::Unknown => tr!("sqlite.browse.determining_row_count").into_owned(),
-		RowCount::Partial(n) => {
-			format!("{} – {} of ≥ {}", thousands(from), thousands(to), thousands(n))
-		},
-		RowCount::Complete(n) => {
-			let mut text = tr!(
-				"sqlite.browse.value_1_value_2_of_value_3",
-				value_1 = stencil_i18n::Arg::display(&(thousands(from))),
-				value_2 = stencil_i18n::Arg::display(&(thousands(to))),
-				value_3 = stencil_i18n::Arg::display(&(thousands(n)))
-			);
-			if tab.model.clipped() {
-				write!(text, " (clipped at {} rows)", thousands(rows)).ok();
-			}
-			text
-		},
+	if !view.browse.tab().is_some_and(|t| t.uid == uid) {
+		return;
+	}
+	sync_record_label(&mut app.ui, &mut view.browse);
+	if view.phone.on {
+		super::phone::follow_idx(app, id);
+	}
+}
+
+fn sync_record_label(ui: &mut Ui<Tern>, browse: &mut BrowseView) {
+	let label = browse
+		.tab()
+		.map(|tab| (RecordRange::of(tab), stencil_i18n::revision()));
+	if browse.shown.label != label {
+		ui.set_text(browse.label, &label.map_or_else(String::new, |(range, _)| range.label()));
+		browse.shown.label = label;
 	}
 }
 
@@ -1431,6 +1483,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 		ui.toggle_class(tabs.root, "on", titles.len() > 1);
 		browse.shown.tabs = (titles, current);
 	}
+	sync_record_label(ui, browse);
 	let Some(tab) = browse.tabs.get_mut(current) else {
 		let state = if view.schema.browsables().is_empty() {
 			"empty"
@@ -1438,7 +1491,6 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 			"pick"
 		};
 		show_state(ui, browse, state, open);
-		ui.set_text(browse.label, "");
 		return;
 	};
 	browse.picker.set_value(ui, Some(tab.table.clone()));
@@ -1447,7 +1499,6 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 		tab.stats = stats_text(tab, threshold);
 		tab.stats_sel = Some(sel);
 	}
-	let label = record_label(tab);
 	let stats = tab.stats.clone();
 	let state = if tab.missing {
 		"missing"
@@ -1495,10 +1546,6 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 			);
 		}
 		browse.shown.state = state_key;
-	}
-	if browse.shown.label != label {
-		ui.set_text(browse.label, &label);
-		browse.shown.label = label;
 	}
 	if browse.shown.stats != stats {
 		ui.set_text(browse.stats, &stats);
@@ -2409,7 +2456,7 @@ pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 		"sql": tab.query.select_sql(true),
 		"count": count,
 		"loaded": tab.model.cache().loaded(),
-		"label": record_label(tab),
+		"label": RecordRange::of(tab).label(),
 		"stats": tab.stats,
 		"editable": editable(view, tab),
 		"selection": ranges,
