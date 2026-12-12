@@ -1606,8 +1606,8 @@ before/after pair of a changed image; send an [`image`](#image) instead for pict
 program's memory.
 
 **What shows.** Tern classifies the file by its content, not its extension, and draws it with its media viewer:
-raster images and SVG (zoom and pan, an ⓘ with the picture's facts), 3D models, PDF and video in the platform's
-reader or player, and audio in Tern's player (a waveform to scrub, play, speed, loop and volume). A bar above the
+raster images and SVG (zoom and pan, an ⓘ with the picture's facts), 3D models, PDF in the platform's reader, and
+audio and video in Tern's players (a waveform or timeline to scrub, play, speed, loop and volume). A bar above the
 viewer names the file (and its `rev`) and holds the viewer's zoom menu, ⓘ and, for a picture, Expand, which opens
 it in Tern's image viewer, as a double-click on the picture does.
 A 3D model's material and texture files load from the model's directory (from the same revision with

@@ -785,10 +785,10 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 }
 
 /// Whether a file of `kind` shows from a path on this machine and is never
-/// read whole: a PDF or video in the platform's reader or player, audio in
-/// the audio player.
+/// read whole: a PDF in the platform's reader, audio and video in their
+/// players.
 const fn from_disk(kind: Kind) -> bool {
-	matches!(kind, Kind::External | Kind::Audio)
+	matches!(kind, Kind::External | Kind::Audio | Kind::Video)
 }
 
 /// The card of a video or audio file in the web client, which has no
