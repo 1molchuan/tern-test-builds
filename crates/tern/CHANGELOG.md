@@ -15,30 +15,44 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Browser tabs**: the + in a browser block's toolbar opens a new tab, and the block gets a tab strip like Chrome's. Drag tabs to reorder them, middle-click or × to close, and use ⌘T, ⌘W and ⌃Tab (PCs Ctrl+T, Ctrl+W, Ctrl+Tab) while it has tabs. Links that open a new window open a tab beside their page, and each tab shows its site's icon
-- **Syntax highlighting from plugins**: plugins can ship `.sublime-syntax` grammars that highlight more languages (`syntaxes` in `plugin.toml`); a plugin that only adds grammars needs no code
-- Open syntaxes folder in the command palette, and Add a language… at the end of a Markdown code block's language menu, which opens the guide to custom syntax highlighting
-- omp shows Persistent thinking as an infinity symbol. On phones, the effort menu offers the levels available for the current model.
-- Bun version prompt segment, shown in projects with a `bun.lock` or `bun.lockb` (Settings › Terminal › Prompt)
+- **Browser tabs**: browser blocks get a tab strip like Chrome's; + or ⌘T (Ctrl+T) opens a tab, and links that open a new window open one
+- **Plugin grammars**: plugins can highlight more languages with `.sublime-syntax` files, no code needed
+- Open syntaxes folder in the palette, and Add a language… in a Markdown code block's language menu
+- Bun version prompt segment (Settings › Terminal › Prompt)
+
+#### omp & agent chats
+
+- Audio you attach shows its waveform, and recordings you send play as voice notes
+- Persistent thinking shows as ∞; on phones, the effort menu lists the current model's levels
 
 ### Changed
 
-- **Ripples**: Settings › Appearance › Ripples (Off, Subtle or Full) replaces Bell ripple. Files dropped onto a terminal now ripple it gently; Full ripples them as before and makes a bell ripple out of the cursor too. If you had Bell ripple on, it is Full
-- Short confirmations take less space and no longer replace Undo buttons, warnings or errors
-- Custom syntax highlighting applies as you save a grammar in the syntaxes folder, and open files and code blocks re-highlight, without restarting Tern
-- On phones, code runs finish in place. Peek appears only when the result is out of sight
-- Browser blocks have a roomier toolbar with larger buttons and a rounded address field, and the website data button shows a round avatar: a guest for Shared, a mask for Private, else the profile's first letter
-- In omp chats, a message that runs past one line wraps under the tag at the start of the composer (such as Spotlight or btw) instead of in a column beside it
-- On phones, browser blocks work like Safari: back, the address and Tabs float at the bottom; Tabs shows your tabs as tiles, and swiping along the address switches between them
+- **Ripples**: Settings › Appearance › Ripples (Off, Subtle, Full) replaces Bell ripple, and dropped files ripple the terminal; Bell ripple on becomes Full
+- Grammars in your syntaxes folder apply as you save them, without a restart
+- Short confirmations are smaller and no longer replace Undo buttons, warnings or errors
+- Browser blocks have a roomier toolbar, and website data shows as an avatar
+
+#### omp & agent chats
+
+- Long composer messages wrap under the leading tag (such as Spotlight) instead of beside it
+
+#### iOS & Android
+
+- Browser blocks on phones work like Safari: controls at the bottom, tabs as tiles, swipe the address to switch
+- Code runs on phones finish in place; Peek appears only when the result is out of sight
 
 ### Fixed
 
-- In omp chats, the thought before an answer no longer sits a blank line below "Working" while the answer is written
-- In omp chats, the tag at the start of the composer (such as Spotlight or skips ask) no longer loses its top border, and uses the same font as the model pill
+- Audio and video in plugin and omp views play instead of showing No preview
+
+#### omp & agent chats
+
+- The thought before an answer no longer sits a blank line below "Working"
+- The composer's leading tag no longer loses its top border, and matches the model pill's font
 
 #### Windows
 
-- xonsh no longer writes its prompt and command marks into a file at `C:\dev\tty` when that folder exists, so blocks and command lenses work in xonsh
+- Blocks and command lenses work in xonsh when a `C:\dev` folder exists
 
 ## 0.9.53
 
