@@ -1712,7 +1712,8 @@
    clock), then one live line (the call in flight) or the last three lines it thinks or writes,
    the oldest fading. Settled, the head carries the receipt's facts and the report shows in full.
    The card the composer talks to rings in the accent; a click on the head points the composer at
-   it. Folded, one quiet line. */
+   it. A dispatch's card shows at once, pulsing dots for the name and a head that does not click
+   until its agent is named. Folded, one quiet line. */
 .sf-col[data-role='omp.tan.notes'] {
 	gap: 8px;
 }
@@ -1730,7 +1731,7 @@
 	background: rgb(from var(--bad) r g b/5%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
 }
-.sf-col[data-role='omp.tan.note']:has(> .sf-row[data-role='omp.tan.note.head']:hover) {
+.sf-col[data-role='omp.tan.note']:has(> .sf-row.sf-act[data-role='omp.tan.note.head']:hover) {
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
 	transition-duration: 0s;
 }
@@ -1743,7 +1744,6 @@
 	align-self: stretch;
 	min-height: 20px;
 	gap: 8px;
-	cursor: pointer;
 	> .sf-elapsed {
 		flex: none;
 		font: 12px/20px var(--mono);
