@@ -41,6 +41,69 @@
 .sf-main > :is([data-role='omp.user'], [data-role='omp.assistant'], [data-role='omp.error']) {
 	animation: omp-arrive 0.28s var(--out) backwards;
 }
+/* a recording sent with a prompt (`media` of role `omp.user.audio`): the host's audio player
+   (stencil-editor's `.ed-audio`, av.css) as a voice note on one line, play, the waveform that
+   scrubs, the time, without the slot's file bar or the player's cover, title and transport */
+.sf-media[data-role='omp.user.audio'] {
+	flex: none;
+	width: 340px;
+	max-width: 100%;
+	height: 44px;
+	min-height: 0;
+	border-radius: 22px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l1);
+	> .tn-smedia-bar {
+		display: none;
+	}
+	.ed-audio {
+		flex: 1;
+		padding: 0;
+		background: none;
+	}
+	.ed-audio-card {
+		flex-direction: row;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		padding: 0 14px 0 7px;
+		border-radius: 0;
+		background: none;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
+	}
+	.ed-audio-head {
+		display: none;
+	}
+	.ed-audio-wave {
+		flex: 1;
+		min-width: 0;
+		height: 26px;
+		padding: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+	}
+	.ed-audio-controls {
+		display: contents;
+	}
+	.ed-audio-controls > .ed-av-group:first-child {
+		order: -1;
+		> :not(.ed-av-play) {
+			display: none;
+		}
+	}
+	.ed-audio-controls > :is(.ed-av-sp, .ed-av-group:last-child) {
+		display: none;
+	}
+	.ed-av-time {
+		order: 1;
+		padding: 0;
+		font-size: 11px;
+		color: var(--t3);
+	}
+}
 /* every disclosure head in the conversation (a thought, a notice, a recovered error, a tool
    drawn as a card): its tint and ink land with the pointer and ease away after it */
 .sf-section[data-role^='omp.'].collapsible > .sf-section-head,
