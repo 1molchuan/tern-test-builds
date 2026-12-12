@@ -224,6 +224,9 @@ capture a held effect and its resting frame:
 
 ```text
 ready
+prefs search "ripples"
+click ".pf-seg[aria-label=Ripples] button:nth-child(3)"
+prefs close
 freeze-anims
 feed "goldens/fixtures/bell.txt"
 motion-at 120

@@ -79,6 +79,22 @@ impl CursorSettings {
 	}
 }
 
+/// How hard terminals ripple (Settings › Appearance › Ripples). A bell
+/// always flashes its pane's edge; whether it also ripples is the
+/// strongest step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ripples {
+	/// Nothing ripples.
+	Off,
+	/// Files dropped onto a terminal ripple it gently.
+	#[default]
+	Subtle,
+	/// Dropped files ripple it fully, and a bell ripples it out of its
+	/// cursor.
+	Full,
+}
+
 /// The window's color scheme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemePref {

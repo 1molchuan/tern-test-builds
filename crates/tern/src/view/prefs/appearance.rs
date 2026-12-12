@@ -66,8 +66,8 @@ use crate::{
 	settings::{
 		ComposerText, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR,
 		Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, MarkdownColors, Material,
-		PaneHeaders, PointerShape, ProgramSettings, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
-		WEIGHT_RANGE, WelcomeIntro,
+		PaneHeaders, PointerShape, ProgramSettings, Ripples, TAB_WIDTH_RANGE, TabOrientation,
+		ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{commands::Command, keymap},
 	widgets,
@@ -166,13 +166,18 @@ pub fn build(app: &mut Tern) {
 	if cfg!(target_os = "macos") {
 		thicken(app, sec);
 	}
-	switch(
+	segmented(
 		app,
 		sec,
-		&stencil_i18n::tr!("prefs.appearance.bell_ripple"),
-		&stencil_i18n::tr!("prefs.appearance.a_bell_also_sends_a_ripple_through"),
-		|s| s.bell_ripple,
-		|s, v| s.bell_ripple = v,
+		&stencil_i18n::tr!("prefs.appearance.ripples"),
+		&stencil_i18n::tr!("prefs.appearance.how_terminals_ripple_when_files_are"),
+		&[
+			(Ripples::Off, &stencil_i18n::tr!("prefs.pages.off")),
+			(Ripples::Subtle, &stencil_i18n::tr!("prefs.appearance.subtle")),
+			(Ripples::Full, &stencil_i18n::tr!("prefs.appearance.full")),
+		],
+		|s| s.ripples,
+		|s, v| s.ripples = v,
 	);
 	switch(
 		app,

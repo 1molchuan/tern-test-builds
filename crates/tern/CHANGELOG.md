@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Ripples**: Settings › Appearance › Ripples (Off, Subtle or Full) replaces Bell ripple. Files dropped onto a terminal now ripple it gently; Full ripples them as before and makes a bell ripple out of the cursor too. If you had Bell ripple on, it is Full
 - Short confirmations take less space and no longer replace Undo buttons, warnings or errors
 - On phones, code runs finish in place. Peek appears only when the result is out of sight
 - Browser blocks have a roomier toolbar with larger buttons and a rounded address field, and the website data button shows a round avatar: a guest for Shared, a mask for Private, else the profile's first letter

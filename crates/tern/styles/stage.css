@@ -371,9 +371,9 @@ html.tn-w-git .tn-head .tn-git {
 	}
 }
 
-/* bell: a soft --ink-pen edge flash; with the bell ripple setting on (`bell_ripple`, off by default) a terminal also
-   ripples out of its cursor's cell (stage.rs `ripple` writes the center as --tn-rx/--tn-ry and takes it away with the
-   class). Files dropped onto a terminal ripple it once from the drop, smaller. */
+/* bell: a soft --ink-pen edge flash; with Ripples at Full (`ripples`, settings.rs) a terminal also ripples out of its
+   cursor's cell (stage.rs `ripple` writes the center as --tn-rx/--tn-ry and takes it away with the class). Files
+   dropped onto a terminal ripple it once from the drop, smaller; at Subtle (`.rip-soft`, the default) half as high. */
 .tn-pane.bell .tn-body::after {
 	content: '';
 	position: absolute;
@@ -402,10 +402,14 @@ html.tn-w-git .tn-head .tn-git {
 			tnRipBellFade 1.1s linear;
 	}
 	&.rip-drop {
+		--tn-ramp: 3px;
 		filter: ripple(var(--tn-rx) var(--tn-ry), 0px, 30, 5, 480);
 		animation:
 			tnRipDrop 0.7s linear,
 			tnRipDropFade 0.7s linear;
+	}
+	&.rip-soft {
+		--tn-ramp: 1.5px;
 	}
 }
 @keyframes tnRipBellFade {
@@ -420,7 +424,7 @@ html.tn-w-git .tn-head .tn-git {
 @keyframes tnRipDropFade {
 	from,
 	40% {
-		filter: ripple(var(--tn-rx) var(--tn-ry), 3px, 30, 5, 480);
+		filter: ripple(var(--tn-rx) var(--tn-ry), var(--tn-ramp), 30, 5, 480);
 	}
 	to {
 		filter: ripple(var(--tn-rx) var(--tn-ry), 0px, 30, 5, 480);

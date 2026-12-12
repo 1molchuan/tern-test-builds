@@ -102,7 +102,7 @@ use crate::{
 	layout::{Axis, Divider, Floor, Node, Rect},
 	profile::{self, FontStyle},
 	session::{Pane, Session, Tab, place::Place},
-	settings::Settings,
+	settings::{Ripples, Settings},
 };
 
 /// How long a bell marks a pane (ms): its terminal's ripple (stage.css
@@ -2365,8 +2365,7 @@ fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_sync").entered();
-	// The bell's ripple is opt-in; by default a bell is the edge flash.
-	let bell_ripple = app.session.settings.bell_ripple;
+	let ripples = app.session.settings.ripples;
 	let heading = std::mem::take(&mut app.stage.heading);
 	sync_face(app);
 	app.session.fit(floor(app));
@@ -2875,7 +2874,7 @@ pub fn sync(app: &mut Tern) {
 				.and_then(|t| t.screen().cursor())
 				.and_then(|(row, col)| view.body.grid()?.cell_rect(ui, row, col, 1))
 				.map(|c| c.center());
-			ripple(ui, view, Ripple::Bell, cursor, bell_ripple);
+			ripple(ui, view, Ripple::Bell, cursor, ripples);
 		}
 		// A recording's red edge (over the agent's glow) and its control.
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
@@ -3491,17 +3490,17 @@ impl Ripple {
 }
 
 /// Ripples `view`'s terminal from viewport point `at` (`None`: the body's
-/// middle) for `kind`, restarting one under way; a bell also flashes the
-/// pane's edge, the whole of it in a pane with no grid. The center goes in
-/// as `--tn-rx`/`--tn-ry` on `.tn-body`; one timer takes class and center
-/// away. `distort` off (a bell without the ripple setting): the flash
-/// alone.
+/// middle) for `kind` as hard as `ripples` lets it, restarting one under
+/// way; a bell also flashes the pane's edge, the whole of it in a pane with
+/// no grid. The center goes in as `--tn-rx`/`--tn-ry` on `.tn-body`, and
+/// [`Ripples::Subtle`] adds `.rip-soft`; one timer takes classes and center
+/// away. A bell below [`Ripples::Full`] is the flash alone.
 fn ripple(
 	ui: &mut stencil_ui::Ui<Tern>,
 	view: &mut PaneView,
 	kind: Ripple,
 	at: Option<Vec2>,
-	distort: bool,
+	ripples: Ripples,
 ) {
 	if let Some(timer) = view.ripple.take() {
 		ui.cancel_timer(timer);
@@ -3512,6 +3511,11 @@ fn ripple(
 	if kind == Ripple::Bell {
 		ui.add_class(view.root, "bell");
 	}
+	let distort = match ripples {
+		Ripples::Off => false,
+		Ripples::Subtle => kind == Ripple::Drop,
+		Ripples::Full => true,
+	};
 	if distort && view.body.grid().is_some() {
 		let b = ui.rect(view.inner);
 		let at = at.unwrap_or_else(|| b.center());
@@ -3519,6 +3523,7 @@ fn ripple(
 			.var("--tn-rx", Length::Px(at.x - b.x))
 			.var("--tn-ry", Length::Px(at.y - b.y));
 		ui.add_class(view.inner, kind.class());
+		ui.toggle_class(view.inner, "rip-soft", ripples == Ripples::Subtle);
 	}
 	let id = view.id;
 	let ms = if distort { kind.ms() } else { FLASH_MS };
@@ -3572,8 +3577,8 @@ fn end_finish(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView) {
 /// Takes `view`'s ripple and bell flash away.
 fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
 	ui.remove_class(view.root, "bell");
-	for kind in [Ripple::Bell, Ripple::Drop] {
-		ui.remove_class(view.inner, kind.class());
+	for class in [Ripple::Bell.class(), Ripple::Drop.class(), "rip-soft"] {
+		ui.remove_class(view.inner, class);
 	}
 	ui.style(view.inner)
 		.clear_var("--tn-rx")
@@ -3581,11 +3586,16 @@ fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
 }
 
 /// Ripples pane `id`'s terminal from viewport point (`x`, `y`), where
-/// files dropped onto it went in ([`super::files::drag`]).
+/// files dropped onto it went in ([`super::files::drag`]); with
+/// [`Ripples::Off`] nothing happens, so a bell's flash under way stays.
 pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
-	let Tern { ui, stage, .. } = app;
+	let Tern { ui, stage, session, .. } = app;
+	let ripples = session.settings.ripples;
+	if ripples == Ripples::Off {
+		return;
+	}
 	if let Some(view) = stage.pane_mut(id) {
-		ripple(ui, view, Ripple::Drop, Some(Vec2::new(x, y)), true);
+		ripple(ui, view, Ripple::Drop, Some(Vec2::new(x, y)), ripples);
 	}
 }
 

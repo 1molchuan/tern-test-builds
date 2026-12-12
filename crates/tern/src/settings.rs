@@ -39,7 +39,8 @@ use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
 pub use theme::{
-	ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors, Material, ThemePref,
+	ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors, Material, Ripples,
+	ThemePref,
 };
 
 /// The settings file name inside [`config_dir`].
@@ -426,9 +427,9 @@ pub struct Settings {
 	pub pointer_shape:           PointerShape,
 	/// When terminals show their scrollbar: while scrolling, always or never.
 	pub scrollbar:               Scrollbar,
-	/// A bell also ripples the terminal out of its cursor (off: the edge
-	/// flash alone).
-	pub bell_ripple:             bool,
+	/// How hard terminals ripple when files are dropped onto them or a
+	/// bell rings.
+	pub ripples:                 Ripples,
 	/// Closing the window's session switches it off like a CRT (off: a
 	/// short fade).
 	pub crt_power_off:           bool,
@@ -1135,7 +1136,7 @@ impl Default for Settings {
 			cursor:                  CursorSettings::default(),
 			pointer_shape:           PointerShape::default(),
 			scrollbar:               Scrollbar::default(),
-			bell_ripple:             false,
+			ripples:                 Ripples::default(),
 			crt_power_off:           false,
 			link_click:              LinkClick::default(),
 			link_target:             LinkTarget::default(),
@@ -1495,7 +1496,8 @@ impl Settings {
 
 	/// Carries retired settings over to their successors in a file without
 	/// them: `"status_bar": true` loads the widgets the status line showed,
-	/// `"dim_unfocused": false` an [`Self::unfocused_dim`] of 0.
+	/// `"dim_unfocused": false` an [`Self::unfocused_dim`] of 0,
+	/// `"bell_ripple": true` [`Ripples::Full`].
 	fn migrate(&mut self, text: &[u8]) {
 		let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text) else {
 			return;
@@ -1517,6 +1519,9 @@ impl Settings {
 			&& values.get("expand_thoughts") == Some(&Value::Bool(false))
 		{
 			self.surface_fold_thinking = true;
+		}
+		if !values.contains_key("ripples") && values.get("bell_ripple") == Some(&Value::Bool(true)) {
+			self.ripples = Ripples::Full;
 		}
 	}
 
@@ -1773,6 +1778,7 @@ const RETIRED: &[&str] = &[
 	"expand_thoughts",
 	"chat_work",
 	"chat_thinking",
+	"bell_ripple",
 ];
 
 /// Preferences a process answers once and every other keeps: a save that has

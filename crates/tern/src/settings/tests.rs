@@ -322,6 +322,27 @@ fn dimming_turned_off_stays_off_until_changed() {
 }
 
 #[test]
+fn a_bell_ripple_turned_on_becomes_full_ripples_once() {
+	assert_eq!(Settings::parse(br#"{"bell_ripple": true}"#).ripples, Ripples::Full);
+	assert_eq!(Settings::parse(br#"{"bell_ripple": false}"#).ripples, Ripples::Subtle);
+	let both = br#"{"bell_ripple": true, "ripples": "off"}"#;
+	assert_eq!(Settings::parse(both).ripples, Ripples::Off);
+	let dir = std::env::temp_dir().join(format!("tern-settings-ripples-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).expect("dir");
+	std::fs::write(dir.join(FILE), br#"{"bell_ripple": true}"#).expect("write");
+	let mut loaded = Settings::load_from(&dir);
+	let migrated = loaded.ripples;
+	// Back to the default, which a save leaves out: the retired key must
+	// go with it, or the next load turns Full on again.
+	loaded.ripples = Ripples::default();
+	write(&dir, loaded.changes().expect("json")).expect("save");
+	let reset = Settings::load_from(&dir);
+	let _ = std::fs::remove_dir_all(&dir);
+	assert_eq!(migrated, Ripples::Full);
+	assert_eq!(reset.ripples, Ripples::Subtle);
+}
+
+#[test]
 fn font_settings_round_trip_and_the_weight_clamps() {
 	let settings = Settings {
 		font_weight: 500,
