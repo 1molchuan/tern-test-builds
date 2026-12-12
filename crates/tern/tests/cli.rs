@@ -32,9 +32,10 @@ use stencil_tern::{
 
 #[cfg(target_os = "macos")]
 use crate::daemon::descriptors_above_stdio;
-use crate::{checkout, daemon::StopsServing};
+use crate::{checkout, daemon::clear_socket};
 
-/// A daemon on its own socket, killed when dropped.
+/// A daemon on its own socket. Dropped, it is killed, and every other
+/// daemon on its socket is ended with it ([`clear_socket`]).
 struct Daemon {
 	/// The process.
 	child:  Child,
@@ -46,8 +47,7 @@ impl Drop for Daemon {
 	fn drop(&mut self) {
 		let _ = self.child.kill();
 		let _ = self.child.wait();
-		let _ = std::fs::remove_file(&self.socket);
-		let _ = std::fs::remove_file(state_of(&self.socket));
+		clear_socket(&self.socket);
 	}
 }
 
@@ -554,7 +554,6 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 		.spawn()
 		.expect("the daemon starts");
 	let mut d = Daemon { child, socket };
-	let _stops = StopsServing(&d.socket);
 	let (window, _) = connect(&d.socket);
 	let echo = r#"while IFS= read -r line; do echo "reply: $line"; done"#;
 	let block = ok(&d.socket, &["new", "session", "work", "--", "/bin/sh", "-c", echo]);

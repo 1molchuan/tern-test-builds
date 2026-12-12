@@ -62,6 +62,7 @@ use stencil_window::{ClipboardData, Doc, Image};
 
 use crate::{
 	checkout,
+	daemon::clear_socket,
 	structures::{one_session, session_names},
 };
 
@@ -206,7 +207,7 @@ fn serve_at(dir: &Path, listen: &str, extra: &[&str], env: &[(&str, &str)]) -> S
 			.arg("--authorized-keys")
 			.arg(dir.join("authorized_keys"))
 			.env("TERN_CONFIG_DIR", dir.join("server"))
-			.env("TERN_DAEMON_SOCKET", dir.join("daemon.sock"))
+			.env("TERN_DAEMON_SOCKET", dir.join(DAEMON_SOCKET))
 			.env("SHELL", ACCOUNT_SHELL),
 	)
 }
@@ -228,12 +229,33 @@ fn authorize(dir: &Path, keys: &[&PrivateKey]) {
 	std::fs::write(dir.join("authorized_keys"), lines).expect("authorized_keys");
 }
 
+/// The session daemon's socket in a [`scratch`] directory, where every
+/// service here starts its daemon.
+const DAEMON_SOCKET: &str = "daemon.sock";
+
 /// A temporary directory, and its real path (short: Unix socket paths are
 /// limited to ~100 bytes).
-fn scratch() -> (tempfile::TempDir, PathBuf) {
+fn scratch() -> (Scratch, PathBuf) {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let dir = tmp.path().canonicalize().expect("real path");
-	(tmp, dir)
+	(Scratch { _tmp: tmp, socket: dir.join(DAEMON_SOCKET) }, dir)
+}
+
+/// A [`scratch`] directory, removed when dropped once the session daemon a
+/// service started there has ended ([`clear_socket`]): the service's
+/// daemon is no child of the test, and one stuck before it claimed its
+/// socket would outlive the directory.
+struct Scratch {
+	/// The directory.
+	_tmp:   tempfile::TempDir,
+	/// Its [`DAEMON_SOCKET`].
+	socket: PathBuf,
+}
+
+impl Drop for Scratch {
+	fn drop(&mut self) {
+		clear_socket(&self.socket);
+	}
 }
 
 /// `server` on localhost, its key pinned in `dir`'s known hosts.

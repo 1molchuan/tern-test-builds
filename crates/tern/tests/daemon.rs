@@ -39,7 +39,8 @@ use stencil_tern::{
 
 use crate::{checkout, json_script};
 
-/// A daemon on its own socket, killed when dropped.
+/// A daemon on its own socket. Dropped, it is killed, and every other
+/// daemon on its socket is ended with it ([`clear_socket`]).
 struct Daemon {
 	/// The process.
 	child:  Child,
@@ -66,9 +67,52 @@ impl Drop for Daemon {
 	fn drop(&mut self) {
 		let _ = self.child.kill();
 		let _ = self.child.wait();
-		let _ = std::fs::remove_file(&self.socket);
-		let _ = std::fs::remove_file(self.state());
+		clear_socket(&self.socket);
 	}
+}
+
+/// Ends every `tern daemon` process on `socket`, then removes the socket
+/// and its state file. A successor or a replacement another process started
+/// is no child of the test, and one stuck before it claimed the socket
+/// outlives the socket's removal, which ends only a daemon serving it.
+pub fn clear_socket(socket: &Path) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let mut daemons = daemons_on(socket);
+	for &pid in &daemons {
+		let _ = signal(pid, Signal::Terminate);
+	}
+	while !daemons.is_empty() {
+		if Instant::now() >= deadline {
+			for pid in daemons {
+				let _ = signal(pid, Signal::Kill);
+			}
+			break;
+		}
+		thread::sleep(Duration::from_millis(20));
+		daemons = daemons_on(socket);
+	}
+	let _ = std::fs::remove_file(socket);
+	let _ = std::fs::remove_file(state_of(socket));
+}
+
+/// The `tern daemon` processes started on `socket`, by their command line
+/// (`ps`): whichever process started them, serving it or not.
+fn daemons_on(socket: &Path) -> Vec<u32> {
+	let tail = format!(" daemon --socket {}", socket.display());
+	let ps = Command::new("ps")
+		.args(["-A", "-ww", "-o", "pid=,command="])
+		.output()
+		.expect("ps lists the processes");
+	String::from_utf8_lossy(&ps.stdout)
+		.lines()
+		.filter_map(|line| {
+			let (pid, command) = line.trim_start().split_once(' ')?;
+			if !command.trim_end().ends_with(&tail) {
+				return None;
+			}
+			pid.parse().ok()
+		})
+		.collect()
 }
 
 /// Starts `tern daemon` on a fresh socket.
@@ -303,18 +347,6 @@ fn last_tick(text: &str) -> u32 {
 		.unwrap_or(0)
 }
 
-/// Stops whichever daemon serves the socket when dropped: the successor a
-/// daemon handing itself on starts is no child of the test.
-pub struct StopsServing<'a>(pub &'a Path);
-
-impl Drop for StopsServing<'_> {
-	fn drop(&mut self) {
-		if let Ok((client, _)) = Client::connect_to(self.0) {
-			client.stop(self.0, Duration::from_secs(10));
-		}
-	}
-}
-
 /// The descriptors process `pid` holds above the standard three.
 #[cfg(target_os = "macos")]
 pub fn descriptors_above_stdio(pid: u32) -> Vec<i32> {
@@ -346,7 +378,6 @@ pub fn descriptors_above_stdio(pid: u32) -> Vec<i32> {
 #[test]
 fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 	let mut d = daemon("hand-on");
-	let _stops = StopsServing(&d.socket);
 	let (client, welcome) = connect(&d.socket);
 	let id = welcome.ids + 1;
 	let counter = "echo \"pid $$\"; i=0; while :; do i=$((i+1)); echo \"tick $i\"; sleep 0.02; done";
@@ -440,7 +471,6 @@ fn socket_peer_pid(socket: &Path) -> Option<u32> {
 #[test]
 fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 	let mut d = daemon("reaper-spawns");
-	let _stops = StopsServing(&d.socket);
 	let (client, welcome) = connect(&d.socket);
 	let id = welcome.ids + 1;
 	let mut term = client.spawn(
@@ -497,7 +527,6 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 #[test]
 fn a_daemon_handing_itself_on_with_no_programs_exits_at_once() {
 	let mut d = daemon("hand-on-idle");
-	let _stops = StopsServing(&d.socket);
 	let (client, _) = connect(&d.socket);
 	client
 		.upgrade(&checkout::tern(), Handover::Successor)
@@ -1823,16 +1852,6 @@ fn stale_daemon_stand_in() {
 	}
 }
 
-/// A child process, killed when dropped.
-struct Reaped(Child);
-
-impl Drop for Reaped {
-	fn drop(&mut self) {
-		let _ = self.0.kill();
-		let _ = self.0.wait();
-	}
-}
-
 #[test]
 fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	use std::os::unix::process::ExitStatusExt as _;
@@ -1840,13 +1859,15 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	let socket = std::env::temp_dir().join(format!("tern-stale-{}.sock", std::process::id()));
 	let _ = std::fs::remove_file(&socket);
 	let _ = std::fs::remove_file(state_of(&socket));
-	let mut stand_in = Reaped(
-		Command::new(std::env::current_exe().expect("the test binary"))
+	// Dropped, it ends the daemon that replaced it too.
+	let mut stand_in = Daemon {
+		child:  Command::new(std::env::current_exe().expect("the test binary"))
 			.args(["daemon::stale_daemon_stand_in", "--exact", "--ignored", "--nocapture"])
 			.env(STALE_SOCKET, &socket)
 			.spawn()
 			.expect("the stand-in starts"),
-	);
+		socket: socket.clone(),
+	};
 	let stale = eventually("the stand-in's hang-up", || match Client::connect_to(&socket) {
 		Err(error) => match ConnectError::from(error) {
 			ConnectError::Stale(stale) => Some(stale),
@@ -1854,38 +1875,17 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 		},
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});
-	assert_eq!(stale.pid, Some(stand_in.0.id()), "the socket's peer is the stand-in");
+	assert_eq!(stale.pid, Some(stand_in.child.id()), "the socket's peer is the stand-in");
 
 	let (client, welcome) =
 		Client::replace(&checkout::tern(), &socket, &stale, "", Attach::Fresh).expect("replaced");
-	let status = stand_in.0.wait().expect("the stand-in's status");
+	let status = stand_in.child.wait().expect("the stand-in's status");
 	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
 
 	let id = welcome.ids + 1;
 	let _term =
 		client.spawn(pane(id, "/bin/sh", &["-c", "echo replaced; sleep 5"]), Config::default());
 	capture_until(&client, id, "the replaced daemon runs programs", |t| t.contains("replaced"));
-
-	// The new daemon was started detached: find it as the shell's parent
-	// and stop it with the test.
-	let shell = client
-		.process(id)
-		.expect("the pane's process")
-		.child
-		.expect("a shell")
-		.pid;
-	let ps = Command::new("ps")
-		.args(["-o", "ppid=", "-p", &shell.to_string()])
-		.output()
-		.expect("ps");
-	let daemon: u32 = String::from_utf8_lossy(&ps.stdout)
-		.trim()
-		.parse()
-		.expect("a ppid");
-	assert_ne!(daemon, stand_in.0.id());
-	let _ = signal(daemon, Signal::Kill);
-	let _ = std::fs::remove_file(&socket);
-	let _ = std::fs::remove_file(state_of(&socket));
 }
 
 #[test]
