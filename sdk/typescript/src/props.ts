@@ -1199,7 +1199,15 @@ export interface ChartSeries {
 
 /** Props of `chart`. */
 export interface ChartProps {
-   readonly kind?: 'heatmap' | 'bars' | 'spark' | 'line' | 'area' | 'donut' | 'scatter' | (string & {});
+   readonly kind?:
+      | 'heatmap'
+      | 'bars'
+      | 'spark'
+      | 'line'
+      | 'area'
+      | 'donut'
+      | 'scatter'
+      | (string & {});
    readonly size?: 'sm' | 'md' | 'lg' | (string & {});
    /** The first series' color; further series without a `token` take the chart palette. */
    readonly token?: string;
