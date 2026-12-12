@@ -342,6 +342,10 @@ impl EditorHost for Tern {
 	}
 
 	fn audio(&mut self, id: u64) -> Option<stencil_editor::AudioMut<'_, Self>> {
+		if crate::view::surface_media::owns(id) {
+			let stencil_editor::MediaMut { ui, view } = crate::view::surface_media::media(self, id)?;
+			return Some(stencil_editor::AudioMut { ui, view: view.audio_mut()? });
+		}
 		let EditorMut { ui, view, .. } = self.editor(id)?;
 		Some(stencil_editor::AudioMut { ui, view: view.audio_mut()? })
 	}

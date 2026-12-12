@@ -2,9 +2,11 @@
 //!
 //! Given what a file holds ([`Media`]), it shows the matching view and
 //! hides the others: rasters and SVG drawings in an [`ImageView`] (zoom,
-//! pan, `ⓘ` facts), 3D models in a [`ModelView`], PDFs, video and audio in
-//! an [`ExternalView`] (the platform's reader or player), and anything else
-//! as a card (an icon, a title, a detail). Views mount on first need and keep
+//! pan, `ⓘ` facts), 3D models in a [`ModelView`], PDFs and video in an
+//! [`ExternalView`] (the platform's reader or player), audio in an
+//! [`AudioView`] (the GPU player: a waveform to scrub, transport, speed,
+//! loop, volume), and anything else as a card (an icon, a title, a detail).
+//! Views mount on first need and keep
 //! their state while hidden, so switching back is instant; showing what
 //! shows already costs nothing (the same bytes by [`Arc::ptr_eq`], the same
 //! path, the same card text).
@@ -29,7 +31,7 @@ use stencil_thread::Wake;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::{ExternalView, ImageFacts, ImageView, Link, ModelFacts, ModelView, link};
-use crate::EditorHost;
+use crate::{AudioView, EditorHost};
 
 /// What a [`MediaView`] shows.
 #[derive(Clone, Copy, Debug)]
@@ -38,9 +40,12 @@ pub enum Media<'a> {
 	Picture(&'a Arc<[u8]>),
 	/// A 3D model file's bytes, gzip ones too (`ModelView`).
 	Model(&'a Arc<[u8]>),
-	/// A PDF, video or audio file at this path on this machine (`ExternalView`,
-	/// the platform's reader/player).
+	/// A PDF or video file at this path on this machine (`ExternalView`, the
+	/// platform's reader/player).
 	External(&'a Path),
+	/// An audio file at this path on this machine (`AudioView`, streamed from
+	/// disk).
+	Audio(&'a Path),
 	/// No built-in preview is available for this kind of file.
 	NoPreview(Kind),
 	/// Nothing to draw: a card with `icon`, `title` and `detail` (binary, too
@@ -57,15 +62,27 @@ pub enum Media<'a> {
 
 impl<'a> Media<'a> {
 	/// The media of a file classified as `kind` ([`crate::sniff`]):
-	/// Image/Vector → Picture, Model → Model, External → External when
-	/// `local` is given (else a Card saying it needs a local copy), anything
-	/// else → a "No preview" Card naming the kind.
+	/// Image/Vector → Picture, Model → Model, External and Audio shown from
+	/// `local` when it is given (else a Card saying it needs a local copy),
+	/// anything else → a "No preview" Card naming the kind.
 	pub fn of(kind: Kind, bytes: &'a Arc<[u8]>, local: Option<&'a Path>) -> Self {
 		match kind {
 			Kind::Image | Kind::Vector => Self::Picture(bytes),
 			Kind::Model => Self::Model(bytes),
-			Kind::External => local.map_or(Self::NoPreview(kind), Self::External),
+			Kind::External | Kind::Audio => {
+				local.map_or(Self::NoPreview(kind), |path| Self::on_disk(kind, path))
+			},
 			_ => Self::NoPreview(kind),
+		}
+	}
+
+	/// A file of `kind` shown from `path` on this machine, never read whole:
+	/// audio in the audio player, anything else (PDF, video) in the
+	/// platform's reader or player.
+	pub const fn on_disk(kind: Kind, path: &'a Path) -> Self {
+		match kind {
+			Kind::Audio => Self::Audio(path),
+			_ => Self::External(path),
 		}
 	}
 }
@@ -91,6 +108,8 @@ pub enum Shown {
 	Model,
 	/// The external view (or the card standing in for it).
 	External,
+	/// The audio player.
+	Audio,
 	/// The card.
 	Card,
 }
@@ -170,6 +189,11 @@ pub struct MediaView {
 	model:         Option<ModelView>,
 	/// The external view, mounted on first need.
 	external:      Option<ExternalView>,
+	/// The audio player, mounted on first need.
+	audio:         Option<AudioView>,
+	/// The audio player plays into a silent deterministic sink (a host's
+	/// ephemeral session: headless shots).
+	headless:      bool,
 	/// The card, mounted on first need.
 	card:          Option<Card>,
 	/// Which view shows.
@@ -209,6 +233,8 @@ impl MediaView {
 			image: None,
 			model: None,
 			external: None,
+			audio: None,
+			headless: false,
 			card: None,
 			shown: Shown::None,
 			picture: None,
@@ -229,6 +255,14 @@ impl MediaView {
 	#[must_use]
 	pub const fn with_readout(mut self) -> Self {
 		self.readout = true;
+		self
+	}
+
+	/// The audio player plays into a silent deterministic sink when
+	/// `headless` ([`AudioView::set_headless`]): a host's ephemeral session.
+	#[must_use]
+	pub const fn with_headless(mut self, headless: bool) -> Self {
+		self.headless = headless;
 		self
 	}
 
@@ -307,6 +341,11 @@ impl MediaView {
 				);
 				self.sync_external(ui);
 			},
+			Media::Audio(path) => {
+				self.reveal(ui, Shown::Audio);
+				name.clone_into(&mut self.name);
+				self.ensure_audio(ui, waker).show_path(ui, path, name);
+			},
 			Media::NoPreview(kind) => {
 				let (icon, detail) = match kind {
 					Kind::External => (Icon::File.any(), stencil_i18n::tr!("media_preview.not_local")),
@@ -359,6 +398,12 @@ impl MediaView {
 	/// not mounted yet take their visibility as they mount.
 	pub(crate) fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, shown: Shown) {
 		if self.shown != shown {
+			// A hidden player falls silent.
+			if self.shown == Shown::Audio
+				&& let Some(audio) = &self.audio
+			{
+				audio.pause();
+			}
 			self.shown = shown;
 			self.facts_changed = true;
 		}
@@ -379,6 +424,9 @@ impl MediaView {
 			.is_some_and(|e| e.unavailable().is_some());
 		if let Some(external) = &self.external {
 			ui.toggle_class(external.root(), "ed-off", self.shown != Shown::External || unavailable);
+		}
+		if let Some(audio) = &self.audio {
+			ui.toggle_class(audio.root(), "ed-off", self.shown != Shown::Audio);
 		}
 		if let Some(card) = &self.card {
 			ui.toggle_class(card.root, "ed-off", !self.card_shown(unavailable));
@@ -492,6 +540,27 @@ impl MediaView {
 		external
 	}
 
+	/// The audio player, when mounted (hosts: [`EditorHost::audio`]).
+	pub const fn audio_mut(&mut self) -> Option<&mut AudioView> {
+		self.audio.as_mut()
+	}
+
+	/// Mounts the audio player unless it is there.
+	fn ensure_audio<A: EditorHost>(&mut self, ui: &mut Ui<A>, waker: &Wake) -> &mut AudioView {
+		let (parent, id, headless) = (self.parent, self.id, self.headless);
+		let fresh = self.audio.is_none();
+		let shown = self.shown == Shown::Audio;
+		let audio = self.audio.get_or_insert_with(|| {
+			let mut view = AudioView::mount(ui, parent, id, waker);
+			view.set_headless(headless);
+			view
+		});
+		if fresh {
+			ui.toggle_class(audio.root(), "ed-off", !shown);
+		}
+		audio
+	}
+
 	/// Swaps the card in or out when the external view's availability
 	/// changed (the engine failed, or a page loaded); not for hosts showing
 	/// their own card.
@@ -544,12 +613,12 @@ impl MediaView {
 	}
 
 	/// The facts of what shows ([`ImageView::facts`], [`ModelView::facts`]);
-	/// `None` for externals, cards and nothing.
+	/// `None` for externals, audio, cards and nothing.
 	pub fn facts(&self) -> Option<MediaFacts> {
 		match self.shown {
 			Shown::Picture => self.image.as_ref().map(|v| MediaFacts::Image(v.facts())),
 			Shown::Model => self.model.as_ref().map(|v| MediaFacts::Model(v.facts())),
-			Shown::None | Shown::External | Shown::Card => None,
+			Shown::None | Shown::External | Shown::Audio | Shown::Card => None,
 		}
 	}
 
@@ -577,6 +646,7 @@ impl MediaView {
 				.external
 				.as_ref()
 				.is_none_or(|e| e.loaded() || e.unavailable().is_some()),
+			Shown::Audio => self.audio.as_ref().is_none_or(AudioView::settled),
 			Shown::None | Shown::Card => true,
 		}
 	}
@@ -591,6 +661,12 @@ impl MediaView {
 		}
 		if let Some(external) = self.external {
 			external.unmount(ui);
+		}
+		if let Some(mut audio) = self.audio {
+			audio.release(ui);
+			if ui.contains(audio.root()) {
+				ui.remove(audio.root());
+			}
 		}
 		if let Some(card) = self.card
 			&& ui.contains(card.root)
@@ -612,6 +688,11 @@ impl MediaView {
 				self.model_facts = Some(facts);
 				self.facts_changed = true;
 			}
+		}
+		if self.shown == Shown::Audio
+			&& let Some(audio) = self.audio.as_mut()
+		{
+			more |= audio.tick(ui, now);
 		}
 		self.sync_external(ui);
 		more
@@ -652,4 +733,26 @@ pub fn tick<A: EditorHost>(ui: &mut Ui<A>, views: &mut [&mut MediaView], now: f6
 		ui.after(0.0, |app: &mut A| app.feel(stencil_code::Feel::Light));
 	}
 	more
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{path::Path, sync::Arc};
+
+	use stencil_code::Kind;
+
+	use super::Media;
+
+	// An audio file used to fall through to the "No preview" card, so a
+	// surface's `media` node never played it.
+	#[test]
+	fn audio_plays_from_a_local_path_and_needs_one() {
+		let bytes: Arc<[u8]> = Arc::from(&b"ID3\x04\0\0\0\0\0\0"[..]);
+		let path = Path::new("/tmp/clip.mp3");
+		assert!(matches!(Media::of(Kind::Audio, &bytes, Some(path)), Media::Audio(p) if p == path));
+		assert!(matches!(Media::of(Kind::Audio, &bytes, None), Media::NoPreview(Kind::Audio)));
+		assert!(matches!(Media::of(Kind::External, &bytes, Some(path)), Media::External(p) if p == path));
+		assert!(matches!(Media::on_disk(Kind::Audio, path), Media::Audio(_)));
+		assert!(matches!(Media::on_disk(Kind::External, path), Media::External(_)));
+	}
 }

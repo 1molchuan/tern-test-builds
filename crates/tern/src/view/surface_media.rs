@@ -417,6 +417,7 @@ fn shared(hosted: &[Hosted], pane: u64, key: SurfaceId, name: Option<&str>) -> O
 
 /// Mounts a new viewer for `asked` into slot `el`; its index.
 fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, asked: Asked) -> usize {
+	let headless = app.session.ephemeral();
 	let Tern { ui, surface_media, .. } = app;
 	let id = surface_media.next_id();
 	let r = ui!(ui, el =>
@@ -430,7 +431,7 @@ fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, aske
 		</div>
 	);
 	let link = shared(&surface_media.hosted, pane, key, asked.link.as_deref());
-	let mut view = MediaView::new(el, r.tools, id);
+	let mut view = MediaView::new(el, r.tools, id).with_headless(headless);
 	view.link(link.as_ref());
 	surface_media.hosted.push(Hosted {
 		id,
@@ -640,7 +641,7 @@ fn snap_stated(app: &mut Tern, id: u64, stat: &Result<wire::Stat, wire::Error>) 
 		return;
 	};
 	let whole = matches!(stat, Ok(s) if s.kind == wire::EntryKind::File && s.size <= FULL)
-		&& Kind::guess(&snap.file.path) != Kind::External;
+		&& !from_disk(Kind::guess(&snap.file.path));
 	if !whole {
 		drop_snaps(app, |s| s.id == id);
 		return;
@@ -761,9 +762,10 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 			return;
 		},
 	};
-	if Kind::guess(&file.path) == Kind::External {
+	let kind = Kind::guess(&file.path);
+	if from_disk(kind) {
 		match ReadFrom::here(file.host, false) {
-			ReadFrom::Disk => show(app, id, Media::External(&file.path)),
+			ReadFrom::Disk => show(app, id, Media::on_disk(kind, &file.path)),
 			ReadFrom::Nowhere => not_in_browser(app, id),
 			ReadFrom::Copy => {
 				h.load = Load::Read;
@@ -780,6 +782,13 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 	}
 	h.load = Load::Read;
 	file::fetch_media(app, id, &file);
+}
+
+/// Whether a file of `kind` shows from a path on this machine and is never
+/// read whole: a PDF or video in the platform's reader or player, audio in
+/// the audio player.
+const fn from_disk(kind: Kind) -> bool {
+	matches!(kind, Kind::External | Kind::Audio)
 }
 
 /// The card of a video or audio file in the web client, which has no
@@ -857,7 +866,7 @@ pub(crate) fn copied(app: &mut Tern, id: u64, copy: LocalCopy) {
 	};
 	let path = copy.path().to_path_buf();
 	app.surface_media.hosted[at].copy = Some(copy);
-	show(app, id, Media::External(&path));
+	show(app, id, Media::on_disk(Kind::guess(&path), &path));
 }
 
 /// Shows `bytes`, viewer `id`'s file (or revision), as its content says: an
@@ -871,14 +880,14 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 		return;
 	};
 	let kind = stencil_editor::sniff(&file.path, &bytes[..bytes.len().min(SNIFF_LEN)]);
-	if kind != Kind::External {
+	if !from_disk(kind) {
 		h.shot = Some(Arc::clone(bytes));
 		show(app, id, Media::of(kind, bytes, None));
 		return;
 	}
 	match ReadFrom::here(file.host, h.asked.rev.is_some()) {
 		ReadFrom::Disk => {
-			show(app, id, Media::External(&file.path));
+			show(app, id, Media::on_disk(kind, &file.path));
 			return;
 		},
 		ReadFrom::Nowhere => {
@@ -897,7 +906,7 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 			let path = copy.path().to_path_buf();
 			h.copy = Some(copy);
 			h.shot = Some(Arc::clone(bytes));
-			show(app, id, Media::External(&path));
+			show(app, id, Media::on_disk(kind, &path));
 		},
 		Err(error) => unread(app, id, &wire::Error::Io(error.to_string())),
 	}
