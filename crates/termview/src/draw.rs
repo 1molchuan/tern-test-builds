@@ -94,6 +94,18 @@ impl Grid {
 		self.typing.predict.cull(screen, ui.now);
 		// A held synchronized update draws the frame it began on.
 		let drawn = screen.shown();
+		if screen.bridge_ready()
+			&& let Some(prompt) = &mut self.prompt
+		{
+			prompt.preview = None;
+		}
+		// The preview paints into the rows; the host's element under the
+		// input row stays hidden until it has something of its own to show.
+		let preview = self.prompt.as_ref().and_then(|p| {
+			p.preview
+				.as_deref()
+				.filter(|_| screen.bridge_starting().is_some())
+		});
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
 		let Some(mut cells) = ui.painted_mut::<Cells>(self.drawn.rows_el) else {
 			return;
@@ -133,6 +145,14 @@ impl Grid {
 			};
 			changed |= if !shown {
 				row.clear()
+			} else if let Some(bar) = preview
+				&& v < 2
+			{
+				row.set(if v == 0 {
+					bar.runs(screen.cols())
+				} else {
+					PromptBar::preview_input(screen.cols())
+				})
 			} else if stamped {
 				row.set_from(Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) }, runs)
 			} else {
@@ -151,16 +171,24 @@ impl Grid {
 		// column, caret column).
 		let guessed = self.typing.predict.cursor().filter(|_| offset == 0);
 		let held = self.held_line();
+		// Before the shell's first prompt, typing shows on the previewed
+		// input row, where the shell's editor will take it.
+		let previewing = preview.is_some();
+		let preview_input = (1, screen.cols().saturating_sub(1).min(3));
 		let composition = compose::marked(&held, self.typing.preedit.as_ref())
 			.filter(|_| self.editor.caret_at.is_none())
 			.and_then(|p| {
-				let (r, c) = guessed.or_else(|| drawn.cursor_cell())?;
-				Composition::lay_out(&p, (r, c), screen.cols())
+				let at = if previewing {
+					preview_input
+				} else {
+					guessed.or_else(|| drawn.cursor_cell())?
+				};
+				Composition::lay_out(&p, at, screen.cols())
 			})
 			.filter(|c| on_view(&tops, c.row));
 		let cursor = guessed
 			.or_else(|| drawn.cursor())
-			.filter(|&(r, _)| on_view(&tops, r));
+			.filter(|&(r, _)| !previewing && on_view(&tops, r));
 		frame.composed = None;
 		let composed = composition.map(|c| {
 			frame.composed = Some(frame.rows.len());
@@ -220,6 +248,26 @@ impl Grid {
 		drop(cells);
 		if changed {
 			self.repaint(ui);
+		}
+		if let Some(prompt) = self.prompt_overlay(ui) {
+			// Under the row the shell's editor has its cursor on, from the
+			// input's first column. Its clip and rubber-band transform are
+			// the grid's.
+			let col = screen.input_start().map_or(0, |(_, col)| col);
+			let (top, left) = drawn.cursor_cell().map_or_else(
+				|| (ui.box_size(self.root).h, 0.0),
+				|(row, _)| (self.row_top(ui, row) + m.h, f32::from(col) * m.w),
+			);
+			let width = (f32::from(screen.cols()) * m.w - left - 3.0 * m.w).max(m.w);
+			ui.set_style(
+				prompt.root,
+				InlineStyle::new()
+					.with(P::Left, left)
+					.with(P::Top, top)
+					.with(P::Width, width)
+					.with_var("--tv-prompt-width", Length::Px(width))
+					.with(P::MaxHeight, f32::from(screen.rows().saturating_sub(1).max(1)) * m.h),
+			);
 		}
 		// The touch selection's handles and menu anchor follow the rows.
 		touchsel::place(self, ui, screen);

@@ -9,6 +9,12 @@ impl Grid {
 	/// first when style or layout is pending): false asks the host for
 	/// another draw, once the frame's layout has moved them.
 	pub fn laid_out<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
+		if let Some(prompt) = self.prompt_overlay(ui) {
+			ui.flush();
+			if (ui.box_size(prompt.root).h - prompt.height).abs() >= 0.5 {
+				return false;
+			}
+		}
 		if self.surfaces.blocks.is_empty() {
 			return true;
 		}
@@ -117,7 +123,7 @@ impl Grid {
 		self.view.pin = cleared.then_some(0);
 		// Scrolled out of the viewport, the cursor is at most on the last
 		// row in use.
-		self.view.cursor_at = screen.cursor_cell().map_or_else(
+		let cursor_at = screen.cursor_cell().map_or_else(
 			|| end.min(used()) - 1,
 			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
 		);
@@ -145,8 +151,23 @@ impl Grid {
 			dock
 		};
 		self.view.view_h = (floor - f64::from(reserved)).max(row_h);
+		// On a cleared screen the tail pins the first row until the host's
+		// element under the input would go below the fold. Use its full
+		// bottom for that constraint, but charge only what extends past the
+		// grid to the viewport.
+		let layout = &self.view.layout;
+		let mut overflow = 0.0;
+		self.view.keep_bottom = layout.y(cursor_at) + row_h;
+		if let Some(prompt) = &mut self.prompt
+			&& ui.attr(prompt.root, "hidden").is_none()
+		{
+			prompt.height = ui.box_size(prompt.root).h;
+			self.view.keep_bottom = layout.y(cursor_at) + row_h + f64::from(prompt.height);
+			overflow = (self.view.keep_bottom - layout.total()).max(0.0);
+			self.view.view_h = (self.view.view_h - overflow).max(row_h);
+		}
 		let back = i64::try_from(offset).unwrap_or(0);
-		if !self.view.layout.segmented() && !self.view.pixels {
+		if !self.view.layout.segmented() && !self.view.pixels && overflow == 0.0 {
 			self.view.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.view.scroll = self.view.layout.y(-back);
 			self.view.spot = None;
@@ -226,7 +247,7 @@ impl Grid {
 		self
 			.view
 			.layout
-			.tail(self.view.view_h, self.view.pin, Some(self.view.cursor_at))
+			.tail(self.view.view_h, self.view.pin, self.view.keep_bottom)
 	}
 
 	/// Makes content y `s` the viewport's top: moves `term`'s display offset

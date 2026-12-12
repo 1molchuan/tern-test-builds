@@ -716,7 +716,7 @@ fn catalog_rows(ui: &Ui<Tern>, catalog: NodeId) -> Vec<NodeId> {
 /// its list.
 fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 	let layout = current(app);
-	let custom = layout != Layout::default_layout();
+	let custom = layout != crate::settings::default_prompt_layout();
 	let off = !app.session.settings.native_prompt;
 	let d = &app.prefs.segments;
 	let (lists, counts, catalog, foot, row, preview) =
@@ -1098,7 +1098,7 @@ fn move_side(app: &mut Tern, name: &str) {
 
 /// Goes back to Tern's default segments.
 fn reset_layout(app: &mut Tern) {
-	commit(app, Layout::default_layout(), None);
+	commit(app, crate::settings::default_prompt_layout(), None);
 	if let Some(find) = app.prefs.segments.find {
 		focus::focus(&mut app.ui, find);
 	}

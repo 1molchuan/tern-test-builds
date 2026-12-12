@@ -15,6 +15,7 @@ use std::{
 	collections::BTreeMap,
 	io,
 	path::{Path, PathBuf},
+	sync::LazyLock,
 };
 
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
@@ -23,10 +24,12 @@ pub use layout::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+#[cfg(native)]
+pub use shell::saved_command_options;
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
 	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
-	SplitDir, TabDir, acp_var, pane_vars, prompt_segment_names, start_folder_in,
+	SplitDir, TabDir, acp_var, command_options, pane_vars, prompt_segment_names, start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -117,13 +120,57 @@ pub const MAX_FRAMES_QUEUED: u8 = 3;
 /// Longest [`CursorSettings::glide`] (ms).
 pub const MAX_CURSOR_GLIDE: u16 = 240;
 
+/// Local defaults, read once on native startup, never on a new shell's hot
+/// path. Save, reset and the segment designer must agree on the same baseline.
+static PROMPT_PROFILE: LazyLock<stencil_prompt::Profile> =
+	LazyLock::new(|| read_prompt_profile(Env::current()));
+
+/// Literal preferences from the viewer's Powerlevel10k file, if available.
+pub(crate) fn prompt_profile() -> Option<&'static stencil_prompt::Profile> {
+	LazyLock::get(&PROMPT_PROFILE).filter(|p| p.layout.is_some())
+}
+
+/// The segment order before any changes in Tern's prompt designer.
+pub(crate) fn default_prompt_layout() -> stencil_prompt::Layout {
+	prompt_profile()
+		.and_then(|profile| profile.layout.clone())
+		.unwrap_or_else(stencil_prompt::Layout::default_layout)
+}
+
+fn read_prompt_profile(env: Env<'_>) -> stencil_prompt::Profile {
+	let file = env.path("POWERLEVEL9K_CONFIG_FILE").or_else(|| {
+		env.path("ZDOTDIR")
+			.or_else(|| env.home())
+			.map(|dir| dir.join(".p10k.zsh"))
+	});
+	let Some(text) = file
+		.filter(|p| {
+			p.is_absolute()
+				&& p
+					.metadata()
+					.is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
+		})
+		.and_then(|path| std::fs::read_to_string(path).ok())
+	else {
+		return stencil_prompt::Profile::default();
+	};
+	let mut profile = stencil_prompt::Profile::parse(&text);
+	if let Some(layout) = &mut profile.layout {
+		// Custom shell functions can't run as native segments. Never pass
+		// their names to the editor or the plugin preference validator.
+		let known = prompt_segment_names();
+		layout.left.retain(|name| known.contains(&name.as_str()));
+		layout.right.retain(|name| known.contains(&name.as_str()));
+	}
+	profile
+}
+
 /// [`Settings::prompt_layout`]: anything that isn't a layout loads the default.
 fn prompt_layout_lenient<'de, D: Deserializer<'de>>(
 	d: D,
 ) -> Result<stencil_prompt::Layout, D::Error> {
 	let value = serde_json::Value::deserialize(d)?;
-	Ok(stencil_prompt::Layout::deserialize(value)
-		.unwrap_or_else(|_| stencil_prompt::Layout::default_layout()))
+	Ok(stencil_prompt::Layout::deserialize(value).unwrap_or_else(|_| default_prompt_layout()))
 }
 
 /// [`Settings::adjust_cell_width`] and [`Settings::adjust_cell_height`]: a
@@ -1185,7 +1232,7 @@ impl Default for Settings {
 			shell:                   String::new(),
 			scrollback_lines:        crate::profile::SCROLLBACK_LINES,
 			native_prompt:           true,
-			prompt_layout:           stencil_prompt::Layout::default_layout(),
+			prompt_layout:           default_prompt_layout(),
 			new_tabs:                TabDir::default(),
 			start_folder:            String::new(),
 			new_blocks:              NewBlocks::default(),
@@ -1322,6 +1369,10 @@ impl Settings {
 	#[cfg(native)]
 	pub fn load() -> Self {
 		flush();
+		#[cfg(unix)]
+		if stencil_login::home::current().is_none() {
+			LazyLock::force(&PROMPT_PROFILE);
+		}
 		config_dir().map_or_default(|dir| Self::load_from(&dir))
 	}
 

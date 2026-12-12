@@ -941,7 +941,8 @@ message Request {
   }
   // 42, 43: `PromptConfig`, `PromptPreview` (level 20), retired.
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
-  reserved 23, 29, 42, 43, 71;
+  // 80: `Complete` (level 78), retired: the shell's own editor completes.
+  reserved 23, 29, 42, 43, 71, 80;
 }
 
 // What a phone gives a host to push notifications to it (level 50): the
@@ -1773,7 +1774,8 @@ message Reply {
   }
   // 33: `PromptConfig` (level 20), retired.
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
-  reserved 17, 21, 33, 59;
+  // 64: `Completions` (level 78), retired: the shell's own editor completes.
+  reserved 17, 21, 33, 59, 64;
 }
 
 // One pane in the daemon's state file.

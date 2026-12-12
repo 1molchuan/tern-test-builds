@@ -5,6 +5,6 @@ run "mkdir -p \"$TMPDIR/tern-lens-open\" && cd \"$TMPDIR/tern-lens-open\" && git
 run "git status"
 wait 400
 shot lens-git-status-open-before
-dblclick 570 185
+dblclick 570 216
 file wait loaded
 shot lens-git-status-open

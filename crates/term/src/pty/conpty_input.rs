@@ -1,4 +1,5 @@
-//! Terminal → program TSP messages through a `ConPTY`'s input.
+//! Terminal → program TSP and completion messages through a `ConPTY`'s
+//! input.
 //!
 //! `ConPTY` runs everything written to its input through a VT input parser
 //! before the program reads it. That parser discards SOS, PM and APC strings
@@ -9,24 +10,28 @@
 //! string is flushed through `WriteStringRaw`). A TSP message on the input
 //! side (`ESC _ tsp;<rest> ESC \`, `docs/src/protocol/transport.md`)
 //! therefore travels as `ESC ] 877 ; tsp;<rest> ESC \`, which omp reads as the
-//! same message. The parser also takes C1 controls in the string, and U+009C
-//! (ST) would end it, so U+0080–U+009F in the payload (only ever inside a
-//! JSON string there) become their JSON escapes `\u0080`…`\u009f`.
+//! same message; a native completion answer (`ESC _ cmp;<rest> ESC \`,
+//! [`crate::completion`]) as `ESC ] 877 ; cmp;<rest> ESC \`, which the shells'
+//! completion widgets read alike. The parser also takes C1 controls in the
+//! string, and U+009C (ST) would end it, so U+0080–U+009F in the payload
+//! (only ever inside a JSON string there) become their JSON escapes
+//! `\u0080`…`\u009f`.
 
 use std::io::{self, Write};
 
-/// What introduces a TSP message on the pty: `ESC _ tsp;`.
-const APC: &[u8] = b"\x1b_tsp;";
-/// What introduces it through a `ConPTY`: `ESC ] 877 ; tsp;`.
-const OSC: &[u8] = b"\x1b]877;tsp;";
+/// What introduces the messages reframed, on the pty: `ESC _ tsp;` and
+/// `ESC _ cmp;` (the same length).
+const APC: [&[u8]; 2] = [b"\x1b_tsp;", b"\x1b_cmp;"];
+/// What introduces OSC 877 through a `ConPTY`, before the message's name.
+const OSC: &[u8] = b"\x1b]877;";
 
 /// Where the rewriter is in the input stream.
 #[derive(Clone, Copy)]
 enum State {
-	/// Outside a TSP message, holding this many bytes of [`APC`] that
-	/// matched so far.
-	Ground(usize),
-	/// Inside a TSP message's payload.
+	/// Outside a message, holding this many bytes of introducer `APC[1]`
+	/// that matched so far.
+	Ground(usize, usize),
+	/// Inside a message's payload.
 	Payload,
 	/// Inside a payload after the lead byte `C2` of a two-byte character.
 	PayloadC2,
@@ -35,14 +40,15 @@ enum State {
 	PayloadEsc,
 }
 
-/// A `ConPTY`'s input writer that reframes TSP messages as OSC 877 (see the
-/// module docs) and passes every other byte through unchanged, in order.
+/// A `ConPTY`'s input writer that reframes TSP and completion messages as
+/// OSC 877 (see the module docs) and passes every other byte through
+/// unchanged, in order.
 ///
 /// State carries across writes, so a message may arrive in pieces. A partial
-/// `ESC _ tsp;` is held back only until [`Write::flush`]: a lone `ESC` (the
+/// introducer is held back only until [`Write::flush`]: a lone `ESC` (the
 /// Escape key) or `ESC _` (Alt+_) must reach the program when it is sent,
 /// not with the next key.
-pub(super) struct TspOverOsc<W> {
+pub(super) struct ApcOverOsc<W> {
 	/// The pseudoconsole's input.
 	inner: W,
 	/// Where the stream is.
@@ -51,31 +57,34 @@ pub(super) struct TspOverOsc<W> {
 	out:   Vec<u8>,
 }
 
-impl<W: Write> TspOverOsc<W> {
+impl<W: Write> ApcOverOsc<W> {
 	/// Wraps a `ConPTY`'s input writer.
 	pub(super) const fn new(inner: W) -> Self {
-		Self { inner, state: State::Ground(0), out: Vec::new() }
+		Self { inner, state: State::Ground(0, 0), out: Vec::new() }
 	}
 
 	/// Rewrites `byte` into [`Self::out`].
 	fn feed(&mut self, byte: u8) {
 		match self.state {
-			State::Ground(held) if byte == APC[held] => {
-				self.state = if held + 1 == APC.len() {
-					self.out.extend_from_slice(OSC);
-					State::Payload
-				} else {
-					State::Ground(held + 1)
-				};
-			},
-			State::Ground(held) => {
-				self.out.extend_from_slice(&APC[..held]);
-				if held == 0 {
-					self.out.push(byte);
-				} else {
-					// The byte that broke the match may start one (`ESC`).
-					self.state = State::Ground(0);
-					self.feed(byte);
+			State::Ground(held, which) => {
+				// The introducers that begin with what matched so far, and
+				// go on with this byte.
+				let next = (0..APC.len())
+					.find(|&i| APC[i][..held] == APC[which][..held] && APC[i][held] == byte);
+				match next {
+					Some(i) if held + 1 == APC[i].len() => {
+						self.out.extend_from_slice(OSC);
+						self.out.extend_from_slice(&APC[i][2..]);
+						self.state = State::Payload;
+					},
+					Some(i) => self.state = State::Ground(held + 1, i),
+					None if held == 0 => self.out.push(byte),
+					None => {
+						self.out.extend_from_slice(&APC[which][..held]);
+						// The byte that broke the match may start one (`ESC`).
+						self.state = State::Ground(0, 0);
+						self.feed(byte);
+					},
 				}
 			},
 			State::Payload => match byte {
@@ -100,7 +109,7 @@ impl<W: Write> TspOverOsc<W> {
 				}
 			},
 			State::PayloadEsc => {
-				self.state = State::Ground(0);
+				self.state = State::Ground(0, 0);
 				if byte == b'\\' {
 					self.out.push(byte);
 				} else {
@@ -113,7 +122,7 @@ impl<W: Write> TspOverOsc<W> {
 	}
 }
 
-impl<W: Write> Write for TspOverOsc<W> {
+impl<W: Write> Write for ApcOverOsc<W> {
 	fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
 		self.out.clear();
 		for &byte in buf {
@@ -124,9 +133,9 @@ impl<W: Write> Write for TspOverOsc<W> {
 	}
 
 	fn flush(&mut self) -> io::Result<()> {
-		if let State::Ground(held @ 1..) = self.state {
-			self.state = State::Ground(0);
-			self.inner.write_all(&APC[..held])?;
+		if let State::Ground(held @ 1.., which) = self.state {
+			self.state = State::Ground(0, 0);
+			self.inner.write_all(&APC[which][..held])?;
 		}
 		self.inner.flush()
 	}
@@ -136,12 +145,12 @@ impl<W: Write> Write for TspOverOsc<W> {
 mod tests {
 	use std::io::Write as _;
 
-	use super::TspOverOsc;
+	use super::ApcOverOsc;
 
 	/// What `pieces`, written one after another and then flushed, reach
 	/// the pseudoconsole as.
 	fn through(pieces: &[&[u8]]) -> Vec<u8> {
-		let mut writer = TspOverOsc::new(Vec::new());
+		let mut writer = ApcOverOsc::new(Vec::new());
 		for piece in pieces {
 			writer.write_all(piece).expect("write");
 		}
@@ -156,6 +165,17 @@ mod tests {
 			through(&[b"ab", event, b"\r"]),
 			b"ab\x1b]877;tsp;e;{\"t\":\"click\",\"sf\":\"s1\",\"id\":\"a1\"}\x1b\\\r"
 		);
+	}
+
+	#[test]
+	fn a_completion_answer_travels_as_osc_877() {
+		let pick = b"\x1b_cmp;pick;1;{\"w\":\"AppData\",\"q\":\"\"}\x1b\\";
+		assert_eq!(
+			through(&[b"\x1b_cmp;ok;1\x1b\\", pick]),
+			b"\x1b]877;cmp;ok;1\x1b\\\x1b]877;cmp;pick;1;{\"w\":\"AppData\",\"q\":\"\"}\x1b\\"
+		);
+		// Split between the shared `ESC _` and the name.
+		assert_eq!(through(&[b"\x1b_", b"cmp;none;2;{}\x1b\\"]), b"\x1b]877;cmp;none;2;{}\x1b\\");
 	}
 
 	#[test]
@@ -198,7 +218,7 @@ mod tests {
 
 	#[test]
 	fn a_partial_introducer_is_released_on_flush() {
-		let mut writer = TspOverOsc::new(Vec::new());
+		let mut writer = ApcOverOsc::new(Vec::new());
 		writer.write_all(b"\x1b_").expect("write");
 		assert_eq!(writer.inner, b"");
 		writer.flush().expect("flush");

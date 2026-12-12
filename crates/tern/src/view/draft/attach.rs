@@ -176,7 +176,6 @@ impl Painted for Pic {
 	}
 }
 
-
 impl Attach {
 	/// The attachments `list` of an editor whose foot is `foot` and strip
 	/// `strip`, before [`start`] shows them.
@@ -411,7 +410,7 @@ fn relist(app: &mut Tern) {
 			</div>
 		);
 		match (a.kind, &a.blob, &a.preview) {
-			(AttachmentKind::Audio, _, _) => {
+			(AttachmentKind::Audio, ..) => {
 				ui.add_class(r.pic, "wave");
 				ui.set_painted(r.pic, Wave::from_u8_peaks(&a.peaks));
 			},
@@ -771,7 +770,7 @@ fn show_peek(app: &mut Tern, label: &str, rect: gfx::Rect) {
 		};
 		ui.set_style(r.root, style);
 		match (a.kind, &a.blob, &a.preview) {
-			(AttachmentKind::Audio, _, _) => {
+			(AttachmentKind::Audio, ..) => {
 				ui.add_class(r.pic, "wave");
 				ui.set_painted(r.pic, Wave::from_u8_peaks(&a.peaks));
 			},

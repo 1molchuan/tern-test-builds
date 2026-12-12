@@ -1691,6 +1691,9 @@ impl Daemon {
 			tracing::debug!(id, "shell reopening the program it ran");
 			pane.term.write(format!("{line}\r").as_bytes());
 		}
+		if pane.leaving {
+			pane.leave_bridge();
+		}
 		let blobbed = |level: u32| level >= floor && level >= wire::BLOB_LEVEL;
 		let imaged = |level: u32| level >= floor && level >= wire::IMAGE_LEVEL;
 		pane.seq += 1;
@@ -2393,7 +2396,25 @@ impl Daemon {
 			Request::Lenses { off } => {
 				self.defaults.lenses.set_off(&off);
 			},
-			Request::NativePrompt(on) => self.defaults.looks.native_prompt = on,
+			Request::NativePrompt(on) => {
+				let turned = self.defaults.looks.native_prompt != on;
+				self.defaults.looks.native_prompt = on;
+				// Turned off, shells already running it leave it too, each
+				// as soon as its editor reads keys (a window joining tells
+				// what it has: no change, nothing to leave). A tmux
+				// mirror's shell is tmux's.
+				let panes = self
+					.panes
+					.values_mut()
+					.filter(|p| turned && p.shadow.is_none());
+				for pane in panes {
+					if on {
+						pane.leaving = false;
+					} else {
+						pane.leave_bridge();
+					}
+				}
+			},
 			Request::HostSettings { patch } => self.host_settings(from, patch.as_deref()),
 			Request::SharedHosts => self.shared_hosts(from),
 			Request::WidgetAction { plugin, widget, row, act } => {
@@ -2604,6 +2625,9 @@ impl Daemon {
 			},
 			Request::Key { pane, key, mods } => {
 				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
+					if key == stencil_term::Key::Enter {
+						p.submitting();
+					}
 					let _ = p.term.press(key, mods);
 				}
 			},
@@ -2847,10 +2871,12 @@ impl Daemon {
 
 	/// Tells `screen` what programs hear in the surface `hello`:
 	/// [`Self::screen_env`], without what a window attached cannot draw
-	/// ([`Self::blind`]).
+	/// ([`Self::blind`]), and how its shell runs accepted lines (this host's
+	/// [`crate::settings::command_options`]).
 	fn dress(&self, screen: &mut stencil_term::Screen) {
 		screen.set_surface_env(self.screen_env());
 		screen.set_surface_blind(self.blind());
+		screen.set_command_options(crate::settings::saved_command_options());
 	}
 
 	/// Gives every pane's screen [`Self::screen_env`] and [`Self::blind`],
@@ -3589,6 +3615,7 @@ impl Daemon {
 			attention: Attention::new(),
 			state_dirty: true,
 			persisted: false,
+			leaving: false,
 		});
 		self.prompt_open(spawn.pane);
 		self.sync_panes();
@@ -3836,7 +3863,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
 				let seen = observed.get_or_insert((None, None, false));
 				*seen = (cwd.or_else(|| seen.0.take()), Some(state), true);
 			},
-			ShellEvent::BridgeCompletion(_) => {},
+			ShellEvent::BridgeAccept(_) => {},
 			ShellEvent::Bell => heard.push(Event::Bell { pane: id }),
 			ShellEvent::Status(update) => {
 				pane.attention.reported(update);

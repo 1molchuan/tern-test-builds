@@ -350,6 +350,7 @@ impl Screen {
 		self.shell.cwd_host = None;
 		self.shell.prompt_settings = super::osc::PromptSettings::default();
 		self.shell.prompt_input = None;
+		self.shell.bridge_prompt = None;
 		self.shell.prompt_redraw = false;
 		self.shell.last_exit_status = 0;
 		if hard {

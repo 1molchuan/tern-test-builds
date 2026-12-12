@@ -56,6 +56,50 @@ pub fn acp_var(agents: &agents::AgentSettings) -> (String, String) {
 	(String::from(ACP_ENV), String::from(value))
 }
 
+/// How a new pane's shell runs the lines its editor accepts
+/// ([`stencil_term::Screen::set_command_options`]).
+///
+/// Typed agent CLIs open as ACP chats until the user answered "no"
+/// ([`acp_var`]), but those whose TUI `agents` keeps, and `ssh` goes through
+/// `tern ssh`. The screen adds lens hints and leaves agents alone without
+/// native surfaces, as they are when a line is accepted.
+pub fn command_options(agents: &agents::AgentSettings) -> stencil_term::command::ResolveOptions {
+	let exe = crate::exe().map(str::to_owned);
+	let mut options = stencil_term::command::ResolveOptions {
+		acp_exe: exe.clone().filter(|_| agents.auto_acp != Some(false)),
+		ssh_exe: exe,
+		..stencil_term::command::ResolveOptions::default()
+	};
+	options
+		.acp_clis
+		.retain(|cli| !agents.keep_tui.contains(cli));
+	options
+}
+
+/// [`command_options`] for this machine's saved settings.
+///
+/// They are read again only once the settings file changed: a daemon's
+/// shells resolve the lines they accept with what the agents settings say
+/// now, not when the shell started.
+#[cfg(native)]
+pub fn saved_command_options() -> stencil_term::command::ResolveOptions {
+	type Stamp = Option<(std::time::SystemTime, u64)>;
+	type Saved = Option<(Stamp, stencil_term::command::ResolveOptions)>;
+	static SAVED: parking_lot::Mutex<Saved> = parking_lot::Mutex::new(None);
+	let stamp = super::file()
+		.and_then(|file| std::fs::metadata(file).ok())
+		.and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+	let mut saved = SAVED.lock();
+	if let Some((at, options)) = &*saved
+		&& *at == stamp
+	{
+		return options.clone();
+	}
+	let options = command_options(&Settings::load().agents);
+	*saved = Some((stamp, options.clone()));
+	options
+}
+
 /// Environment variables for a new pane: [`EXE_ENV`], [`LENSES_ENV`] and
 /// [`COMPLETE_ENV`].
 ///

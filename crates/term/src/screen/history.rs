@@ -179,6 +179,16 @@ impl Screen {
 		}
 	}
 
+	/// A kept line by absolute number for in-place changes to its prompt.
+	pub(super) fn line_at_abs_mut(&mut self, abs: u64) -> Option<&mut Line> {
+		if let Some(row) = abs.checked_sub(self.scroll.pushed) {
+			return self.grid.get_mut(usize::try_from(row).ok()?);
+		}
+		let back = usize::try_from(self.scroll.pushed - abs).ok()?;
+		let index = self.scroll.history.len().checked_sub(back)?;
+		self.scroll.history.get_mut(index)
+	}
+
 	/// The line at range row `row`: grid rows count from the top of
 	/// the grid, `-1` is the newest history line.
 	pub(super) fn line_at_range(&self, row: i64) -> Option<&Line> {

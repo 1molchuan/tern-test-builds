@@ -154,7 +154,7 @@ impl Session {
 		for (id, values) in self.prompts.drain() {
 			let pane = self.panes.iter_mut().find(|p| p.id == id);
 			if let Some(pane) = pane {
-				pane.prompt_values = Some((*values).clone());
+				pane.prompt_values = Some(values);
 				changed = true;
 			}
 		}

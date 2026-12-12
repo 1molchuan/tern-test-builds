@@ -1,42 +1,59 @@
-//! Wire protocol for Tern's 3-opcode shell bridge (`tbr;`).
+//! Wire protocol for Tern's native prompt (`tbr;`).
 //!
-//! A bridged shell sits in a tiny read loop that reports prompt readiness and
-//! completion candidates to Tern over APC (`ESC _ tbr;<op>;<json> ESC \`) and
-//! reads single-line TAB-delimited frames prefixed with ASCII RS (`0x1e`) from
-//! standard input:
+//! The shell keeps its own line editor (ZLE, Readline, fish's reader,
+//! Reedline, `PSReadLine`, `prompt_toolkit`) with every plugin and key binding.
+//! Tern draws the prompt's header row above the editor's input row, keeps the
+//! submitted command under it, and decides how each accepted line runs:
 //!
-//! - Shell → Tern (APC):
-//!   - `tbr;r;<json>` — [`BridgeReady`]: shell is idle at a prompt, with its
-//!     current directory, last exit status, environment snapshot and (when
-//!     changed) alias and wrapper-function tables.
-//!   - `tbr;c;<json>` — [`BridgeCompletion`]: completion candidates answering a
-//!     `C` request.
-//! - Tern → Shell (stdin frames, `\x1e`-prefixed, `\t`-separated, `\n`-ended):
-//!   - `\x1eR\t<flags>\t<esc(history)>\t<esc(exec)>\n` — execute `exec` while
-//!     recording `history` verbatim ([`encode_run`]).
-//!   - `\x1eC\t<id>\t<cursor>\t<esc(line)>\n` — compute completions for `line`
-//!     at `cursor` ([`encode_complete`]).
-//!   - `\x1eE\n` — exit the bridge loop cleanly into the shell's normal prompt
-//!     ([`encode_raw`]).
+//! - Shell → Tern (APC `ESC _ tbr;<op>[;<payload>] ESC \`):
+//!   - `tbr;s;<shell>` — startup files are loading (any shell
+//!     [`ShellDialect::parse_name`] knows).
+//!   - `tbr;r;<json>` — [`BridgeReady`]: a new prompt follows. Its header goes
+//!     where that prompt starts (its primary `OSC 133;A`); the shell's prompt
+//!     draws the input row's frame and ends with `OSC 133;B`.
+//!   - `tbr;x;<json>` — [`BridgeAccept`]: the editor accepted a line. The shell
+//!     reads exactly one answer frame before it runs anything; only an editor
+//!     reading keys under its own prompt gets one.
+//!   - `tbr;q` — the shell left the native prompt for its own.
+//! - Tern → shell (input frames: RS (`0x1e`), TAB-separated fields, LF; RS CR
+//!   behind a `ConPTY`, see [`crate::Screen::bridge_leave_frame`]):
+//!   - `\x1eR\t<flags>\t<esc(history)>\t<esc(exec)>\n` — run `exec` and record
+//!     `history` ([`encode_run`]).
+//!   - `\x1eL\t<esc(line)>\n` — run nothing and keep editing `line`
+//!     ([`encode_keep`]).
+//!   - `\x1eE\n` — leave the native prompt
+//!     ([`crate::Screen::bridge_leave_frame`]). The shell binds RS in its
+//!     editor, so the frame reaches it as a key sequence; the same binding
+//!     swallows an answer that arrives after the shell stopped waiting for it.
+//!
+//! The pseudoterminal's owner answers `tbr;x` ([`answer`]); a viewer only
+//! watches it (a `?` question opens Tern's Ask). A report of another protocol
+//! version (a shell an older Tern set up, still running after an update) is
+//! answered with the leave frame: that shell goes back to its own prompt.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::{
+	ShellDialect,
+	command::{self, ResolveOptions, ShellDefs},
+};
+
 /// APC payload prefix identifying shell-bridge messages (`ESC _ tbr;… ESC \`).
 pub const APC_PREFIX: &[u8] = b"tbr;";
 
-/// Leading byte (ASCII Record Separator, `0x1e`) of every Tern → shell stdin
+/// Leading byte (ASCII Record Separator, `0x1e`) of every Tern → shell input
 /// frame.
 pub const FRAME_PREFIX: u8 = 0x1e;
 
 /// Current bridge wire protocol version.
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 
-/// Prompt-ready state reported by a bridged shell (`tbr;r;<json>`).
+/// Prompt state reported by a shell before each new prompt (`tbr;r;<json>`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BridgeReady {
-	/// Protocol version (must be [`PROTOCOL_VERSION`], `1`).
+	/// Protocol version (must be [`PROTOCOL_VERSION`]).
 	pub v:           u8,
 	/// Shell identifier (`"zsh"`, `"bash"`, `"fish"`, `"pwsh"`, `"nu"`,
 	/// `"xonsh"`).
@@ -70,99 +87,111 @@ pub struct BridgeReady {
 	pub wrappers:    Option<BTreeMap<String, String>>,
 }
 
-/// A named group of completion candidates in [`BridgeCompletion`].
+/// A line the shell's editor accepted (`tbr;x;<json>`), waiting for its
+/// [`answer`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BridgeGroup {
-	/// Group heading shown in the completion popup.
-	pub name:   String,
-	/// Whether items in this group should be sorted (`true` by default; `false`
-	/// preserves shell order).
-	#[serde(default = "default_true", alias = "o")]
-	pub sorted: bool,
-}
-
-/// One completion candidate in [`BridgeCompletion`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BridgeItem {
-	/// Candidate text to insert.
-	#[serde(alias = "w")]
-	pub word:   String,
-	/// Optional human-readable description.
-	#[serde(default, alias = "d")]
-	pub desc:   Option<String>,
-	/// Optional index into [`BridgeCompletion::groups`].
-	#[serde(default, alias = "g")]
-	pub group:  Option<usize>,
-	/// Optional kind tag (e.g. `"file"`, `"dir"`, `"command"`, `"option"`).
-	#[serde(default, alias = "k")]
-	pub kind:   Option<String>,
-	/// Optional suffix appended after insertion (e.g. `"/"` or `" "`).
-	#[serde(default, alias = "s")]
-	pub suffix: Option<String>,
-}
-
-/// Completion candidates reported by a bridged shell (`tbr;c;<json>`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BridgeCompletion {
-	/// Request identifier echoed from [`encode_complete`].
-	pub id:     u64,
-	/// Candidate groups referenced by [`BridgeItem::group`].
-	#[serde(default)]
-	pub groups: Vec<BridgeGroup>,
-	/// Completion items in shell order.
-	#[serde(default)]
-	pub items:  Vec<BridgeItem>,
-	/// `true` if the shell truncated the candidate list.
-	#[serde(default)]
-	pub more:   bool,
+pub struct BridgeAccept {
+	/// The editor's buffer as the user typed it.
+	pub line: String,
 }
 
 /// A decoded shell → Tern bridge APC message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BridgeMessage {
-	/// Shell is idle at a prompt (`tbr;r;<json>`).
+	/// Startup files are loading (`tbr;s;<shell>`).
+	Starting(ShellDialect),
+	/// A new prompt follows (`tbr;r;<json>`).
 	Ready(BridgeReady),
-	/// Shell answered a completion request (`tbr;c;<json>`).
-	Completion(BridgeCompletion),
+	/// A ready report of another protocol version (`"v"` other than
+	/// [`PROTOCOL_VERSION`]), from the shell it names when it names one it
+	/// knows. Its editor waits for a frame this Tern does not speak.
+	Legacy(Option<ShellDialect>),
+	/// The editor accepted a line (`tbr;x;<json>`).
+	Accept(BridgeAccept),
+	/// The shell left the native prompt (`tbr;q`).
+	Quit,
 }
 
-const fn default_true() -> bool {
-	true
+/// The version and shell of a ready report, read before the rest.
+#[derive(Deserialize)]
+struct Version {
+	v:     u8,
+	#[serde(default)]
+	shell: String,
 }
 
 /// Parses a shell → Tern bridge APC payload.
 ///
-/// Accepts either the full APC payload starting with [`APC_PREFIX`]
-/// (`tbr;r;<json>` / `tbr;c;<json>`) or the inner slice with `tbr;` already
-/// stripped (`r;<json>` / `c;<json>`). Returns `None` on unknown opcodes,
-/// unsupported protocol versions, or malformed JSON.
+/// Accepts either the full APC payload starting with [`APC_PREFIX`] or the
+/// inner slice with `tbr;` already stripped. Returns `None` on unknown
+/// opcodes, unknown shells or malformed JSON; a report of another protocol
+/// version is [`BridgeMessage::Legacy`].
 pub fn parse_apc(payload: &[u8]) -> Option<BridgeMessage> {
 	let inner = payload.strip_prefix(APC_PREFIX).unwrap_or(payload);
+	if inner == b"q" {
+		return Some(BridgeMessage::Quit);
+	}
+	if let Some(shell) = inner.strip_prefix(b"s;") {
+		return std::str::from_utf8(shell)
+			.ok()
+			.and_then(ShellDialect::parse_name)
+			.map(BridgeMessage::Starting);
+	}
 	if let Some(body) = inner.strip_prefix(b"r;") {
-		let ready: BridgeReady = match serde_json::from_slice(body) {
-			Ok(msg) => msg,
-			Err(err) => {
-				tracing::debug!(error = %err, bytes = body.len(), "malformed bridge ready");
-				return None;
-			},
-		};
-		if ready.v != PROTOCOL_VERSION {
-			tracing::debug!(version = ready.v, "unsupported bridge protocol version");
-			return None;
+		let version: Version = serde_json::from_slice(body)
+			.inspect_err(
+				|err| tracing::debug!(error = %err, bytes = body.len(), "malformed bridge ready"),
+			)
+			.ok()?;
+		if version.v != PROTOCOL_VERSION {
+			tracing::debug!(version = version.v, "bridge report of another protocol version");
+			return Some(BridgeMessage::Legacy(ShellDialect::parse_name(&version.shell)));
 		}
+		let ready: BridgeReady = serde_json::from_slice(body)
+			.inspect_err(
+				|err| tracing::debug!(error = %err, bytes = body.len(), "malformed bridge ready"),
+			)
+			.ok()?;
 		Some(BridgeMessage::Ready(ready))
-	} else if let Some(body) = inner.strip_prefix(b"c;") {
-		let comp: BridgeCompletion = match serde_json::from_slice(body) {
-			Ok(msg) => msg,
-			Err(err) => {
-				tracing::debug!(error = %err, bytes = body.len(), "malformed bridge completion");
-				return None;
-			},
-		};
-		Some(BridgeMessage::Completion(comp))
+	} else if let Some(body) = inner.strip_prefix(b"x;") {
+		serde_json::from_slice(body)
+			.inspect_err(
+				|err| tracing::debug!(error = %err, bytes = body.len(), "malformed bridge accept"),
+			)
+			.ok()
+			.map(BridgeMessage::Accept)
 	} else {
 		None
 	}
+}
+
+/// The question of a `?` line (leading whitespace allowed), trimmed; empty
+/// for a bare `?`. Such a line asks Tern's Ask instead of running.
+#[must_use]
+pub fn ask(line: &str) -> Option<&str> {
+	line.trim_start().strip_prefix('?').map(str::trim)
+}
+
+/// The frame answering an accepted `line` (`tbr;x`).
+///
+/// A `?` question leaves the editor empty for Tern's Ask (a bare `?` stays
+/// as typed), an incomplete command runs as typed, anything else as
+/// [`command::resolve`] rewrites it.
+#[must_use]
+pub fn answer(
+	dialect: ShellDialect,
+	line: &str,
+	defs: &ShellDefs,
+	opts: &ResolveOptions,
+) -> Vec<u8> {
+	if let Some(question) = ask(line) {
+		return encode_keep(if question.is_empty() { line } else { "" });
+	}
+	if !command::is_complete(dialect, line) {
+		return encode_run(line, line, false);
+	}
+	let resolved = command::resolve(dialect, line, defs, opts);
+	encode_run(&resolved.history_line, &resolved.exec_line, resolved.no_aliases)
 }
 
 /// Escapes a string field for transmission in a single-line TAB-delimited
@@ -210,30 +239,20 @@ pub fn unescape_field(s: &str) -> String {
 	out
 }
 
-/// Encodes an execute (`R`) frame for the shell bridge:
-/// `\x1eR\t<flags>\t<esc(history_line)>\t<esc(exec_line)>\n`.
+/// Encodes a run (`R`) frame: `\x1eR\t<flags>\t<esc(history)>\t<esc(exec)>\n`.
 ///
-/// `<flags>` contains `'a'` when `no_aliases` is set and `'h'` when
-/// `no_history` is set.
-pub fn encode_run(
-	history_line: &str,
-	exec_line: &str,
-	no_aliases: bool,
-	no_history: bool,
-) -> Vec<u8> {
-	let mut flags = String::with_capacity(2);
-	if no_aliases {
-		flags.push('a');
-	}
-	if no_history {
-		flags.push('h');
-	}
+/// `<flags>` holds `a` when `no_aliases` is set: the shell runs `exec`
+/// without expanding aliases again. A frame whose `exec` equals the
+/// accepted line runs it unchanged, recorded by the shell's own history.
+pub fn encode_run(history_line: &str, exec_line: &str, no_aliases: bool) -> Vec<u8> {
 	let hist = escape_field(history_line);
 	let exec = escape_field(exec_line);
-	let mut out = Vec::with_capacity(6 + flags.len() + hist.len() + exec.len());
+	let mut out = Vec::with_capacity(6 + hist.len() + exec.len());
 	out.push(FRAME_PREFIX);
 	out.extend_from_slice(b"R\t");
-	out.extend_from_slice(flags.as_bytes());
+	if no_aliases {
+		out.push(b'a');
+	}
 	out.push(b'\t');
 	out.extend_from_slice(hist.as_bytes());
 	out.push(b'\t');
@@ -242,17 +261,15 @@ pub fn encode_run(
 	out
 }
 
-/// Encodes a completion request (`C`) frame for the shell bridge:
-/// `\x1eC\t<id>\t<cursor>\t<esc(line)>\n`.
-pub fn encode_complete(id: u64, cursor: usize, line: &str) -> Vec<u8> {
-	let esc_line = escape_field(line);
-	format!("{}C\t{id}\t{cursor}\t{esc_line}\n", FRAME_PREFIX as char).into_bytes()
-}
-
-/// Encodes a raw-mode exit (`E`) frame that instructs the shell bridge loop to
-/// exit cleanly into the shell's normal interactive prompt: `\x1eE\n`.
-pub fn encode_raw() -> Vec<u8> {
-	vec![FRAME_PREFIX, b'E', b'\n']
+/// Encodes a keep (`L`) frame: `\x1eL\t<esc(line)>\n`.
+pub fn encode_keep(line: &str) -> Vec<u8> {
+	let line = escape_field(line);
+	let mut out = Vec::with_capacity(4 + line.len());
+	out.push(FRAME_PREFIX);
+	out.extend_from_slice(b"L\t");
+	out.extend_from_slice(line.as_bytes());
+	out.push(b'\n');
+	out
 }
 
 #[cfg(test)]
@@ -293,30 +310,43 @@ mod tests {
 	#[test]
 	fn encode_frames_format_and_flags() {
 		assert_eq!(
-			encode_run("git status", "git status", false, false),
+			encode_run("git status", "git status", false),
 			b"\x1eR\t\tgit status\tgit status\n"
 		);
 		assert_eq!(
-			encode_run("c hi", "API=1 command tern acp --typed=claude hi", true, false),
+			encode_run("c hi", "API=1 command tern acp --typed=claude hi", true),
 			b"\x1eR\ta\tc hi\tAPI=1 command tern acp --typed=claude hi\n"
 		);
-		assert_eq!(encode_run(" secret", " secret", false, true), b"\x1eR\th\t secret\t secret\n");
+		assert_eq!(encode_run("a\tb\nc", "x\\y\rz", true), b"\x1eR\ta\ta\\tb\\nc\tx\\\\y\\rz\n");
+		assert_eq!(encode_keep(""), b"\x1eL\t\n");
+		assert_eq!(encode_keep("? \tx"), b"\x1eL\t? \\tx\n");
+	}
+
+	#[test]
+	fn answers_questions_incomplete_lines_and_rewrites() {
+		let defs = ShellDefs::default();
+		let plain = ResolveOptions::default();
+		assert_eq!(answer(ShellDialect::Zsh, "  ? why", &defs, &plain), encode_keep(""));
+		assert_eq!(answer(ShellDialect::Zsh, " ? ", &defs, &plain), encode_keep(" ? "));
 		assert_eq!(
-			encode_run("a\tb\nc", "x\\y\rz", true, true),
-			b"\x1eR\tah\ta\\tb\\nc\tx\\\\y\\rz\n"
+			answer(ShellDialect::Zsh, "echo 'open", &defs, &plain),
+			encode_run("echo 'open", "echo 'open", false)
 		);
-		assert_eq!(encode_complete(42, 7, "git ch\te"), b"\x1eC\t42\t7\tgit ch\\te\n");
-		assert_eq!(encode_raw(), b"\x1eE\n");
+		let lenses = ResolveOptions { lenses: true, ..ResolveOptions::default() };
+		let run = answer(ShellDialect::Zsh, "git log", &defs, &lenses);
+		let resolved = command::resolve(ShellDialect::Zsh, "git log", &defs, &lenses);
+		assert!(resolved.rewritten, "lenses rewrite git log");
+		assert_eq!(run, encode_run("git log", &resolved.exec_line, resolved.no_aliases));
 	}
 
 	#[test]
 	fn parse_apc_ready_full_and_minimal() {
-		let minimal = br#"tbr;r;{"v":1,"shell":"zsh","cwd":"/tmp","status":0}"#;
+		let minimal = br#"tbr;r;{"v":2,"shell":"zsh","cwd":"/tmp","status":0}"#;
 		let msg = parse_apc(minimal).expect("valid ready");
 		assert_eq!(
 			msg,
 			BridgeMessage::Ready(BridgeReady {
-				v:           1,
+				v:           2,
 				shell:       "zsh".to_owned(),
 				cwd:         "/tmp".to_owned(),
 				status:      0,
@@ -335,7 +365,7 @@ mod tests {
 		assert_eq!(parse_apc(stripped), Some(msg));
 
 		// Full payload with optional fields populated.
-		let full = br#"tbr;r;{"v":1,"shell":"bash","cwd":"/work","status":1,"pipestatus":[0,1],"duration_ms":250,"jobs":2,"uid":501,"env":{"VIRTUAL_ENV":"/v"},"aliases":{"g":"git"},"wrappers":{"c":"claude \"$@\""}}"#;
+		let full = br#"tbr;r;{"v":2,"shell":"bash","cwd":"/work","status":1,"pipestatus":[0,1],"duration_ms":250,"jobs":2,"uid":501,"env":{"VIRTUAL_ENV":"/v"},"aliases":{"g":"git"},"wrappers":{"c":"claude \"$@\""}}"#;
 		let BridgeMessage::Ready(r) = parse_apc(full).expect("valid full ready") else {
 			panic!("expected Ready");
 		};
@@ -361,24 +391,37 @@ mod tests {
 	}
 
 	#[test]
-	fn parse_apc_completion_canonical_and_compact_keys() {
-		let canonical = br#"tbr;c;{"id":9,"groups":[{"name":"branches","sorted":false}],"items":[{"word":"main","desc":"default branch","group":0,"kind":"branch","suffix":" "}],"more":true}"#;
-		let expected = BridgeMessage::Completion(BridgeCompletion {
-			id:     9,
-			groups: vec![BridgeGroup { name: "branches".to_owned(), sorted: false }],
-			items:  vec![BridgeItem {
-				word:   "main".to_owned(),
-				desc:   Some("default branch".to_owned()),
-				group:  Some(0),
-				kind:   Some("branch".to_owned()),
-				suffix: Some(" ".to_owned()),
-			}],
-			more:   true,
-		});
-		assert_eq!(parse_apc(canonical), Some(expected.clone()));
+	fn parse_apc_accept_quit_and_startup() {
+		assert_eq!(
+			parse_apc(br#"tbr;x;{"line":"ls\n-la"}"#),
+			Some(BridgeMessage::Accept(BridgeAccept { line: "ls\n-la".to_owned() }))
+		);
+		assert_eq!(parse_apc(b"tbr;q"), Some(BridgeMessage::Quit));
+		for (name, shell) in [
+			("zsh", ShellDialect::Zsh),
+			("bash", ShellDialect::Bash),
+			("fish", ShellDialect::Fish),
+			("nu", ShellDialect::Nu),
+			("pwsh", ShellDialect::PowerShell),
+			("xonsh", ShellDialect::Xonsh),
+		] {
+			assert_eq!(
+				parse_apc(format!("tbr;s;{name}").as_bytes()),
+				Some(BridgeMessage::Starting(shell))
+			);
+		}
+		assert_eq!(parse_apc(b"s;bash"), Some(BridgeMessage::Starting(ShellDialect::Bash)));
+		assert_eq!(parse_apc(b"tbr;s;tcsh"), None);
+	}
 
-		let compact = br#"tbr;c;{"id":9,"groups":[{"name":"branches","o":false}],"items":[{"w":"main","d":"default branch","g":0,"k":"branch","s":" "}],"more":true}"#;
-		assert_eq!(parse_apc(compact), Some(expected));
+	#[test]
+	fn parse_apc_reads_reports_of_other_versions_as_legacy() {
+		// A read-loop shell an older Tern set up reports version 1.
+		assert_eq!(
+			parse_apc(br#"tbr;r;{"v":1,"shell":"zsh","cwd":"/","status":0,"jobs":0}"#),
+			Some(BridgeMessage::Legacy(Some(ShellDialect::Zsh)))
+		);
+		assert_eq!(parse_apc(br#"tbr;r;{"v":3}"#), Some(BridgeMessage::Legacy(None)));
 	}
 
 	#[test]
@@ -386,13 +429,14 @@ mod tests {
 		for bad in [
 			b"".as_slice(),
 			b"tbr;",
-			b"tbr;x;{}",
-			b"other;r;{\"v\":1,\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}",
-			b"tbr;r;{\"v\":2,\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}",
-			b"tbr;r;{\"v\":1,\"shell\":\"zsh\"}",
+			b"tbr;n",
+			b"tbr;c;{\"id\":1,\"items\":[]}",
+			b"other;r;{\"v\":2,\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}",
+			b"tbr;r;{\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}",
+			b"tbr;r;{\"v\":2,\"shell\":\"zsh\"}",
 			b"tbr;r;{not json",
-			b"tbr;c;{\"groups\":[]}",
-			b"tbr;c;{not json",
+			b"tbr;x;{\"lines\":\"ls\"}",
+			b"tbr;x;{not json",
 		] {
 			assert_eq!(parse_apc(bad), None, "should reject: {:?}", String::from_utf8_lossy(bad));
 		}

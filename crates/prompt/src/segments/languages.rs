@@ -24,6 +24,7 @@ use std::{
 	sync::Arc,
 };
 
+use super::core::deps;
 use crate::{Cx, Family, Out, Segment, Watch, model::Generic};
 
 /// Every segment of this family, in the designer's order.
@@ -35,6 +36,7 @@ pub fn all() -> Vec<&'static dyn Segment> {
 		&NODENV,
 		&Nvm,
 		&Nodeenv,
+		&BunVersion,
 		&JavaVersion,
 		&DotnetVersion,
 		&PhpVersion,
@@ -871,8 +873,78 @@ impl Segment for Nodeenv {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Project versions: java, .NET, php, laravel, swift, package.json
+// Project versions: Bun, java, .NET, php, laravel, swift, package.json
 // ---------------------------------------------------------------------------------------------------------------
+
+/// Don't pick a parent's lock over the package.json of a nearer project.
+fn bun_lock(cx: &Cx<'_>) -> Option<PathBuf> {
+	for dir in cx.parents() {
+		for name in ["bun.lock", "bun.lockb"] {
+			let lock = dir.join(name);
+			if lock.is_file() {
+				return Some(lock);
+			}
+		}
+		if dir.join("package.json").is_file() {
+			break;
+		}
+	}
+	None
+}
+
+/// The Bun version in a project with a text or binary Bun lockfile.
+pub struct BunVersion;
+
+impl Segment for BunVersion {
+	fn name(&self) -> &'static str {
+		"bun_version"
+	}
+
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.bun_version")
+	}
+
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_version_of_bun_in_projects_with_a_bun_lock_or_bun_lockb")
+	}
+
+	fn family(&self) -> Family {
+		Family::Languages
+	}
+
+	fn watch(&self) -> Watch {
+		Watch {
+			cwd: true,
+			files: &[
+				"package.json",
+				"bun.lock",
+				"bun.lockb",
+				".bun-version",
+				".tool-versions",
+				".mise.toml",
+			],
+			..Watch::default()
+		}
+	}
+
+	fn compute(&self, cx: &Cx<'_>) -> Out {
+		let Some(lock) = bun_lock(cx) else {
+			return Out::Hidden;
+		};
+		let deps = deps(cx, &lock, &["package.json", ".bun-version"]);
+		let deps: Vec<&Path> = deps.iter().map(PathBuf::as_path).collect();
+		match cx.run_keyed("bun", &["--version"], &deps) {
+			Some(v) if v.starts_with(|c: char| c.is_ascii_digit()) => {
+				one("223", "black", "BUN_ICON", v)
+			},
+			_ => Out::Hidden,
+		}
+	}
+
+	fn sample(&self) -> Out {
+		one("223", "black", "BUN_ICON", stencil_i18n::tr!("languages_preview.1_2_3"))
+	}
+}
 
 /// Files that make a java project (p10k's `JAVA_VERSION_PROJECT_ONLY` pattern).
 const JAVA_PROJECT: Glob = Glob {

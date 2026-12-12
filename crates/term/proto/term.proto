@@ -251,6 +251,56 @@ message Screen {
   // The running command began a synchronized update since it started
   // (`Screen::command_drew`): it draws its frames in the cells.
   bool command_drew = 51;
+  // The shell runs the native prompt, whether a header waits for its
+  // command, and whether the shell's editor reads keys under it. Only the
+  // displayed header is saved, in the row itself.
+  bool bridge_active = 52;
+  bool bridge_ready = 53;
+  bool bridge_editing = 55;
+  // An attached window may join before the first prompt.
+  string bridge_starting = 54;
+  // What accepted lines resolve against: the shell's dialect, aliases and
+  // wrapper functions (sent only when they change), and whether it exports
+  // a `GIT_EXTERNAL_DIFF`.
+  string bridge_shell = 56;
+  repeated ShellDef bridge_aliases = 57;
+  repeated ShellDef bridge_wrappers = 58;
+  bool bridge_ext_diff = 59;
+  reserved 60;
+  // The last ready report (`Screen::last_bridge_report`).
+  BridgeReport bridge_report = 61;
+  // That report announced a prompt whose `OSC 133;A` has not come yet: its
+  // frame starts there, with the report's status and the header shown (a
+  // blank line's) or its directory.
+  bool bridge_next = 62;
+  // Commands a program's own marks started inside the running one.
+  uint32 bridge_nested = 63;
+}
+
+// What a native prompt's shell reported before its last prompt, without
+// its alias and wrapper tables (`bridge::BridgeReady`).
+message BridgeReport {
+  uint32 version = 1;
+  string shell = 2;
+  string cwd = 3;
+  sint32 status = 4;
+  repeated sint32 pipestatus = 5;
+  uint64 duration_ms = 6;
+  uint32 jobs = 7;
+  optional uint32 uid = 8;
+  repeated EnvVar env = 9;
+}
+
+// One environment variable a shell reported.
+message EnvVar {
+  string name = 1;
+  string value = 2;
+}
+
+// One alias or wrapper function of a native prompt's shell.
+message ShellDef {
+  string name = 1;
+  string body = 2;
 }
 
 // The frame a held synchronized update draws (`screen/sync.rs`, `Frame`).

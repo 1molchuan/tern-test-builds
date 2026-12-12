@@ -98,9 +98,9 @@ impl Local {
 		// Programs drawing in the legacy console's default colors write its
 		// black background as SGR 40: the default background instead.
 		let source = conpty_output::BlackAsDefault::new(output);
-		// ConPTY's input parser drops APC strings: TSP replies and events
-		// travel to the program as OSC 877 instead.
-		let input = start_writer(conpty_input::TspOverOsc::new(input))?;
+		// ConPTY's input parser drops APC strings: TSP replies and events,
+		// and native completion answers, travel to the program as OSC 877.
+		let input = start_writer(conpty_input::ApcOverOsc::new(input))?;
 		watch_exit(&process, wake.clone())?;
 		let reader = reader::Reader::start(source, wake)?;
 		Ok(Self { console, process, input, reader, output: Vec::new(), status: None })

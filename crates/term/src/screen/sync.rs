@@ -201,7 +201,7 @@ impl Shown<'_> {
 			.lines
 			.get(usize::from(row))
 			.map_or_default(|line| {
-				Screen::line_runs(
+				self.screen.line_runs(
 					line,
 					frozen.selection,
 					frozen.marker.as_ref(),

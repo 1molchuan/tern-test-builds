@@ -79,6 +79,8 @@ pub mod dock;
 pub mod draft;
 mod edge_panel;
 pub mod extrakeys;
+#[cfg(native)]
+mod favicons;
 pub mod file;
 pub mod files;
 #[cfg(native)]
@@ -106,6 +108,7 @@ pub mod link;
 pub mod managed;
 pub mod menus;
 pub mod monochrome;
+pub mod native_prompt;
 #[cfg(native)]
 pub mod navworld;
 pub mod needs;
@@ -147,7 +150,6 @@ pub mod power_off;
 pub mod prefs;
 pub mod procs;
 pub mod profiler;
-pub mod prompt_input;
 #[cfg(native)]
 pub mod push;
 #[cfg(native)]
@@ -369,7 +371,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("glimpse.css", "../../styles/glimpse.css"),
 	sheet!("draft.css", "../../styles/draft.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
-	sheet!("prompt-input.css", "../../styles/prompt-input.css"),
+	sheet!("native-prompt.css", "../../styles/native-prompt.css"),
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("signin.css", "../../styles/signin.css"),
 	sheet!("update.css", "../../styles/update.css"),
@@ -675,7 +677,8 @@ pub struct Tern {
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
 	pub close_window:   bool,
 	/// Last observed `settings.native_prompt` value, so toggling it off writes
-	/// `bridge::encode_raw()` to live bridged panes once.
+	/// the leave frame (`Screen::bridge_leave_frame`) to live bridged panes
+	/// once.
 	native_prompt_seen: bool,
 	/// The window's questions and offers about this machine's daemon
 	/// ([`DaemonPrompts`]).
@@ -1281,11 +1284,11 @@ impl Tern {
 	/// Syncs what waits on you, the summoned panes, the stage, the secure
 	/// keyboard entry and the window controls.
 	fn render_stage(&mut self) {
-		let native_prompt = self.session.settings.native_prompt;
-		if self.native_prompt_seen && !native_prompt {
-			prompt_input::exit_raw_bridges(self);
+		let native = self.session.settings.native_prompt;
+		if self.native_prompt_seen && !native {
+			native_prompt::exit_raw_bridges(self);
 		}
-		self.native_prompt_seen = native_prompt;
+		self.native_prompt_seen = native;
 		self.needs.model.sync(&self.session, self.ui.now);
 		summon::sync(self);
 		stage::sync(self);
@@ -1379,6 +1382,8 @@ impl Tern {
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 		stencil_termview::release_held(self, pane);
+		native_prompt::sending(self, pane);
+		self.session.submitting(pane, text.as_bytes());
 		composer::send_kept(self, pane);
 		// What a paste does to the composer is the program's to tell.
 		composer::sent(self, pane, stencil_surface::EditSent::Other);
@@ -1509,7 +1514,7 @@ impl Tern {
 		// browser scripts or files and must see every drain.
 		carly::poll_shared(self);
 		// In-pane ? Ask sessions stream frames on their own reader threads.
-		prompt_input::poll(self);
+		native_prompt::poll(self);
 		// Read git objects have landed before media resolves their handles.
 		surface_media::poll(self);
 		surface_read::poll(self);
@@ -1797,6 +1802,7 @@ impl TermHost for Tern {
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {
 		transcript::takes(self, press)
 			|| composer::takes(self, press)
+			|| native_prompt::takes(self, press)
 			|| keys::kept(self, press)
 			|| keys::closes_popover(self, press)
 			|| surface::leaves_agent(self, press)
@@ -1811,9 +1817,10 @@ impl TermHost for Tern {
 			.is_some_and(|(term, views)| views.pages(&self.ui, term))
 	}
 
-	/// While its pane's agent starts ([`composer::holds`]).
+	/// While its pane's agent starts ([`composer::holds`]) or its shell
+	/// prepares a native prompt ([`native_prompt::holds`]).
 	fn grid_holds(&mut self, id: u64, input: stencil_termview::Sending<'_>) -> bool {
-		composer::holds(self, id, input)
+		composer::holds(self, id, input) || native_prompt::holds(self, id)
 	}
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
@@ -1822,6 +1829,16 @@ impl TermHost for Tern {
 	}
 
 	fn grid_sending(&mut self, id: u64, input: stencil_termview::Sending<'_>) {
+		native_prompt::sending(self, id);
+		match input {
+			stencil_termview::Sending::Key(stencil_term::Key::Enter, _) => {
+				self.session.submitting(id, b"\r");
+			},
+			stencil_termview::Sending::Text(text) | stencil_termview::Sending::Paste(text) => {
+				self.session.submitting(id, text.as_bytes());
+			},
+			stencil_termview::Sending::Key(..) => {},
+		}
 		summon::sending(self, id, input);
 		composer::send_kept(self, id);
 		composer::sending(self, id, input);

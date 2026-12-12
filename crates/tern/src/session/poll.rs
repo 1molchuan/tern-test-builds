@@ -126,16 +126,6 @@ impl Session {
 						self.prompts.observe(pane.id, &pane.dir.path, None, false);
 					},
 					ShellEvent::BridgeReady(ready) => {
-						let dialect = stencil_term::ShellDialect::parse_name(&ready.shell)
-							.or_else(|| pane.bridge.as_ref().map(|b| b.dialect))
-							.unwrap_or(stencil_term::ShellDialect::Zsh);
-						let mut defs = pane.bridge.as_ref().map_or_default(|b| b.defs.clone());
-						if let Some(aliases) = &ready.aliases {
-							defs.aliases = aliases.clone();
-						}
-						if let Some(wrappers) = &ready.wrappers {
-							defs.wrappers = wrappers.clone();
-						}
 						if !ready.cwd.is_empty() {
 							pane.dir.reported = true;
 							pane.dir.path = PathBuf::from(&ready.cwd);
@@ -144,13 +134,23 @@ impl Session {
 						self
 							.prompts
 							.observe(pane.id, &pane.dir.path, Some(shell_state), true);
-						pane.bridge = Some(BridgeState { dialect, last_ready: ready, defs });
+						pane.bridge.observe(ready);
+						// A Return sent before this prompt submitted nothing.
+						pane.submit = pane.submit.saturating_sub(1);
 						self.out.completions.push(Completing::Moved(pane.id));
 					},
-					ShellEvent::BridgeCompletion(comp) => {
-						self.out.bridge_completions.push((pane.id, comp));
+					// Every window showing the pane sees the line: only the
+					// one whose Return submitted it answers.
+					ShellEvent::BridgeAccept(line) => {
+						if std::mem::take(&mut pane.submit) > 0 {
+							self.out.asks.push((pane.id, line));
+						}
 					},
 					ShellEvent::CommandStarted { cmdline } => {
+						// A question asked before is over with its prompt,
+						// even within this drain ([`crate::view`] ends a
+						// shown Ask on the new generation).
+						self.out.asks.retain(|&(id, _)| id != pane.id);
 						pane.commands.handles.command_started();
 						self.out.completions.push(Completing::Moved(pane.id));
 						self

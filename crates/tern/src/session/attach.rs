@@ -2546,7 +2546,7 @@ impl Session {
 					if let Some(p) = self.pane_mut(tag(pane))
 						&& let Some(values) = daemon.take_prompt(pane)
 					{
-						p.prompt_values = Some((*values).clone());
+						p.prompt_values = Some(values);
 					}
 				},
 				#[cfg(native)]
@@ -3316,6 +3316,7 @@ fn seed(pane: &mut Pane) {
 		pane.signals.progress = screen.progress();
 		pane.commands.reports |= pane.signals.progress.is_some() || !screen.status().is_empty();
 	}
+	pane.seed_bridge();
 }
 
 /// Redials this machine's daemon on a worker, from [`REDIAL_FIRST`] apart

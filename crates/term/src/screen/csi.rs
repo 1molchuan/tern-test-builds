@@ -18,7 +18,7 @@ impl Screen {
 			0x07 => self.events.push(Event::Bell),
 			0x08 => self.cursor_back(1, true),
 			0x09 => self.control_tab(),
-			0x0a..=0x0c => self.linefeed(),
+			0x0a..=0x0c => self.written_linefeed(),
 			0x0d => {
 				self.cursor.col = 0;
 				self.cursor.wrap_pending = false;
@@ -39,7 +39,7 @@ impl Screen {
 			// NEL: CR + LF.
 			([], b'E') => {
 				self.cursor.col = 0;
-				self.linefeed();
+				self.written_linefeed();
 			},
 			// HTS.
 			([], b'H') => self.set_tab_stop(),

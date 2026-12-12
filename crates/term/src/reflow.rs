@@ -171,6 +171,9 @@ impl<'a, O: Output> Reflow<'a, O> {
 		if newline {
 			// Filled cell by cell from here: room for a whole row at once.
 			rewrap.row = Line::from_cells(Vec::with_capacity(cols));
+			if matches!(source.prompt_frame(), crate::cell::PromptFrame::Input) {
+				rewrap.row.set_prompt_frame(crate::cell::PromptFrame::Input);
+			}
 		}
 		let mut src = 0;
 		while src < x_limit {
@@ -266,12 +269,14 @@ pub(crate) fn content_end<'l>(
 	end
 }
 
-/// Whether `line` holds content: a cell with a character or a surface anchor.
+/// Whether `line` holds content: text, a surface anchor or a native frame.
 /// A row of colored blanks is empty (only characters count, whatever the
 /// background).
 #[must_use]
 pub(crate) fn has_content(line: &Line) -> bool {
-	line.surface.is_some() || line.cells().iter().any(|cell| !cell.is_blank())
+	line.surface.is_some()
+		|| !matches!(line.prompt_frame(), crate::cell::PromptFrame::None)
+		|| line.cells().iter().any(|cell| !cell.is_blank())
 }
 
 /// The number of leading rows of `lines` that hold content ([`has_content`]):

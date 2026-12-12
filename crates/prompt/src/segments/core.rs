@@ -810,7 +810,7 @@ pub(crate) static RUST_VERSION: Core = Core {
 /// What a tool's version depends on for the project whose manifest is
 /// `manifest`: the manifest, the project's own `pickers`, the version
 /// managers' files, and the program's directory (a manager relinking it).
-fn deps(cx: &Cx<'_>, manifest: &Path, pickers: &[&str]) -> Vec<PathBuf> {
+pub(super) fn deps(cx: &Cx<'_>, manifest: &Path, pickers: &[&str]) -> Vec<PathBuf> {
 	let mut deps = vec![manifest.to_path_buf()];
 	if let Some(project) = manifest.parent() {
 		deps.extend(pickers.iter().chain(&PICKERS).map(|p| project.join(p)));

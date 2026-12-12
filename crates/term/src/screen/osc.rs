@@ -5,13 +5,17 @@
 //! modules. Replies are framed with the terminator of the request that caused
 //! them ([`frame_reply`]) and queued in `Screen::replies`.
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 
 use stencil_encoding::{base64::decode_python, percent};
 
-use super::{Screen, ShellInput};
+use super::{Charset, EditorRows, Screen, ShellInput};
 use crate::{
-	cell::Prompt,
+	PromptBar, PromptPart,
+	cell::{Cell, Color, Pen, Prompt, PromptFrame, Style},
 	clipboard::ClipboardAction,
 	dnd::DndAction,
 	events::Event,
@@ -21,6 +25,45 @@ use crate::{
 	status::{self, Records},
 	transfer::TransferAction,
 };
+
+/// The rows the typed line `cmdline` takes when committed under a header
+/// on a `cols`-wide screen after the input row's `prefix` frame cells,
+/// wrapping as printing does.
+fn committed_rows(cmdline: &str, cols: usize, prefix: usize) -> usize {
+	let (mut rows, mut col) = (1, prefix);
+	let mut chars = cmdline.chars().peekable();
+	while let Some(ch) = chars.next() {
+		let width = match ch {
+			'\n' => {
+				rows += 1;
+				col = 0;
+				continue;
+			},
+			'\r' if chars.peek() == Some(&'\n') => continue,
+			'\t' => {
+				col = (col / 8 + 1).saturating_mul(8).min(cols - 1).max(col);
+				continue;
+			},
+			ch if ch.is_control() => 1,
+			ch => usize::from(crate::width::char_width(ch)),
+		};
+		if col + width > cols {
+			rows += 1;
+			col = 0;
+		}
+		col += width;
+	}
+	rows
+}
+
+fn chevron() -> Cell {
+	let pen = Pen { fg: Color::Indexed(112), ..Pen::default() };
+	Cell::text('❯', Style::new(&pen), 0)
+}
+
+pub(super) fn frame_pen() -> Pen {
+	Pen { fg: Color::Indexed(8), ..Pen::default() }
+}
 
 /// The per-prompt options of kitty's shell integration (`OSC 133;A`); a
 /// `pub(super)` getter lets the resize code consult them.
@@ -34,6 +77,9 @@ pub(crate) struct PromptSettings {
 	pub(crate) supports_click_events: bool,
 	/// Whether those click events use coordinates relative to the prompt.
 	pub(crate) relative_click_events: bool,
+	/// Whether the shell prints the native prompt's header row itself
+	/// (`tern_header=1`, Tern's own option).
+	pub(crate) shell_header_row:      bool,
 }
 
 /// The `redraws_prompts` value a fresh prompt starts with, as in kitty.
@@ -42,6 +88,7 @@ const PROMPT_REDRAWS_DEFAULT: PromptSettings = PromptSettings {
 	uses_special_keys:     false,
 	supports_click_events: false,
 	relative_click_events: false,
+	shell_header_row:      false,
 };
 
 impl Screen {
@@ -178,18 +225,133 @@ impl Screen {
 		self.shell.command_running
 	}
 
-	/// Whether a 3-opcode shell bridge (`tbr;r;`) has announced itself on this
-	/// screen.
+	/// Claims keyboard input for an integrated login shell (any name
+	/// [`crate::ShellDialect::parse_name`] knows) before it can echo a partial
+	/// line into the PTY. The first ready report still owns execution.
+	pub fn begin_shell_startup(&mut self, shell: &str) {
+		if let Some(shell) = crate::ShellDialect::parse_name(shell) {
+			self.shell_starting(shell);
+		}
+	}
+
+	/// The shell announced its startup files load (`tbr;s;<shell>`).
+	pub(super) fn shell_starting(&mut self, shell: crate::ShellDialect) {
+		if self.shell.bridge_active || self.shell.command_running {
+			return;
+		}
+		self.shell.bridge_starting = Some(shell);
+		self.touch();
+	}
+
+	/// While startup files load, an empty screen can show a local editor.
+	/// Never cover output from those files or signal readiness to automation.
+	#[must_use]
+	pub fn bridge_starting(&self) -> Option<crate::ShellDialect> {
+		let shell = self.shell.bridge_starting?;
+		if self.alt_screen() || self.shell.command_running || self.rows < 2
+			|| self.cursor.col != 0 || self.cursor.row != 0 || self.scroll.offset != 0
+			|| self.used_rows() > 1
+			// zsh's PROMPT_SP erases its marker by printing spaces and CR.
+			|| self.grid[0].cells().iter().any(|c| !c.is_blank() && c.ch() != ' ')
+		{
+			return None;
+		}
+		Some(shell)
+	}
+
+	/// Whether the shell runs the native prompt (from its first `tbr;r;`
+	/// until `tbr;q`).
 	#[must_use]
 	pub const fn bridge_active(&self) -> bool {
 		self.shell.bridge_active
 	}
 
-	/// Whether the bridged shell is currently idle at its read loop waiting
-	/// for a bridge frame (set on `tbr;r;`, cleared on `OSC 133;C`).
+	/// Whether the shell's own line editor reads keys under a native header
+	/// (from the prompt's `OSC 133;B` until its `OSC 133;C` or the next
+	/// prompt).
 	#[must_use]
 	pub const fn bridge_ready(&self) -> bool {
-		self.shell.bridge_ready
+		self.shell.bridge_editing
+	}
+
+	/// The shell reported its next prompt (`tbr;r`) and its editor has not
+	/// drawn it yet (`OSC 133;B`). Keys typed now would echo before the
+	/// prompt; hold them until it is ready. Nothing else holds keys: a
+	/// program's own prompt marks (a nested shell, ssh to an integrated
+	/// host) and hooks reading input before the report never do.
+	#[must_use]
+	pub const fn bridge_pending(&self) -> bool {
+		self.bridge_active()
+			&& !self.alt_screen()
+			&& (self.shell.bridge_next.is_some()
+				|| (self.shell.bridge_prompt.is_some() && !self.bridge_ready()))
+	}
+
+	/// The last ready report (`tbr;r`), without its alias and wrapper
+	/// tables: the status, pipeline statuses, duration, jobs, directory and
+	/// shell of the previous command. Snapshots keep it, so a restored or
+	/// attached screen shows what the live one does before the next report.
+	#[must_use]
+	pub const fn last_bridge_report(&self) -> Option<&crate::BridgeReady> {
+		self.shell.bridge_report.as_ref()
+	}
+
+	/// The shell is at its own prompt, from its ready report until the
+	/// prompt's command starts (`OSC 133;C`): the only time its editor
+	/// waits for an answer to an accepted line (nushell replays a line
+	/// typed ahead from its prompt hook, before the prompt is drawn).
+	/// Programs print only after `C`.
+	const fn bridge_at_prompt(&self) -> bool {
+		!self.alt_screen() && (self.shell.bridge_next.is_some() || self.shell.bridge_prompt.is_some())
+	}
+
+	/// The header of the prompt being edited, or of the one a ready report
+	/// announced. Submitted headers belong to their rows.
+	#[must_use]
+	pub fn prompt_bar(&self) -> Option<&PromptBar> {
+		self
+			.shell
+			.bridge_prompt
+			.as_deref()
+			.or_else(|| self.shell.bridge_next.as_ref().map(|(_, bar)| &**bar))
+	}
+
+	/// Replaces the current prompt's segments without moving the editor, or
+	/// changing earlier prompts when a delayed update arrives during output.
+	pub fn set_prompt_bar(&mut self, bar: PromptBar) {
+		if self.alt_screen() {
+			return;
+		}
+		if let Some((_, next)) = &mut self.shell.bridge_next
+			&& **next != bar
+		{
+			*next = Arc::new(bar.clone());
+		}
+		let Some(active) = &self.shell.bridge_prompt else {
+			return;
+		};
+		if **active == bar {
+			return;
+		}
+		let bar = Arc::new(bar);
+		let header = if let Some(row) = self.bridge_header_row() {
+			self.grid.get_mut(row)
+		} else {
+			// A one-row pane has already scrolled its header into history.
+			self
+				.scroll
+				.history
+				.len()
+				.checked_sub(1)
+				.and_then(|i| self.scroll.history.get_mut(i))
+		};
+		if let Some(line) = header
+			&& matches!(line.prompt_frame(), PromptFrame::Header(_))
+		{
+			line.set_prompt_frame(PromptFrame::Header(bar.clone()));
+		}
+		self.shell.bridge_prompt = Some(bar);
+		self.touch();
 	}
 
 	/// Whether the running command (since its `OSC 133;C`; the pane's
@@ -428,6 +590,7 @@ impl Screen {
 			.grid
 			.get(self.cursor.row)
 			.is_some_and(|line| matches!(line.prompt, Prompt::Start | Prompt::Secondary))
+			|| (self.bridge_ready() && !self.alt_screen())
 	}
 
 	/// OSC 22: the mouse pointer shape. `payload` is what follows `22;`
@@ -505,6 +668,434 @@ impl Screen {
 		}
 	}
 
+	/// The live header's row in the grid, independent of cursor motion by a
+	/// line editor.
+	pub(super) fn bridge_header_row(&self) -> Option<usize> {
+		let active = self.shell.bridge_prompt.as_ref()?;
+		let is_header = |line: &crate::cell::Line| matches!(line.prompt_frame(), PromptFrame::Header(bar) if Arc::ptr_eq(active, bar));
+		if let Some(row) = self
+			.shell
+			.bridge_header
+			.and_then(|abs| usize::try_from(abs.checked_sub(self.scroll.pushed)?).ok())
+			.filter(|&row| row < self.rows && is_header(&self.grid[row]))
+		{
+			return Some(row);
+		}
+		if let Some(row) = self.cursor.row.checked_sub(1)
+			&& is_header(&self.grid[row])
+		{
+			return Some(row);
+		}
+		self.grid.iter().rposition(is_header)
+	}
+
+	/// The live header's absolute row, in the grid or scrolled into the
+	/// history by a long line or a hook's output.
+	fn bridge_header_abs(&self) -> Option<u64> {
+		let active = self.shell.bridge_prompt.as_ref()?;
+		self
+			.shell
+			.bridge_header
+			.filter(|&abs| {
+				self.line_at_abs(abs).is_some_and(
+					|line| matches!(line.prompt_frame(), PromptFrame::Header(bar) if Arc::ptr_eq(active, bar)),
+				)
+			})
+			.or_else(|| {
+				self
+					.bridge_header_row()
+					.map(|row| self.scroll.pushed + row as u64)
+			})
+	}
+
+	/// A primary prompt ends the previous program even without a `133;D`.
+	fn start_prompt(&mut self, status: i32) {
+		// Finishing an unwrapped capture and releasing a surface anchor
+		// can move the cursor; both precede placement of the prompt.
+		self.lens_finish(status);
+		self.finish_command(status);
+		self.change_status(Records::prompt);
+		self.discard_surfaces();
+		self.scroll.reached = 0;
+	}
+
+	/// Retire the last frame only when its replacement is ready. The
+	/// header's row becomes the separator between commands, so output,
+	/// selections and surface anchors keep their absolute line numbers.
+	fn compact_bridge_prompt(&mut self) {
+		let is_header =
+			|line: &crate::cell::Line| matches!(line.prompt_frame(), PromptFrame::Header(_));
+		let Some(header) = self
+			.shell
+			.bridge_header
+			.take()
+			.filter(|&abs| self.line_at_abs(abs).is_some_and(is_header))
+			.or_else(|| {
+				self
+					.grid
+					.iter()
+					.rposition(is_header)
+					.map(|row| self.scroll.pushed + row as u64)
+			})
+			.or_else(|| self.shell.command_marks.entries.back().map(|&(abs, _)| abs))
+		else {
+			return;
+		};
+		self.retire_frame(header);
+	}
+
+	/// Retires the frame whose header is on row `header` (absolute): the
+	/// header's row loses its mark and its input row its frame, the painted
+	/// `╰─` turning into a chevron. Cells the shell printed stay as they are.
+	fn retire_frame(&mut self, header: u64) {
+		let Some(line) = self.line_at_abs_mut(header) else {
+			return;
+		};
+		if !matches!(line.prompt_frame(), PromptFrame::Header(_)) {
+			return;
+		}
+		line.set_prompt_frame(PromptFrame::None);
+		if let Some(input) = self.line_at_abs_mut(header + 1)
+			&& matches!(input.prompt_frame(), PromptFrame::Input)
+		{
+			input.set_prompt_frame(PromptFrame::None);
+			let style = Style::new(&frame_pen());
+			if input.cells().first() == Some(&Cell::text('╰', style, 0)) {
+				input.set(0, chevron());
+				if input.cells().get(1) == Some(&Cell::text('─', style, 0)) {
+					input.set(1, Cell::BLANK);
+				}
+			}
+		}
+	}
+
+	/// A ready report announces the shell's next prompt
+	/// ([`Screen::bridge_frame`] draws it). A blank line keeps the segments
+	/// of the prompt it leaves; otherwise the directory stands in until the
+	/// host renders the segments. Commands a program's own marks started
+	/// inside the last one are over: the shell is back.
+	pub(super) fn take_bridge_report(&mut self, ready: &crate::BridgeReady) {
+		self.shell.bridge_active = true;
+		self.shell.bridge_nested = 0;
+		if let Some(shell) = crate::ShellDialect::parse_name(&ready.shell) {
+			self.shell.bridge_shell = shell;
+		}
+		self.shell.bridge_report = Some(crate::BridgeReady {
+			v:           ready.v,
+			shell:       ready.shell.clone(),
+			cwd:         ready.cwd.clone(),
+			status:      ready.status,
+			pipestatus:  ready.pipestatus.clone(),
+			duration_ms: ready.duration_ms,
+			jobs:        ready.jobs,
+			uid:         ready.uid,
+			env:         ready.env.clone(),
+			aliases:     None,
+			wrappers:    None,
+		});
+		// Each table comes when it changed; an empty one clears it.
+		if let Some(aliases) = &ready.aliases {
+			self.shell.bridge_defs.aliases.clone_from(aliases);
+		}
+		if let Some(wrappers) = &ready.wrappers {
+			self.shell.bridge_defs.wrappers.clone_from(wrappers);
+		}
+		self.shell.bridge_ext_diff = ready
+			.env
+			.get("GIT_EXTERNAL_DIFF")
+			.is_some_and(|diff| !diff.is_empty());
+		self.announce_bridge_prompt(ready.status, &ready.cwd);
+	}
+
+	/// The next prompt's frame waits for its `OSC 133;A`: the header shown
+	/// (a blank line's) or the directory `cwd` standing in for the segments.
+	pub(super) fn announce_bridge_prompt(&mut self, status: i32, cwd: &str) {
+		let bar = self.shell.bridge_prompt.clone().unwrap_or_else(|| {
+			let dir = cwd
+				.rsplit(['/', '\\'])
+				.find(|s| !s.is_empty())
+				.unwrap_or("/");
+			let mut text = format!(" {dir} ");
+			text.retain(|c| !c.is_control());
+			Arc::new(PromptBar {
+				left:  vec![PromptPart {
+					text,
+					pen: Pen { fg: Color::Indexed(15), bg: Color::Indexed(4), ..Pen::default() },
+				}],
+				right: Vec::new(),
+			})
+		});
+		self.shell.bridge_next = Some((status, bar));
+	}
+
+	/// How accepted lines run when this screen's terminal owns the
+	/// pseudoterminal: the agent CLIs that open as chats and ssh routing
+	/// ([`crate::bridge::answer`]). Lens hints and agent chats follow the
+	/// surface env as it is when a line is accepted
+	/// ([`Screen::set_surface_env`]: `lenses`, `enabled`), and
+	/// `--no-ext-diff` the shell's `GIT_EXTERNAL_DIFF`, whatever `options`
+	/// say. Without options, lines run as typed. Mirrors answer nothing:
+	/// their replies never reach the shell.
+	pub fn set_command_options(&mut self, options: crate::command::ResolveOptions) {
+		self.shell.bridge_options = Some(Arc::new(options));
+	}
+
+	/// The editor accepted `line` (`tbr;x`) and reads one answer frame. Only
+	/// the shell at its own prompt gets one: anything printing an accept
+	/// after the prompt's command started (a program's output) gets none.
+	/// Until then every accept is answered: a kept line is edited on, and
+	/// a line the editor continues (fish goes on with a trailing `\` after
+	/// a run answer) is accepted again whole. Each shell checks that the
+	/// frame it reads answers the line it sent.
+	pub(super) fn bridge_accept(&mut self, line: String) {
+		if !self.bridge_at_prompt() {
+			tracing::debug!(bytes = line.len(), "bridge accept outside the editor's prompt");
+			return;
+		}
+		let frame = self.bridge_answer(&line);
+		// The editor finishes its line from where its cursor is.
+		self.shell.bridge_line_rows =
+			Some(EditorRows { low: self.scroll.pushed + self.cursor.row as u64, end: None });
+		self.replies.extend_from_slice(&frame);
+		self.events.push(Event::BridgeAccept(line));
+	}
+
+	/// The frame answering an accepted `line`.
+	fn bridge_answer(&self, line: &str) -> Vec<u8> {
+		let env = self.tsp.surfaces.env;
+		let (lenses, no_tsp, ext_diff) = (env.lenses, !env.enabled, self.shell.bridge_ext_diff);
+		let adjusted;
+		let options = match &self.shell.bridge_options {
+			Some(options)
+				if (options.lenses, options.no_tsp, options.git_external_diff)
+					== (lenses, no_tsp, ext_diff) =>
+			{
+				&**options
+			},
+			other => {
+				adjusted = crate::command::ResolveOptions {
+					lenses,
+					no_tsp,
+					git_external_diff: ext_diff,
+					..other.as_deref().cloned().unwrap_or_default()
+				};
+				&adjusted
+			},
+		};
+		let mut frame =
+			crate::bridge::answer(self.shell.bridge_shell, line, &self.shell.bridge_defs, options);
+		self.end_frame_for_console(self.shell.bridge_shell, &mut frame);
+		frame
+	}
+
+	/// The frame that has the shell leave the native prompt for its own
+	/// (`\x1eE\n`), ended as this shell's editor reads frames. Send it only
+	/// while the editor reads keys ([`Screen::bridge_ready`]).
+	#[must_use]
+	pub fn bridge_leave_frame(&self) -> Vec<u8> {
+		self.leave_frame(self.shell.bridge_shell)
+	}
+
+	fn leave_frame(&self, shell: crate::ShellDialect) -> Vec<u8> {
+		let mut frame = vec![crate::bridge::FRAME_PREFIX, b'E', b'\n'];
+		self.end_frame_for_console(shell, &mut frame);
+		frame
+	}
+
+	/// A shell an older Tern set up reported a prompt in another protocol
+	/// version (it outlived an update) and waits for a frame: the leave
+	/// frame, which every version reads, sends it back to its own prompt.
+	pub(super) fn bridge_legacy(&mut self, shell: Option<crate::ShellDialect>) {
+		let frame = self.leave_frame(shell.unwrap_or(self.shell.bridge_shell));
+		self.replies.extend_from_slice(&frame);
+	}
+
+	/// Behind a `ConPTY` a nushell frame ends with RS CR: the console host
+	/// turns an LF into Ctrl+Enter, which nushell's `term query` never reads
+	/// as text, and a CR alone is what Enter types ahead. The other shells
+	/// read keys, Ctrl+Enter's LF included.
+	fn end_frame_for_console(&self, shell: crate::ShellDialect, frame: &mut Vec<u8>) {
+		if self.behind_conpty() && shell == crate::ShellDialect::Nu && frame.last() == Some(&b'\n') {
+			frame.pop();
+			frame.extend_from_slice(&[crate::bridge::FRAME_PREFIX, b'\r']);
+		}
+	}
+
+	/// A native prompt's `OSC 133;A;tern_header=1`: the shell prints the
+	/// header's row itself, and the header marks the row the prompt starts
+	/// on; the cursor stays and no row is added, removed or reused, so a
+	/// console host keeping its own copy of the screen (`ConPTY`) addresses
+	/// the same rows. After a ready report it begins a frame: the last one
+	/// compacts (its header's row becomes the separator, its input row a
+	/// chevron; a blank line's keeps both rows). Without a report the editor
+	/// redraws its prompt (a reset, a resize, a clear, a menu) and the mark
+	/// moves to the row it starts on. The shell's prompt draws the input row
+	/// below.
+	///
+	/// A redraw never stops the editor reading keys: only a new prompt does,
+	/// until its `OSC 133;B`.
+	pub(super) fn bridge_frame(&mut self) {
+		self.shell.bridge_starting = None;
+		if let Some((status, bar)) = self.shell.bridge_next.take() {
+			self.shell.bridge_editing = false;
+			self.shell.bridge_line_rows = None;
+			self.start_prompt(status);
+			self.compact_bridge_prompt();
+			self.shell.bridge_prompt = Some(bar);
+		}
+		self.mark_bridge_header();
+	}
+
+	/// Marks the cursor's row as the active header without moving the
+	/// cursor (the shell breaks the row itself). A redraw elsewhere (bash
+	/// below its own completion list) retires the frame it leaves, wherever
+	/// that scrolled, as a compacted one: its header's row loses the mark,
+	/// its input row the frame, and the painted `╰─` turns into a chevron.
+	fn mark_bridge_header(&mut self) {
+		let Some(bar) = self.shell.bridge_prompt.clone() else {
+			return;
+		};
+		let row = self.cursor.row;
+		let abs = self.scroll.pushed + row as u64;
+		let shows = |line: &crate::cell::Line| matches!(line.prompt_frame(), PromptFrame::Header(shown) if Arc::ptr_eq(shown, &bar));
+		if let Some(old) = self.shell.bridge_header.filter(|&old| old != abs)
+			&& self.line_at_abs(old).is_some_and(shows)
+		{
+			self.retire_frame(old);
+		}
+		for other in (0..self.rows).filter(|&other| other != row) {
+			if shows(&self.grid[other]) {
+				self.retire_frame(self.scroll.pushed + other as u64);
+			}
+		}
+		// The header's row starts a line of its own, whatever wrapped into
+		// it (bash ends an open line with `$COLUMNS` spaces, which wrap from
+		// column 0 while it has not heard of a narrower size): a rewrap that
+		// joined it to the row above would take the frame off its row.
+		if let Some(above) = abs.checked_sub(1).and_then(|abs| self.line_at_abs_mut(abs)) {
+			above.wrapped = false;
+		}
+		let line = &mut self.grid[row];
+		line.reset(self.cols);
+		line.prompt = Prompt::Start;
+		line.set_prompt_frame(PromptFrame::Header(bar));
+		self.shell.bridge_header = Some(abs);
+		self.shell.prompt_redraw = false;
+	}
+
+	pub(super) fn draw_bridge_prefix(&mut self) {
+		let line = &mut self.grid[self.cursor.row];
+		line.reset(self.cols);
+		line.set_prompt_frame(PromptFrame::Input);
+		let style = Style::new(&frame_pen());
+		let width = (self.cols - 1).min(3);
+		for (col, ch) in "╰─ ".chars().take(width).enumerate() {
+			line.set(col, Cell::text(ch, style, 0));
+		}
+		self.cursor.col = width;
+		self.cursor.wrap_pending = false;
+		self.shell.prompt_input = Some((1, width));
+	}
+
+	/// The shell left the native prompt (`tbr;q`). The header's row stays,
+	/// as the shell printed it; the input row loses its frame (some shells
+	/// print their own prompt below it, not over it).
+	pub(super) fn bridge_quit(&mut self) {
+		let header = self.bridge_header_row();
+		self.shell.bridge_active = false;
+		self.shell.bridge_next = None;
+		self.shell.bridge_prompt = None;
+		self.shell.bridge_editing = false;
+		self.shell.bridge_starting = None;
+		self.shell.bridge_header = None;
+		self.shell.bridge_line_rows = None;
+		self.shell.bridge_nested = 0;
+		let Some(header) = header else {
+			return;
+		};
+		self.grid[header].set_prompt_frame(PromptFrame::None);
+		if let Some(line) = self.grid.get_mut(header + 1)
+			&& matches!(line.prompt_frame(), PromptFrame::Input)
+		{
+			line.set_prompt_frame(PromptFrame::None);
+			let style = Style::new(&frame_pen());
+			for (col, ch) in ['╰', '─'].into_iter().enumerate() {
+				if line.cells().get(col) == Some(&Cell::text(ch, style, 0)) {
+					line.set(col, Cell::BLANK);
+				}
+			}
+		}
+	}
+
+	/// The command `cmdline` started: what was typed replaces the editor's
+	/// own drawing of it (highlighted, with a suggestion, or rewritten to
+	/// what Tern ran) on the rows from `input` the editor drew it on
+	/// ([`EditorRows`]), when it fits them. Rows below them hold what hooks
+	/// printed before the command started, and keep it; the cursor stays
+	/// where the editor (or the hooks) left it.
+	fn commit_bridge_line(&mut self, input: u64, rows: EditorRows, cmdline: &str) {
+		let pushed = self.scroll.pushed;
+		let Some(first) = input
+			.checked_sub(pushed)
+			.and_then(|row| usize::try_from(row).ok())
+			.filter(|&row| row < self.rows)
+		else {
+			return;
+		};
+		let at = pushed + self.cursor.row as u64;
+		let end = rows.end.unwrap_or_else(|| rows.low.max(at)).max(input);
+		let last = usize::try_from(end - pushed).map_or(self.rows - 1, |row| row.min(self.rows - 1));
+		let prefix = (self.cols - 1).min(3);
+		if committed_rows(cmdline, self.cols, prefix) > last + 1 - first {
+			return;
+		}
+		let cursor = (self.cursor.row, self.cursor.col, self.cursor.wrap_pending);
+		self.cursor.row = first;
+		self.cursor.col = 0;
+		self.cursor.wrap_pending = false;
+		self.erase_rows(first, last + 1);
+		self.draw_bridge_prefix();
+		// The editor's rows bound the line even where the estimate is off.
+		let margins = (self.vt.top, self.vt.bottom);
+		(self.vt.top, self.vt.bottom) = (first, last);
+		self.commit_bridge_input(cmdline);
+		(self.vt.top, self.vt.bottom) = margins;
+		(self.cursor.row, self.cursor.col, self.cursor.wrap_pending) = cursor;
+	}
+
+	/// The bridge turned the tty's echo off. Paint the submitted spelling
+	/// as text, never as VT input. Only line breaks and tabs move the cursor.
+	fn commit_bridge_input(&mut self, cmdline: &str) {
+		let style = std::mem::replace(&mut self.cursor.style, Style::DEFAULT);
+		let link = std::mem::take(&mut self.vt.active_link);
+		let charset = std::mem::replace(&mut self.vt.charsets[self.vt.shift], Charset::Ascii);
+		let wrap = std::mem::replace(&mut self.modes.autowrap, true);
+		let mut start = 0;
+		for (i, ch) in cmdline.match_indices(char::is_control) {
+			if start < i {
+				self.print_text(&cmdline[start..i], false);
+			}
+			start = i + ch.len();
+			match ch {
+				"\n" => {
+					self.cursor.col = 0;
+					self.cursor.wrap_pending = false;
+					self.index();
+				},
+				"\r" if cmdline[start..].starts_with('\n') => {},
+				"\t" => self.control_tab(),
+				_ => self.print_text("�", false),
+			}
+		}
+		if start < cmdline.len() {
+			self.print_text(&cmdline[start..], false);
+		}
+		self.modes.autowrap = wrap;
+		self.vt.charsets[self.vt.shift] = charset;
+		self.vt.active_link = link;
+		self.cursor.style = style;
+	}
+
 	/// OSC 133: shell integration marks. The marks and their options are
 	/// ASCII and matched as bytes; only a command line is decoded as text.
 	fn shell_mark(&mut self, payload: &[u8]) {
@@ -521,32 +1112,56 @@ impl Screen {
 		let params = rest.strip_prefix(b";");
 		match mark {
 			b'A' => {
-				self.shell.prompt_input = None;
 				// The shell starts (or continues) a prompt; the options of the
 				// previous prompt are forgotten.
 				self.shell.prompt_settings = PROMPT_REDRAWS_DEFAULT;
 				let mut kind = Prompt::Start;
 				parse_prompt_mark(rest, &mut kind, &mut self.shell.prompt_settings);
-				if kind == Prompt::Start {
-					// A capture the shell never ended with `D` ends here,
-					// before the prompt's row is marked (an unwrapped one
-					// moves the cursor).
-					self.lens_finish(0);
-					// The previous command's output ended here.
-					self.finish_command(0);
-					// The program that reported is gone.
-					self.change_status(Records::prompt);
-					// The shell prints a prompt, so a surface's program is
-					// gone; giving its anchor back can move the cursor too.
-					self.discard_surfaces();
-					// Rows below the prompt the last program's cursor left
-					// are no longer in use.
-					self.scroll.reached = 0;
+				// Under the native prompt the header marks the prompt's
+				// start; continuation prompts stay within its input. A
+				// prompt without `tern_header=1`, or with neither a report
+				// announcing it nor a frame on screen, is a program's own (a
+				// nested shell): marked as a raw one, it ends nothing of the
+				// native prompt's.
+				if self.shell.bridge_active
+					&& !self.alt_screen()
+					&& self.shell.prompt_settings.shell_header_row
+					&& (self.shell.bridge_next.is_some() || self.shell.bridge_prompt.is_some())
+				{
+					if kind == Prompt::Start {
+						self.shell.prompt_input = None;
+						self.bridge_frame();
+					}
+					return;
+				}
+				self.shell.prompt_input = None;
+				if kind == Prompt::Start && !self.shell.bridge_active {
+					self.start_prompt(0);
 				}
 				self.grid[self.cursor.row].prompt = kind;
 			},
 			b'B' => {
-				self.shell.bridge_ready = false;
+				self.shell.bridge_starting = None;
+				if self.shell.bridge_prompt.is_some() && !self.alt_screen() {
+					self.shell.bridge_editing = true;
+					self.shell.bridge_line_rows =
+						Some(EditorRows { low: self.scroll.pushed + self.cursor.row as u64, end: None });
+					if let Some(row) = self.bridge_header_row().map(|row| row + 1)
+						&& row < self.rows
+					{
+						self.grid[row].set_prompt_frame(PromptFrame::Input);
+						// A row the shell broke into may hold an older mark.
+						// Its frame's glyphs are painted here: the shell
+						// leaves their cells blank, since Windows consoles
+						// write what their code page lacks as `?`.
+						self.grid[row].prompt = Prompt::None;
+						if self.cols > 3 {
+							let style = Style::new(&frame_pen());
+							self.grid[row].set(0, Cell::text('╰', style, 0));
+							self.grid[row].set(1, Cell::text('─', style, 0));
+						}
+					}
+				}
 				self.shell.prompt_redraw = false;
 				self.shell.prompt_input = self
 					.prompt_row()
@@ -564,17 +1179,16 @@ impl Screen {
 					});
 			},
 			b'C' => {
-				self.shell.bridge_ready = false;
-				self.shell.prompt_input = None;
-				self.shell.prompt_redraw = false;
-				// Attach a running command mark to the prompt's first row (or
-				// the command row if no prompt start is on the grid).
-				let mark_row = self.prompt_start_row().unwrap_or(self.cursor.row);
-				self.grid[mark_row].set_command_mark(Some(crate::cell::CommandMark::default()));
-				self.shell.command_mark_row = Some(self.scroll.pushed + mark_row as u64);
-				self.shell.command_started_at = Some(web_time::Instant::now());
-				self.grid[self.cursor.row].prompt = Prompt::Output;
-				self.shell.command_row = Some(self.scroll.pushed + self.cursor.row as u64);
+				// A program's own shell integration inside the native
+				// prompt's command (a nested shell) starts commands of its
+				// own: their ends are not this command's.
+				if self.shell.bridge_active
+					&& self.shell.command_running
+					&& self.shell.bridge_prompt.is_none()
+				{
+					self.shell.bridge_nested += 1;
+					return;
+				}
 				// Everything after `C;` starts with `cmdline=` or
 				// `cmdline_url=`.
 				let (cmdline, expanded) = params
@@ -583,6 +1197,37 @@ impl Screen {
 						|| (String::new(), None),
 						|params| command_lines(&String::from_utf8_lossy(params)),
 					);
+				// Remember the absolute prompt row before a multiline command
+				// can scroll it away. Output, marks and the lens begin only
+				// after the bridge has committed the submitted command.
+				let mark_row = if self.shell.bridge_prompt.is_some() && !self.alt_screen() {
+					// The header's row, also after a long line or a hook's
+					// output scrolled it into the history.
+					let header = self.bridge_header_abs();
+					let mark = header.unwrap_or_else(|| {
+						self.scroll.pushed + self.prompt_start_row().unwrap_or(self.cursor.row) as u64
+					});
+					self.shell.bridge_prompt = None;
+					self.shell.bridge_editing = false;
+					let rows = self.shell.bridge_line_rows.take();
+					if let Some(header) = header
+						&& !cmdline.is_empty()
+					{
+						let input = header + 1;
+						let rows = rows.unwrap_or(EditorRows { low: input, end: None });
+						self.commit_bridge_line(input, rows, &cmdline);
+					}
+					mark
+				} else {
+					self.scroll.pushed + self.prompt_start_row().unwrap_or(self.cursor.row) as u64
+				};
+				self.shell.prompt_input = None;
+				self.shell.prompt_redraw = false;
+				self.set_command_mark_at(mark_row, crate::cell::CommandMark::default());
+				self.shell.command_mark_row = Some(mark_row);
+				self.shell.command_started_at = Some(web_time::Instant::now());
+				self.grid[self.cursor.row].prompt = Prompt::Output;
+				self.shell.command_row = Some(self.scroll.pushed + self.cursor.row as u64);
 				tracing::debug!("shell command started");
 				self.shell.command_running = true;
 				self.shell.command_drew = false;
@@ -595,6 +1240,10 @@ impl Screen {
 				self.events.push(Event::CommandStarted { cmdline });
 			},
 			b'D' => {
+				if self.shell.bridge_nested > 0 {
+					self.shell.bridge_nested -= 1;
+					return;
+				}
 				self.shell.prompt_input = None;
 				let status = params
 					.and_then(|params| std::str::from_utf8(params).ok())
@@ -861,6 +1510,7 @@ fn parse_prompt_mark(options: &[u8], kind: &mut Prompt, settings: &mut PromptSet
 		match token {
 			b"k=s" => *kind = Prompt::Secondary,
 			b"redraw=0" => settings.redraws_prompts = false,
+			b"tern_header=1" => settings.shell_header_row = true,
 			b"special_key=1" => settings.uses_special_keys = true,
 			b"click_events=1" => {
 				settings.supports_click_events = true;

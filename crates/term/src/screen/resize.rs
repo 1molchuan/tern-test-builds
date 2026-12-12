@@ -61,6 +61,13 @@ impl Screen {
 			if let Some(row) = &mut self.shell.command_mark_row {
 				*row = row.wrapping_add_signed(delta);
 			}
+			if let Some(row) = &mut self.shell.bridge_header {
+				*row = row.wrapping_add_signed(delta);
+			}
+			if let Some(rows) = &mut self.shell.bridge_line_rows {
+				rows.low = rows.low.wrapping_add_signed(delta);
+				rows.end = rows.end.map(|end| end.wrapping_add_signed(delta));
+			}
 			self.selection = SelectionState::None;
 		}
 		self.renumber(0);
@@ -388,6 +395,16 @@ impl Screen {
 				*row = line;
 			}
 		}
+		// A rewrap renumbers the rows: the native prompt's header is found
+		// again where the grid shows it, and the editor redraws its line.
+		if cols != old_cols {
+			self.shell.bridge_line_rows = None;
+			self.shell.bridge_header = self
+				.grid
+				.iter()
+				.rposition(|line| matches!(line.prompt_frame(), crate::cell::PromptFrame::Header(_)))
+				.map(|row| self.scroll.pushed + row as u64);
+		}
 	}
 
 	/// Takes the rows of the prompt the cursor is on out of the grid, blanking
@@ -421,6 +438,9 @@ impl Screen {
 	/// it on a resize: `None` when the shell does not redraw prompts, when
 	/// no prompt mark is found above the cursor, or when the search reaches
 	/// command output first.
+	///
+	/// A native prompt's editor redraws on a resize like any other, the
+	/// header's row included when the shell prints it.
 	pub(super) fn current_prompt(&self) -> Option<usize> {
 		if !self.prompt_settings().redraws_prompts {
 			return None;
@@ -459,15 +479,19 @@ impl Screen {
 	/// `paste_actions quote-urls-at-prompt` asks).
 	#[must_use]
 	pub fn at_prompt(&self) -> bool {
-		self.modes.show_cursor && !self.alt_screen() && self.prompt_row().is_some()
+		self.modes.show_cursor
+			&& !self.alt_screen()
+			&& (self.bridge_ready() || self.prompt_row().is_some())
 	}
 
 	/// Whether shell integration reported that the current prompt is fully
-	/// drawn (OSC 133;B). Unlike `at_prompt`, a partially drawn prompt is
-	/// not ready for automatic command submission.
+	/// drawn (OSC 133;B or bridge ready). Unlike `at_prompt`, a partial prompt
+	/// is not ready for automatic command submission.
 	#[must_use]
 	pub fn shell_prompt_ready(&self) -> bool {
-		self.shell.prompt_input.is_some() && self.at_prompt() && !self.shell.command_running
+		self.shell.prompt_input.is_some()
+			&& !self.shell.command_running
+			&& (self.at_prompt() || (self.bridge_ready() && !self.alt_screen()))
 	}
 
 	/// Whether the shell owes a redraw of its prompt: a resize kept the
@@ -493,7 +517,11 @@ impl Screen {
 		if self.alt_screen() || self.shell.command_running || col >= self.cols {
 			return None;
 		}
-		let row = self.prompt_row()? + below + self.scroll.offset;
+		let row = if self.shell.bridge_prompt.is_some() {
+			self.bridge_header_row().map_or(0, |row| row + below)
+		} else {
+			self.prompt_row()? + below
+		} + self.scroll.offset;
 		(row < self.rows).then_some((row as u16, col as u16))
 	}
 }

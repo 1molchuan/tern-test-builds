@@ -11,6 +11,7 @@
 //! matches ([`find`]), and it answers with a [`Found`] while it keeps
 //! waiting.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// The APC prefix of completion messages.
@@ -18,7 +19,7 @@ pub(crate) const PREFIX: &[u8] = b"cmp;";
 
 /// A completion request (`cmp;q;<json>`): the candidates for the word under
 /// the shell's cursor.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
 	/// The shell's request id, echoed in every reply.
 	pub id:     u64,
@@ -59,7 +60,7 @@ pub struct Found {
 }
 
 /// A named group of candidates.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
 	/// The group's heading.
 	pub name:   String,
@@ -69,7 +70,7 @@ pub struct Group {
 }
 
 /// One candidate.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
 	/// The word to insert (`w`).
 	pub word:   String,
@@ -84,7 +85,8 @@ pub struct Item {
 }
 
 /// What a candidate is, for its icon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ItemKind {
 	/// A regular file.
 	File,

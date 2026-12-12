@@ -20,7 +20,7 @@ use std::{
 	fs::File,
 	io, iter,
 	os::windows::{
-		ffi::OsStrExt as _,
+		ffi::{OsStrExt as _, OsStringExt as _},
 		io::{AsHandle, AsRawHandle as _, BorrowedHandle, FromRawHandle as _, OwnedHandle},
 	},
 	path::{Path, PathBuf},
@@ -33,7 +33,7 @@ use windows_sys::{
 		Foundation::{HANDLE, HMODULE, INVALID_HANDLE_VALUE, WAIT_FAILED, WAIT_TIMEOUT},
 		System::{
 			Console::{COORD, HPCON, PSEUDOCONSOLE_INHERIT_CURSOR},
-			LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW},
+			LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW},
 			Pipes::CreatePipe,
 			Threading::{
 				CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
@@ -228,9 +228,12 @@ type Close = unsafe extern "system" fn(HPCON);
 
 /// The pseudoconsole calls of the `ConPTY` in use.
 struct Api {
-	create: Create,
-	resize: Resize,
-	close:  Close,
+	create:   Create,
+	resize:   Resize,
+	close:    Close,
+	/// Whether the console host passes the program's escape strings
+	/// through in order (see [`passes_strings`]).
+	verbatim: bool,
 }
 
 /// The `ConPTY` in use: that of a `conpty.dll` that loads by name and has
@@ -242,8 +245,52 @@ static API: LazyLock<Option<Api>> = LazyLock::new(|| {
 	// SAFETY: a library load by name, the executable's folder searched
 	// first; the module stays loaded for the process (it is never freed).
 	let shipped = unsafe { LoadLibraryW(w!("conpty.dll")) };
-	Some(api(shipped).unwrap_or(system))
+	// Tests run from a build folder: `TERN_TEST_CONPTY_DIR` names the folder
+	// holding the packages' `conpty.dll` and `OpenConsole.exe`.
+	#[cfg(test)]
+	let shipped = match std::env::var_os("TERN_TEST_CONPTY_DIR") {
+		Some(dir) if shipped.is_null() => {
+			let path =
+				wide(Path::new(&dir).join("conpty.dll").as_os_str()).unwrap_or_else(|_| vec![0]);
+			// SAFETY: a NUL-terminated path; the module stays loaded.
+			unsafe { LoadLibraryW(path.as_ptr()) }
+		},
+		_ => shipped,
+	};
+	Some(api(shipped).map_or(system, |api| Api { verbatim: hosts_openconsole(shipped), ..api }))
 });
+
+/// Whether the pseudoconsoles programs start on pass their APC strings and
+/// shell marks through to the terminal in order: a shipped `conpty.dll`
+/// with its `OpenConsole.exe` beside it. Windows' own (Windows 10, and
+/// Windows 11 before its console host passes VT through) shows an APC
+/// string's body as text and sends OSC marks ahead of the text around
+/// them; a `conpty.dll` without `OpenConsole.exe` starts that one too.
+pub(crate) fn passes_strings() -> bool {
+	API.as_ref().is_some_and(|api| api.verbatim)
+}
+
+/// Whether `module` (a loaded `conpty.dll`) has the `OpenConsole.exe` it
+/// starts beside it.
+fn hosts_openconsole(module: HMODULE) -> bool {
+	let mut name = vec![0u16; 1024];
+	loop {
+		// SAFETY: a loaded module and a buffer of the length given.
+		let len =
+			unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) } as usize;
+		if len == 0 {
+			return false;
+		}
+		if len < name.len() {
+			name.truncate(len);
+			break;
+		}
+		name.resize(name.len() * 2, 0);
+	}
+	PathBuf::from(OsString::from_wide(&name))
+		.with_file_name("OpenConsole.exe")
+		.is_file()
+}
 
 /// The pseudoconsole calls `module` exports; `None` when it is not loaded
 /// or lacks one.
@@ -255,15 +302,16 @@ fn api(module: HMODULE) -> Option<Api> {
 	// export has the signature of its type (consoleapi.h).
 	unsafe {
 		Some(Api {
-			create: std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(
+			create:   std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(
 				GetProcAddress(module, s!("CreatePseudoConsole"))?,
 			),
-			resize: std::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(
+			resize:   std::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(
 				GetProcAddress(module, s!("ResizePseudoConsole"))?,
 			),
-			close:  std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(
+			close:    std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(
 				GetProcAddress(module, s!("ClosePseudoConsole"))?,
 			),
+			verbatim: false,
 		})
 	}
 }

@@ -199,7 +199,7 @@ use stencil_kit::{
 use stencil_math::{Size, Vec2};
 use stencil_term::{
 	CellSize, CellUrl, CursorShape, Key as TermKey, MarkerClick, Mods, MouseAction, MouseButton,
-	MouseEvent, SelectionMode, SurfaceId, Terminal,
+	MouseEvent, PromptBar, SelectionMode, SurfaceId, Terminal,
 };
 use stencil_ui::{
 	AccessibleText, Atom, CARET_BLINK_TIMEOUT_MS, Component, Document, Event, EventKind, HasUi,
@@ -814,6 +814,8 @@ pub struct Grid {
 	body:      NodeId,
 	/// The terminal cursor and its blink.
 	cursor:    Cursor,
+	/// The host's element under the shell's input row (Tern's Ask).
+	prompt:    Option<PromptOverlay>,
 	/// The focused surface editor's caret.
 	editor:    Editor,
 	/// Keyboard and IME input.
@@ -840,6 +842,16 @@ pub struct Grid {
 	fingers:   Fingers,
 	/// The copy feedback.
 	flash:     Flash,
+}
+
+/// A host element in the grid's coordinate space, under the shell's input
+/// row, and the native header the grid paints before the shell's first
+/// prompt.
+struct PromptOverlay {
+	root:    NodeId,
+	height:  f32,
+	/// Paint only: a login profile still owns the terminal's real cursor.
+	preview: Option<Box<PromptBar>>,
 }
 
 /// The terminal cursor: its element, glide, lock and blink.
@@ -997,38 +1009,38 @@ struct Drawn {
 struct Viewport {
 	/// The (offset, lines pushed into the scrollback) last drawn, to tell
 	/// scrolling from output ([`stencil_term::Screen::lines_pushed`]).
-	scrolled:  Option<(usize, u64)>,
+	scrolled:    Option<(usize, u64)>,
 	/// This frame uses pixel positions, including partial grid rows.
-	pixels:    bool,
+	pixels:      bool,
 	/// The content as last laid out.
-	layout:    Layout,
+	layout:      Layout,
 	/// What the layout was built from.
-	spans:     Spans,
+	spans:       Spans,
 	/// The range row the tail never scrolls past the top of as last laid out:
 	/// a cleared screen's first row.
-	pin:       Option<i64>,
-	/// The cursor's range row as last laid out: the tail keeps it in view
-	/// before the pinned row.
-	cursor_at: i64,
+	pin:         Option<i64>,
+	/// Bottom of the cursor or its expanded editor in content coordinates.
+	/// Keeping it in view takes precedence over the pinned row.
+	keep_bottom: f64,
 	/// The scroll position kept across draws.
-	pos:       Pos,
+	pos:         Pos,
 	/// Content y of the viewport's top as last drawn (px).
-	scroll:    f64,
+	scroll:      f64,
 	/// Height of the viewport the content ends in (above the dock, px).
-	view_h:    f64,
+	view_h:      f64,
 	/// The last [`Grid::draw`] laid the blocks out from sizes as last
 	/// flushed, with style and layout pending: [`Grid::laid_out`] asks for
 	/// a draw on the flushed layout.
-	stale:     bool,
+	stale:       bool,
 	/// Where the viewport's top is held inside the block it falls in, which
 	/// places the viewport from layout to layout: the reading position,
 	/// chosen by the user's scrolling ([`Grid::place`]) and maintained by
 	/// the UI engine across layouts.
-	spot:      Option<Hold>,
+	spot:        Option<Hold>,
 	/// The last layout cut the position it wanted short at the content's
 	/// ends (the held content below what is laid out): the hold stays for
 	/// when the content is tall enough again.
-	clamped:   bool,
+	clamped:     bool,
 }
 
 /// Scrolling under way: wheel travel, glides and the rubber band.
@@ -1566,6 +1578,7 @@ impl Grid {
 			root: r.root,
 			body: r.body,
 			cursor: Cursor { el: r.cursor, fx: r.fx, blinks: true, window: true, ..Cursor::default() },
+			prompt: None,
 			editor: Editor { fx_top: r.fx_top, ..Editor::default() },
 			typing: Typing { input: r.input, ..Typing::default() },
 			sizing: Sizing { font: 12, ..Sizing::default() },
@@ -1634,6 +1647,34 @@ impl Grid {
 	/// The `.tv` element.
 	pub const fn root(&self) -> NodeId {
 		self.root
+	}
+
+	/// Mounts a host element under the shell's input row, laid out with the
+	/// rows and kept in view as the input is. The host sets `hidden` on its
+	/// root while it has nothing to show.
+	pub fn mount_prompt<A: 'static, T>(
+		&mut self,
+		ui: &mut Ui<A>,
+		mount: impl FnOnce(&mut Ui<A>, NodeId) -> (NodeId, T),
+	) -> T {
+		let (root, overlay) = mount(ui, self.body);
+		ui.add_class(root, "tv-prompt");
+		self.prompt = Some(PromptOverlay { root, height: 0.0, preview: None });
+		overlay
+	}
+
+	/// Shows the native header before the shell finishes its startup files.
+	pub fn preview_prompt(&mut self, bar: PromptBar) {
+		if let Some(prompt) = &mut self.prompt {
+			prompt.preview = Some(Box::new(bar));
+		}
+	}
+
+	fn prompt_overlay<A: 'static>(&self, ui: &Ui<A>) -> Option<&PromptOverlay> {
+		self
+			.prompt
+			.as_ref()
+			.filter(|p| ui.attr(p.root, "hidden").is_none())
 	}
 
 	/// The hidden `<textarea>` taking the keys and text input (`.tv-input`).

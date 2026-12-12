@@ -376,6 +376,86 @@ fn tool_versions_show_only_in_projects_and_are_cached() {
 	);
 }
 
+#[cfg(unix)]
+#[test]
+fn bun_follows_the_nearest_project_without_disabling_a_node_only_layout() {
+	use crate::segments::languages::BunVersion;
+
+	let (_tmp, home) = home();
+	let cwd = home.join("app/child/src");
+	fs::create_dir_all(&cwd).expect("mkdir");
+	fs::write(home.join("app/bun.lock"), "").expect("write");
+	let bin = home.join("bin");
+	fs::create_dir(&bin).expect("mkdir");
+	let fx = fixture(&cwd, &[
+		("HOME", home.to_string_lossy().into_owned()),
+		("PATH", bin.to_string_lossy().into_owned()),
+	]);
+	assert_eq!(fx.compute(&BunVersion), Out::Hidden);
+	fake_tool(&bin, "bun", "1.2.3");
+	fake_tool(&bin, "node", "v22.1.0");
+	let Out::Segments(bun) = fx.compute(&BunVersion) else {
+		panic!("expected Bun without a package.json");
+	};
+	assert_eq!(bun[0].content, "1.2.3");
+	assert_eq!(crate::icon_glyph(&bun[0].icon), Some("\u{e76f}"));
+	let bun = Out::Segments(bun);
+	assert_eq!(fx.compute(&BunVersion), bun);
+	assert_eq!(runs(&bin, "bun"), 1);
+
+	fs::write(home.join("app/child/package.json"), "{}").expect("write");
+	assert_eq!(fx.compute(&BunVersion), Out::Hidden);
+	assert_eq!(fx.compute(&NODE_VERSION), Out::Core(CoreFact::Node("22.1.0".into())));
+
+	fs::write(home.join("app/child/bun.lockb"), "").expect("write");
+	assert_eq!(fx.compute(&NODE_VERSION), Out::Core(CoreFact::Node("22.1.0".into())));
+	assert_eq!(fx.compute(&BunVersion), bun);
+	assert_eq!(runs(&bin, "bun"), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn lockfile_changes_switch_the_prompt_without_changing_directory() {
+	use std::time::Instant;
+
+	use stencil_thread::Wake;
+
+	let (_tmp, home) = home();
+	let cwd = home.join("src");
+	fs::create_dir(&cwd).expect("mkdir");
+	fs::write(home.join("package.json"), "{}").expect("write");
+	fake_tool(&home, "node", "v22.1.0");
+	fake_tool(&home, "bun", "1.2.3");
+	let fx = fixture(&cwd, &[
+		("HOME", home.to_string_lossy().into_owned()),
+		("PATH", home.to_string_lossy().into_owned()),
+	]);
+	let (tx, rx) = flume::unbounded();
+	let engine = crate::Engine::new(Wake::Channel(tx));
+	engine.open(1, vec!["node_version".into(), "bun_version".into()]);
+	let prompt = |node: &str, bun: Option<&str>| {
+		engine.observe(1, &cwd, &fx.state, true);
+		let deadline = Instant::now() + Duration::from_secs(5);
+		loop {
+			for (_, values) in engine.drain() {
+				let shown = values.extra.get("bun_version").and_then(|v| v.first());
+				if values.core.node == node && shown.map(|s| s.content.as_str()) == bun {
+					return;
+				}
+			}
+			rx.recv_deadline(deadline).expect("runtime switch");
+		}
+	};
+	prompt("22.1.0", None);
+	for name in ["bun.lock", "bun.lockb"] {
+		let lock = home.join(name);
+		fs::write(&lock, "").expect("write");
+		prompt("22.1.0", Some("1.2.3"));
+		fs::remove_file(lock).expect("remove");
+		prompt("22.1.0", None);
+	}
+}
+
 #[test]
 fn versions_parse() {
 	assert_eq!(node_version("v22.11.0").as_deref(), Some("22.11.0"));

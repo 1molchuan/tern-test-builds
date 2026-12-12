@@ -368,6 +368,7 @@ impl Daemon {
 				attention,
 				state_dirty: true,
 				persisted: true,
+				leaving: false,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

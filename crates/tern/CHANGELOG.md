@@ -20,9 +20,13 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- **Native prompt and input**: the prompt bar stays in place across commands. Tern’s editor has syntax highlighting, multiline editing, history (↑/↓, Ctrl+R) and a Tab completion menu, including in bash 3.2 on macOS and zsh with Powerlevel10k
-- `?` questions for omp run inside the pane and put the proposed command in the editor
-- Turn Native prompt off to use your shell's own prompt and line editor
+- **Native prompt**: Tern draws a Powerline header above your shell's own line editor, so autosuggestions, key bindings, Ctrl+R search (fzf, atuin) and Tab completion work as in any terminal. The header shrinks to `❯` when the next prompt appears, with no shell theme required
+- What you type while your shell starts or finishes a command waits and reaches the prompt once it is ready
+- The native prompt uses the segments and colors in `.p10k.zsh` when available. Choose your own segments in Settings › Terminal › Prompt
+- New prompts show the branch and change counts already visible in the sidebar without waiting for another Git check
+- Type `?` followed by a question for omp. The reply card glows under your prompt while it works, and Enter puts the command it proposes on your line
+- With Native prompt on, shells skip competing prompt renderers such as Powerlevel10k and Starship. Turn it off to use your shell’s own prompt
+- The native prompt in nushell needs nushell 0.111 or later; older versions keep their own prompt
 - Short confirmations take less space and no longer replace Undo buttons, warnings or errors
 - On phones, code runs finish in place. Peek appears only when the result is out of sight
 - Browser blocks have a roomier toolbar with larger buttons and a rounded address field, and the website data button shows a round avatar: a guest for Shared, a mask for Private, else the profile's first letter
@@ -34,9 +38,13 @@ versions (`src/changelog.rs`).
 - In omp chats, the thought before an answer no longer sits a blank line below "Working" while the answer is written
 - In omp chats, the tag at the start of the composer (such as Spotlight or skips ask) no longer loses its top border, and uses the same font as the model pill
 
+#### Windows
+
+- xonsh no longer writes its prompt and command marks into a file at `C:\dev\tty` when that folder exists, so blocks and command lenses work in xonsh
+
 ### Removed
 
-- The powerline prompt styles and shapes, and **Your p10k config**: Settings › Terminal › Prompt now picks the segments Tern shows (a style you picked before goes back to the default)
+- The Powerline style and shape presets. The native prompt now follows your Powerlevel10k configuration by default when you have one
 
 ## 0.9.53
 

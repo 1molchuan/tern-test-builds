@@ -10,8 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use stencil_term::{
-	BridgeCompletion, BridgeReady, Event, Notification, PermissionRequest, ReadRequest, SurfaceId,
-	TransferRequest, resume::Report as ResumeReport, status::Update,
+	BridgeReady, Event, Notification, PermissionRequest, ReadRequest, SurfaceId, TransferRequest,
+	resume::Report as ResumeReport, status::Update,
 };
 
 /// The OSC 1337 user variable omp sets to its session file's absolute path.
@@ -152,8 +152,9 @@ pub enum ShellEvent {
 	},
 	/// Shell bridge prompt-ready state (`tbr;r;<json>`).
 	BridgeReady(BridgeReady),
-	/// Shell bridge completion candidates (`tbr;c;<json>`).
-	BridgeCompletion(BridgeCompletion),
+	/// The shell's editor accepted this line; stencil-term already answered
+	/// it. A `?` line opens Tern's Ask.
+	BridgeAccept(String),
 	/// Terminal bell (BEL).
 	Bell,
 	/// Program status update (OSC 7501 / legacy progress).
@@ -217,7 +218,7 @@ pub fn classify_event(event: Event) -> ShellEvent {
 		Event::TitleChanged { title, .. } => ShellEvent::TitleChanged { title },
 		Event::CwdChanged { path, host } => ShellEvent::CwdChanged { path, host },
 		Event::BridgeReady(ready) => ShellEvent::BridgeReady(ready),
-		Event::BridgeCompletion(comp) => ShellEvent::BridgeCompletion(comp),
+		Event::BridgeAccept(line) => ShellEvent::BridgeAccept(line),
 		Event::Bell => ShellEvent::Bell,
 		Event::Status(update) => ShellEvent::Status(update),
 		Event::Resume(report) => ShellEvent::Resume(report),
@@ -342,7 +343,7 @@ mod tests {
 			}
 		);
 		let ready = BridgeReady {
-			v:           1,
+			v:           stencil_term::bridge::PROTOCOL_VERSION,
 			shell:       String::from("zsh"),
 			cwd:         String::from("/tmp"),
 			status:      0,
@@ -355,11 +356,9 @@ mod tests {
 			wrappers:    None,
 		};
 		assert_eq!(classify_event(Event::BridgeReady(ready.clone())), ShellEvent::BridgeReady(ready));
-		let comp =
-			BridgeCompletion { id: 1, groups: Vec::new(), items: Vec::new(), more: false };
 		assert_eq!(
-			classify_event(Event::BridgeCompletion(comp.clone())),
-			ShellEvent::BridgeCompletion(comp)
+			classify_event(Event::BridgeAccept(String::from("? why"))),
+			ShellEvent::BridgeAccept(String::from("? why"))
 		);
 		assert_eq!(classify_event(Event::Bell), ShellEvent::Bell);
 		let status = Update { record: None, entered: true };

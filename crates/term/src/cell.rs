@@ -5,7 +5,10 @@ use std::{
 	fmt,
 	num::{NonZeroU8, NonZeroU32},
 	ops::Range,
-	sync::atomic::{AtomicU32, Ordering},
+	sync::{
+		Arc,
+		atomic::{AtomicU32, Ordering},
+	},
 };
 
 use stencil_color::Rgb8;
@@ -1107,6 +1110,16 @@ pub(crate) fn push_utf8(cells: &[Cell], len: usize, out: &mut Vec<u8>) {
 	}
 }
 
+/// Native prompt decoration, kept off the hot row alongside cluster data.
+/// The header shares its segments with the idle bridge until submission.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PromptFrame {
+	#[default]
+	None,
+	Header(Arc<crate::PromptBar>),
+	Input,
+}
+
 /// The continuation text of a row's clusters ([`Line::extra`]) shares a
 /// buffer, so clusters cost no allocation each and the last grows in place.
 #[derive(Clone, Debug)]
@@ -1119,11 +1132,12 @@ struct Extras {
 	/// The column of the cell the newest text was given to
 	/// ([`Line::push_extra`]); `usize::MAX` when unknown.
 	owner: usize,
+	frame: PromptFrame,
 }
 
 impl Default for Extras {
 	fn default() -> Self {
-		Self { text: String::new(), spans: Vec::new(), owner: usize::MAX }
+		Self { text: String::new(), spans: Vec::new(), owner: usize::MAX, frame: PromptFrame::None }
 	}
 }
 
@@ -1362,6 +1376,7 @@ impl PartialEq for Line {
 	fn eq(&self, other: &Self) -> bool {
 		self.wrapped == other.wrapped
 			&& self.prompt == other.prompt
+			&& self.prompt_frame() == other.prompt_frame()
 			&& self.surface == other.surface
 			&& self.command_mark == other.command_mark
 			&& self.cells().len() == other.cells().len()
@@ -1494,6 +1509,19 @@ impl Line {
 		if self.blank_from != u32::MAX {
 			self.set_blank_from(self.blank_from().max(col));
 		}
+	}
+
+	/// The native frame, if this is a bridge header or command row.
+	pub(crate) fn prompt_frame(&self) -> &PromptFrame {
+		self
+			.extras
+			.as_ref()
+			.map_or(&PromptFrame::None, |e| &e.frame)
+	}
+
+	pub(crate) fn set_prompt_frame(&mut self, frame: PromptFrame) {
+		self.invalidate();
+		self.extras.get_or_insert_default().frame = frame;
 	}
 
 	/// Per-row content stamp: stable while unchanged, fresh after any write.
@@ -2098,6 +2126,7 @@ impl Line {
 			text:  String::with_capacity(old.text.len()),
 			spans: Vec::with_capacity(old.spans.len()),
 			owner: usize::MAX,
+			frame: old.frame.clone(),
 		});
 		let mut moved = vec![0u16; old.spans.len()];
 		for cell in self.cells.get_mut() {
@@ -2192,6 +2221,7 @@ impl Line {
 		self.blank_to = u16::MAX;
 		if let Some(extras) = &mut self.extras {
 			extras.clear();
+			extras.frame = PromptFrame::None;
 		}
 	}
 

@@ -95,8 +95,9 @@ impl Handler for Screen {
 	}
 
 	/// TSP messages (`tsp;`) go to the surfaces, shell-bridge messages
-	/// (`tbr;`) to [`Event::BridgeReady`](crate::Event::BridgeReady) and
-	/// [`Event::BridgeCompletion`](crate::Event::BridgeCompletion), completion
+	/// (`tbr;`) to the native prompt,
+	/// [`Event::BridgeReady`](crate::Event::BridgeReady)
+	/// and [`Event::BridgeAccept`](crate::Event::BridgeAccept), completion
 	/// requests (`cmp;`) to the host as
 	/// [`Event::Completion`](crate::Event::Completion) (their ends as
 	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded), what a
@@ -116,14 +117,14 @@ impl Handler for Screen {
 				&& let Some(msg) = crate::bridge::parse_apc(inner)
 			{
 				match msg {
+					crate::bridge::BridgeMessage::Starting(shell) => self.shell_starting(shell),
 					crate::bridge::BridgeMessage::Ready(ready) => {
-						self.shell.bridge_active = true;
-						self.shell.bridge_ready = true;
+						self.take_bridge_report(&ready);
 						self.events.push(crate::Event::BridgeReady(ready));
 					},
-					crate::bridge::BridgeMessage::Completion(comp) => {
-						self.events.push(crate::Event::BridgeCompletion(comp));
-					},
+					crate::bridge::BridgeMessage::Legacy(shell) => self.bridge_legacy(shell),
+					crate::bridge::BridgeMessage::Accept(accept) => self.bridge_accept(accept.line),
+					crate::bridge::BridgeMessage::Quit => self.bridge_quit(),
 				}
 			}
 		} else if let Some(inner) = data.strip_prefix(crate::completion::PREFIX) {

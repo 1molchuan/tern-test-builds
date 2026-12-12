@@ -235,6 +235,7 @@ impl Reads {
 		now: Instant,
 		locate: impl Fn(&Path) -> Result<Option<(PathBuf, R)>, ()>,
 		mut summarize: impl FnMut(&R) -> (Result<Checkout, ()>, Duration),
+		mut warm: impl FnMut(Found),
 	) -> Vec<Found> {
 		let due: Vec<PathBuf> = self
 			.watched
@@ -255,6 +256,16 @@ impl Reads {
 			entry.read_at = now;
 			match located {
 				Ok(Some((root, repo))) => {
+					// A cd can arrive with a refresh mark. Publish the last
+					// shared read as soon as discovery confirms the worktree,
+					// before waiting for a potentially slow status.
+					if entry.root.as_ref() != Some(&root)
+						&& let Some(checkout) = self.runs.get(&root).and_then(|r| r.checkout.as_ref())
+					{
+						entry.known = true;
+						entry.shows = Some(checkout.clone());
+						warm((dir, entry.shows.clone()));
+					}
 					entry.root = Some(root.clone());
 					match checkouts.iter_mut().find(|(known, ..)| *known == root) {
 						Some((.., any)) => *any |= marked,
@@ -381,6 +392,17 @@ type Found = (PathBuf, Option<Checkout>);
 struct Known {
 	checkout: Option<Checkout>,
 	seen:     Instant,
+	revision: u64,
+}
+
+/// One published directory result. A negative result supersedes an old
+/// prompt's branch just as a new checkout does.
+#[derive(Clone, Copy)]
+pub(crate) struct Reading<'a> {
+	/// Stable until this directory's git facts change.
+	pub revision: u64,
+	/// Absent outside a checkout.
+	pub summary:  Option<&'a Summary>,
 }
 
 /// What the view knows, and the line to the worker.
@@ -388,24 +410,27 @@ struct Known {
 pub struct GitInfo {
 	/// Requests to the worker, once it runs.
 	#[cfg(native)]
-	tx:      Option<Sender<Ask>>,
+	tx:       Option<Sender<Ask>>,
 	/// Its results.
 	#[cfg(native)]
-	rx:      Option<Receiver<Found>>,
+	rx:       Option<Receiver<Found>>,
 	/// The latest result per directory.
-	known:   HashMap<PathBuf, Known>,
+	known:    HashMap<PathBuf, Known>,
+	/// Identifies changed results, including after a directory was evicted.
+	#[cfg(native)]
+	revision: u64,
 	/// The directories on screen, as last told.
-	watched: Vec<PathBuf>,
+	watched:  Vec<PathBuf>,
 	/// Watched directories to read again, sent with the next watch.
 	#[cfg(native)]
-	stale:   Vec<PathBuf>,
+	stale:    Vec<PathBuf>,
 	/// The number of the last ask sent.
 	#[cfg(native)]
-	sent:    u64,
+	sent:     u64,
 	/// The number of the last ask the worker answered (its results sent),
 	/// shared with it.
 	#[cfg(native)]
-	done:    Arc<AtomicU64>,
+	done:     Arc<AtomicU64>,
 }
 
 impl GitInfo {
@@ -438,6 +463,16 @@ impl GitInfo {
 			.known
 			.get(dir)
 			.and_then(|entry| entry.checkout.as_ref())
+	}
+
+	/// The same live summary the pane header uses, including its revision
+	/// so the prompt needn't reformat unchanged segments every frame.
+	pub(crate) fn reading(&self, dir: &Path) -> Option<Reading<'_>> {
+		let entry = self.known.get(dir)?;
+		Some(Reading {
+			revision: entry.revision,
+			summary:  entry.checkout.as_ref().map(|c| &c.summary),
+		})
 	}
 
 	/// Whether `dir` has been read (a checkout or not).
@@ -539,10 +574,17 @@ impl GitInfo {
 		let mut changed = false;
 		while let Ok((dir, checkout)) = rx.try_recv() {
 			crate::record::git(&dir, &checkout);
-			changed |= self.known.get(&dir).map(|entry| &entry.checkout) != Some(&checkout);
+			if let Some(entry) = self.known.get_mut(&dir)
+				&& entry.checkout == checkout
+			{
+				entry.seen = Instant::now();
+				continue;
+			}
+			changed = true;
+			self.revision += 1;
 			self
 				.known
-				.insert(dir, Known { checkout, seen: Instant::now() });
+				.insert(dir, Known { checkout, seen: Instant::now(), revision: self.revision });
 		}
 		changed
 	}
@@ -573,7 +615,16 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake, done: &Atomi
 			asked = ask.seq;
 			found.extend(reads.watch(ask, Instant::now()));
 		}
-		found.extend(reads.read_due(Instant::now(), locate, |repo: &Arc<GitRepo>| summarize(repo)));
+		found.extend(reads.read_due(
+			Instant::now(),
+			locate,
+			|repo: &Arc<GitRepo>| summarize(repo),
+			|warm| {
+				if results.send(warm).is_ok() {
+					wake.wake();
+				}
+			},
+		));
 		let sent = !found.is_empty();
 		for found in found {
 			if results.send(found).is_err() {
@@ -662,6 +713,7 @@ mod tests {
 				summarized.push(checkout.clone());
 				read.clone()
 			},
+			|_| {},
 		);
 		summarized
 	}
@@ -745,7 +797,19 @@ mod tests {
 		// `cd x && git commit`: the new directory is marked before its first
 		// read.
 		reads.watch(ask(&deeper, vec![deeper.clone()]), later);
-		assert_eq!(round(&mut reads, later, in_repo, &quick), vec![repo]);
+		let (tx, rx) = flume::unbounded();
+		let mut updated = checkout();
+		updated.summary.staged = 2;
+		let changed = reads.read_due(
+			later,
+			|dir| Ok(Some((in_repo(dir), ()))),
+			|()| {
+				assert_eq!(rx.try_recv().unwrap(), (deeper.clone(), Some(checkout())));
+				(Ok(updated.clone()), Duration::from_secs(2))
+			},
+			|warm| tx.send(warm).unwrap(),
+		);
+		assert!(changed.contains(&(deeper, Some(updated))));
 	}
 
 	#[test]
@@ -756,6 +820,7 @@ mod tests {
 		info.known.insert(a.clone(), Known {
 			checkout: None,
 			seen:     Instant::now().checked_sub(GRACE).unwrap(),
+			revision: 1,
 		});
 		info.watch(vec![b]);
 		assert!(!info.has_read(&a));

@@ -2,9 +2,9 @@
 //! cold pages ([`super::scrollback`]) and screen snapshots
 //! ([`super::snapshot`]).
 //!
-//! A line is a flag byte (soft wrap, prompt mark, surface anchor, optional
-//! command mark; legacy prompt-bar bits are skipped on decode), the anchored
-//! surface's handle and command mark when present, its cell count and then
+//! A line is a flag byte (soft wrap, prompt mark, surface anchor, prompt
+//! frame, command mark), the surface handle, prompt bar and command mark
+//! when present, its cell count and then
 //! segments of cells sharing a pen, hyperlink and mark. A plain segment (narrow
 //! characters without combining marks or text sizing) stores its characters
 //! as one UTF-8 string, so ordinary text costs about a byte a cell against a
@@ -16,11 +16,12 @@
 //! format they always had.
 
 use stencil_color::Rgb8;
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use crate::{
 	cell::{
-		Attrs, Cell, Color, CommandMark, Line, Multicell, OutputTab, Pen, Prompt, Style, Underline,
-		Width, ascii_segment, push_utf8, segment_len, utf8_len,
+		Attrs, Cell, Color, CommandMark, Line, Multicell, OutputTab, Pen, Prompt, PromptFrame, Style,
+		Underline, Width, ascii_segment, push_utf8, segment_len, utf8_len,
 	},
 	surface::SurfaceId,
 };
@@ -47,9 +48,12 @@ const SEG_LINK: u8 = 1 << 2;
 const SEG_MARK: u8 = 1 << 3;
 /// Line flag: the line anchors a surface, whose handle follows.
 const LINE_SURFACE: u8 = 1 << 3;
-/// Legacy line flag (no longer written): a prompt bar JSON string follows
-/// and is skipped on decode for snapshot compatibility.
+/// Keep the old length-prefixed UTF-8 envelope so older readers skip the
+/// header. `native:` distinguishes packed segments from legacy JSON.
 const LINE_BAR: u8 = 1 << 4;
+const NATIVE_BAR: &str = "native:";
+/// The row with the command's frame prefix.
+const LINE_INPUT: u8 = 1 << 5;
 /// Line flag: a [`CommandMark`] follows (flag byte + optional status /
 /// duration).
 const LINE_COMMAND_MARK: u8 = 1 << 7;
@@ -143,9 +147,28 @@ impl Writer {
 		} else {
 			0
 		};
-		self.u8(u8::from(line.wrapped) | (prompt << 1) | anchor | mark);
+		let frame = match line.prompt_frame() {
+			PromptFrame::None => 0,
+			PromptFrame::Header(_) => LINE_BAR,
+			PromptFrame::Input => LINE_INPUT,
+		};
+		self.u8(u8::from(line.wrapped) | (prompt << 1) | anchor | mark | frame);
 		if let Some(surface) = line.surface {
 			self.uint(u64::from(surface.get()));
+		}
+		if let PromptFrame::Header(bar) = line.prompt_frame() {
+			let mut parts = Self::default();
+			for side in [&bar.left, &bar.right] {
+				parts.size(side.len());
+				for part in side {
+					parts.pen(&part.pen);
+					parts.str(&part.text);
+				}
+			}
+			let encoded = STANDARD.encode(parts.0);
+			self.size(NATIVE_BAR.len() + encoded.len());
+			self.0.extend_from_slice(NATIVE_BAR.as_bytes());
+			self.0.extend_from_slice(encoded.as_bytes());
 		}
 		if let Some(mark) = line.command_mark() {
 			let flags = u8::from(mark.status.is_some()) | (u8::from(mark.duration_ms.is_some()) << 1);
@@ -353,9 +376,24 @@ impl<'a> Reader<'a> {
 		} else {
 			Some(SurfaceId::new(self.u32()?).ok_or(Corrupt)?)
 		};
-		// Skip legacy prompt-bar JSON payload if present in an older snapshot.
+		let mut frame = PromptFrame::None;
 		if flags & LINE_BAR != 0 {
-			let _ = self.str()?;
+			if let Some(encoded) = self.str()?.strip_prefix(NATIVE_BAR) {
+				let bytes = STANDARD.decode(encoded).map_err(|_| Corrupt)?;
+				let mut parts = Reader::new(&bytes);
+				let mut bar = crate::PromptBar::default();
+				for side in [&mut bar.left, &mut bar.right] {
+					for _ in 0..parts.size()? {
+						side.push(crate::PromptPart { pen: parts.pen()?, text: parts.str()?.into() });
+					}
+				}
+				if !parts.done() {
+					return Err(Corrupt);
+				}
+				frame = PromptFrame::Header(bar.into());
+			}
+		} else if flags & LINE_INPUT != 0 {
+			frame = PromptFrame::Input;
 		}
 		let command_mark = if flags & LINE_COMMAND_MARK == 0 {
 			None
@@ -375,6 +413,9 @@ impl<'a> Reader<'a> {
 		};
 		let count = self.size()?;
 		let mut line = Line::from_cells(Vec::with_capacity(count.min(self.buf.len())));
+		if !matches!(frame, PromptFrame::None) {
+			line.set_prompt_frame(frame);
+		}
 		let mut has_tabs = false;
 		let mut style = Style::DEFAULT;
 		while line.cells().len() < count {

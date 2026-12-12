@@ -966,7 +966,7 @@ impl Reply {
 	///
 	/// The network service routes each pane's replies (snapshot, blobs,
 	/// images, output, exit, failure, keep-open, password input, prompt
-	/// values and config, lens views), each pane's scrollback, and each screen
+	/// values, completions, lens views), each pane's scrollback, and each screen
 	/// session's frames and other events to separate streams. Sound packets have
 	/// their own higher-priority stream so they never wait behind frames.
 	pub const fn route(&self) -> Option<Route> {

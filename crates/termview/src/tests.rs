@@ -5,7 +5,7 @@ use stencil_math::Vec2;
 use stencil_ui::{InputEvent, Key, Tag};
 
 use super::{
-	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_dock_scroller, *,
+	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_overlay_scroller, *,
 };
 
 #[test]
@@ -352,6 +352,96 @@ fn the_composer_spellchecks_unless_autocorrect_is_off() {
 }
 
 #[test]
+fn a_growing_overlay_uses_blank_rows_under_the_input_then_moves_it_up_even_after_clear() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut ui = Ui::<BarApp>::new();
+	ui.add_compiled(&SHEET);
+	ui.set_viewport(800.0, 600.0, 1.0);
+	let body = ui.body();
+	let mut grid = Grid::mount(&mut ui, body, 1);
+	ui.set_style(grid.root(), "width:800px;height:600px");
+	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	assert!(
+		ui.add_sheet("inline.css", ".tv-prompt { position: absolute; }")
+			.is_empty()
+	);
+	let (prompt, content) = grid.mount_prompt(&mut ui, |ui, parent| {
+		let el = ui.create(Tag::Div);
+		let content = ui.create(Tag::Div);
+		ui.append(parent, el);
+		ui.append(el, content);
+		(el, (el, content))
+	});
+	// The header on row 20, the shell's prompt and input on row 21: two
+	// blank rows below it.
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(
+		b"\x1b[2J\x1b[21;1H\x1b_tbr;r;{\"v\":2,\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}\x1b\\\
+		\x1b[K\x1b]133;A;tern_header=1\x07\r\n\x1b[K   \x1b]133;B\x07ls",
+	);
+	let mut term = Terminal::remote(screen, Silent, &stencil_term::Inbox::new());
+	let mut place = |height| {
+		ui.set_style(content, format!("height:{height}px"));
+		ui.update(0.0);
+		grid.draw(&mut ui, &mut term);
+		assert!(grid.laid_out(&mut ui));
+		ui.rect(prompt)
+	};
+	let single = place(17.0);
+	let short = place(34.0);
+	assert_eq!(short.y, single.y, "two blank rows hold it");
+	let tall = place(113.0);
+	assert_eq!(tall.y + tall.h, single.y + 2.0 * 17.0, "the rows move up to show it whole");
+	assert_eq!(place(17.0).y, single.y);
+}
+
+/// While startup files load, the header the host previewed shows on the
+/// empty screen even though the host's element under the input row is
+/// hidden; the shell's first prompt replaces it.
+#[test]
+fn the_startup_header_shows_until_the_first_prompt() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut ui = Ui::<BarApp>::new();
+	ui.add_compiled(&SHEET);
+	ui.set_viewport(800.0, 600.0, 1.0);
+	let body = ui.body();
+	let mut grid = Grid::mount(&mut ui, body, 1);
+	ui.set_style(grid.root(), "width:800px;height:600px");
+	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	grid.mount_prompt(&mut ui, |ui, parent| {
+		let el = ui.create(Tag::Div);
+		ui.set_attr(el, "hidden", "");
+		ui.append(parent, el);
+		(el, ())
+	});
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(b"\x1b_tbr;s;zsh\x1b\\");
+	let mut term = Terminal::remote(screen, Silent, &stencil_term::Inbox::new());
+	grid.preview_prompt(PromptBar {
+		left:  vec![stencil_term::PromptPart {
+			text: String::from(" ~/work "),
+			pen:  stencil_term::Pen::default(),
+		}],
+		right: Vec::new(),
+	});
+	let first_row = |ui: &mut Ui<BarApp>, grid: &mut Grid, term: &mut Terminal| {
+		ui.update(0.0);
+		grid.draw(ui, term);
+		let cells = ui.painted::<Cells>(grid.drawn.rows_el).expect("the cells");
+		let runs = cells.frame.rows[0].runs.as_deref().unwrap_or_default();
+		runs.iter().map(|r| r.text.as_str()).collect::<String>()
+	};
+	assert!(first_row(&mut ui, &mut grid, &mut term).contains("~/work"), "previewed");
+	term.screen_mut().feed(
+		b"\x1b_tbr;r;{\"v\":2,\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}\x1b\\\
+		\x1b[K\x1b]133;A;tern_header=1\x07\r\n\x1b[K   \x1b]133;B\x07",
+	);
+	assert!(!first_row(&mut ui, &mut grid, &mut term).contains("~/work"), "the shell's own");
+}
+
+#[test]
 fn the_input_field_follows_the_cursor() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
@@ -517,10 +607,10 @@ fn dock_wheel_goes_to_a_scrollable_popover_only() {
 	let line = add(&mut ui, short, "i");
 	let outside = add(&mut ui, body, "i");
 	ui.update(0.0);
-	assert!(in_dock_scroller(&ui, item));
-	assert!(!in_dock_scroller(&ui, chip));
-	assert!(!in_dock_scroller(&ui, line));
-	assert!(!in_dock_scroller(&ui, outside));
+	assert!(in_overlay_scroller(&ui, item));
+	assert!(!in_overlay_scroller(&ui, chip));
+	assert!(!in_overlay_scroller(&ui, line));
+	assert!(!in_overlay_scroller(&ui, outside));
 }
 
 #[test]
@@ -613,7 +703,7 @@ impl TermHost for Holder {
 /// Typing a host holds waits in the grid, drawn at the cursor (⌫ erasing,
 /// Return starting the line over), with all typed after it, and reaches the
 /// program in typing order as the host lets each go: a Return after the
-/// text before it. Ctrl+C discards held typing; Ctrl+D goes after it.
+/// text before it. Ctrl+C and Ctrl+D discard held typing and go at once.
 #[test]
 fn held_typing_draws_at_the_cursor_and_reaches_the_program_in_order() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
@@ -671,16 +761,18 @@ fn held_typing_draws_at_the_cursor_and_reaches_the_program_in_order() {
 	assert!(!app.grid.holds());
 	assert_eq!(drawn(&mut app), "");
 	let ctrl = Modifiers { secondary: true, ..none };
-	// Ctrl+C discards held typing, as at a prompt.
+	// Ctrl+C discards held typing and still interrupts: a program that
+	// never gets ready can be stopped.
 	app.holds = Holds::All;
 	text(&mut app, "oops");
 	key(&mut app, Key::Char('c'), ctrl);
 	assert!(!app.grid.holds());
-	assert!(sent.lock().ends_with(b"and more"), "nothing more went");
-	// Ctrl+D goes at once, after what was held.
+	assert!(sent.lock().ends_with(b"and more\x03"), "only the interrupt went");
+	assert_eq!(drawn(&mut app), "");
+	// Ctrl+D too: it ends what the held line would have been.
 	text(&mut app, "x");
 	key(&mut app, Key::Char('d'), ctrl);
-	assert!(sent.lock().ends_with(b"x\x04"));
+	assert!(sent.lock().ends_with(b"and more\x03\x04"));
 	assert!(!app.grid.holds());
 }
 

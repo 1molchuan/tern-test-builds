@@ -34,6 +34,7 @@ mod notify;
 mod parser;
 mod pb;
 mod pointer;
+mod prompt;
 mod pty;
 mod reflow;
 pub mod resume;
@@ -53,7 +54,7 @@ pub use self::pty::ssh_command;
 #[cfg(native)]
 pub use self::pty::{PATH_PREPEND_ENV, ShellIntegration, SpawnOptions, TermError, terminfo_dir};
 pub use self::{
-	bridge::{BridgeCompletion, BridgeGroup, BridgeItem, BridgeMessage, BridgeReady},
+	bridge::{BridgeAccept, BridgeMessage, BridgeReady},
 	cell::{Attrs, Color, CommandMark, Multicell, Pen, Prompt, Underline},
 	clipboard::{
 		ClipboardPolicy, ClipboardStatus, ClipboardTarget, PermissionAnswer, PermissionRequest,
@@ -83,6 +84,7 @@ pub use self::{
 		ProgressState, Urgency,
 	},
 	pointer::PointerShape,
+	prompt::{PromptBar, PromptPart},
 	pty::{Inbox, Link, SYNC_TIMEOUT, ScreenSummary, Sight, SurfaceClock, Tee, Terminal},
 	screen::{
 		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,

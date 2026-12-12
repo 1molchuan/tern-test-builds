@@ -139,9 +139,10 @@ pub enum Event {
 	/// filter of its request's popover ([`crate::completion::find`]); they
 	/// replace those it showed.
 	CompletionFound(crate::completion::Found),
-	/// APC `tbr;r;<json>`: a bridged shell is idle at its read loop and
-	/// reported its prompt-ready state.
+	/// APC `tbr;r;<json>`: a shell running the native prompt reported its
+	/// state before its next prompt.
 	BridgeReady(crate::bridge::BridgeReady),
-	/// APC `tbr;c;<json>`: a bridged shell answered a completion query.
-	BridgeCompletion(crate::bridge::BridgeCompletion),
+	/// APC `tbr;x;<json>`: the shell's editor accepted this line and waits
+	/// for the pseudoterminal's owner to answer ([`crate::bridge::answer`]).
+	BridgeAccept(String),
 }

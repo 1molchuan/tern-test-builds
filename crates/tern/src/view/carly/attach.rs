@@ -35,7 +35,8 @@ const WORDS: usize = 10;
 /// Video extensions: a pasted file with one shows `chip.video`'s glyph.
 const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "mpg", "mpeg"];
 /// Audio extensions: a pasted file with one shows `chip.audio`'s glyph.
-const AUDIO: &[&str] = &["mp3", "wav", "m4a", "ogg", "oga", "opus", "flac", "aac", "aif", "aiff", "wma"];
+const AUDIO: &[&str] =
+	&["mp3", "wav", "m4a", "ogg", "oga", "opus", "flac", "aac", "aif", "aiff", "wma"];
 
 /// A pasted attachment (a [`super::Carly`] list), in the question while its
 /// token is in the field it was pasted into.
@@ -249,7 +250,8 @@ fn is_video(path: &Path) -> bool {
 }
 
 fn is_audio(path: &Path) -> bool {
-	path.extension()
+	path
+		.extension()
 		.and_then(|e| e.to_str())
 		.is_some_and(|ext| AUDIO.iter().any(|a| ext.eq_ignore_ascii_case(a)))
 }

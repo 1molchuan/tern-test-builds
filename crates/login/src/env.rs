@@ -827,6 +827,10 @@ fn login_shell(
 /// when this process has one. Once it has answered or run out of time, it goes
 /// with everything left in its session: its logout files, and what its startup
 /// files left running, which could hold the output open.
+/// The variable choosing xonsh's history backend (`dummy` keeps none).
+#[cfg(unix)]
+const XONSH_HISTORY_BACKEND: &str = "XONSH_HISTORY_BACKEND";
+
 #[cfg(unix)]
 fn login_vars(
 	shell: &str,
@@ -860,6 +864,16 @@ fn login_vars(
 		.stderr(Stdio::null());
 	if let Some(marker) = marker {
 		command.env(marker, "1");
+	}
+	// An interactive xonsh opens a history session (a file in the user's
+	// data directory) for every start, this one's too: it gets none, unless
+	// the environment names a backend.
+	let xonsh_quiet = Path::new(shell)
+		.file_name()
+		.is_some_and(|name| name == "xonsh")
+		&& !env.iter().any(|(key, _)| key == XONSH_HISTORY_BACKEND);
+	if xonsh_quiet {
+		command.env(XONSH_HISTORY_BACKEND, "dummy");
 	}
 	stencil_sys::process::in_new_session(&mut command);
 	let mut child = command
@@ -898,6 +912,13 @@ fn login_vars(
 				vars
 					.exported
 					.retain(|(key, _)| Some(key.as_str()) != marker);
+				if xonsh_quiet {
+					// The backend set here, and the file of this run's
+					// session (none), are this run's alone.
+					vars
+						.exported
+						.retain(|(key, _)| key != XONSH_HISTORY_BACKEND && key != "XONSH_HISTORY_FILE");
+				}
 				Ok(vars)
 			},
 			Ok(None) => Err("the shell ended without printing a PATH"),
@@ -1095,6 +1116,45 @@ mod tests {
 			("XDG_STATE_HOME", None),
 			("XDG_CACHE_HOME", None),
 		]);
+	}
+
+	/// A login xonsh asked for its environment opens no history session in
+	/// the user's data directory, and the answer holds none of that.
+	#[test]
+	fn a_xonsh_capture_keeps_no_history_session() {
+		let Some(xonsh) = std::env::var_os("PATH").and_then(|path| {
+			std::env::split_paths(&path)
+				.map(|dir| dir.join("xonsh"))
+				.find(|xonsh| xonsh.is_file())
+		}) else {
+			return;
+		};
+		let home = std::env::temp_dir().join(format!("stencil-login-xonsh-{}", std::process::id()));
+		std::fs::create_dir_all(&home).unwrap();
+		let env = vec![
+			(String::from("HOME"), home.display().to_string()),
+			(String::from("PATH"), String::from(DEFAULT_PATH)),
+		];
+		let answer = login_vars(&xonsh.to_string_lossy(), &env, None, Duration::from_secs(30));
+		let sessions =
+			std::fs::read_dir(home.join(".local/share/xonsh/history_json")).map_or(0, Iterator::count);
+		std::fs::remove_dir_all(&home).unwrap();
+		let answer = answer.expect("xonsh answers");
+		assert!(
+			answer
+				.exported
+				.iter()
+				.any(|(key, _)| key == "XONSH_VERSION")
+		);
+		assert!(
+			!answer
+				.exported
+				.iter()
+				.any(|(key, _)| key == XONSH_HISTORY_BACKEND || key == "XONSH_HISTORY_FILE"),
+			"{:?}",
+			answer.exported
+		);
+		assert_eq!(sessions, 0, "the capture kept a history session");
 	}
 
 	#[test]

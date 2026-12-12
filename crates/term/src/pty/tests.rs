@@ -633,7 +633,9 @@ fn written_input_runs_in_the_shell() {
 	let dir = std::env::temp_dir();
 	let mut term =
 		Terminal::spawn_command("/bin/sh", &[], &dir, 60, 10, stencil_thread::Wake::Noop).unwrap();
-	term.write(b"echo example-$((40 + 2))\n");
+	// Where /bin/sh is bash, an interactive one saves its history to the
+	// user's ~/.bash_history when it exits: keep it in memory.
+	term.write(b"unset HISTFILE; echo example-$((40 + 2))\n");
 	assert!(wait_for_text(&mut term, "example-42", Duration::from_secs(10)));
 	term.resize(30, 4);
 	assert_eq!((term.screen().cols(), term.screen().rows()), (30, 4));

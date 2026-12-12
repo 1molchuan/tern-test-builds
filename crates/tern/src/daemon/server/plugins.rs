@@ -308,6 +308,7 @@ impl Daemon {
 				attention: Attention::new(),
 				state_dirty: true,
 				persisted: false,
+				leaving: false,
 			});
 			self.sync_panes();
 			Ok(())

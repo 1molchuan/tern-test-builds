@@ -107,7 +107,7 @@ pub struct Generic {
 }
 
 /// The default left-side elements for Tern's prompt bar.
-const DEFAULT_LEFT: &[&str] = &["dir", "vcs"];
+const DEFAULT_LEFT: &[&str] = &["os_icon", "dir", "vcs"];
 
 /// The default right-side elements for Tern's prompt bar.
 const DEFAULT_RIGHT: &[&str] = &[
@@ -349,6 +349,7 @@ const ICONS: &[(&str, &str)] = &[
 	("AZURE_ICON", "\u{ebd8}"),
 	("BACKGROUND_JOBS_ICON", "\u{f013}"),
 	("BATTERY_ICON", "\u{f240}"),
+	("BUN_ICON", "\u{e76f}"),
 	("CARRIAGE_RETURN_ICON", "↵"),
 	("CHEZMOI_ICON", "\u{f015}"),
 	("DATE_ICON", "\u{f073}"),

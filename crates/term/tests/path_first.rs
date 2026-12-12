@@ -110,7 +110,7 @@ fn run(term: &mut Terminal, line: &str) {
 /// A shell to try: its program, arguments, the startup file (below its home)
 /// and the line there that rebuilds `PATH` with `first` last; `asks_first`
 /// when its line editor drops what was typed before it asks where the cursor
-/// is (`PSReadLine`, see [`reading`]).
+/// is (Reedline, see [`reading`]).
 struct Shell {
 	program:    PathBuf,
 	args:       &'static [&'static str],
@@ -171,7 +171,7 @@ fn shells() -> Vec<Shell> {
 			asks_first: false,
 		});
 	}
-	// reedline asks where the cursor is before it reads, as PSReadLine does.
+	// Reedline asks where the cursor is before it reads.
 	if let Some(program) = which("nu") {
 		shells.push(Shell {
 			program,
@@ -187,7 +187,7 @@ fn shells() -> Vec<Shell> {
 			args: &["-NoLogo"],
 			file: ".config/powershell/Microsoft.PowerShell_profile.ps1",
 			line: |first| format!("$env:PATH = '/usr/bin:/bin:{first}'\n"),
-			asks_first: true,
+			asks_first: false,
 		});
 	}
 	shells
@@ -225,8 +225,7 @@ fn the_prepended_directories_are_first_once_the_startup_files_have_run() {
 			stencil_thread::Wake::Noop,
 		)
 		.expect("spawn shell");
-		// PowerShell marks its prompt before PSReadLine reads: a line typed
-		// in between loses its Enter. Type once it reads.
+		// The bridge reads immediately, except for Reedline's startup query.
 		let mut raw = Vec::new();
 		let prompted = wait_raw(&mut term, &mut raw, |term, raw| {
 			(0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)

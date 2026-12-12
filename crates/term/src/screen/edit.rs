@@ -398,6 +398,21 @@ impl Screen {
 		}
 	}
 
+	/// A line feed the program wrote (LF/VT/FF, NEL), not an autowrap. The
+	/// first one leaving the row a native prompt's editor accepted its line
+	/// on, or one below, ends that line's rows.
+	pub(super) fn written_linefeed(&mut self) {
+		if let Some(rows) = &mut self.shell.bridge_line_rows
+			&& rows.end.is_none()
+		{
+			let at = self.scroll.pushed + self.cursor.row as u64;
+			if at >= rows.low {
+				rows.end = Some(at);
+			}
+		}
+		self.linefeed();
+	}
+
 	/// LF/VT/FF: index, plus a carriage return in LNM mode.
 	pub(super) fn linefeed(&mut self) {
 		let in_margins = self.in_margins();

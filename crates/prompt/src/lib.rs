@@ -20,6 +20,7 @@ mod engine;
 mod host;
 mod i18n;
 pub mod model;
+mod profile;
 mod run;
 mod segment;
 mod segments;
@@ -30,6 +31,7 @@ pub use cx::Cx;
 pub use engine::Engine;
 pub use host::Host;
 pub use model::{Context, Core, Dir, Generic, Layout, ShellState, Values, Vcs, icon_glyph, sample};
+pub use profile::Profile;
 pub use segment::{CoreFact, Family, Out, Segment, Watch};
 
 /// Values for previews: every segment of `elements` (unknown names skipped)

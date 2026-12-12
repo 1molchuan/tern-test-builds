@@ -313,6 +313,54 @@ impl Screen {
 		s.shell.last_exit_status = m.last_exit_status;
 		s.shell.command_running = m.command_running;
 		s.shell.command_drew = m.command_drew;
+		s.shell.bridge_active = m.bridge_active;
+		s.shell.bridge_editing = m.bridge_editing && m.bridge_ready;
+		s.shell.bridge_shell =
+			crate::ShellDialect::parse_name(&m.bridge_shell).unwrap_or(crate::ShellDialect::Zsh);
+		let defs = |list: Vec<pb::ShellDef>| list.into_iter().map(|d| (d.name, d.body)).collect();
+		s.shell.bridge_defs = crate::command::ShellDefs {
+			aliases:  defs(m.bridge_aliases),
+			wrappers: defs(m.bridge_wrappers),
+		};
+		s.shell.bridge_ext_diff = m.bridge_ext_diff;
+		s.shell.bridge_nested = m.bridge_nested;
+		s.shell.bridge_report = m.bridge_report.map(|r| crate::BridgeReady {
+			v:           u8::try_from(r.version).unwrap_or(u8::MAX),
+			shell:       r.shell,
+			cwd:         r.cwd,
+			status:      r.status,
+			pipestatus:  r.pipestatus,
+			duration_ms: r.duration_ms,
+			jobs:        r.jobs,
+			uid:         r.uid,
+			env:         r.env.into_iter().map(|var| (var.name, var.value)).collect(),
+			aliases:     None,
+			wrappers:    None,
+		});
+		s.begin_shell_startup(&m.bridge_starting);
+		if m.bridge_ready {
+			let main = s.scroll.main_stash.as_ref().unwrap_or(&s.grid);
+			s.shell.bridge_prompt = Some(
+				main
+					.iter()
+					.rev()
+					.find_map(|line| match line.prompt_frame() {
+						crate::cell::PromptFrame::Header(bar) => Some(bar.clone()),
+						_ => None,
+					})
+					.unwrap_or_default(),
+			);
+		}
+		// A report whose prompt has not started: its frame starts at the
+		// next `OSC 133;A` as it would have.
+		if m.bridge_next {
+			let (status, cwd) = s
+				.shell
+				.bridge_report
+				.as_ref()
+				.map_or((0, String::new()), |r| (r.status, r.cwd.clone()));
+			s.announce_bridge_prompt(status, &cwd);
+		}
 		let percent = u8::try_from(m.progress_percent)
 			.ok()
 			.filter(|&p| p <= 100)
@@ -365,6 +413,13 @@ impl From<&Screen> for pb::Screen {
 	}
 }
 
+fn shell_defs(defs: &std::collections::BTreeMap<String, String>) -> Vec<pb::ShellDef> {
+	defs
+		.iter()
+		.map(|(name, body)| pb::ShellDef { name: name.clone(), body: body.clone() })
+		.collect()
+}
+
 /// `s` as a snapshot message, its surfaces' rebuilding TSP messages only
 /// when `surfaces`, and its live parser/graphics state only when `live`.
 fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
@@ -406,6 +461,35 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		last_exit_status: s.shell.last_exit_status,
 		command_running: s.shell.command_running,
 		command_drew: s.shell.command_drew,
+		bridge_active: s.shell.bridge_active,
+		bridge_ready: s.shell.bridge_prompt.is_some(),
+		bridge_editing: s.shell.bridge_editing,
+		bridge_starting: s
+			.shell
+			.bridge_starting
+			.map_or_default(crate::ShellDialect::name)
+			.into(),
+		bridge_shell: s.shell.bridge_shell.name().into(),
+		bridge_aliases: shell_defs(&s.shell.bridge_defs.aliases),
+		bridge_wrappers: shell_defs(&s.shell.bridge_defs.wrappers),
+		bridge_ext_diff: s.shell.bridge_ext_diff,
+		bridge_report: s.shell.bridge_report.as_ref().map(|r| pb::BridgeReport {
+			version:     u32::from(r.v),
+			shell:       r.shell.clone(),
+			cwd:         r.cwd.clone(),
+			status:      r.status,
+			pipestatus:  r.pipestatus.clone(),
+			duration_ms: r.duration_ms,
+			jobs:        r.jobs,
+			uid:         r.uid,
+			env:         r
+				.env
+				.iter()
+				.map(|(name, value)| pb::EnvVar { name: name.clone(), value: value.clone() })
+				.collect(),
+		}),
+		bridge_next: s.shell.bridge_next.is_some(),
+		bridge_nested: s.shell.bridge_nested,
 		active_link: s.vt.active_link,
 		link_keys: s.vt.links.keys().map(<[u8]>::to_vec).collect(),
 		surfaces_next: s.tsp.surfaces.next,

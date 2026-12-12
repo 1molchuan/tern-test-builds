@@ -46,6 +46,19 @@ impl ShellDialect {
 			_ => None,
 		}
 	}
+
+	/// The name [`ShellDialect::parse_name`] reads back.
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Zsh => "zsh",
+			Self::Bash => "bash",
+			Self::Fish => "fish",
+			Self::PowerShell => "pwsh",
+			Self::Nu => "nu",
+			Self::Xonsh => "xonsh",
+		}
+	}
 }
 
 /// Active shell definitions reported by the bridge for command resolution.
@@ -878,7 +891,7 @@ fn is_complete_posix(input: &str) -> bool {
 		}
 
 		// Variable assignment at command position keeps command position open.
-		if *cmd_pos && !quoted && is_env_assignment(&w) {
+		if *cmd_pos && !quoted && is_env_assignment(ShellDialect::Bash, &w) {
 			return;
 		}
 		*cmd_pos = false;
@@ -1249,7 +1262,7 @@ fn is_complete_fish(input: &str) -> bool {
 			}
 		}
 		*prev_was_else = false;
-		if *cmd_pos && !quoted && is_env_assignment(&w) {
+		if *cmd_pos && !quoted && is_env_assignment(ShellDialect::Fish, &w) {
 			return;
 		}
 		*cmd_pos = false;
@@ -1787,8 +1800,8 @@ fn resolve_acp_unix(
 	let mut matched_cli: Option<String> = None;
 
 	while !words.is_empty() {
-		while !words.is_empty() && is_env_assignment(&words[0]) {
-			if is_tern_tsp_zero(&words[0]) {
+		while !words.is_empty() && is_env_assignment(dialect, &words[0]) {
+			if is_tern_tsp_zero(dialect, &words[0]) {
 				return None;
 			}
 			envs.push(words.remove(0));
@@ -2302,7 +2315,7 @@ fn resolve_ssh(
 				}
 			}
 		} else {
-			while !words.is_empty() && is_env_assignment(&words[0]) {
+			while !words.is_empty() && is_env_assignment(dialect, &words[0]) {
 				unix_envs.push(words.remove(0));
 			}
 			if words.is_empty() {
@@ -2485,6 +2498,11 @@ fn resolve_lenses(
 	let exec_line = if dialect == ShellDialect::PowerShell {
 		let assign = format!("$env:{var} = '{}'", val.replace('\'', "''"));
 		wrap_ps_scoped_envs(&[(var.to_owned(), assign)], &base_cmd)
+	} else if dialect == ShellDialect::Xonsh {
+		// xonsh reads `VAR=val cmd` as a command named `VAR=val`: its
+		// per-command environment is `$VAR='val' cmd`, the value Python.
+		let val = val.replace('\\', "\\\\").replace('\'', "\\'");
+		format!("${var}='{val}' {base_cmd}")
 	} else {
 		let assign = if val.is_empty() {
 			format!("{var}=''")
@@ -2523,7 +2541,7 @@ fn expand_aliases_for_lenses(
 		let is_env = if dialect == ShellDialect::PowerShell {
 			parse_ps_env_assignment(&words[idx]).is_some()
 		} else {
-			is_env_assignment(&words[idx])
+			is_env_assignment(dialect, &words[idx])
 		};
 		if is_env {
 			idx += 1;
@@ -2573,7 +2591,7 @@ fn expand_aliases_for_lenses(
 			let is_env = if dialect == ShellDialect::PowerShell {
 				parse_ps_env_assignment(&words[idx]).is_some()
 			} else {
-				is_env_assignment(&words[idx])
+				is_env_assignment(dialect, &words[idx])
 			};
 			if is_env {
 				idx += 1;
@@ -2600,7 +2618,7 @@ fn collect_explicit_envs(dialect: ShellDialect, tokens: &[String], out: &mut Has
 			}
 			break;
 		}
-		if let Some((name, _)) = split_env_assignment(tok) {
+		if let Some((name, _)) = split_env_assignment(dialect, tok) {
 			out.insert(name.to_owned());
 			continue;
 		}
@@ -2626,7 +2644,7 @@ fn compute_lens_hint(
 				i += 1;
 				continue;
 			}
-		} else if let Some((name, _)) = split_env_assignment(&tokens[i]) {
+		} else if let Some((name, _)) = split_env_assignment(dialect, &tokens[i]) {
 			explicit_envs.insert(name.to_owned());
 			i += 1;
 			continue;
@@ -2757,17 +2775,25 @@ fn is_valid_env_name(name: &str) -> bool {
 		&& bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn split_env_assignment(token: &str) -> Option<(&str, &str)> {
+/// The name and value of `token` when it sets a variable for the command
+/// after it in `dialect`: `NAME=value`, in xonsh `$NAME=value`.
+fn split_env_assignment(dialect: ShellDialect, token: &str) -> Option<(&str, &str)> {
+	let token = if dialect == ShellDialect::Xonsh {
+		token.strip_prefix('$')?
+	} else {
+		token
+	};
 	let (name, val) = token.split_once('=')?;
 	is_valid_env_name(name).then_some((name, val))
 }
 
-fn is_env_assignment(token: &str) -> bool {
-	split_env_assignment(token).is_some()
+fn is_env_assignment(dialect: ShellDialect, token: &str) -> bool {
+	split_env_assignment(dialect, token).is_some()
 }
 
-fn is_tern_tsp_zero(token: &str) -> bool {
-	matches!(token, "TERN_TSP=0" | "TERN_TSP=\"0\"" | "TERN_TSP='0'")
+fn is_tern_tsp_zero(dialect: ShellDialect, token: &str) -> bool {
+	split_env_assignment(dialect, token)
+		.is_some_and(|(name, val)| name == "TERN_TSP" && matches!(val, "0" | "\"0\"" | "'0'"))
 }
 
 fn has_unix_quote_or_escape(token: &str) -> bool {
@@ -3266,6 +3292,26 @@ mod tests {
 	// -----------------------------------------------------------------------
 	// Step C: Lens hints
 	// -----------------------------------------------------------------------
+
+	#[test]
+	fn xonsh_sets_command_env_its_own_way() {
+		let defs = ShellDefs::default();
+		let opts = full_opts();
+		let x = ShellDialect::Xonsh;
+		// xonsh runs `VAR=val cmd` as a command named `VAR=val`.
+		assert_eq!(resolve(x, "git log -1", &defs, &opts).exec_line, "$GIT_PAGER='cat' git log -1");
+		// Its own assignment is the user's: no hint over it.
+		assert!(!resolve(x, "$GIT_PAGER='less' git log", &defs, &opts).rewritten);
+		// Agent CLIs and ssh keep an assignment typed ahead of them.
+		let r = resolve(x, "$FOO='a b' claude hi", &defs, &opts);
+		assert!(r.rewritten, "{r:?}");
+		assert!(r.exec_line.starts_with("$FOO='a b' '/Applications/"), "{}", r.exec_line);
+		assert!(r.exec_line.ends_with(" acp --typed=claude hi"), "{}", r.exec_line);
+		let r = resolve(x, "$FOO=1 ssh host", &defs, &opts);
+		assert!(r.exec_line.starts_with("$FOO=1 '/Applications/"), "{}", r.exec_line);
+		assert!(r.exec_line.ends_with(" ssh host"), "{}", r.exec_line);
+		assert!(!resolve(x, "$TERN_TSP=0 claude", &defs, &opts).rewritten);
+	}
 
 	#[test]
 	fn lens_hints_cover_all_tools_and_flags() {

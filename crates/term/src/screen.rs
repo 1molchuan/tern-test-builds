@@ -63,7 +63,7 @@ use self::{
 	selection::{Selection, SelectionState},
 };
 use crate::{
-	cell::{Cell, Color, CommandMark, Line, Multicell, Pen, Prompt, Style, Width},
+	cell::{Cell, Color, CommandMark, Line, Multicell, Pen, Prompt, PromptFrame, Style, Width},
 	clipboard::Clipboard,
 	colors::Palette,
 	config::Config,
@@ -603,6 +603,17 @@ struct ShellInput {
 	paste_events: bool,
 }
 
+/// The rows (absolute) an editor reading keys under a native header draws
+/// its line on: from its input row at least to `low`, the row its cursor
+/// was on when it accepted the line, and through `end`, the row its first
+/// line feed from `low` or below left (the line's end), once one came.
+/// What a hook prints after that feed is not the editor's.
+#[derive(Clone, Copy, Debug)]
+struct EditorRows {
+	low: u64,
+	end: Option<u64>,
+}
+
 /// Command marks in `history`, oldest first: `(absolute line, CommandMark)`,
 /// plus a monotonic stamp bumped on any change.
 #[derive(Default)]
@@ -656,12 +667,42 @@ struct ShellState {
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
 	lens:               Option<Box<lens::Capture>>,
-	/// Whether a 3-opcode shell bridge (`tbr;r;`) has announced itself on this
-	/// screen.
+	/// Shell loading its startup files, before its first prompt.
+	bridge_starting:    Option<crate::ShellDialect>,
+	/// Whether the shell runs the native prompt (`tbr;r;` until `tbr;q`).
 	bridge_active:      bool,
-	/// Whether the bridged shell is currently idle at its read loop waiting
-	/// for a bridge frame (set on `tbr;r;`, cleared on `OSC 133;C`).
-	bridge_ready:       bool,
+	/// The last ready report, without its alias and wrapper tables (those
+	/// are `bridge_defs`): what a viewer shows of the previous command.
+	bridge_report:      Option<crate::BridgeReady>,
+	/// A ready report's status and fallback header, for the frame its next
+	/// primary `OSC 133;A` starts.
+	bridge_next:        Option<(i32, std::sync::Arc<crate::PromptBar>)>,
+	/// The active header until its command starts. Its row keeps the
+	/// segments after `OSC 133;C`, independently of the next prompt.
+	bridge_prompt:      Option<std::sync::Arc<crate::PromptBar>>,
+	/// The shell's editor drew its prompt (`OSC 133;B`) under the active
+	/// header and reads keys.
+	bridge_editing:     bool,
+	/// The absolute row of the last frame's header, kept after its command
+	/// starts until the next frame compacts it, wherever the row scrolled.
+	bridge_header:      Option<u64>,
+	/// The rows the editor drew its line on, for the typed line to replace
+	/// them when its command starts.
+	bridge_line_rows:   Option<EditorRows>,
+	/// Commands a program started inside the running command with its own
+	/// `OSC 133;C` (a nested shell, ssh to an integrated host), whose
+	/// `OSC 133;D` end them and not the native prompt's command.
+	bridge_nested:      u32,
+	/// The native prompt's shell, its aliases and wrapper functions, as its
+	/// ready reports last told them: what [`crate::bridge::answer`] resolves
+	/// an accepted line against.
+	bridge_shell:       crate::ShellDialect,
+	bridge_defs:        crate::command::ShellDefs,
+	/// The shell exports a `GIT_EXTERNAL_DIFF`.
+	bridge_ext_diff:    bool,
+	/// How the pseudoterminal's owner rewrites accepted lines
+	/// ([`Screen::set_command_options`]); none runs them as typed.
+	bridge_options:     Option<std::sync::Arc<crate::command::ResolveOptions>>,
 }
 
 /// Requests and state exchanged with the host: notifications, status,
@@ -850,8 +891,19 @@ impl Screen {
 				command_marks:      CommandMarkIndex::default(),
 				elided:             elide::Elided::default(),
 				lens:               None,
+				bridge_starting:    None,
 				bridge_active:      false,
-				bridge_ready:       false,
+				bridge_report:      None,
+				bridge_next:        None,
+				bridge_prompt:      None,
+				bridge_editing:     false,
+				bridge_header:      None,
+				bridge_line_rows:   None,
+				bridge_nested:      0,
+				bridge_shell:       crate::ShellDialect::Zsh,
+				bridge_defs:        crate::command::ShellDefs::default(),
+				bridge_ext_diff:    false,
+				bridge_options:     None,
 			},
 			host: HostState {
 				visibility: Visibility::Unknown,
@@ -1097,7 +1149,7 @@ impl Screen {
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let row = usize::from(row);
 		self.visible_line(row).map_or_default(|line| {
-			Self::line_runs(
+			self.line_runs(
 				line,
 				self.selection.range(),
 				self.scroll.marker.as_ref(),
@@ -1148,11 +1200,18 @@ impl Screen {
 	/// The runs of `line`, absolute line `abs`, with `selection` and virtual
 	/// `marker` highlighted ([`Screen::runs`]).
 	fn line_runs(
+		&self,
 		line: &Line,
 		selection: Option<Selection>,
 		marker: Option<&Marker>,
 		abs: u64,
 	) -> Vec<Run> {
+		if let PromptFrame::Header(bar) = line.prompt_frame()
+			&& line.prompt == Prompt::Start
+			&& line.content_len() == 0
+		{
+			return bar.runs(self.cols());
+		}
 		let span = selection
 			.and_then(|s| s.span(abs, line.cells().len()))
 			.map(|(from, to)| selection::whole_tabs(line.cells(), from, to));
@@ -1245,6 +1304,21 @@ impl Screen {
 				},
 			}
 			col += 1;
+		}
+		// The closing corner is paint only: never copied, wrapped, or in
+		// the way of a command that used the end of the row.
+		if matches!(line.prompt_frame(), PromptFrame::Input) && end + 2 < self.cols {
+			runs.push(Run {
+				text:      "─╯".into(),
+				clusters:  Vec::new(),
+				pen:       osc::frame_pen(),
+				link:      0,
+				mark:      0,
+				selected:  false,
+				col:       self.cols() - 2,
+				cols:      2,
+				multicell: None,
+			});
 		}
 		runs
 	}

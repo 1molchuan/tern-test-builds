@@ -812,6 +812,18 @@ impl Terminal {
 		if let Some(token) = &resume_token {
 			env.set(crate::resume::TOKEN_ENV, token.as_str());
 		}
+		// Windows' own pseudoconsole shows the native prompt's reports as
+		// text and moves its marks ahead of the rows they mark: there the
+		// shell keeps its own prompt.
+		#[cfg(windows)]
+		if !conpty::passes_strings()
+			&& let Some(flags) = env.text("KITTY_SHELL_INTEGRATION")
+			&& !flags.trim().is_empty()
+			&& !flags.split_whitespace().any(|flag| flag == "no-bridge")
+		{
+			let flags = format!("{flags} no-bridge");
+			env.set("KITTY_SHELL_INTEGRATION", &flags);
+		}
 		if let Some(dir) = shell_dir() {
 			shell::inject(program, &mut args, &mut env, dir);
 		}
@@ -1505,10 +1517,6 @@ impl Terminal {
 	/// modes ([`reads_password`]) or a hidden `kitten ssh` askpass question.
 	/// A remote terminal asks its far end ([`Link::password_input`]).
 	///
-	/// The shell bridge also reads whole lines without echo. Exclude only
-	/// its idle read: `OSC 133;C` clears [`Screen::bridge_ready`] before
-	/// the command runs, so `sudo` and `ssh` prompts still count.
-	///
 	/// A heuristic, polled (nothing signals a termios change): a program
 	/// reading a password in raw mode looks like any full-screen program and
 	/// goes unnoticed. Never on Windows, whose consoles have no termios.
@@ -1521,8 +1529,7 @@ impl Terminal {
 					.asking
 					.as_ref()
 					.is_some_and(|ask| ask.hidden() && ask.waiting())
-					|| (!self.screen().bridge_ready()
-						&& local.termios().is_some_and(|attrs| reads_password(&attrs)))
+					|| local.termios().is_some_and(|attrs| reads_password(&attrs))
 			},
 			#[cfg(windows)]
 			Backend::Pty(_) => false,
@@ -2013,7 +2020,7 @@ fn shell_dir() -> Option<&'static Path> {
 	static FILES: std::sync::LazyLock<CacheFiles> = std::sync::LazyLock::new(|| {
 		CacheFiles::new(
 			"shell integration",
-			cache_dir().map(|dir| dir.join("shell-integration")),
+			cache_dir().map(|dir| dir.join("shell-integration").join(shell::version())),
 			shell::installed,
 			shell::install,
 		)

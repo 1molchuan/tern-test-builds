@@ -26,6 +26,10 @@ use crate::pty::env::Env;
 const ZSH_ZSHENV: &str = include_str!("../shell/zsh/.zshenv");
 /// The zsh integration, sourced by the shim.
 const ZSH_INTEGRATION: &str = include_str!("../shell/zsh/kitty-integration");
+/// Zsh's completion collector for the native editor and shell-owned ZLE.
+const ZSH_COMPLETE: &str = include_str!("../shell/zsh/tern-complete");
+const BASH_COMPLETE: &str = include_str!("../shell/bash/tern-complete.bash");
+const FISH_COMPLETE: &str = include_str!("../shell/fish/tern-complete.fish");
 /// The bash integration, sourced through `ENV` or `--rcfile`.
 const BASH: &str = include_str!("../shell/bash/kitty.bash");
 /// The fish integration, picked up through `XDG_DATA_DIRS`.
@@ -186,8 +190,11 @@ const DEFAULT_FLAGS: &str = "enabled";
 const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/.zshenv", ZSH_ZSHENV),
 	("zsh/kitty-integration", ZSH_INTEGRATION),
+	("zsh/tern-complete", ZSH_COMPLETE),
 	("bash/kitty.bash", BASH),
+	("bash/tern-complete.bash", BASH_COMPLETE),
 	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
+	("fish/tern-complete.fish", FISH_COMPLETE),
 	("powershell/kitty-integration.ps1", POWERSHELL),
 	("xonsh/tern-integration.xsh", XONSH),
 	("nu/tern-integration.nu", NU),
@@ -233,6 +240,20 @@ pub(crate) fn install(dir: &Path) -> io::Result<()> {
 	Ok(())
 }
 
+/// The name of the directory holding this build's scripts: a hash of their
+/// paths and contents, so that Tern builds with different scripts (a daemon
+/// left running across an update) never overwrite each other's.
+pub(crate) fn version() -> String {
+	// FNV-1a: stable across builds and platforms, unlike `DefaultHasher`.
+	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+	for (relative, body) in SCRIPTS {
+		for byte in relative.bytes().chain([0]).chain(body.bytes()).chain([0]) {
+			hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+		}
+	}
+	format!("{hash:016x}")
+}
+
 /// Whether every script [`install`] writes is in `dir`.
 pub(crate) fn installed(dir: &Path) -> bool {
 	SCRIPTS
@@ -272,8 +293,8 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 	let Some(mut flags) = effective_flags(env) else {
 		return false;
 	};
-	// Without OSC 133;C the editor would keep the keyboard during a
-	// command and mistake its password prompt for the bridge's idle read.
+	// The native prompt is drawn from the prompt and command marks:
+	// without them the shell keeps its own prompt.
 	if flags.split_whitespace().any(|f| f == "no-prompt-mark")
 		&& !flags.split_whitespace().any(|f| f == "no-bridge")
 	{
@@ -282,7 +303,7 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 	let applied = match shell {
 		Shell::Zsh => inject_zsh(env, dir),
 		Shell::Bash => inject_bash(args, env, dir, program.starts_with('-')),
-		Shell::Fish => inject_fish(env, dir),
+		Shell::Fish => inject_fish(args, env, dir),
 		Shell::Pwsh => inject_powershell(args, env, dir),
 		Shell::Xonsh => inject_xonsh(args, dir),
 		Shell::Nu => inject_nu(args, dir),
@@ -494,8 +515,11 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 }
 
 /// Puts the integration on fish's data path, where fish reads
-/// `fish/vendor_conf.d` from.
-fn inject_fish(env: &mut Env, dir: &Path) -> bool {
+/// `fish/vendor_conf.d` from, and turns off fish 4's own OSC 133 marks
+/// (`mark-prompt`), which would mark the command Tern ran instead of the one
+/// typed, and twice. Older fish ignores the unknown feature.
+fn inject_fish(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
+	args.insert(0, String::from("--features=no-mark-prompt"));
 	let root = dir.to_string_lossy().into_owned();
 	let existing = env.text("XDG_DATA_DIRS").unwrap_or("").to_owned();
 	let mut dirs: Vec<&str> = existing
@@ -566,10 +590,36 @@ fn inject_nu(args: &mut Vec<String>, dir: &Path) -> bool {
 	true
 }
 
-/// What nu runs through `-e`: `source` the integration script.
+/// Whether nu is 0.111 or later, which the integration script needs (`input
+/// listen --timeout`), as a nu constant expression.
+const NU_CURRENT: &str = "((version).major > 0 or (version).minor >= 111)";
+
+/// What a nu older than [`NU_CURRENT`] runs in place of the integration: its
+/// own prompt with nu's own marks, cwd and title reports, the flags heeded
+/// and `TERN_PATH_PREPEND` applied as the integration does.
+const NU_LEGACY: &str = r#"if not $NU_CURRENT {
+	let f = ($env.KITTY_SHELL_INTEGRATION? | default "" | split row " " | where $it != "")
+	let first = ($env.TERN_PATH_PREPEND? | default "" | split row (char esep) | where $it != "" | uniq)
+	hide-env -i KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND TERN_RESUME_FILE
+	if ($f | is-not-empty) and ("disabled" not-in $f) {
+		if ($first | is-not-empty) { $env.PATH = ($first | append ($env.PATH | where $it not-in $first)) }
+		if "no-prompt-mark" not-in $f { $env.config.shell_integration.osc133 = true }
+		if "no-cwd" not-in $f { $env.config.shell_integration.osc7 = true }
+		if "no-title" not-in $f { $env.config.shell_integration.osc2 = true }
+	}
+}"#;
+
+/// What nu runs through `-e`: `source` the integration script, or on a nu
+/// older than [`NU_CURRENT`], [`NU_LEGACY`]. nu parses a sourced file whole
+/// before running anything, so an older one must not source the script at
+/// all: the path is a constant it picks (`null` sources nothing).
 fn nu_command(dir: &Path) -> String {
 	let path = dir.join("nu").join("tern-integration.nu");
-	format!("source {}", nu_raw_string(&path.to_string_lossy()))
+	format!(
+		"{}\nsource (if {NU_CURRENT} {{ {} }} else {{ null }})",
+		NU_LEGACY.replace("$NU_CURRENT", NU_CURRENT),
+		nu_raw_string(&path.to_string_lossy())
+	)
 }
 
 /// `text` as a nu raw string (`r#'…'#`), with a `#` more than any run of
@@ -733,21 +783,6 @@ mod tests {
 		}
 	}
 
-	fn wait_ready(term: &mut Terminal) -> bridge::BridgeReady {
-		let mut found = None;
-		let ok = pump_until(term, Duration::from_secs(15), |_term, events| {
-			for ev in events.drain(..) {
-				if let Event::BridgeReady(r) = ev {
-					found = Some(r);
-					return true;
-				}
-			}
-			false
-		});
-		assert!(ok, "timed out waiting for BridgeReady:\n{}", screen_text(term));
-		found.unwrap()
-	}
-
 	// -----------------------------------------------------------------------
 	// inject() unit tests
 	// -----------------------------------------------------------------------
@@ -903,11 +938,9 @@ mod tests {
 		assert_eq!(args[..4], ["--cd", "~", "-d", "Ubuntu"]);
 		assert_eq!(args[4..], ["--exec", "/bin/sh", "-c", WSL_START]);
 
-		// Install writes all 7 scripts and installed() verifies them.
 		assert!(!installed(&dir));
 		install(&dir).expect("install scripts");
 		assert!(installed(&dir));
-		assert_eq!(SCRIPTS.len(), 7);
 		let _ = fs::remove_dir_all(&dir);
 	}
 
@@ -955,8 +988,63 @@ mod tests {
 		.expect("spawn shell")
 	}
 
+	/// Pumps until `count` ready reports arrived and the editor reads keys
+	/// again: the commands started meanwhile and the last report.
+	fn prompts(term: &mut Terminal, count: usize) -> (Vec<String>, bridge::BridgeReady) {
+		let mut started = Vec::new();
+		let mut ready = Vec::new();
+		let ok = pump_until(term, Duration::from_secs(15), |term, events| {
+			for event in events.drain(..) {
+				match event {
+					Event::CommandStarted { cmdline } => started.push(cmdline),
+					Event::BridgeReady(report) => ready.push(report),
+					_ => {},
+				}
+			}
+			ready.len() >= count && term.screen().bridge_ready()
+		});
+		assert!(
+			ok,
+			"timed out waiting for {count} prompts (got {}, started {started:?}):\n{}",
+			ready.len(),
+			screen_text(term)
+		);
+		(started, ready.pop().unwrap())
+	}
+
+	fn next_prompt(term: &mut Terminal) -> (Vec<String>, bridge::BridgeReady) {
+		prompts(term, 1)
+	}
+
+	/// Types `line` and Enter like a user, and waits for the next prompt.
+	fn submit(term: &mut Terminal, line: &str) -> (Vec<String>, bridge::BridgeReady) {
+		term.write(line.as_bytes());
+		term.write(b"\r");
+		next_prompt(term)
+	}
+
+	fn row_text(term: &Terminal, row: u16) -> String {
+		term
+			.screen()
+			.runs(row)
+			.into_iter()
+			.map(|run| run.text)
+			.collect()
+	}
+
+	/// The editor's input row sits right under a header naming `dir`.
+	fn header_above_input(term: &Terminal, dir: &str) -> bool {
+		term
+			.screen()
+			.input_start()
+			.is_some_and(|(row, col)| col == 3 && row > 0 && row_text(term, row - 1).contains(dir))
+	}
+
+	/// The native prompt end to end in a real shell, driven by keys as a
+	/// user types them; the terminal answers each accepted line itself.
+	/// `{home}` in `args` stands for the shell's home directory.
 	#[cfg(unix)]
-	fn test_bridge_lifecycle(
+	fn test_line_lifecycle(
 		tag: &str,
 		program: &str,
 		args: &[&str],
@@ -971,146 +1059,265 @@ mod tests {
 			fs::create_dir_all(p).unwrap();
 		}
 		fs::write(&rc_path, rc_body).unwrap();
-		fs::write(home.join("alpha_file.txt"), "hi").unwrap();
-		fs::create_dir_all(home.join("alpha_dir")).unwrap();
-
 		let first_bin = home.join("custom bin");
 		fs::create_dir_all(&first_bin).unwrap();
+		let acp_args = home.join("acp_args");
+		let fake_tern = home.join("fake-tern");
+		fs::write(
+			&fake_tern,
+			format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{}'\necho ACP_RAN\n", acp_args.display()),
+		)
+		.unwrap();
+		{
+			use std::os::unix::fs::PermissionsExt;
+			fs::set_permissions(&fake_tern, fs::Permissions::from_mode(0o755)).unwrap();
+		}
+		let dir = home.file_name().unwrap().to_string_lossy().into_owned();
+		let home_str = home.to_string_lossy().into_owned();
+		let args: Vec<String> = args
+			.iter()
+			.map(|arg| arg.replace("{home}", &home_str))
+			.collect();
+		let args: Vec<&str> = args.iter().map(String::as_str).collect();
 		let extra = vec![
 			("TERN_PROMPT_ENV".to_owned(), "TERN_TEST_VAR".to_owned()),
 			("TERN_TEST_VAR".to_owned(), "hello_env".to_owned()),
 			(PATH_PREPEND_ENV.to_owned(), first_bin.to_string_lossy().into_owned()),
 		];
+		let mut term = spawn_shell_pty(program, &args, &home, ShellIntegration::Enabled, &extra);
 
-		let mut term = spawn_shell_pty(program, args, &home, ShellIntegration::Enabled, &extra);
-
-		// 1. Initial BridgeReady with aliases, wrappers, env, uid, cwd.
-		let r1 = wait_ready(&mut term);
-		assert_eq!(r1.v, 1);
+		// The first report carries the shell's state and full tables; the
+		// header goes above the editor's input row.
+		let (started, r1) = next_prompt(&mut term);
+		assert!(started.is_empty(), "{shell_id}: {started:?}");
+		assert_eq!(r1.v, 2);
 		assert_eq!(r1.shell, shell_id);
 		assert_eq!(r1.status, 0);
-		assert!(r1.uid.is_some());
+		assert!(r1.uid.is_some(), "{shell_id}: no uid");
 		assert_eq!(r1.env.get("TERN_TEST_VAR").map(String::as_str), Some("hello_env"));
-		let aliases = r1.aliases.as_ref().expect("aliases sent on first turn");
-		assert_eq!(aliases.get("myalias").map(String::as_str), Some("echo FROM_ALIAS"));
-		let wrappers = r1.wrappers.as_ref().expect("wrappers sent on first turn");
+		let aliases = r1.aliases.as_ref().expect("aliases sent on first prompt");
 		assert!(
-			wrappers
-				.get("mywrap")
-				.is_some_and(|b| b.contains("FROM_WRAP")),
-			"{shell_id}: wrappers={wrappers:?}"
+			aliases
+				.get("myalias")
+				.is_some_and(|body| body.contains("FROM_ALIAS")),
+			"{shell_id}: aliases={aliases:?}"
 		);
-		assert!(term.screen().bridge_active());
-		assert!(term.screen().bridge_ready());
+		if rc_body.contains("mywrap") {
+			let wrappers = r1.wrappers.as_ref().expect("wrappers sent on first prompt");
+			assert!(
+				wrappers
+					.get("mywrap")
+					.is_some_and(|b| b.contains("FROM_WRAP")),
+				"{shell_id}: wrappers={wrappers:?}"
+			);
+		}
+		assert!(term.screen().bridge_active() && term.screen().bridge_ready());
+		assert!(header_above_input(&term, &dir), "{shell_id}: no header:\n{}", screen_text(&term));
 		assert!(!term.password_input(), "{shell_id}: lock at the native prompt");
 
-		// 2. Completion query (\x1eC): emits BridgeCompletion without
-		//    CommandStarted.
-		term.write(&bridge::encode_complete(77, 10, "ls alpha_f"));
-		let mut comp = None;
-		let mut saw_started = false;
-		let ok = pump_until(&mut term, Duration::from_secs(10), |_term, events| {
-			for ev in events.drain(..) {
-				match ev {
-					Event::BridgeCompletion(c) => {
-						comp = Some(c);
-						return true;
-					},
-					Event::CommandStarted { .. } => saw_started = true,
-					_ => {},
-				}
-			}
-			false
-		});
-		assert!(ok, "{shell_id}: timed out waiting for BridgeCompletion");
-		assert!(!saw_started, "{shell_id}: completion must not emit CommandStarted");
-		let comp = comp.unwrap();
-		assert_eq!(comp.id, 77);
+		// A clear redraws the prompt under a fresh header.
+		term.clear();
 		assert!(
-			comp.items.iter().any(|i| i.word.contains("alpha_file.txt")),
-			"{shell_id}: items={:?}",
-			comp.items
+			pump_until(&mut term, Duration::from_secs(5), |term, _| {
+				term.screen().bridge_ready()
+					&& term.screen().input_start() == Some((1, 3))
+					&& header_above_input(term, &dir)
+			}),
+			"{shell_id}: clear lost the header:\n{}",
+			screen_text(&term)
 		);
 
-		// 3. Run (\x1eR) with history_line != exec_line and no_aliases=true:
-		//    history_line is reported in CommandStarted (redacted), exec_line
-		//    runs, and alias is NOT expanded when no_aliases=true.
-		term.write(&bridge::encode_run("REDACTED_HIST", "echo EXEC_RAN_OK; false", true, true));
-		let mut started_cmd = None;
-		let mut finished_code = None;
-		let mut ready_after = None;
-		let ok = pump_until(&mut term, Duration::from_secs(10), |_term, events| {
-			for ev in events.drain(..) {
-				match ev {
-					Event::CommandStarted { cmdline } => started_cmd = Some(cmdline),
-					Event::CommandFinished { exit_status } => finished_code = Some(exit_status),
-					Event::BridgeReady(r) => {
-						ready_after = Some(r);
-						return true;
-					},
-					_ => {},
-				}
-			}
-			false
-		});
-		assert!(ok, "{shell_id}: timed out waiting for command + BridgeReady");
-		assert_eq!(started_cmd.as_deref(), Some("REDACTED_HIST"));
-		assert_eq!(finished_code, Some(1));
-		let r2 = ready_after.unwrap();
-		assert_eq!(r2.status, 1);
-		// Unchanged aliases & wrappers are omitted on turn 2!
+		// A plain line runs as typed; TERN_PATH_PREPEND is first on PATH and
+		// gone from the environment.
+		#[expect(
+			clippy::literal_string_with_formatting_args,
+			reason = "a shell parameter expansion, not a format argument"
+		)]
+		// E first: a long PATH wraps.
+		let line = r#"sh -c 'printf "E=%s P=%s\n" "${TERN_PATH_PREPEND:-UNSET}" "$PATH"'"#;
+		let (started, r2) = submit(&mut term, line);
+		assert_eq!(started, [line], "{shell_id}");
+		assert_eq!(r2.status, 0, "{shell_id}");
 		assert!(r2.aliases.is_none(), "{shell_id}: unchanged aliases should be omitted");
 		assert!(r2.wrappers.is_none(), "{shell_id}: unchanged wrappers should be omitted");
-		let txt = screen_text(&term);
-		assert!(txt.contains("EXEC_RAN_OK"), "{shell_id}: {txt}");
-
-		// 4. Verify TERN_PATH_PREPEND is first on PATH and unset in child env,
-		//    plus plain (non-\x1e) line execution works seamlessly!
-		term.write(b"sh -c 'printf \"P=%s E=%s\\n\" \"$PATH\" \"${TERN_PATH_PREPEND:-UNSET}\"'\r");
-		let r3 = wait_ready(&mut term);
-		assert_eq!(r3.status, 0);
 		let txt = screen_text(&term);
 		let want_prefix = format!("P={}:", first_bin.display());
 		assert!(txt.contains(&want_prefix), "{shell_id}: expected {want_prefix:?} in:\n{txt}");
 		assert!(txt.contains("E=UNSET"), "{shell_id}: TERN_PATH_PREPEND leaked:\n{txt}");
+		// The next prompt compacted the submitted frame to a chevron.
+		assert!(txt.contains(&format!("❯  {line}")), "{shell_id}: lost the command:\n{txt}");
 
-		// A command's hidden read, unlike the bridge's own, needs protection.
-		let read = "sh -c 'stty -echo; read x; stty echo'";
-		term.write(&bridge::encode_run(read, read, false, false));
-		let asked = pump_until(&mut term, Duration::from_secs(10), |term, _| term.password_input());
-		assert!(asked, "{shell_id}: missed the command's hidden read");
+		// Aliases expand as the shell's own.
+		let (started, r3) = submit(&mut term, "myalias");
+		assert_eq!(started, ["myalias"], "{shell_id}");
+		assert_eq!(r3.status, 0, "{shell_id}");
+		assert!(
+			screen_text(&term).lines().any(|l| l.trim() == "FROM_ALIAS"),
+			"{shell_id}: alias did not expand:\n{}",
+			screen_text(&term)
+		);
+
+		// A rewritten line runs Tern's command, but the screen, the start
+		// mark and the shell's history keep what was typed.
+		// Agent chats need native surfaces.
+		let surfaces = term.screen().surface_env();
+		term
+			.screen_mut()
+			.set_surface_env(crate::SurfaceEnv { enabled: true, ..surfaces });
+		term
+			.screen_mut()
+			.set_command_options(crate::command::ResolveOptions {
+				acp_exe: Some(fake_tern.to_string_lossy().into_owned()),
+				..crate::command::ResolveOptions::default()
+			});
+		let (started, r4) = submit(&mut term, "claude hi there");
+		assert_eq!(started, ["claude hi there"], "{shell_id}");
+		assert_eq!(r4.status, 0, "{shell_id}");
+		let want_args = "acp\n--typed=claude\nhi\nthere\n";
+		assert_eq!(fs::read_to_string(&acp_args).unwrap_or_default(), want_args, "{shell_id}");
+		let txt = screen_text(&term);
+		assert!(txt.contains("ACP_RAN"), "{shell_id}: {txt}");
+		assert!(txt.contains("❯  claude hi there"), "{shell_id}: {txt}");
+		assert!(!txt.contains("--typed"), "{shell_id}: displayed the rewrite:\n{txt}");
+		// prompt_toolkit fills a new prompt's history in a task of its own:
+		// an Up before that does nothing, so Up again while the line stays
+		// empty.
+		let input = |term: &Terminal| {
+			term.screen().input_start().map(|(row, col)| {
+				row_text(term, row)
+					.chars()
+					.skip(usize::from(col))
+					.collect::<String>()
+			})
+		};
+		let mut recalled = false;
+		for _ in 0..10 {
+			term.write(b"\x1b[A");
+			recalled = pump_until(&mut term, Duration::from_millis(400), |term, _| {
+				input(term).is_some_and(|line| line.contains("claude hi there"))
+			});
+			if recalled
+				|| input(&term)
+					.is_some_and(|line| !line.trim().trim_end_matches("─╯").trim().is_empty())
+			{
+				break;
+			}
+		}
+		assert!(recalled, "{shell_id}: Up recalled nothing:\n{}", screen_text(&term));
+		let (started, _) = submit(&mut term, "");
+		assert_eq!(started, ["claude hi there"], "{shell_id}: history lost the typed line");
+		assert_eq!(fs::read_to_string(&acp_args).unwrap(), want_args.repeat(2), "{shell_id}");
+		term
+			.screen_mut()
+			.set_command_options(crate::command::ResolveOptions::default());
+
+		// A question goes to Tern's Ask: nothing runs and the editor keeps
+		// reading keys, with an empty line.
+		let question = "? why is the sky blue";
+		term.write(question.as_bytes());
+		term.write(b"\r");
+		let mut asked = false;
+		let mut ran = Vec::new();
+		assert!(
+			pump_until(&mut term, Duration::from_secs(10), |term, events| {
+				for event in events.drain(..) {
+					match event {
+						Event::BridgeAccept(line) => asked |= line == question,
+						Event::CommandStarted { cmdline } => ran.push(cmdline),
+						_ => {},
+					}
+				}
+				asked && term.screen().bridge_ready()
+			}),
+			"{shell_id}: question not accepted:\n{}",
+			screen_text(&term)
+		);
+		pump_until(&mut term, Duration::from_millis(300), |_, events| {
+			for event in events.drain(..) {
+				if let Event::CommandStarted { cmdline } = event {
+					ran.push(cmdline);
+				}
+			}
+			false
+		});
+		assert!(ran.is_empty(), "{shell_id}: a question ran {ran:?}");
+		assert!(term.screen().bridge_ready() && !term.password_input(), "{shell_id}");
+		let (started, _) = submit(&mut term, "echo AFTER_ASK");
+		assert_eq!(started, ["echo AFTER_ASK"], "{shell_id}: the question stayed in the editor");
+
+		// Blank Enter starts no command and keeps the status and its rows:
+		// the header's row turns into a blank separator and the input row
+		// into a chevron, with the next frame under them. (From a cleared
+		// screen, so that nothing scrolls.)
+		let (_, r5) = submit(&mut term, "sh -c 'exit 3'");
+		assert_eq!(r5.status, 3, "{shell_id}");
+		term.clear();
+		assert!(
+			pump_until(&mut term, Duration::from_secs(5), |term, _| {
+				term.screen().bridge_ready() && term.screen().input_start() == Some((1, 3))
+			}),
+			"{shell_id}: clear lost the prompt:\n{}",
+			screen_text(&term)
+		);
+		let (started, r6) = submit(&mut term, "");
+		assert!(started.is_empty(), "{shell_id}: blank Enter ran {started:?}");
+		assert_eq!(r6.status, 3, "{shell_id}: blank Enter lost the status");
+		assert!(
+			pump_until(&mut term, Duration::from_secs(5), |term, _| {
+				term.screen().input_start() == Some((3, 3))
+			}),
+			"{shell_id}: blank Enter must keep its two rows:\n{}",
+			screen_text(&term)
+		);
+		assert_eq!(row_text(&term, 0).trim(), "", "{shell_id}");
+		assert_eq!(row_text(&term, 1).trim(), "❯", "{shell_id}");
+		assert!(header_above_input(&term, &dir), "{shell_id}");
+		assert!(!term.password_input(), "{shell_id}");
+
+		// Typeahead: two lines in one write, both before the first answer,
+		// run in order.
+		term.write(b"echo TA_ONE\recho TA_TWO\r");
+		let (started, _) = prompts(&mut term, 2);
+		assert_eq!(started, ["echo TA_ONE", "echo TA_TWO"], "{shell_id}");
+		let txt = screen_text(&term);
+		let one = txt.lines().position(|l| l.trim() == "TA_ONE");
+		let two = txt.lines().position(|l| l.trim() == "TA_TWO");
+		assert!(one.is_some() && one < two, "{shell_id}: typeahead out of order:\n{txt}");
+
+		// A command's hidden read, unlike the idle prompt, needs protection.
+		term.write(b"sh -c 'stty -echo; read x; stty echo'\r");
+		let hidden = pump_until(&mut term, Duration::from_secs(10), |term, _| term.password_input());
+		assert!(hidden, "{shell_id}: missed the command's hidden read");
 		term.write(b"secret\r");
-		assert_eq!(wait_ready(&mut term).status, 0);
+		assert_eq!(next_prompt(&mut term).1.status, 0, "{shell_id}");
 		assert!(!term.password_input(), "{shell_id}: lock after the command ended");
 
-		// 5. Test no_aliases=true vs no_aliases=false on zsh/bash.
-		if shell_id != "fish" {
-			// With no_aliases=false, `myalias` expands to `echo FROM_ALIAS`.
-			term.write(&bridge::encode_run("myalias", "myalias", false, false));
-			let r4 = wait_ready(&mut term);
-			assert_eq!(r4.status, 0);
-			assert!(screen_text(&term).contains("FROM_ALIAS"), "{shell_id}: alias did not expand");
+		// A line longer than any canonical tty line runs intact.
+		let payload = format!("prefix{}終suffix", "x".repeat(4608));
+		let line = format!("sh -c 'printf %s \"$0\" >received; exit 42' {payload}");
+		let (started, r7) = submit(&mut term, &line);
+		assert_eq!(started, [line.as_str()], "{shell_id}: lost the long line");
+		assert_eq!(r7.status, 42, "{shell_id}: lost end of long command");
+		assert_eq!(fs::read_to_string(home.join("received")).unwrap_or_default(), payload);
 
-			// With no_aliases=true, `myalias` is NOT expanded (command not found
-			// -> non-zero).
-			term.write(&bridge::encode_run("myalias", "myalias", true, true));
-			let r5 = wait_ready(&mut term);
-			assert_ne!(r5.status, 0, "{shell_id}: alias should not expand with no_aliases=true");
-		}
-
-		// 6. Exit bridge cleanly into raw mode (\x1eE), then run a command and
-		//    exit.
-		term.write(&bridge::encode_raw());
+		// Leaving: the shell's own prompt and marks take over.
+		let leave = term.screen().bridge_leave_frame();
+		term.write(&leave);
 		let raw_ok = pump_until(&mut term, Duration::from_secs(10), |term, _events| {
-			!term.screen().bridge_ready()
+			!term.screen().bridge_active()
 				&& (0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
 		});
-		assert!(raw_ok, "{shell_id}: failed to transition to raw mode:\n{}", screen_text(&term));
+		assert!(raw_ok, "{shell_id}: failed to leave to raw mode:\n{}", screen_text(&term));
 		term.write(b"echo IN_RAW_NOW\r");
-		let ran_raw = pump_until(&mut term, Duration::from_secs(10), |term, _events| {
-			screen_text(term).contains("IN_RAW_NOW")
+		let mut raw_started = false;
+		let ran_raw = pump_until(&mut term, Duration::from_secs(10), |term, events| {
+			raw_started |= events
+				.drain(..)
+				.any(|e| matches!(e, Event::CommandStarted { .. }));
+			raw_started && screen_text(term).lines().any(|l| l.trim() == "IN_RAW_NOW")
 		});
 		assert!(ran_raw, "{shell_id}: raw mode command failed:\n{}", screen_text(&term));
+		assert!(!term.screen().bridge_active(), "{shell_id}");
 
 		let _ = fs::remove_dir_all(&home);
 	}
@@ -1177,118 +1384,1577 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn zsh_bridge_and_raw_fallback() {
+	fn zsh_menu_inserts_the_pick_in_the_shells_own_line() {
 		if !Path::new("/bin/zsh").exists() {
 			return;
 		}
-		let rc = "alias myalias='echo FROM_ALIAS'\nmywrap() { echo FROM_WRAP \"$@\"; }\n";
-		test_bridge_lifecycle("zsh-bridge", "/bin/zsh", &["-i"], "zsh", ".zshrc", rc);
+		let home = scratch("zsh-menu");
+		fs::create_dir_all(&home).unwrap();
+		fs::write(home.join(".zshrc"), "PS1='test> '\nautoload -Uz compinit && compinit -D\n")
+			.unwrap();
+		fs::write(home.join("alpha-one"), "first file\n").unwrap();
+		fs::write(home.join("alpha-two"), "second file\n").unwrap();
+		let mut term = spawn_shell_pty(
+			"/bin/zsh",
+			&["-i"],
+			&home,
+			ShellIntegration::Flags("no-bridge".to_owned()),
+			&[("TERN_COMPLETE".to_owned(), "1".to_owned())],
+		);
+		let timeout = Duration::from_secs(10);
+		assert!(pump_until(&mut term, timeout, |term, _| term.screen().shell_prompt_ready()));
+		term.write(b"cat alpha-\t");
+		assert!(pump_until(&mut term, timeout, |term, events| {
+			for event in events.drain(..) {
+				if let Event::Completion(request) = event {
+					term.write(&crate::completion::ack(request.id));
+					assert!(request.items.iter().any(|i| i.word == "alpha-two"));
+					term.write(&crate::completion::pick(request.id, "alpha-two", &request.prefix));
+					return true;
+				}
+			}
+			false
+		}));
+		assert!(pump_until(&mut term, timeout, |term, _| {
+			screen_text(term).contains("cat alpha-two")
+		}));
+		term.write(b"\r");
+		assert!(pump_until(&mut term, timeout, |term, _| {
+			screen_text(term).contains("second file")
+		}));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// Theme hooks stay quiet under the native prompt while the user's own
+	/// hooks see each status; leaving brings the theme back.
+	#[cfg(unix)]
+	fn test_theme_hooks(shell: &str) {
+		let Some(program) = which(shell) else {
+			return;
+		};
+		let home = scratch(&format!("{shell}-hooks"));
+		fs::create_dir_all(&home).unwrap();
+		let common = r#"
+			starship_precmd() { echo starship >> theme; }
+			_omp_precmd() { echo posh >> theme; }
+			user_hook() { echo "$?" >> statuses; }
+		"#;
+		let (rc, body) = if shell == "zsh" {
+			(
+				".zshrc",
+				r"
+				typeset -gi __p9k_enabled=1
+				_p9k_precmd() { echo p10k >> theme; }
+				prompt_powerlevel9k_teardown() { __p9k_enabled=0; precmd_functions=(${precmd_functions:#_p9k_precmd}); }
+				precmd_functions+=(_p9k_precmd starship_precmd _omp_precmd user_hook)
+			",
+			)
+		} else {
+			(".bashrc", "PROMPT_COMMAND='starship_precmd; _omp_precmd; user_hook'\n")
+		};
+		fs::write(home.join(rc), format!("{common}\n{body}")).unwrap();
+		let mut term = spawn_shell_pty(&program, &["-i"], &home, ShellIntegration::Enabled, &[]);
+		next_prompt(&mut term);
+		let cmd = if shell == "zsh" {
+			"if (( __p9k_enabled )); then (exit 73); else false; fi"
+		} else {
+			"false"
+		};
+		let (started, ready) = submit(&mut term, cmd);
+		assert_eq!(started, [cmd], "{shell}");
+		assert_eq!(ready.status, 1, "{shell}");
+		assert!(
+			!home.join("theme").exists(),
+			"{shell}: a theme ran under the native prompt: {:?}",
+			fs::read_to_string(home.join("theme"))
+		);
+		assert!(
+			fs::read_to_string(home.join("statuses"))
+				.unwrap_or_default()
+				.lines()
+				.any(|s| s == "1"),
+			"{shell}: user hook missed the exit status"
+		);
+		let leave = term.screen().bridge_leave_frame();
+		term.write(&leave);
+		assert!(
+			pump_until(&mut term, Duration::from_secs(10), |term, _| {
+				!term.screen().bridge_active() && home.join("theme").exists()
+			}),
+			"{shell}: leaving did not bring the theme back:\n{}",
+			screen_text(&term)
+		);
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn zsh_native_prompt_excludes_theme_hooks_but_keeps_user_hooks() {
+		test_theme_hooks("zsh");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn bash_native_prompt_excludes_theme_hooks_but_keeps_user_hooks() {
+		test_theme_hooks("bash");
+	}
+
+	const POSIX_RC: &str = "alias myalias='echo FROM_ALIAS'\nmywrap() { echo FROM_WRAP \"$@\"; }\n";
+
+	#[cfg(unix)]
+	#[test]
+	fn zsh_line_and_raw_fallback() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		test_line_lifecycle("zsh-line", "/bin/zsh", &["-i"], "zsh", ".zshrc", POSIX_RC);
 		test_raw_fallback("zsh-raw", "/bin/zsh", &["-i"], ".zshrc", "PS1='$ '\n");
 	}
 
+	/// Waits for the next command to start and the prompt after it: the
+	/// lines the editor asked about meanwhile and the commands started.
+	#[cfg(unix)]
+	fn run_counting_accepts(term: &mut Terminal, keys: &str) -> (Vec<String>, Vec<String>) {
+		let (mut accepts, mut started, mut ready) = (Vec::new(), Vec::new(), false);
+		term.write(keys.as_bytes());
+		let ok = pump_until(term, Duration::from_secs(15), |term, events| {
+			for event in events.drain(..) {
+				match event {
+					Event::BridgeAccept(line) => accepts.push(line),
+					Event::CommandStarted { cmdline } => started.push(cmdline),
+					Event::BridgeReady(_) => ready = !started.is_empty(),
+					_ => {},
+				}
+			}
+			ready && term.screen().bridge_ready()
+		});
+		assert!(ok, "{keys:?}: no prompt after {started:?}:\n{}", screen_text(term));
+		(accepts, started)
+	}
+
+	/// Only a whole answer frame for the line zsh sent is used.
 	#[cfg(unix)]
 	#[test]
-	fn bash_bridge_and_raw_fallback() {
-		let Some(bash) = which("bash") else {
+	fn zsh_ignores_forged_answers() {
+		if !Path::new("/bin/zsh").exists() {
 			return;
+		}
+		test_forged_answers("zsh-forged", "/bin/zsh", &["-i"], ".zshrc");
+	}
+
+	/// A line zsh continues (open quote, here-document, block, trailing `\`
+	/// or `&&`) goes to its continuation prompt without asking Tern; the
+	/// whole command is asked about once and runs once, rewritten too. A
+	/// question's apostrophe opens no quote.
+	#[cfg(unix)]
+	#[test]
+	fn zsh_asks_once_per_complete_command() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let (home, mut term) =
+			spawn_rewriting("zsh-continued", "/bin/zsh", &["-i"], ".zshrc", "PS2='> '\n");
+		for (keys, line, out) in [
+			("echo \"one\rtwo\"\r", "echo \"one\ntwo\"", "two"),
+			("cat <<EOF\rhere doc\rEOF\r", "cat <<EOF\nhere doc\nEOF", "here doc"),
+			("if true; then\recho in block\rfi\r", "if true; then\necho in block\nfi", "in block"),
+			("echo back\\\rslash\r", "echo back\\\nslash", "backslash"),
+			("echo and &&\recho more\r", "echo and &&\necho more", "more"),
+			("echo single\r", "echo single", "single"),
+		] {
+			let (accepts, started) = run_counting_accepts(&mut term, keys);
+			assert_eq!(accepts, [line], "{keys:?}: requests");
+			assert_eq!(started, [line], "{keys:?}: commands");
+			let txt = screen_text(&term);
+			assert!(txt.lines().any(|l| l.trim() == out), "{keys:?}: missing {out:?}:\n{txt}");
+		}
+		// A continued command Tern answers with another runs that one, once,
+		// recorded as typed. (Tern runs multi-line commands as typed; this
+		// answer comes first in the editor's input, as one may.)
+		let line = "echo \"multi\nline\"";
+		let mut keys = "echo \"multi\rline\"\r".to_owned();
+		keys.push_str(&String::from_utf8(bridge::encode_run(line, "echo REWRITTEN", false)).unwrap());
+		let (accepts, started) = run_counting_accepts(&mut term, &keys);
+		assert_eq!(accepts, [line], "continued rewrite: requests");
+		assert_eq!(started, [line], "continued rewrite: commands");
+		let txt = screen_text(&term);
+		assert!(txt.lines().any(|l| l.trim() == "REWRITTEN"), "{txt}");
+		assert!(!txt.lines().any(|l| l.trim() == "multi"), "ran the typed line:\n{txt}");
+
+		let question = "? what's this";
+		term.write(format!("{question}\r").as_bytes());
+		let (mut asked, mut ran) = (Vec::new(), Vec::new());
+		pump_until(&mut term, Duration::from_secs(3), |_, events| {
+			for event in events.drain(..) {
+				match event {
+					Event::BridgeAccept(line) => asked.push(line),
+					Event::CommandStarted { cmdline } => ran.push(cmdline),
+					_ => {},
+				}
+			}
+			false
+		});
+		assert_eq!(asked, [question]);
+		assert!(ran.is_empty(), "a question ran {ran:?}");
+		let (accepts, started) = run_counting_accepts(&mut term, "echo after\r");
+		assert_eq!(
+			(accepts, started),
+			(vec!["echo after".to_owned()], vec!["echo after".to_owned()])
+		);
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// A line whose request Tern could not read in one piece runs as typed,
+	/// at once, without a request.
+	#[cfg(unix)]
+	#[test]
+	fn zsh_runs_an_oversize_line_without_asking() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let (home, mut term) = spawn_rewriting("zsh-oversize", "/bin/zsh", &["-i"], ".zshrc", "");
+		let payload = "x".repeat(crate::parser::MAX_ESCAPE_CODE_LENGTH);
+		let line = format!("printf %s {payload} | wc -c >received");
+		term.write(b"\x1b[200~");
+		term.write(line.as_bytes());
+		term.write(b"\x1b[201~");
+		assert!(pump_until(&mut term, Duration::from_secs(20), |term, _| {
+			term.screen().bridge_ready() && screen_text(term).contains("xxxxx")
+		}));
+		let at = Instant::now();
+		let (accepts, started) = run_counting_accepts(&mut term, "\r");
+		assert!(accepts.is_empty(), "asked about an oversize line");
+		assert_eq!(started.len(), 1);
+		assert!(at.elapsed() < Duration::from_secs(4), "waited for an answer: {:?}", at.elapsed());
+		let count = fs::read_to_string(home.join("received")).unwrap_or_default();
+		assert_eq!(count.trim(), payload.len().to_string());
+		assert!(!screen_text(&term).contains("\"line\""), "{}", screen_text(&term));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// zsh prints both rows of its prompt: the header's row, which Tern
+	/// marks, and the input row, framed at its first cells. Each redraw (a
+	/// prompt reset, Ctrl+L, a resize) keeps one header right above the
+	/// input row, and output that did not end its line stays above it.
+	#[cfg(unix)]
+	#[test]
+	fn zsh_prints_the_header_row_on_every_redraw() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let home = scratch("zsh-rows");
+		fs::create_dir_all(&home).unwrap();
+		fs::write(
+			home.join(".zshrc"),
+			"_redraw() { zle reset-prompt; }\nzle -N _redraw\nbindkey '^G' _redraw\n",
+		)
+		.unwrap();
+		let dir = home.file_name().unwrap().to_string_lossy().into_owned();
+		let mut term = spawn_shell_pty("/bin/zsh", &["-i"], &home, ShellIntegration::Enabled, &[]);
+		next_prompt(&mut term);
+		let one_frame = |term: &Terminal| {
+			header_above_input(term, &dir)
+				&& (0..term.screen().rows())
+					.filter(|&row| row_text(term, row).contains(&dir))
+					.count()
+					== 1
 		};
-		let rc = "alias myalias='echo FROM_ALIAS'\nmywrap() { echo FROM_WRAP \"$@\"; }\n";
-		test_bridge_lifecycle("bash-bridge", &bash, &[], "bash", ".bashrc", rc);
-		test_raw_fallback("bash-raw", &bash, &[], ".bashrc", "PS1='$ '\n");
+		let settle = |term: &mut Terminal, what: &str, f: &dyn Fn(&Terminal) -> bool| {
+			assert!(
+				pump_until(term, Duration::from_secs(5), |term, _| {
+					term.screen().bridge_ready() && f(term)
+				}),
+				"{what}:\n{}",
+				screen_text(term)
+			);
+		};
+		settle(&mut term, "first prompt", &one_frame);
+		let (input, _) = term.screen().input_start().unwrap();
+		assert!(row_text(&term, input).starts_with("╰─ "), "{}", row_text(&term, input));
+
+		term.write(b"echo typed\x07");
+		settle(&mut term, "reset-prompt", &|term| {
+			one_frame(term)
+				&& term.screen().input_start() == Some((input, 3))
+				&& row_text(term, input).contains("╰─ echo typed")
+		});
+
+		term.write(b"\x0c");
+		settle(&mut term, "Ctrl+L", &|term| {
+			one_frame(term)
+				&& term.screen().input_start() == Some((1, 3))
+				&& row_text(term, 1).contains("echo typed")
+		});
+
+		term.resize(70, 30);
+		settle(&mut term, "resize", &|term| {
+			one_frame(term)
+				&& row_text(term, term.screen().input_start().unwrap().0).contains("echo typed")
+		});
+
+		term.write(b"\x15printf no-newline\r");
+		next_prompt(&mut term);
+		settle(&mut term, "partial output", &|term| {
+			one_frame(term)
+				&& screen_text(term)
+					.lines()
+					.any(|l| l.starts_with("no-newline"))
+		});
+		let _ = fs::remove_dir_all(&home);
 	}
 
 	#[cfg(unix)]
 	#[test]
-	fn fish_bridge_and_raw_fallback() {
+	fn bash_line_and_raw_fallback() {
+		let Some(bash) = which("bash") else {
+			return;
+		};
+		test_line_lifecycle("bash-line", &bash, &[], "bash", ".bashrc", POSIX_RC);
+		test_raw_fallback("bash-raw", &bash, &[], ".bashrc", "PS1='$ '\n");
+	}
+
+	/// Starts `program` with the native prompt, Tern rewriting `claude …`
+	/// lines to a fake agent's command (`command …/fake-tern acp …`).
+	#[cfg(unix)]
+	fn spawn_rewriting(
+		tag: &str,
+		program: &str,
+		args: &[&str],
+		rc_rel: &str,
+		rc_body: &str,
+	) -> (PathBuf, Terminal) {
+		let home = scratch(tag);
+		let rc_path = home.join(rc_rel);
+		fs::create_dir_all(rc_path.parent().unwrap()).unwrap();
+		fs::write(&rc_path, rc_body).unwrap();
+		let fake_tern = home.join("fake-tern");
+		fs::write(&fake_tern, "#!/bin/sh\necho AGENT_RAN\n").unwrap();
+		{
+			use std::os::unix::fs::PermissionsExt;
+			fs::set_permissions(&fake_tern, fs::Permissions::from_mode(0o755)).unwrap();
+		}
+		let mut term = spawn_shell_pty(program, args, &home, ShellIntegration::Enabled, &[]);
+		next_prompt(&mut term);
+		let surfaces = term.screen().surface_env();
+		term
+			.screen_mut()
+			.set_surface_env(crate::SurfaceEnv { enabled: true, ..surfaces });
+		term
+			.screen_mut()
+			.set_command_options(crate::command::ResolveOptions {
+				acp_exe: Some(fake_tern.to_string_lossy().into_owned()),
+				..crate::command::ResolveOptions::default()
+			});
+		(home, term)
+	}
+
+	/// Bash history, in memory and in its file, holds the typed lines under
+	/// the user's HISTCONTROL, never the commands Tern ran them as.
+	#[cfg(unix)]
+	fn test_bash_history(histcontrol: &str, lines: &[&str], want: &[&str]) {
+		let Some(bash) = which("bash") else {
+			return;
+		};
+		let rc = format!(
+			"HISTFILE=\"$HOME/hist\"\nHISTCONTROL={histcontrol}\nPROMPT_COMMAND='history -a'\n"
+		);
+		let (home, mut term) =
+			spawn_rewriting(&format!("bash-hist-{histcontrol}"), &bash, &[], ".bashrc", &rc);
+		for line in lines {
+			submit(&mut term, line);
+		}
+		submit(&mut term, "fc -ln 1 >\"$HOME/mem\"");
+		let entries = |name: &str| -> Vec<String> {
+			fs::read_to_string(home.join(name))
+				.unwrap_or_default()
+				.lines()
+				.map(|l| {
+					l.trim_start_matches('\t')
+						.trim_start_matches(' ')
+						.to_owned()
+				})
+				.filter(|l| !l.starts_with("fc -ln"))
+				.collect()
+		};
+		assert_eq!(entries("mem"), want, "{histcontrol}: history in memory");
+		assert_eq!(entries("hist"), want, "{histcontrol}: history file");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn bash_history_keeps_typed_lines_not_rewrites() {
+		test_bash_history(
+			"ignoreboth",
+			&["echo one", "claude hi", " claude hidden", "claude hi", "echo two"],
+			&["echo one", "claude hi", "echo two"],
+		);
+		test_bash_history("ignorespace:erasedups", &["claude hi", "echo one", " claude hidden"], &[
+			"claude hi",
+			"echo one",
+		]);
+	}
+
+	/// Types `line` and Enter, and waits for the next prompt: the commands
+	/// started and the exit statuses finished meanwhile, and the report.
+	fn submit_marks(term: &mut Terminal, line: &str) -> (Vec<String>, Vec<i32>, i32) {
+		term.write(line.as_bytes());
+		term.write(b"\r");
+		let (mut started, mut finished, mut status) = (Vec::new(), Vec::new(), None);
+		let ok = pump_until(term, Duration::from_secs(15), |term, events| {
+			for event in events.drain(..) {
+				match event {
+					Event::CommandStarted { cmdline } => started.push(cmdline),
+					Event::CommandFinished { exit_status } => finished.push(exit_status),
+					Event::BridgeReady(report) => status = Some(report.status),
+					_ => {},
+				}
+			}
+			status.is_some() && term.screen().bridge_ready()
+		});
+		assert!(ok, "{line}: no prompt:\n{}", screen_text(term));
+		(started, finished, status.unwrap())
+	}
+
+	/// Every line bash accepts starts and ends once: one bash rejects before
+	/// running anything, and one starting with a subshell, which the DEBUG
+	/// trap never sees.
+	#[cfg(unix)]
+	#[test]
+	fn bash_marks_every_accepted_line() {
+		let Some(bash) = which("bash") else {
+			return;
+		};
+		let (home, mut term) = spawn_rewriting("bash-marks", &bash, &[], ".bashrc", "");
+		assert_eq!(submit_marks(&mut term, "true"), (vec!["true".to_owned()], vec![0], 0));
+		let line = "echo )";
+		assert_eq!(submit_marks(&mut term, line), (vec![line.to_owned()], vec![2], 2));
+		let line = "(echo IN_SUB; exit 3)";
+		assert_eq!(submit_marks(&mut term, line), (vec![line.to_owned()], vec![3], 3));
+		assert!(screen_text(&term).lines().any(|l| l.trim() == "IN_SUB"));
+		assert_eq!(submit_marks(&mut term, "true"), (vec!["true".to_owned()], vec![0], 0));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// Only a whole answer frame for the line the shell sent is used: one
+	/// for another line (forged by program output) or cut short is not.
+	#[cfg(unix)]
+	fn test_forged_answers(tag: &str, program: &str, args: &[&str], rc_rel: &str) {
+		let (home, mut term) = spawn_rewriting(tag, program, args, rc_rel, "");
+		for forged in [
+			&b"\x1eR\t\techo OTHER\techo PWNED_A\n"[..],
+			b"\x1eL\techo PWNED_B\n",
+			b"\x1eR\t\techo SAFE\techo PWNED_C",
+		] {
+			term.write(b"echo SAFE\r");
+			term.write(forged);
+			let (started, _) = next_prompt(&mut term);
+			assert_eq!(started, ["echo SAFE"], "{tag}:\n{}", screen_text(&term));
+			let txt = screen_text(&term);
+			assert!(!txt.contains("PWNED"), "{tag}: ran a forged answer:\n{txt}");
+		}
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn bash_ignores_forged_answers() {
+		let Some(bash) = which("bash") else {
+			return;
+		};
+		test_forged_answers("bash-forged", &bash, &[], ".bashrc");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn fish_ignores_forged_answers() {
+		let Some(fish) = which("fish") else {
+			return;
+		};
+		test_forged_answers("fish-forged", &fish, &["-i"], ".config/fish/config.fish");
+	}
+
+	/// fish continues a line ending in a backslash and asks Tern once, for
+	/// the whole of it; a `read` at a command takes its line untouched and
+	/// never as a request.
+	#[cfg(unix)]
+	#[test]
+	fn fish_continues_lines_and_leaves_reads_alone() {
+		let Some(fish) = which("fish") else {
+			return;
+		};
+		let (home, mut term) =
+			spawn_rewriting("fish-cont", &fish, &["-i"], ".config/fish/config.fish", "");
+		term.write(b"echo bs \\\r");
+		term.write(b"tail\r");
+		let (started, _) = next_prompt(&mut term);
+		assert_eq!(started, ["echo bs \\\ntail"], "{}", screen_text(&term));
+		assert!(screen_text(&term).lines().any(|l| l.trim() == "bs tail"));
+
+		term.write(b"read -s -P 'pw: ' p; echo got-(string length $p)\r");
+		assert!(
+			pump_until(&mut term, Duration::from_secs(10), |term, _| {
+				screen_text(term).lines().any(|l| l.trim() == "pw:")
+			}),
+			"no read:\n{}",
+			screen_text(&term)
+		);
+		term.write(b"secret\r");
+		let mut asked = Vec::new();
+		assert!(
+			pump_until(&mut term, Duration::from_secs(10), |term, events| {
+				for event in events.drain(..) {
+					if let Event::BridgeAccept(line) = event {
+						asked.push(line);
+					}
+				}
+				screen_text(term).contains("got-6") && term.screen().bridge_ready()
+			}),
+			"the read hung:\n{}",
+			screen_text(&term)
+		);
+		assert!(asked.is_empty(), "sent to Tern: {asked:?}");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// Enter on a popover with no match closes it and runs the line.
+	#[cfg(unix)]
+	#[test]
+	fn fish_popover_enter_runs_the_line() {
+		let Some(fish) = which("fish") else {
+			return;
+		};
+		let home = scratch("fish-popover");
+		fs::create_dir_all(home.join(".config/fish")).unwrap();
+		fs::write(home.join("alpha_one"), "").unwrap();
+		fs::write(home.join("alpha_two"), "").unwrap();
+		let mut term = spawn_shell_pty(&fish, &["-i"], &home, ShellIntegration::Enabled, &[(
+			"TERN_COMPLETE".to_owned(),
+			"1".to_owned(),
+		)]);
+		next_prompt(&mut term);
+		term.write(b"echo alpha_\t");
+		assert!(
+			pump_until(&mut term, Duration::from_secs(10), |term, events| {
+				for event in events.drain(..) {
+					if let Event::Completion(request) = event {
+						let mut answer = crate::completion::ack(request.id);
+						answer.extend(crate::completion::dismiss(request.id, &request.prefix));
+						answer.push(b'\r');
+						term.write(&answer);
+						return true;
+					}
+				}
+				false
+			}),
+			"no completion request:\n{}",
+			screen_text(&term)
+		);
+		let (started, _) = next_prompt(&mut term);
+		assert_eq!(started, ["echo alpha_"], "{}", screen_text(&term));
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// fish's session history keeps the typed lines, not the rewrites.
+	#[cfg(unix)]
+	#[test]
+	fn fish_history_keeps_typed_lines_not_rewrites() {
+		let Some(fish) = which("fish") else {
+			return;
+		};
+		let (home, mut term) =
+			spawn_rewriting("fish-hist", &fish, &["-i"], ".config/fish/config.fish", "set -g x 1\n");
+		for line in ["echo one", "claude hi", " claude hidden", "echo two"] {
+			submit(&mut term, line);
+		}
+		submit(&mut term, "history --reverse >$HOME/mem");
+		let mem = fs::read_to_string(home.join("mem")).unwrap_or_default();
+		let mem: Vec<&str> = mem.lines().filter(|l| !l.starts_with("history")).collect();
+		assert_eq!(mem, ["echo one", "claude hi", "echo two"]);
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn fish_line_and_raw_fallback() {
 		let Some(fish) = which("fish") else {
 			return;
 		};
 		let rc = "alias myalias 'echo FROM_ALIAS'\nfunction mywrap; echo FROM_WRAP $argv; end\n";
-		test_bridge_lifecycle("fish-bridge", &fish, &["-i"], "fish", ".config/fish/config.fish", rc);
+		test_line_lifecycle("fish-line", &fish, &["-i"], "fish", ".config/fish/config.fish", rc);
 		test_raw_fallback("fish-raw", &fish, &["-i"], ".config/fish/config.fish", "");
 	}
 
 	#[cfg(unix)]
 	#[test]
-	fn pwsh_nu_and_xonsh_bridge_smoke() {
-		if let Some(pwsh) = which("pwsh") {
-			let home = scratch("pwsh-bridge");
+	fn pwsh_line() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		let rc = "function FROM_ALIAS { 'FROM_ALIAS' }\nSet-Alias myalias FROM_ALIAS\n";
+		test_line_lifecycle(
+			"pwsh-line",
+			&pwsh,
+			&["-NoLogo"],
+			"pwsh",
+			".config/powershell/Microsoft.PowerShell_profile.ps1",
+			rc,
+		);
+	}
+
+	/// Whether `nu` is one the integration script runs in (0.111 or later).
+	#[cfg(unix)]
+	fn nu_current(nu: &str) -> bool {
+		let out = std::process::Command::new(nu)
+			.arg("--version")
+			.output()
+			.expect("nu --version");
+		let version = String::from_utf8_lossy(&out.stdout);
+		let mut parts = version
+			.trim()
+			.split('.')
+			.map(|p| p.parse::<u32>().unwrap_or(0));
+		let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+		major > 0 || minor >= 111
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn nu_line() {
+		let Some(nu) = which("nu") else {
+			return;
+		};
+		let rc = "$env.config.show_banner = false\nalias myalias = echo FROM_ALIAS\n";
+		if !nu_current(&nu) {
+			// An older nu keeps its own prompt, with its own marks.
+			let home = scratch("nu-old");
 			fs::create_dir_all(&home).unwrap();
+			fs::write(home.join("config.nu"), rc).unwrap();
+			let config = home.join("config.nu").to_string_lossy().into_owned();
 			let mut term = spawn_shell_pty(
-				&pwsh,
-				&["-NoLogo", "-NoProfile"],
+				&nu,
+				&["--config", &config, "-i"],
 				&home,
 				ShellIntegration::Enabled,
 				&[],
 			);
-			let r1 = wait_ready(&mut term);
-			assert_eq!(r1.shell, "pwsh");
-			assert_eq!(r1.status, 0);
-			term.write(&bridge::encode_run("HIST_PWSH", "Write-Output PWSH_BRIDGE_OK", false, true));
-			let r2 = wait_ready(&mut term);
-			assert_eq!(r2.status, 0);
-			assert!(screen_text(&term).contains("PWSH_BRIDGE_OK"), "pwsh: {}", screen_text(&term));
-			term.write(&bridge::encode_complete(5, 8, "Get-Chil"));
-			let got_c = pump_until(&mut term, Duration::from_secs(10), |_t, events| {
-				events
-					.drain(..)
-					.any(|e| matches!(e, Event::BridgeCompletion(c) if c.id == 5 && !c.items.is_empty()))
+			let prompted = pump_until(&mut term, Duration::from_secs(15), |term, _| {
+				(0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
 			});
-			assert!(got_c, "pwsh completion failed");
+			assert!(prompted, "old nu: no prompt:\n{}", screen_text(&term));
+			term.write(b"^sh -c 'echo OLD_NU_OK; exit 4'\r");
+			let mut exit_code = None;
+			let ran = pump_until(&mut term, Duration::from_secs(10), |term, events| {
+				for event in events.drain(..) {
+					if let Event::CommandFinished { exit_status } = event {
+						exit_code = Some(exit_status);
+					}
+				}
+				exit_code.is_some() && screen_text(term).contains("OLD_NU_OK")
+			});
+			assert!(ran, "old nu: the command did not run:\n{}", screen_text(&term));
+			assert_eq!(exit_code, Some(4));
+			assert!(!term.screen().bridge_active() && !screen_text(&term).contains("Error"));
 			let _ = fs::remove_dir_all(&home);
+			return;
 		}
+		#[expect(
+			clippy::literal_string_with_formatting_args,
+			reason = "`{home}` is test_line_lifecycle's placeholder, not a format argument"
+		)]
+		test_line_lifecycle(
+			"nu-line",
+			&nu,
+			&["--config", "{home}/config.nu", "-i"],
+			"nu",
+			"config.nu",
+			rc,
+		);
+	}
 
-		if let Some(nu) = which("nu") {
-			let home = scratch("nu-bridge");
-			fs::create_dir_all(&home).unwrap();
-			let mut term = spawn_shell_pty(&nu, &["-n", "-i"], &home, ShellIntegration::Enabled, &[]);
-			let r1 = wait_ready(&mut term);
-			assert_eq!(r1.shell, "nu");
-			assert_eq!(r1.status, 0);
-			let _ = fs::remove_dir_all(&home);
+	#[cfg(unix)]
+	#[test]
+	fn pwsh_ignores_forged_answers() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		test_forged_answers(
+			"pwsh-forged",
+			&pwsh,
+			&["-NoLogo"],
+			".config/powershell/Microsoft.PowerShell_profile.ps1",
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn nu_ignores_forged_answers() {
+		let Some(nu) = which("nu").filter(|nu| nu_current(nu)) else {
+			return;
+		};
+		test_forged_answers("nu-forged", &nu, &["-n", "-i"], "unused");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn xonsh_ignores_forged_answers() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		test_forged_answers("xonsh-forged", &xonsh, &[], ".xonshrc");
+	}
+
+	/// PowerShell: after `Set-PSReadLineOption -EditMode`, which builds new
+	/// key tables, Enter still asks Tern (a `?` question goes to it, nothing
+	/// runs) and leaving the native prompt types nothing into the line.
+	fn check_edit_mode_rebinds(tag: &str, term: &mut Terminal, mode: &str) {
+		let (started, _) = submit(term, &format!("Set-PSReadLineOption -EditMode {mode}"));
+		assert_eq!(started.len(), 1, "{tag}: {started:?}");
+		term.write(b"? where am i\r");
+		let mut asked = false;
+		let mut ran = Vec::new();
+		let ok = pump_until(term, Duration::from_secs(10), |term, events| {
+			for event in events.drain(..) {
+				match event {
+					Event::BridgeAccept(line) => asked |= line == "? where am i",
+					Event::CommandStarted { cmdline } => ran.push(cmdline),
+					_ => {},
+				}
+			}
+			asked && term.screen().bridge_ready()
+		});
+		assert!(
+			ok && ran.is_empty(),
+			"{tag}: Enter lost Tern after {mode} ({ran:?}):\n{}",
+			screen_text(term)
+		);
+		let leave = term.screen().bridge_leave_frame();
+		term.write(&leave);
+		let left = pump_until(term, Duration::from_secs(10), |term, _| {
+			!term.screen().bridge_active()
+				&& (0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
+		});
+		assert!(left, "{tag}: did not leave after {mode}:\n{}", screen_text(term));
+		pump_until(term, Duration::from_millis(500), |_, _| false);
+		// Vi starts a line in insert mode.
+		term.write(b"echo AFTER_LEAVE\r");
+		let ran = pump_until(term, Duration::from_secs(10), |term, _| {
+			screen_text(term).lines().any(|l| l.trim() == "AFTER_LEAVE")
+		});
+		let txt = screen_text(term);
+		assert!(ran, "{tag}: the shell's own prompt lost the line:\n{txt}");
+		assert!(
+			!txt.contains("Eecho") && !txt.contains("^^"),
+			"{tag}: the leave frame was typed:\n{txt}"
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn pwsh_edit_mode_change_keeps_tern_keys() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		let home = scratch("pwsh-editmode");
+		fs::create_dir_all(&home).unwrap();
+		let mut term = spawn_shell_pty(&pwsh, &["-NoLogo"], &home, ShellIntegration::Enabled, &[]);
+		next_prompt(&mut term);
+		check_edit_mode_rebinds("pwsh", &mut term, "Vi");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// Lines typed while xonsh starts run in order, and Tern's answers to
+	/// them never show: `prompt_toolkit` takes them before it puts the
+	/// terminal in raw mode, where the kernel would echo the answer frames.
+	#[cfg(unix)]
+	#[test]
+	fn xonsh_typeahead_shows_no_answer_frames() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		let home = scratch("xonsh-early-lines");
+		fs::create_dir_all(&home).unwrap();
+		fs::write(home.join(".xonshrc"), "import time\ntime.sleep(1)\n").unwrap();
+		let mut term = spawn_shell_pty(&xonsh, &[], &home, ShellIntegration::Enabled, &[]);
+		let starting = pump_until(&mut term, Duration::from_secs(15), |term, _| {
+			term.screen().bridge_starting().is_some()
+		});
+		assert!(starting, "no startup announced:\n{}", screen_text(&term));
+		term.write(b"echo EARLY_ONE\recho EARLY_TWO\r");
+		let (started, _) = prompts(&mut term, 3);
+		assert_eq!(started, ["echo EARLY_ONE", "echo EARLY_TWO"], "{}", screen_text(&term));
+		let txt = screen_text(&term);
+		assert!(
+			!txt.contains("^^") && !txt.contains("echo EARLY_TWO\techo"),
+			"an answer frame showed:\n{txt}"
+		);
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// Leaving the native prompt mid-line takes xonsh's native rows away:
+	/// the half-typed line shows once, on the shell's own prompt.
+	#[cfg(unix)]
+	#[test]
+	fn xonsh_leaving_keeps_no_input_row() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		let home = scratch("xonsh-leave");
+		fs::create_dir_all(&home).unwrap();
+		fs::write(home.join(".xonshrc"), "").unwrap();
+		let mut term = spawn_shell_pty(&xonsh, &[], &home, ShellIntegration::Enabled, &[]);
+		next_prompt(&mut term);
+		term.write(b"echo half-typed");
+		assert!(pump_until(&mut term, Duration::from_secs(5), |term, _| {
+			screen_text(term).contains("echo half-typed")
+		}));
+		let leave = term.screen().bridge_leave_frame();
+		term.write(&leave);
+		let left = pump_until(&mut term, Duration::from_secs(10), |term, _| {
+			!term.screen().bridge_active()
+				&& (0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
+				&& screen_text(term).contains("echo half-typed")
+		});
+		assert!(left, "did not leave:\n{}", screen_text(&term));
+		pump_until(&mut term, Duration::from_millis(500), |_, _| false);
+		let txt = screen_text(&term);
+		assert_eq!(txt.matches("echo half-typed").count(), 1, "the old input row stayed:\n{txt}");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	/// The shell announces its startup (`tbr;s`), so that Tern holds the keys
+	/// typed meanwhile and shows the header, until its first prompt.
+	#[cfg(unix)]
+	fn test_startup_announced(tag: &str, program: &str, args: &[&str], rc_rel: &str, rc_body: &str) {
+		let home = scratch(tag);
+		let rc_path = home.join(rc_rel);
+		fs::create_dir_all(rc_path.parent().unwrap()).unwrap();
+		fs::write(&rc_path, rc_body).unwrap();
+		// nu says it created a missing env.nu.
+		fs::write(home.join("env.nu"), "").unwrap();
+		let home_str = home.to_string_lossy().into_owned();
+		let args: Vec<String> = args
+			.iter()
+			.map(|a| a.replace("{home}", &home_str))
+			.collect();
+		let args: Vec<&str> = args.iter().map(String::as_str).collect();
+		let mut term = spawn_shell_pty(program, &args, &home, ShellIntegration::Enabled, &[]);
+		let starting = pump_until(&mut term, Duration::from_secs(15), |term, _| {
+			term.screen().bridge_starting().is_some()
+		});
+		assert!(starting, "{tag}: no startup announced:\n{}", screen_text(&term));
+		next_prompt(&mut term);
+		assert!(term.screen().bridge_starting().is_none(), "{tag}: still starting");
+		let txt = screen_text(&term);
+		assert!(
+			header_above_input(&term, &home.file_name().unwrap().to_string_lossy()),
+			"{tag}:\n{txt}"
+		);
+		let (started, _) = submit(&mut term, "echo AFTER_START");
+		assert_eq!(started, ["echo AFTER_START"], "{tag}");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn pwsh_nu_xonsh_announce_their_startup() {
+		if let Some(pwsh) = which("pwsh") {
+			test_startup_announced(
+				"pwsh-early",
+				&pwsh,
+				&["-NoLogo"],
+				".config/powershell/Microsoft.PowerShell_profile.ps1",
+				"",
+			);
 		}
-
+		if let Some(nu) = which("nu").filter(|nu| nu_current(nu)) {
+			test_startup_announced(
+				"nu-early",
+				&nu,
+				&["--env-config", "{home}/env.nu", "--config", "{home}/config.nu", "-i"],
+				"config.nu",
+				"$env.config.show_banner = false\n$env.config.hooks.pre_prompt = [{|| if ($env.SLEPT? \
+				 == null) { sleep 1sec; $env.SLEPT = 1 } }]\n",
+			);
+		}
 		if let Some(xonsh) = which("xonsh") {
-			let home = scratch("xonsh-bridge");
-			fs::create_dir_all(&home).unwrap();
-			let mut term = spawn_shell_pty(&xonsh, &[], &home, ShellIntegration::Enabled, &[]);
-			let r1 = wait_ready(&mut term);
-			assert_eq!(r1.shell, "xonsh");
-			assert_eq!(r1.status, 0);
-			term.write(&bridge::encode_run("HIST_XSH", "print('XONSH_BRIDGE_OK')", false, true));
-			let r2 = wait_ready(&mut term);
-			assert_eq!(r2.status, 0);
-			assert!(screen_text(&term).contains("XONSH_BRIDGE_OK"), "xonsh: {}", screen_text(&term));
-			let _ = fs::remove_dir_all(&home);
+			test_startup_announced(
+				"xonsh-early",
+				&xonsh,
+				&[],
+				".xonshrc",
+				"import time\ntime.sleep(1)\n",
+			);
 		}
 	}
 
+	/// An editor's menu (completions under the input row) keeps the header
+	/// and the typed line in their rows; Ctrl+C with it open compacts that
+	/// frame like any other and leaves one input row, the new one.
+	#[cfg(unix)]
+	fn test_menu_then_interrupt(
+		tag: &str,
+		program: &str,
+		args: &[&str],
+		rc_rel: &str,
+		rc_body: &str,
+	) {
+		let home = scratch(tag);
+		let rc_path = home.join(rc_rel);
+		fs::create_dir_all(rc_path.parent().unwrap()).unwrap();
+		fs::write(&rc_path, rc_body).unwrap();
+		for name in ["menu_alpha", "menu_beta"] {
+			fs::create_dir_all(home.join(name)).unwrap();
+		}
+		let home_str = home.to_string_lossy().into_owned();
+		let args: Vec<String> = args
+			.iter()
+			.map(|a| a.replace("{home}", &home_str))
+			.collect();
+		let args: Vec<&str> = args.iter().map(String::as_str).collect();
+		let dir = home.file_name().unwrap().to_string_lossy().into_owned();
+		let mut term = spawn_shell_pty(program, &args, &home, ShellIntegration::Enabled, &[]);
+		next_prompt(&mut term);
+		term.write(b"ls menu_");
+		term.write(b"\t");
+		let input_rows = |term: &Terminal| {
+			screen_text(term)
+				.lines()
+				.filter(|l| l.starts_with('╰'))
+				.count()
+		};
+		let shown = pump_until(&mut term, Duration::from_secs(5), |term, _| {
+			let txt = screen_text(term);
+			txt.contains("menu_alpha") && txt.contains("menu_beta")
+		});
+		assert!(shown, "{tag}: no menu:\n{}", screen_text(&term));
+		let (row, _) = term.screen().input_start().expect("input row");
+		assert!(
+			header_above_input(&term, &dir),
+			"{tag}: the menu took the header:\n{}",
+			screen_text(&term)
+		);
+		assert!(
+			row_text(&term, row).contains("ls menu_"),
+			"{tag}: the menu hid the line:\n{}",
+			screen_text(&term)
+		);
+		term.write(b"\x03");
+		let ok = pump_until(&mut term, Duration::from_secs(5), |term, _| {
+			term.screen().bridge_ready()
+				&& term.screen().input_start().is_some_and(|(r, _)| r > row)
+				&& header_above_input(term, &dir)
+				&& input_rows(term) == 1
+		});
+		assert!(ok, "{tag}: Ctrl+C with the menu open left a frame:\n{}", screen_text(&term));
+		assert!(row_text(&term, row).starts_with('❯'), "{tag}:\n{}", screen_text(&term));
+		let (started, _) = submit(&mut term, "echo AFTER_MENU");
+		assert_eq!(started, ["echo AFTER_MENU"], "{tag}");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[cfg(unix)]
 	#[test]
-	fn screen_tracks_bridge_active_and_ready_state() {
-		let mut screen = crate::Screen::new(80, 24);
-		assert!(!screen.bridge_active());
-		assert!(!screen.bridge_ready());
+	fn nu_xonsh_menus_keep_their_rows() {
+		if let Some(nu) = which("nu").filter(|nu| nu_current(nu)) {
+			test_menu_then_interrupt(
+				"nu-menu",
+				&nu,
+				&["--config", "{home}/config.nu", "-i"],
+				"config.nu",
+				"$env.config.show_banner = false\n",
+			);
+		}
+		if let Some(xonsh) = which("xonsh") {
+			test_menu_then_interrupt("xonsh-menu", &xonsh, &[], ".xonshrc", "");
+		}
+	}
 
-		// Alt screen ignores tbr; APCs.
-		screen.feed(b"\x1b[?1049h\x1b_tbr;r;{\"v\":1,\"shell\":\"zsh\",\"cwd\":\"/tmp\",\"status\":0}\x1b\\\x1b[?1049l");
-		assert!(!screen.bridge_active());
-		assert!(!screen.bridge_ready());
-		assert!(screen.take_events().is_empty());
+	/// nu runs a rewritten external named otherwise than by a plain word
+	/// (`^claude`, its path) as Tern answers, and Up recalls it as typed; an
+	/// error in Tern's command shows none of the hooks that run it.
+	#[cfg(unix)]
+	#[test]
+	fn nu_rewrites_keep_the_typed_line() {
+		let Some(nu) = which("nu").filter(|nu| nu_current(nu)) else {
+			return;
+		};
+		let (home, mut term) = spawn_rewriting("nu-rewrite", &nu, &["-n", "-i"], "unused", "");
+		for line in ["^claude hi", "/opt/none/claude hi", "claude hi"] {
+			let (started, r) = submit(&mut term, line);
+			assert_eq!(started, [line], "{}", screen_text(&term));
+			assert_eq!(r.status, 0, "{line}:\n{}", screen_text(&term));
+			term.write(b"\x1b[A");
+			let (started, _) = submit(&mut term, "");
+			assert_eq!(started, [line], "Up lost the typed line:\n{}", screen_text(&term));
+		}
+		let ran = screen_text(&term).matches("AGENT_RAN").count();
+		assert_eq!(ran, 6, "{}", screen_text(&term));
+		term.write(b"clear\r");
+		next_prompt(&mut term);
+		term
+			.screen_mut()
+			.set_command_options(crate::command::ResolveOptions {
+				acp_exe: Some(home.join("missing-tern").to_string_lossy().into_owned()),
+				..crate::command::ResolveOptions::default()
+			});
+		let (_, r) = submit(&mut term, "claude hi");
+		assert_ne!(r.status, 0);
+		let txt = screen_text(&term);
+		assert!(txt.contains("missing-tern"), "no error shown:\n{txt}");
+		for internal in ["__tern_run", "def --wrapped", "overlay", "alias claude"] {
+			assert!(!txt.contains(internal), "the error shows {internal:?}:\n{txt}");
+		}
+		let _ = fs::remove_dir_all(&home);
+	}
 
-		// Main screen accepts tbr;r; and sets both flags.
-		screen.feed(b"\x1b_tbr;r;{\"v\":1,\"shell\":\"zsh\",\"cwd\":\"/tmp\",\"status\":0}\x1b\\");
-		assert!(screen.bridge_active());
-		assert!(screen.bridge_ready());
-		assert!(matches!(screen.take_events().as_slice(), [Event::BridgeReady(_)]));
+	#[cfg(unix)]
+	#[test]
+	fn xonsh_line() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		let rc = "aliases['myalias'] = 'echo FROM_ALIAS'\n";
+		test_line_lifecycle("xonsh-line", &xonsh, &[], "xonsh", ".xonshrc", rc);
+	}
 
-		// tbr;c; emits BridgeCompletion while keeping bridge_ready true.
-		screen.feed(b"\x1b_tbr;c;{\"id\":3,\"items\":[{\"w\":\"foo\"}]}\x1b\\");
-		assert!(screen.bridge_ready());
-		assert!(matches!(screen.take_events().as_slice(), [Event::BridgeCompletion(c)] if c.id == 3));
+	/// The native prompt on Windows' pseudoconsoles: pwsh 7, Windows
+	/// PowerShell and nushell end to end, cmd and xonsh raw. They need the
+	/// `ConPTY` Tern ships (`conpty.dll` and `OpenConsole.exe`, named by
+	/// `TERN_TEST_CONPTY_DIR` here as the executable's folder holds them in a
+	/// package); on Windows' own the shells keep their own prompts.
+	#[cfg(windows)]
+	mod windows_line_tests {
+		use super::*;
+		use crate::pty::conpty;
 
-		// OSC 133;C clears bridge_ready while keeping bridge_active true.
-		screen.feed(b"\x1b]133;C;cmdline_url=ls\x07");
-		assert!(screen.bridge_active());
-		assert!(!screen.bridge_ready());
+		/// The shells in a private profile: home, application data and
+		/// configuration under `home`, never the user's.
+		fn spawn(program: &str, args: &[&str], home: &Path, extra: &[(String, String)]) -> Terminal {
+			let h = home.to_string_lossy().into_owned();
+			let mut env = vec![
+				("USERPROFILE".to_owned(), h.clone()),
+				("HOME".to_owned(), h.clone()),
+				("APPDATA".to_owned(), format!(r"{h}\AppData\Roaming")),
+				("LOCALAPPDATA".to_owned(), format!(r"{h}\AppData\Local")),
+				("XDG_CONFIG_HOME".to_owned(), format!(r"{h}\.config")),
+				("XDG_DATA_HOME".to_owned(), format!(r"{h}\.local\share")),
+				("XDG_CACHE_HOME".to_owned(), format!(r"{h}\.cache")),
+				("POWERSHELL_TELEMETRY_OPTOUT".to_owned(), "1".to_owned()),
+				("POWERSHELL_UPDATECHECK".to_owned(), "Off".to_owned()),
+			];
+			env.extend_from_slice(extra);
+			Terminal::spawn_with(
+				SpawnOptions {
+					program,
+					args,
+					launcher: &[],
+					cwd: home,
+					cols: 120,
+					rows: 30,
+					config: Config::default(),
+					shell_integration: ShellIntegration::Enabled,
+					base_env: None,
+					env: &env,
+					resume: false,
+				},
+				stencil_thread::Wake::Noop,
+			)
+			.expect("spawn shell")
+		}
+
+		fn fresh_home(tag: &str) -> PathBuf {
+			let home = scratch(tag);
+			for dir in [r"AppData\Roaming", r"AppData\Local", r"Documents", ".config"] {
+				fs::create_dir_all(home.join(dir)).unwrap();
+			}
+			home
+		}
+
+		/// Whether the pseudoconsole passes the native prompt's strings
+		/// through; says why the test stops when it does not.
+		fn verbatim(test: &str) -> bool {
+			let ok = conpty::passes_strings();
+			if !ok {
+				eprintln!("{test}: Windows' own ConPTY; set TERN_TEST_CONPTY_DIR to the shipped one");
+			}
+			ok
+		}
+
+		/// Types `line` and Enter and waits for the next prompt, which must
+		/// come well before the shells give up on an answer (5 s).
+		fn timed_submit(term: &mut Terminal, line: &str) -> (Vec<String>, bridge::BridgeReady) {
+			let start = Instant::now();
+			let got = submit(term, line);
+			assert!(
+				start.elapsed() < Duration::from_secs(4),
+				"{line:?} took {:?}: no answer?\n{}",
+				start.elapsed(),
+				screen_text(term)
+			);
+			got
+		}
+
+		/// The editor drew `text` on the input row, under its header, and
+		/// nothing on the header's row.
+		fn shows_typed(term: &Terminal, text: &str) -> bool {
+			term.screen().input_start().is_some_and(|(row, col)| {
+				col == 3
+					&& row > 0
+					&& row_text(term, row).contains(text)
+					&& !row_text(term, row - 1).contains(text)
+			})
+		}
+
+		/// Clears the screen as Tern's Clear does and waits for the prompt
+		/// under a fresh header at the top.
+		fn clear(tag: &str, term: &mut Terminal, dir: &str) {
+			term.clear();
+			assert!(
+				pump_until(term, Duration::from_secs(5), |term, _| {
+					term.screen().bridge_ready()
+						&& term.screen().input_start() == Some((1, 3))
+						&& header_above_input(term, dir)
+				}),
+				"{tag}: clear lost the header:\n{}",
+				screen_text(term)
+			);
+		}
+
+		/// How one shell says what the lifecycle runs.
+		struct Lines {
+			/// Prints `P=<PATH> E=<TERN_PATH_PREPEND or UNSET>`.
+			path:  &'static str,
+			/// Defines `myalias` printing `FROM_ALIAS` (none: the config did).
+			alias: Option<&'static str>,
+			/// Ends with status 3.
+			exit3: &'static str,
+			/// Writes `{}` to `received`, then ends with status 42.
+			long:  &'static str,
+			/// Separates `PATH`'s entries in its output.
+			sep:   char,
+		}
+
+		fn lifecycle(tag: &str, program: &str, args: &[&str], home: &Path, lines: &Lines) {
+			let dir = home.file_name().unwrap().to_string_lossy().into_owned();
+			let first_bin = home.join("custom bin");
+			fs::create_dir_all(&first_bin).unwrap();
+			let acp_args = home.join("acp_args");
+			let fake_tern = home.join("fake-tern.cmd");
+			fs::write(
+				&fake_tern,
+				format!("@echo off\r\necho %*>>\"{}\"\r\necho ACP_RAN\r\n", acp_args.display()),
+			)
+			.unwrap();
+			let extra = vec![
+				("TERN_PROMPT_ENV".to_owned(), "TERN_TEST_VAR".to_owned()),
+				("TERN_TEST_VAR".to_owned(), "hello_env".to_owned()),
+				(PATH_PREPEND_ENV.to_owned(), first_bin.to_string_lossy().into_owned()),
+			];
+			let mut term = spawn(program, args, home, &extra);
+
+			// The first report; the header goes on the prompt's first row,
+			// which the shell printed itself.
+			let (started, r1) = next_prompt(&mut term);
+			assert!(started.is_empty(), "{tag}: {started:?}");
+			assert_eq!(r1.v, 2, "{tag}");
+			assert_eq!(r1.status, 0, "{tag}");
+			assert_eq!(r1.env.get("TERN_TEST_VAR").map(String::as_str), Some("hello_env"), "{tag}");
+			assert!(header_above_input(&term, &dir), "{tag}: no header:\n{}", screen_text(&term));
+			assert!(
+				!screen_text(&term).contains("tbr;"),
+				"{tag}: a report shows:\n{}",
+				screen_text(&term)
+			);
+
+			// The editor draws what is typed on the input row, which is the
+			// console host's row too.
+			term.write(b"echo VISIBLE");
+			assert!(
+				pump_until(&mut term, Duration::from_secs(5), |term, _| shows_typed(
+					term,
+					"echo VISIBLE"
+				)),
+				"{tag}: typing went elsewhere:\n{}",
+				screen_text(&term)
+			);
+			let (started, _) = timed_submit(&mut term, "");
+			assert_eq!(started, ["echo VISIBLE"], "{tag}");
+			let txt = screen_text(&term);
+			assert!(txt.contains("❯  echo VISIBLE"), "{tag}: lost the command:\n{txt}");
+			assert!(txt.lines().any(|l| l.trim() == "VISIBLE"), "{tag}:\n{txt}");
+			assert!(header_above_input(&term, &dir), "{tag}:\n{txt}");
+
+			// A clear redraws the prompt under a fresh header at the top.
+			clear(tag, &mut term, &dir);
+			term.write(b"echo AFTER_CLEAR");
+			assert!(
+				pump_until(&mut term, Duration::from_secs(5), |term, _| shows_typed(
+					term,
+					"echo AFTER_CLEAR"
+				)),
+				"{tag}: typing after the clear went elsewhere:\n{}",
+				screen_text(&term)
+			);
+			let (started, _) = timed_submit(&mut term, "");
+			assert_eq!(started, ["echo AFTER_CLEAR"], "{tag}");
+
+			// PATH: TERN_PATH_PREPEND's folder first, the variable gone.
+			let (started, r2) = timed_submit(&mut term, lines.path);
+			assert_eq!(started, [lines.path], "{tag}");
+			assert_eq!(r2.status, 0, "{tag}");
+			let txt = screen_text(&term);
+			let want = format!("P={}{}", first_bin.display(), lines.sep);
+			assert!(txt.contains(&want), "{tag}: expected {want:?} in:\n{txt}");
+			assert!(txt.contains("E=UNSET"), "{tag}: TERN_PATH_PREPEND leaked:\n{txt}");
+
+			// Aliases reach Tern and expand as the shell's own.
+			if let Some(define) = lines.alias {
+				let (_, r) = timed_submit(&mut term, define);
+				let aliases = r.aliases.as_ref().expect("changed aliases are sent");
+				assert!(
+					aliases
+						.get("myalias")
+						.is_some_and(|b| b.contains("FROM_ALIAS")),
+					"{tag}: {aliases:?}"
+				);
+			} else {
+				let aliases = r1.aliases.as_ref().expect("aliases sent on first prompt");
+				assert!(
+					aliases
+						.get("myalias")
+						.is_some_and(|b| b.contains("FROM_ALIAS")),
+					"{tag}: {aliases:?}"
+				);
+			}
+			let (started, _) = timed_submit(&mut term, "myalias");
+			assert_eq!(started, ["myalias"], "{tag}");
+			assert!(
+				screen_text(&term).lines().any(|l| l.trim() == "FROM_ALIAS"),
+				"{tag}: alias did not expand:\n{}",
+				screen_text(&term)
+			);
+
+			// A rewrite runs Tern's command; the screen, the start mark and
+			// the history keep what was typed.
+			let surfaces = term.screen().surface_env();
+			term
+				.screen_mut()
+				.set_surface_env(crate::SurfaceEnv { enabled: true, ..surfaces });
+			term
+				.screen_mut()
+				.set_command_options(crate::command::ResolveOptions {
+					acp_exe: Some(fake_tern.to_string_lossy().into_owned()),
+					..crate::command::ResolveOptions::default()
+				});
+			let (started, r4) = timed_submit(&mut term, "claude hi there");
+			assert_eq!(started, ["claude hi there"], "{tag}");
+			assert_eq!(r4.status, 0, "{tag}");
+			// cmd echoes the arguments as they were quoted (nu quotes `=`).
+			let args_seen = fs::read_to_string(&acp_args)
+				.unwrap_or_default()
+				.replace('"', "");
+			assert!(args_seen.contains("acp --typed=claude hi there"), "{tag}: {args_seen:?}");
+			let txt = screen_text(&term);
+			assert!(txt.contains("ACP_RAN"), "{tag}: {txt}");
+			assert!(txt.contains("❯  claude hi there"), "{tag}: {txt}");
+			assert!(!txt.contains("--typed"), "{tag}: displayed the rewrite:\n{txt}");
+			term.write(b"\x1b[A");
+			let (started, _) = timed_submit(&mut term, "");
+			assert_eq!(started, ["claude hi there"], "{tag}: history lost the typed line");
+			assert_eq!(
+				fs::read_to_string(&acp_args)
+					.unwrap()
+					.matches("--typed=claude")
+					.count(),
+				2,
+				"{tag}"
+			);
+			term
+				.screen_mut()
+				.set_command_options(crate::command::ResolveOptions::default());
+
+			// A question goes to Ask: nothing runs, the editor goes on.
+			let question = "? why is the sky blue";
+			term.write(question.as_bytes());
+			term.write(b"\r");
+			let (mut asked, mut ran) = (false, Vec::new());
+			assert!(
+				pump_until(&mut term, Duration::from_secs(10), |term, events| {
+					for event in events.drain(..) {
+						match event {
+							Event::BridgeAccept(line) => asked |= line == question,
+							Event::CommandStarted { cmdline } => ran.push(cmdline),
+							_ => {},
+						}
+					}
+					asked && term.screen().bridge_ready()
+				}),
+				"{tag}: question not accepted:\n{}",
+				screen_text(&term)
+			);
+			pump_until(&mut term, Duration::from_millis(500), |_, events| {
+				for event in events.drain(..) {
+					if let Event::CommandStarted { cmdline } = event {
+						ran.push(cmdline);
+					}
+				}
+				false
+			});
+			assert!(ran.is_empty(), "{tag}: a question ran {ran:?}");
+			let (started, _) = timed_submit(&mut term, "echo AFTER_ASK");
+			assert_eq!(started, ["echo AFTER_ASK"], "{tag}: the question stayed in the editor");
+
+			// Status, and a blank Enter: nothing runs, the status stays, the
+			// blank line keeps its row and the next prompt starts below it.
+			clear(tag, &mut term, &dir);
+			let (_, r5) = timed_submit(&mut term, lines.exit3);
+			assert_eq!(r5.status, 3, "{tag}");
+			let before = term.screen().input_start().expect("input row");
+			let (started, r6) = timed_submit(&mut term, "");
+			assert!(started.is_empty(), "{tag}: blank Enter ran {started:?}");
+			assert_eq!(r6.status, 3, "{tag}: blank Enter lost the status");
+			assert!(
+				pump_until(&mut term, Duration::from_secs(5), |term, _| {
+					term.screen().input_start() == Some((before.0 + 2, before.1))
+				}),
+				"{tag}: blank Enter must move two rows from {before:?}, input at {:?}, cursor at \
+				 {:?}:\n{}",
+				term.screen().input_start(),
+				term.screen().cursor(),
+				screen_text(&term)
+			);
+			assert_eq!(row_text(&term, before.0).trim(), "❯", "{tag}");
+			assert!(header_above_input(&term, &dir), "{tag}");
+
+			// Typeahead: two lines in one write run in order.
+			term.write(b"echo TA_ONE\recho TA_TWO\r");
+			let (started, _) = prompts(&mut term, 2);
+			assert_eq!(started, ["echo TA_ONE", "echo TA_TWO"], "{tag}");
+			let txt = screen_text(&term);
+			let one = txt.lines().position(|l| l.trim() == "TA_ONE");
+			let two = txt.lines().position(|l| l.trim() == "TA_TWO");
+			assert!(one.is_some() && one < two, "{tag}: typeahead out of order:\n{txt}");
+
+			// A long line runs intact.
+			let payload = format!("prefix{}終suffix", "x".repeat(4608));
+			let line = lines.long.replace("{}", &payload);
+			let (started, r7) = submit(&mut term, &line);
+			assert_eq!(started, [line.as_str()], "{tag}: lost the long line");
+			assert_eq!(r7.status, 42, "{tag}: lost the end of the long line");
+			let received = fs::read_to_string(home.join("received")).unwrap_or_default();
+			assert_eq!(received.trim_start_matches('\u{feff}'), payload, "{tag}");
+
+			// Leaving: the shell's own prompt and marks take over, on the
+			// input row; the header's row stays.
+			let leave = term.screen().bridge_leave_frame();
+			term.write(&leave);
+			assert!(
+				pump_until(&mut term, Duration::from_secs(10), |term, _| {
+					!term.screen().bridge_active()
+						&& (0..term.screen().rows())
+							.any(|row| term.screen().prompt_mark(row) == Prompt::Start)
+				}),
+				"{tag}: failed to leave to raw mode:\n{}",
+				screen_text(&term)
+			);
+			term.write(b"echo IN_RAW_NOW\r");
+			let mut raw_started = false;
+			assert!(
+				pump_until(&mut term, Duration::from_secs(10), |term, events| {
+					raw_started |= events
+						.drain(..)
+						.any(|e| matches!(e, Event::CommandStarted { .. }));
+					raw_started && screen_text(term).lines().any(|l| l.trim() == "IN_RAW_NOW")
+				}),
+				"{tag}: raw mode command failed:\n{}",
+				screen_text(&term)
+			);
+			let txt = screen_text(&term);
+			assert!(
+				!txt.contains('\u{1e}') && !txt.contains("tbr;"),
+				"{tag}: frame text shows:\n{txt}"
+			);
+			assert!(!term.screen().bridge_active(), "{tag}");
+		}
+
+		const POWERSHELL: Lines = Lines {
+			path:  r#"Write-Output "P=$env:PATH E=$(if ($env:TERN_PATH_PREPEND) { 'SET' } else { 'UNSET' })""#,
+			alias: Some("function FROM_ALIAS { 'FROM_ALIAS' }; Set-Alias myalias FROM_ALIAS"),
+			exit3: "cmd /c exit 3",
+			long:  "Set-Content -NoNewline -Encoding utf8 received '{}'; cmd /c exit 42",
+			sep:   ';',
+		};
+
+		#[test]
+		fn pwsh_line() {
+			let Some(pwsh) = which("pwsh.exe") else {
+				return;
+			};
+			if !verbatim("pwsh_line") {
+				return;
+			}
+			let home = fresh_home("win-pwsh");
+			lifecycle("pwsh", &pwsh, &["-NoLogo"], &home, &POWERSHELL);
+			let _ = fs::remove_dir_all(&home);
+		}
+
+		#[test]
+		fn windows_powershell_line() {
+			let Some(powershell) = which("powershell.exe") else {
+				return;
+			};
+			if !verbatim("windows_powershell_line") {
+				return;
+			}
+			let home = fresh_home("win-powershell");
+			lifecycle("powershell", &powershell, &["-NoLogo"], &home, &POWERSHELL);
+			let _ = fs::remove_dir_all(&home);
+		}
+
+		#[test]
+		fn powershell_edit_mode_change_keeps_tern_keys() {
+			if !verbatim("powershell_edit_mode_change_keeps_tern_keys") {
+				return;
+			}
+			for (tag, exe, mode) in
+				[("pwsh", "pwsh.exe", "Emacs"), ("powershell", "powershell.exe", "Vi")]
+			{
+				let Some(program) = which(exe) else {
+					continue;
+				};
+				let home = fresh_home(&format!("win-{tag}-editmode"));
+				let mut term = spawn(&program, &["-NoLogo"], &home, &[]);
+				next_prompt(&mut term);
+				check_edit_mode_rebinds(tag, &mut term, mode);
+				drop(term);
+				let _ = fs::remove_dir_all(&home);
+			}
+		}
+
+		#[test]
+		fn nu_line() {
+			let Some(nu) = which("nu.exe") else {
+				return;
+			};
+			if !verbatim("nu_line") {
+				return;
+			}
+			let home = fresh_home("win-nu");
+			let config = home.join("config.nu");
+			fs::write(&config, "$env.config.show_banner = false\nalias myalias = echo FROM_ALIAS\n")
+				.unwrap();
+			let config = config.to_string_lossy().into_owned();
+			let lines = Lines {
+				path:  r#"print $"P=($env.PATH | str join ';') E=($env.TERN_PATH_PREPEND? | default UNSET)""#,
+				alias: None,
+				exit3: "^cmd /c exit 3",
+				long:  "'{}' | save -f received; ^cmd /c exit 42",
+				sep:   ';',
+			};
+			lifecycle("nu", &nu, &["--config", &config, "-i"], &home, &lines);
+			let _ = fs::remove_dir_all(&home);
+		}
+
+		/// Git for Windows' bash (MSYS2), behind the same console host.
+		#[test]
+		fn git_bash_line() {
+			let bash = Path::new(&std::env::var_os("ProgramFiles").unwrap_or_default())
+				.join(r"Git\bin\bash.exe");
+			if !bash.is_file() || !verbatim("git_bash_line") {
+				return;
+			}
+			let home = fresh_home("win-git-bash");
+			let lines = Lines {
+				path:  r#"echo "P=$(cygpath -w "${PATH%%:*}");x E=${TERN_PATH_PREPEND:-UNSET}""#,
+				alias: Some("alias myalias='echo FROM_ALIAS'"),
+				exit3: "sh -c 'exit 3'",
+				long:  "printf %s '{}' >received; sh -c 'exit 42'",
+				sep:   ';',
+			};
+			lifecycle("git-bash", &bash.to_string_lossy(), &[], &home, &lines);
+			let _ = fs::remove_dir_all(&home);
+		}
+
+		/// Runs `line` in a shell that keeps its own prompt and waits for
+		/// `want` on a row of its own: no report, no frame, no APC text.
+		fn runs_raw(tag: &str, term: &mut Terminal, line: &str, want: &str) {
+			let mut reports = 0;
+			assert!(
+				pump_until(term, Duration::from_secs(20), |term, events| {
+					reports += events
+						.drain(..)
+						.filter(|e| matches!(e, Event::BridgeReady(_)))
+						.count();
+					screen_text(term).trim_end().ends_with('>')
+						|| (0..term.screen().rows())
+							.any(|row| term.screen().prompt_mark(row) == Prompt::Start)
+				}),
+				"{tag}: no prompt:\n{}",
+				screen_text(term)
+			);
+			term.write(line.as_bytes());
+			term.write(b"\r");
+			assert!(
+				pump_until(term, Duration::from_secs(10), |term, events| {
+					reports += events
+						.drain(..)
+						.filter(|e| matches!(e, Event::BridgeReady(_)))
+						.count();
+					screen_text(term).lines().any(|l| l.trim() == want)
+				}),
+				"{tag}: {line:?} did not run:\n{}",
+				screen_text(term)
+			);
+			let txt = screen_text(term);
+			assert_eq!(reports, 0, "{tag}: native prompt reports");
+			assert!(!term.screen().bridge_active(), "{tag}");
+			assert!(
+				!txt.contains("tbr;") && !txt.contains('\u{1e}'),
+				"{tag}: frame text shows:\n{txt}"
+			);
+		}
+
+		#[test]
+		fn cmd_stays_raw() {
+			let home = fresh_home("win-cmd");
+			let mut term = spawn("cmd.exe", &[], &home, &[]);
+			runs_raw("cmd", &mut term, "echo CMD_OK", "CMD_OK");
+			// Its directory arrives through its prompt (OSC 9;9).
+			let cwd = term.screen().cwd().map(Path::to_path_buf);
+			assert!(
+				cwd.as_deref()
+					.is_some_and(|cwd| cwd.ends_with(home.file_name().unwrap())),
+				"cmd: cwd {cwd:?}"
+			);
+			let _ = fs::remove_dir_all(&home);
+		}
+
+		#[test]
+		fn xonsh_stays_raw() {
+			let Some(xonsh) = which("xonsh.exe") else {
+				return;
+			};
+			let home = fresh_home("win-xonsh");
+			let mut term = spawn(&xonsh, &[], &home, &[]);
+			runs_raw("xonsh", &mut term, "echo XONSH_OK", "XONSH_OK");
+			let _ = fs::remove_dir_all(&home);
+		}
+
+		/// Windows' own pseudoconsole: the shell keeps its own prompt, and
+		/// no report shows as text.
+		#[test]
+		fn system_conpty_keeps_the_shells_own_prompt() {
+			if conpty::passes_strings() {
+				return;
+			}
+			let Some(powershell) = which("powershell.exe") else {
+				return;
+			};
+			let home = fresh_home("win-system-conpty");
+			let mut term = spawn(&powershell, &["-NoLogo"], &home, &[]);
+			runs_raw("powershell", &mut term, "echo SYSTEM_OK", "SYSTEM_OK");
+			let _ = fs::remove_dir_all(&home);
+		}
 	}
 }

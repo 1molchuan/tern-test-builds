@@ -53,14 +53,22 @@ pub fn shell() -> &'static str {
 }
 
 /// The shell every pane runs by default, started with its [`login_args`]:
-/// PowerShell 7 when `pwsh.exe` is on `PATH` (looked up once), else Windows
-/// PowerShell, which every Windows machine has.
+/// PowerShell 7 when `pwsh.exe` is on the `PATH` panes start with (the
+/// user's, [`stencil_login::env::pane`], else this process's; looked up
+/// once), else Windows PowerShell, which every Windows machine has.
 #[cfg(windows)]
 pub fn shell() -> &'static str {
 	use std::sync::LazyLock;
 
 	static SHELL: LazyLock<&str> = LazyLock::new(|| {
-		let path = std::env::var_os("PATH").unwrap_or_default();
+		let pane = stencil_login::env::pane("", &[]);
+		let path = pane
+			.as_deref()
+			.and_then(|env| {
+				env.iter()
+					.find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+			})
+			.map_or_else(|| std::env::var_os("PATH").unwrap_or_default(), |(_, path)| path.into());
 		if stencil_os::path::which("pwsh.exe", &path, None).is_some() {
 			"pwsh.exe"
 		} else {

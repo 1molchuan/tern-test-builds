@@ -38,15 +38,13 @@
 //! headless sessions and a window without a daemon run them here.
 
 #[cfg(native)]
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
 	cell::RefCell,
 	collections::{HashMap, VecDeque},
 	num::NonZeroU32,
 	path::{Path, PathBuf},
+	sync::Arc,
 	time::Duration,
 };
 
@@ -628,7 +626,7 @@ impl Session {
 				primary: None,
 				copy_asks: Vec::new(),
 				completions: Vec::new(),
-				bridge_completions: Vec::new(),
+				asks: Vec::new(),
 				browser_calls: Vec::new(),
 				#[cfg(native)]
 				relayed_opens: Vec::new(),
@@ -1091,7 +1089,7 @@ impl Session {
 	/// Whether pane `pane`'s directory is one this window reads git in: on
 	/// this machine (a directory a program reports over ssh names another
 	/// machine's), and not a Carly block's, which names no directory.
-	fn reads_here(pane: &Pane) -> bool {
+	pub(crate) fn reads_here(pane: &Pane) -> bool {
 		hosts::host_of(pane.id) == hosts::LOCAL && pane.dir.host.is_none() && !pane.is_carly()
 	}
 
@@ -1496,6 +1494,14 @@ impl Session {
 		// daemon resolves and starts with its login flags.
 		let program = if here { program } else { String::new() };
 		let args = pane.args(&program);
+		// The first keystrokes can beat even the integration's startup
+		// marker. Give the editor the whole line from the first frame.
+		// Remote hosts announce their own shell; never assume ours there.
+		let startup = (here
+			&& self.settings.native_prompt
+			&& pane.agent.command.is_none()
+			&& pane.plugin.is_none())
+		.then(|| profile::shell_name(&program));
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
@@ -1517,16 +1523,24 @@ impl Session {
 				limits,
 			};
 			daemon.surfaces(surfaces);
-			let term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
+			let mut term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
+			if let Some(shell) = startup {
+				term.screen_mut().begin_shell_startup(&shell);
+			}
 			pane.term = Some(term);
 			pane.ended = None;
 			pane.error = None;
-			// A browser tab has nothing after: it spawns through the daemon only.
+		} else {
 			#[cfg(native)]
-			return;
+			{
+				self.spawn_here(id, &program, &args, &cwd, limits);
+				if let Some(shell) = startup
+					&& let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut())
+				{
+					term.screen_mut().begin_shell_startup(&shell);
+				}
+			}
 		}
-		#[cfg(native)]
-		self.spawn_here(id, &program, &args, &cwd, limits);
 	}
 
 	/// The size pane `id`'s program starts at until its view tells it the
@@ -1634,6 +1648,9 @@ impl Session {
 		match spawned {
 			Ok(mut term) => {
 				term.screen_mut().set_surface_env(surfaces);
+				term
+					.screen_mut()
+					.set_command_options(crate::settings::command_options(&self.settings.agents));
 				if native {
 					self.prompts.open(engine_wake, id, elements, cwd);
 				}
@@ -4077,7 +4094,7 @@ pub use arrangement::{
 };
 pub use outbox::{Clip, Completing, Outbox, Toast};
 use pane::SurfaceFacts;
-pub use pane::{Alert, Body, BridgeState, Finished, Pane, RAN, Ran, Running};
+pub use pane::{Alert, Body, Finished, Pane, RAN, Ran, Running, Shell};
 pub use poll::Polled;
 pub use tab::{Space, Tab, TabColor};
 pub(crate) mod attach;

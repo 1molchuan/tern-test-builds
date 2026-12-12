@@ -771,8 +771,8 @@ pub fn binds(press: &KeyPress, action: &Action) -> bool {
 }
 
 /// Whether a focused grid hands a plain Escape to the app because its pane
-/// shows a surface popover (omp's todo list), which the Escape closes
-/// ([`dismiss_chrome`]) instead of interrupting the program, a tab or
+/// shows a surface popover (omp's todo list) or an Ask, which the Escape
+/// closes ([`dismiss_chrome`]) instead of reaching the program, a tab or
 /// session is being dragged, which it puts back, it is a canvas shown as
 /// the glimpse, which reads no keys and closes as a file glimpse does, or a
 /// pane is summoned, which it puts off ([`super::summon`]).
@@ -780,6 +780,7 @@ pub fn closes_popover(app: &Tern, press: &KeyPress) -> bool {
 	matches!(press.key, Key::Escape)
 		&& press.mods == Modifiers::default()
 		&& (super::surface::popover_open(app)
+			|| super::native_prompt::asking(app)
 			|| super::tabdrag::lifted(app)
 			|| super::glimpse::canvas_focused(app)
 			|| super::summon::shown(app))
@@ -1023,6 +1024,12 @@ const OVERLAYS: &[OverlaySpec] = &[
 		dismiss: Some(super::surface::escape),
 	},
 	OverlaySpec {
+		name:    "ask",
+		is_open: super::native_prompt::asking,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::native_prompt::escape),
+	},
+	OverlaySpec {
 		name:    "git",
 		is_open: in_git,
 		capture: KeyCapture::EscapeOnly,
@@ -1225,6 +1232,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	// A chat tray's cards have the keyboard: what they left goes on to the
 	// program before the window's shortcuts, as from the composer.
 	if super::surface::tray_key(app, ev) {
+		return;
+	}
+	// Enter over Ask's open proposal puts its command on the shell's line.
+	if super::native_prompt::enter(app, &press) {
+		ev.prevent();
 		return;
 	}
 	super::termlinks::modifiers(app, ev.mods);
@@ -1450,6 +1462,8 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 				stencil_termview::release_held(app, id);
 				super::composer::send_kept(app, id);
 				super::composer::sent(app, id, stencil_surface::EditSent::Other);
+				super::native_prompt::sending(app, id);
+				app.session.submitting(id, &bytes);
 				if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
 					grid.type_bytes(ui, term, &bytes);
 				}

@@ -36,9 +36,9 @@ pub struct Outbox {
 	/// Completion requests and prompt changes for the view, oldest first
 	/// ([`Self::take_completions`]).
 	pub(super) completions:    Vec<Completing>,
-	/// Tier 2 shell-bridge completion replies (`tbr;c;…`), by pane, oldest
-	/// first.
-	pub bridge_completions:    Vec<(u64, stencil_term::BridgeCompletion)>,
+	/// Lines the shells' editors accepted for Tern to answer (a `?` line
+	/// opens Ask), by pane, oldest first ([`Self::take_asks`]).
+	pub(super) asks:           Vec<(u64, String)>,
 	/// Browser automation ops the daemons relayed, oldest first, for the
 	/// view to run ([`Self::take_browser_calls`]).
 	pub(super) browser_calls:  Vec<web::BrowserCall>,
@@ -200,10 +200,10 @@ impl Outbox {
 		std::mem::take(&mut self.completions)
 	}
 
-	/// Tier 2 shell-bridge completion replies queued since the last call, by
+	/// The lines shells' editors accepted for Tern since the last call, by
 	/// pane, oldest first.
-	pub fn take_bridge_completions(&mut self) -> Vec<(u64, stencil_term::BridgeCompletion)> {
-		std::mem::take(&mut self.bridge_completions)
+	pub fn take_asks(&mut self) -> Vec<(u64, String)> {
+		std::mem::take(&mut self.asks)
 	}
 
 	/// The files `media` nodes named since the last call, with their pane,

@@ -3095,9 +3095,9 @@ fn a_bridged_panes_prompt_values_are_computed_by_the_daemon_and_reach_every_wind
 	heard(&spawner);
 	heard(&mirror);
 
-	// A "shell" reporting its bridge-ready state (`tbr;r;<json>`).
+	// A "shell" reporting its prompt state (`tbr;r;<json>`).
 	let ready = stencil_term::BridgeReady {
-		v:           1,
+		v:           stencil_term::bridge::PROTOCOL_VERSION,
 		shell:       String::from("zsh"),
 		cwd:         root.to_string_lossy().into_owned(),
 		status:      0,
@@ -3351,6 +3351,7 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		sent: Replay::default(),
 		state_dirty: true,
 		persisted: false,
+		leaving: false,
 		attention: Attention::new(),
 	});
 }
@@ -4825,4 +4826,74 @@ fn a_recorded_pane_gives_a_v2_clip_without_what_it_wrote_while_paused() {
 		surfaces:   false,
 	});
 	assert!(shown.contains("before éunseen"), "{shown:?}");
+}
+
+/// A native shell's ready report and the prompt its editor reads keys at.
+const NATIVE_READY: &[u8] = b"\x1b_tbr;r;{\"v\":2,\"shell\":\"zsh\",\"cwd\":\"/tmp\",\"status\":0}\x1b\\\x1b[K\x1b]133;A;tern_header=1\x07\r\n\x1b[K> \x1b]133;B\x07";
+
+#[test]
+fn turning_the_native_prompt_off_mid_command_leaves_once_the_editor_reads() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	daemon.defaults.looks.native_prompt = true;
+	fed_pane(&mut daemon, 7, "");
+	let (tx, typed) = flume::unbounded();
+	let p = daemon.panes.get_mut(&7).expect("the pane");
+	let inbox = p.inbox.clone().expect("its inbox");
+	p.term = Terminal::remote(stencil_term::Screen::new(80, 24), Typed(tx), &inbox);
+	let _window = hello_at(&mut daemon, 1, wire::VERSION);
+	written(&mut daemon, 7, NATIVE_READY);
+	written(&mut daemon, 7, b"\x1b_tbr;x;{\"line\":\"sleep 9\"}\x1b\\");
+	written(&mut daemon, 7, b"\r\n\x1b]133;C;cmdline_url=sleep%209\x07");
+	daemon.note(Note::Request(1, Request::NativePrompt(false)));
+	assert!(typed.drain().next().is_none(), "the command reads no frame");
+	// The command ends; the shell prepares its prompt, then reads keys.
+	written(&mut daemon, 7, b"\x1b]133;D;0\x07");
+	assert!(typed.drain().next().is_none(), "its editor does not read yet");
+	written(&mut daemon, 7, NATIVE_READY);
+	let leave = daemon.panes[&7].term.screen().bridge_leave_frame();
+	assert_eq!(typed.drain().collect::<Vec<_>>(), [leave], "once, as the editor reads");
+	written(&mut daemon, 7, NATIVE_READY);
+	assert!(typed.drain().next().is_none(), "only once");
+}
+
+#[test]
+fn a_shells_next_line_follows_agents_settings_saved_since_it_started() {
+	let dir = tempfile::tempdir().expect("a config directory");
+	// SAFETY: nextest runs each test in a process of its own; nothing
+	// else reads the environment here.
+	unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+	let mut settings = Settings::default();
+	settings.agents.auto_acp = Some(false);
+	settings.save_now().expect("saved");
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let mut screen = stencil_term::Screen::new(80, 24);
+	daemon.dress(&mut screen);
+	// Typed agents open as chats only where programs draw surfaces.
+	screen.set_surface_env(stencil_term::SurfaceEnv { enabled: true, ..screen.surface_env() });
+	let p = daemon.panes.get_mut(&7).expect("the pane");
+	let inbox = p.inbox.clone().expect("its inbox");
+	p.term = Terminal::remote(screen, Quiet, &inbox);
+	written(&mut daemon, 7, NATIVE_READY);
+	let answer = |daemon: &mut Daemon| {
+		let screen = daemon
+			.panes
+			.get_mut(&7)
+			.expect("the pane")
+			.term
+			.screen_mut();
+		screen.feed(b"\x1b_tbr;x;{\"line\":\"claude hi\"}\x1b\\");
+		String::from_utf8_lossy(&screen.take_replies()).into_owned()
+	};
+	let off = answer(&mut daemon);
+	assert!(off.contains("claude hi") && !off.contains("acp"), "typed agents stay off: {off:?}");
+	// Turned on while the shell runs: its next line opens the chat.
+	settings.agents.auto_acp = Some(true);
+	settings.save_now().expect("saved");
+	written(&mut daemon, 7, NATIVE_READY);
+	daemon.panes.get_mut(&7).expect("the pane").input(b"\r");
+	let on = answer(&mut daemon);
+	assert!(on.contains("acp --typed=claude"), "{on:?}");
 }
