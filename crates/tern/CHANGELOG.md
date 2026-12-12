@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.54
+
 ### Added
 
 - **Browser tabs**: browser blocks get a tab strip like Chrome's; + or ⌘T (Ctrl+T) opens a tab, and links that open a new window open one
