@@ -147,13 +147,17 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 		"keymap" => json!(crate::settings::KeymapPreset::ALL.map(|choice| choice.name())),
 		#[cfg(desktop)]
 		"cloud.size" => json!(crate::settings::cloud::MachineSize::ALL.map(|choice| choice.wire())),
+		"prompt_style" => json!(stencil_term::PromptStyle::ALL.map(|style| style.name())),
+		_ if key.starts_with("prompt_parts.") => prompt_part_choices(key),
 		_ if !shape.variants.is_empty() => json!(shape.variants),
 		_ => Value::Null,
 	};
 	let kind = if variants.is_array() {
 		"enum"
-	} else if shape.kind == "object" || key == "prompt_layout" {
+	} else if shape.kind == "object" || key == "prompt_parts.layout" {
 		"table"
+	} else if matches!(key, "prompt_parts.line_end" | "prompt_parts.icons" | "prompt_parts.spaced") {
+		"boolean"
 	} else {
 		shape.kind
 	};
@@ -168,9 +172,12 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	if shape.nullable {
 		meta.insert(String::from("nullable"), json!(true));
 	}
-	if key == "prompt_layout" {
+	if key == "prompt_parts.layout" {
 		// What `left` and `right` may list.
 		meta.insert(String::from("elements"), json!(crate::settings::prompt_segment_names()));
+	}
+	if key == "prompt_parts.char" {
+		meta.insert(String::from("custom"), json!("custom:<one or two columns>"));
 	}
 	if let Some(side) = side::of(key) {
 		// Whose value counts: the window's, the machine running the
@@ -244,12 +251,97 @@ fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
 	Ok(())
 }
 
-/// `prompt_layout`: `left` and `right` lists of known element names.
+/// The names a prompt part (`prompt_parts.<part>`) takes, `null` for one
+/// that isn't a choice of names.
+fn prompt_part_choices(key: &str) -> Value {
+	use stencil_term::prompt_bar::design::{
+		Clock, DirFormat, Fill, Frame, Gap, GitFormat, Palette, PromptChar, Separator,
+	};
+	/// The stored names of `all`.
+	fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> Value {
+		json!(all.iter().map(|&c| name(c)).collect::<Vec<_>>())
+	}
+	match key.trim_start_matches("prompt_parts.") {
+		"palette" => names(Palette::ALL, Palette::name),
+		"fill" => names(Fill::ALL, Fill::name),
+		"shape" => names(&stencil_term::PromptShape::ALL, stencil_term::PromptShape::name),
+		"frame" => names(Frame::ALL, Frame::name),
+		"gap" => names(Gap::ALL, Gap::name),
+		"char" => json!(
+			PromptChar::ALL
+				.iter()
+				.map(PromptChar::name)
+				.collect::<Vec<_>>()
+		),
+		"separator" => names(Separator::ALL, Separator::name),
+		"git" => names(GitFormat::ALL, GitFormat::name),
+		"dir" => names(DirFormat::ALL, DirFormat::name),
+		"clock" => names(Clock::ALL, Clock::name),
+		_ => Value::Null,
+	}
+}
+
+/// `prompt_parts`: each part `null` (the preset's) or one of its names
+/// ([`prompt_part_choices`]; the prompt character also `custom:<text>`),
+/// the switches booleans, the layout `left` and `right` lists of known
+/// element names.
+fn validate_parts(parts: &Value) -> Result<(), String> {
+	let parts = parts.as_object().ok_or("prompt_parts must be a table")?;
+	for (part, value) in parts {
+		let key = format!("prompt_parts.{part}");
+		match part.as_str() {
+			"collapse" if !value.is_boolean() => {
+				return Err(
+					stencil_i18n::tr!(
+						"cli.plugins_ops_settings.prompt_parts_collapse_must_be_a_boolean"
+					)
+					.into_owned(),
+				);
+			},
+			"line_end" | "icons" | "spaced" if !(value.is_null() || value.is_boolean()) => {
+				return Err(stencil_i18n::tr!(
+					"cli.plugins_ops_settings.is_null_or_a_boolean",
+					key = stencil_i18n::Arg::display(&key),
+				));
+			},
+			"layout" => validate_layout(value)?,
+			"char" if !value.is_null() => {
+				value
+					.as_str()
+					.and_then(stencil_term::prompt_bar::design::PromptChar::parse)
+					.ok_or_else(|| {
+						stencil_i18n::tr!(
+							"cli.plugins_ops_settings.unknown_describe_lists_its_values_or_custom",
+							key = stencil_i18n::Arg::display(&key),
+						)
+					})?;
+			},
+			_ => {
+				let choices = prompt_part_choices(&key);
+				if let (Some(choices), false) = (choices.as_array(), value.is_null())
+					&& !choices.contains(value)
+				{
+					return Err(stencil_i18n::tr!(
+						"cli.plugins_ops_settings.unknown_describe_lists_its_values",
+						key = stencil_i18n::Arg::display(&key),
+					));
+				}
+			},
+		}
+	}
+	Ok(())
+}
+
+/// `prompt_parts.layout`: `null`, or `left` and `right` lists of known
+/// element names.
 fn validate_layout(value: &Value) -> Result<(), String> {
+	if value.is_null() {
+		return Ok(());
+	}
 	let layout = value
 		.as_object()
-		.and_then(|_| serde_json::from_value::<stencil_prompt::Layout>(value.clone()).ok())
-		.ok_or("prompt_layout must be {\"left\": [names], \"right\": [names]}")?;
+		.and_then(|_| serde_json::from_value::<stencil_term::Layout>(value.clone()).ok())
+		.ok_or("prompt_parts.layout is null or {\"left\": [names], \"right\": [names]}")?;
 	let known = crate::settings::prompt_segment_names();
 	match layout
 		.left
@@ -327,7 +419,18 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 			));
 		}
 	}
-	validate_layout(&value["prompt_layout"])?;
+	if value["prompt_style"]
+		.as_str()
+		.is_none_or(|name| stencil_term::PromptStyle::parse(name).is_none())
+	{
+		return Err(
+			stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_prompt_style_describe_lists_its_values"
+			)
+			.into_owned(),
+		);
+	}
+	validate_parts(&value["prompt_parts"])?;
 	for (key, previous) in [
 		("theme_dark", &app.session.settings.theme_dark),
 		("theme_light", &app.session.settings.theme_light),

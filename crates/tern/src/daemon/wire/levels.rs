@@ -19,8 +19,10 @@ use super::*;
 /// sessions ([`Request::Git`], [`Reply::Git`]). 18: a window holds a
 /// pane's [`Reply::History`] until that pane's [`Reply::Snapshot`] came,
 /// so the network service may send it on a stream of its own. 19:
-/// [`Reply::PasswordInput`]. 20: the prompt engine ([`Reply::PromptValues`]).
-/// 21: process sessions ([`Request::Procs`], [`Reply::Procs`]). 22: canvases
+/// [`Reply::PasswordInput`]. 20: the prompt engine
+/// ([`Request::PromptConfig`], [`Request::PromptPreview`],
+/// [`Reply::PromptValues`], [`Reply::PromptConfig`]). 21: process
+/// sessions ([`Request::Procs`], [`Reply::Procs`]). 22: canvases
 /// ([`Request::Canvas`], [`Reply::Canvas`]). 23: [`Reply::Blob`], and a
 /// [`Reply::Output`] without TSP `b` messages for windows at this level
 /// ([`BLOB_LEVEL`]). 24: [`Reply::Image`], and a [`Reply::Output`] with a
@@ -158,22 +160,13 @@ use super::*;
 /// 76: windows draw a screen surface opened with `inline:true` in place of
 /// the inline one (the surface feature `inline`), which daemons leave out
 /// while a window below [`INLINE_SCREEN_LEVEL`] is attached.
-/// 77: windows tell the daemon which prompt segments to compute
-/// ([`Request::PromptLayout`], [`PROMPT_LAYOUT_LEVEL`]).
-/// 78: windows asked for native Tab on the shell's machine
-/// (`Request.Complete`, `Reply.Completions`), retired since: the shell's own
-/// line editor completes.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 78;
-
-/// The first level whose daemons take [`Request::PromptLayout`] to update
-/// the prompt segments their prompt engine computes.
-pub const PROMPT_LAYOUT_LEVEL: u32 = 77;
+pub const VERSION: u32 = 76;
 
 /// The first level whose windows draw a screen surface opened with
 /// `inline:true` in place of the live inline surface (the surface feature

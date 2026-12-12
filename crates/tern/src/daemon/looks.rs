@@ -2,12 +2,10 @@
 //! daemon client keeps for the screens it hands out and every daemon applies
 //! to its panes.
 
-use stencil_prompt::Layout;
-use stencil_term::{SurfaceEnv, Theme};
+use stencil_term::{PromptConfig, SurfaceEnv, Theme};
 
 /// The screen settings a window gives every pane, its own and its daemons':
-/// colors, the surface `hello`, scrollback, native prompts and the prompt
-/// segment layout.
+/// colors, the surface `hello`, scrollback, native prompts and the prompt bar.
 #[derive(Clone, Debug)]
 pub struct Looks {
 	/// The colors programs see.
@@ -17,16 +15,20 @@ pub struct Looks {
 	pub surfaces:      SurfaceEnv,
 	/// Lines of scrollback each pane keeps.
 	pub scrollback:    usize,
-	/// Shells run Tern's native prompt and input layer (off: raw shell mode).
+	/// Shells draw native prompt bars (off: a daemon forks shells without).
 	pub native_prompt: bool,
-	/// Which prompt segments the prompt engine computes.
-	pub prompt_layout: Layout,
+	/// How Tern-rendered prompts look.
+	pub prompt:        PromptConfig,
+	/// A preview shown instead of [`Self::prompt`] while the user hovers a
+	/// choice.
+	pub preview:       Option<PromptConfig>,
 }
 
 /// The look before anyone says otherwise: default colors, surfaces off,
-/// [`crate::profile::SCROLLBACK_LINES`] of scrollback, native prompts on, and
-/// the default prompt layout. A daemon client starts from it until its window
-/// tells it more; the daemon replaces the surfaces with its settings' at once.
+/// [`crate::profile::SCROLLBACK_LINES`] of scrollback, native prompts on, the
+/// default prompt bar and no preview. A daemon client starts from it until
+/// its window tells it more; the daemon replaces the surfaces with its
+/// settings' at once.
 impl Default for Looks {
 	fn default() -> Self {
 		Self {
@@ -34,7 +36,8 @@ impl Default for Looks {
 			surfaces:      SurfaceEnv::default(),
 			scrollback:    crate::profile::SCROLLBACK_LINES,
 			native_prompt: true,
-			prompt_layout: Layout::default_layout(),
+			prompt:        PromptConfig::default(),
+			preview:       None,
 		}
 	}
 }

@@ -1,3 +1,5 @@
+use stencil_term::Layout;
+
 use super::*;
 /// The daemon's frames and remoting's (`stencil_net::frame`) are two
 /// copies by design (this one also serves wasm); their bytes agree.
@@ -114,6 +116,7 @@ fn every_message_round_trips_through_a_frame() {
 			rows:      24,
 			theme:     Some(Box::new(theme())),
 			keep_open: true,
+			prompt:    None,
 			plugin:    None,
 			limits:    Some(TabLimits {
 				tab:    5,
@@ -129,6 +132,7 @@ fn every_message_round_trips_through_a_frame() {
 			rows:      24,
 			theme:     None,
 			keep_open: false,
+			prompt:    Some(PromptStyle::Imported),
 			plugin:    Some(PluginLaunch {
 				kind:  String::from("weather.forecast"),
 				args:  vec![String::from("Oslo ü")],
@@ -148,6 +152,7 @@ fn every_message_round_trips_through_a_frame() {
 			rows:      24,
 			theme:     Some(Box::default()),
 			keep_open: false,
+			prompt:    Some(PromptStyle::Starship),
 			plugin:    Some(PluginLaunch::default()),
 			limits:    None,
 		}),
@@ -160,7 +165,6 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Lenses { off: Vec::new() },
 		Request::NativePrompt(false),
 		Request::NativePrompt(true),
-		Request::PromptLayout(vec![String::from("dir"), String::from("vcs")]),
 		Request::HostSettings { patch: None },
 		Request::HostSettings { patch: Some(String::new()) },
 		Request::HostSettings { patch: Some(String::from("{\"shell\":\"fish\"}")) },
@@ -1318,20 +1322,56 @@ fn themes_round_trip_and_a_spawn_without_one_takes_the_daemons() {
 
 #[test]
 fn prompt_messages_round_trip_and_ride_their_panes_stream() {
-	let request = Request::PromptLayout(vec![String::from("dir"), String::from("vcs")]);
-	assert_eq!(Request::decode(Bytes::from(request.encode())), Ok(request));
+	let layout = Layout { left: vec![String::from("dir"), String::from("vcs")], right: vec![] };
+	let mut config = PromptConfig { style: PromptStyle::Rainbow, ..PromptConfig::default() };
+	config.parts.layout = Some(layout);
+	config.parts.collapse = false;
+	config.parts.char =
+		Some(stencil_term::prompt_bar::design::PromptChar::custom("λ").expect("a glyph"));
+	let ended = Request::PromptPreview(None);
+	assert_eq!(Request::decode(Bytes::from(ended.encode())), Ok(ended));
+	for config in [config, PromptConfig::default()] {
+		let request = Request::PromptConfig(config.clone());
+		assert_eq!(Request::decode(Bytes::from(request.encode())), Ok(request));
+		let preview = Request::PromptPreview(Some(config.clone()));
+		assert_eq!(Request::decode(Bytes::from(preview.encode())), Ok(preview));
+		let reply = Reply::PromptConfig { pane: 4, config };
+		assert_eq!(reply.route(), Some(Route::Pane(4)));
+		assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));
+	}
 	let mut values = Values { cwd: String::from("/srv/ü"), ..Values::default() };
-	values
-		.extra
-		.insert(String::from("kubecontext"), vec![stencil_prompt::Generic {
+	values.extra.insert(String::from("kubecontext"), vec![
+		stencil_term::prompt_bar::model::Generic {
 			content: String::from("prod"),
 			..Default::default()
-		}]);
+		},
+	]);
 	for values in [values, Values::default()] {
 		let reply = Reply::PromptValues { pane: 7, values: Arc::new(values) };
 		assert_eq!(reply.route(), Some(Route::Pane(7)));
 		assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));
 	}
+}
+
+#[test]
+fn a_newer_peers_prompt_config_reads_as_the_presets_where_unknown_and_broken_json_is_malformed() {
+	// A style, a part's value and a field this build does not know; and
+	// nothing said of collapsing: past bars do.
+	let newer = pb::Request {
+		kind: Some(request::Kind::PromptConfig(request::PromptConfig {
+			json: String::from(
+				r#"{"style":"future","parts":{"layout":{"left":["dir"]},"frame":"hexagon","glow":1}}"#,
+			),
+		})),
+	};
+	let Ok(Request::PromptConfig(config)) = Request::decode(newer.encode_to_vec().into()) else {
+		panic!("decodes");
+	};
+	assert_eq!(config.style, PromptStyle::Tern, "an unknown preset is tern");
+	let layout = Layout { left: vec![String::from("dir")], right: vec![] };
+	assert_eq!(config.parts.layout, Some(layout));
+	assert_eq!(config.parts.frame, None, "an unknown part value is the preset's");
+	assert!(config.parts.collapse);
 	let broken = pb::Reply {
 		kind: Some(reply::Kind::PromptValues(reply::PromptValues {
 			pane:   1,
@@ -1341,8 +1381,16 @@ fn prompt_messages_round_trip_and_ride_their_panes_stream() {
 	assert_eq!(Reply::decode(broken.encode_to_vec().into()), Err(DecodeError::Malformed));
 }
 
+#[test]
+fn an_unknown_prompt_style_is_the_default_one() {
+	let spawn = pb::Spawn { prompt: Some(String::from("nope")), ..Default::default() };
+	assert_eq!(Spawn::try_from(spawn).map(|s| s.prompt), Ok(Some(PromptStyle::default())));
+	let spawn = pb::Spawn { prompt: None, ..Default::default() };
+	assert_eq!(Spawn::try_from(spawn).map(|s| s.prompt), Ok(None));
+}
+
 /// A saved pane with every field set.
-fn pane(pane: u64, keep_open: bool) -> PaneState {
+fn pane(pane: u64, keep_open: bool, prompt: Option<PromptStyle>) -> PaneState {
 	PaneState {
 		pane,
 		program: String::from("/bin/zsh"),
@@ -1379,6 +1427,7 @@ fn pane(pane: u64, keep_open: bool) -> PaneState {
 		rows: 24,
 		exited: (pane == 3).then_some(0),
 		keep_open,
+		prompt,
 		screen: Bytes::from_static(b"\x1b[Hx"),
 		history: if pane == 1 {
 			Bytes::from_static(b"old\r\n")
@@ -1413,7 +1462,11 @@ fn state() -> State {
 			fold_lines: NonZeroU32::new(profile::FOLD_OUTPUT_LINES),
 			..SurfaceEnv::default()
 		}),
-		panes:      vec![pane(1, true), pane(2, false), pane(3, false)],
+		panes:      vec![
+			pane(1, true, None),
+			pane(2, false, Some(PromptStyle::Imported)),
+			pane(3, false, Some(PromptStyle::Starship)),
+		],
 	}
 }
 
@@ -1605,7 +1658,7 @@ impl V7 {
 			e.u16(p.width);
 			e.u16(p.height);
 			e.identity(&p.identity);
-			e.opt(Option::<&str>::None, Self::str);
+			e.opt(p.prompt, |e, style| e.str(style.name()));
 			e.u32(u32::try_from(p.args.len()).expect("short"));
 			for arg in &p.args {
 				e.str(arg);

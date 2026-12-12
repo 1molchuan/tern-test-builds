@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 
 use bytes::Bytes;
 use stencil_color::Rgb8;
-use stencil_term::{SurfaceEnv, Theme};
+use stencil_term::{PromptStyle, SurfaceEnv, Theme};
 #[cfg(native)]
 use stencil_textbuf::encoding::{Encoding, Eol, Meta as TextMeta};
 
@@ -56,8 +56,7 @@ pub fn state_v7(bytes: &[u8]) -> Result<State, DecodeError> {
 			let width = d.u16()?;
 			let height = d.u16()?;
 			let identity = d.identity()?;
-			// Retired native prompt style string.
-			let _prompt = d.opt(Reader::string)?;
+			let prompt = d.opt(|d| Ok(PromptStyle::parse(&d.string()?).unwrap_or_default()))?;
 			let args = d.strings()?;
 			let omp_session_file = d.opt(Reader::string)?;
 			let mut s = Reader { buf: d.blob()?, at: 0 };
@@ -96,6 +95,7 @@ pub fn state_v7(bytes: &[u8]) -> Result<State, DecodeError> {
 				rows,
 				exited,
 				keep_open,
+				prompt,
 				screen,
 				history,
 				plugin: None,

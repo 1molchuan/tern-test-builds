@@ -1,0 +1,4 @@
+# Prompt shape chips: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, every block (or joined run) a rounded chip of its own, inset from the row, a narrow gap between chips; no powerline glyphs. The payloads carry the shape (`"shape":"chips"`).
+ready
+feed "goldens/fixtures/prompt-shape-chips.txt"
+shot prompt-shape-chips

@@ -295,6 +295,8 @@ pub struct PaneState {
 	pub exited:           Option<i32>,
 	/// It stays after its program exits.
 	pub keep_open:        bool,
+	/// Its native prompt style ([`Spawn::prompt`]), kept when it restarts.
+	pub prompt:           Option<PromptStyle>,
 	/// Its screen (`stencil_term::Screen::save`).
 	pub screen:           Bytes,
 	/// Its scrollback at `cols` (`stencil_term::Screen::save_history`; empty:

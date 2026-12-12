@@ -4,7 +4,7 @@ ready
 remote loopback can@devbox
 remote identity devbox can@github tailscale laptop can
 ready
-feed "goldens/fixtures/shell-prompt.txt"
+feed "goldens/fixtures/prompt-native.txt"
 layout studio
 freeze-anims
 remote popover devbox

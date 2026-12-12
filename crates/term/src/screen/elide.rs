@@ -34,7 +34,8 @@ use std::{collections::VecDeque, fmt::Write as _};
 
 use super::{Screen, marks::Marker as SearchMarker, pack, packer::Packed, scrollback::PAGE};
 use crate::{
-	cell::{Attrs, Color, CommandMark, Line, Pen, Prompt, Style},
+	cell::{Attrs, Color, Line, Pen, Prompt, Style},
+	prompt_bar::RowBar,
 	reflow::{self, Reflow},
 };
 
@@ -298,11 +299,9 @@ impl reflow::Output for Rows {
 		self.0.push(line);
 	}
 
-	fn put_command_mark(&mut self, index: usize, mark: CommandMark) {
-		if let Some(line) = self.0.get_mut(index)
-			&& line.command_mark().is_none()
-		{
-			line.set_command_mark(Some(mark));
+	fn put_bar(&mut self, index: usize, bar: RowBar) {
+		if let Some(line) = self.0.get_mut(index) {
+			line.bar.get_or_insert(bar);
 		}
 	}
 }
@@ -530,9 +529,9 @@ impl Screen {
 	}
 
 	/// Whether output from absolute line `start` on may leave the
-	/// scrollback: none of it anchors a surface or carries a command mark past
-	/// `start`, no image is placed (placements follow rows, not lines) and no
-	/// lens reads it.
+	/// scrollback: none of it anchors a surface or carries a prompt bar, no
+	/// image is placed (placements follow rows, not lines) and no lens reads
+	/// it.
 	fn elidable(&self, start: u64) -> bool {
 		self.folds_output()
 			&& !self.alt_screen()
@@ -541,10 +540,9 @@ impl Screen {
 			&& self.tsp.anchors.back().is_none_or(|&(abs, _)| abs < start)
 			&& self
 				.shell
-				.command_marks
-				.entries
+				.bar_index
 				.back()
-				.is_none_or(|&(abs, _)| abs <= start)
+				.is_none_or(|(abs, _)| *abs < start)
 	}
 
 	/// `OSC 133;C`: a command's output starts on the cursor's row.
@@ -941,7 +939,9 @@ impl Screen {
 		for (abs, _) in &mut self.tsp.anchors {
 			shift(abs);
 		}
-		self.command_marks_splice(end, removed, inserted);
+		for (abs, _) in &mut self.shell.bar_index {
+			shift(abs);
+		}
 		for m in &mut self.shell.elided.markers {
 			shift(&mut m.abs);
 		}

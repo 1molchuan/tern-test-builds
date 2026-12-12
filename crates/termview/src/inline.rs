@@ -4,11 +4,12 @@
 //! never change; the controls lie over them.
 //!
 //! - A failed shell command's prompt row carries a quiet pill on its right, `✕
-//!   101 · 1.4s · ⋯` (`.tv-chip.fail`): the exit status and wall-clock duration
-//!   its command mark kept (`OSC 133;C` / `OSC 133;D`,
-//!   [`stencil_term::CommandMark`]). Tapping it opens the grid's menu there
-//!   ([`TermHost::grid_menu`]). A command whose output a lens block shows has
-//!   its own (the block's header).
+//!   101 · 1.4s · ⋯` (`.tv-chip.fail`): the exit status its prompt's bar kept
+//!   (`OSC 133;D`, [`stencil_term::prompt_bar::RowBar::status`]) and the
+//!   duration the next prompt's shell state reported, when it did (the prompt
+//!   bar's `s` message, [`stencil_term::prompt_bar::PromptBar::shell_state`]).
+//!   Tapping it opens the grid's menu there ([`TermHost::grid_menu`]). A
+//!   command whose output a lens block shows has its own (the block's header).
 //! - A fold of long output carries a pill over its marker row
 //!   (`.tv-chip.fold`): `248 lines folded · Unfold`, or `248 lines · Fold` once
 //!   open. Tapping it unfolds or folds the output, as a click on the marker
@@ -26,7 +27,7 @@
 //! span.tv-chip-pill > …` and `.tv > div.tv-step > button.tv-step-btn × 3`.
 
 use stencil_icons::Icon;
-use stencil_term::{CommandMark, MarkerClick, Screen, Terminal};
+use stencil_term::{MarkerClick, Screen, Terminal, prompt_bar::RowBar};
 use stencil_ui::{Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
 
 use crate::{Grid, GridMenu, GridMut, Metrics, TermHost, px};
@@ -47,11 +48,11 @@ pub enum Control {
 struct Failed {
 	/// The prompt's range row.
 	row:    i64,
-	/// The next command's range row, if any: this command's output lies between.
-	next:   Option<i64>,
+	/// The next prompt's range row: the command's output lies between.
+	next:   i64,
 	/// The exit status.
 	status: i32,
-	/// How long it ran (ms), when measured between `OSC 133;C` and `OSC 133;D`.
+	/// How long it ran (ms), when the next prompt's shell state says.
 	ms:     Option<u64>,
 }
 
@@ -108,11 +109,14 @@ pub struct Inline {
 	odd:      bool,
 	/// Lines pushed into the scrollback when the view left the live end.
 	away:     Option<u64>,
-	/// The screen's scrollback command-mark stamp and lines pushed when
-	/// failures were last read.
+	/// The screen's stamp of its scrollback's bars the failures were read
+	/// at.
 	stamp:    Option<(u64, u64)>,
 	/// The scrollback's failed commands, oldest first.
 	past:     Vec<Failed>,
+	/// The scrollback's newest bar: its range row and the exit status of
+	/// the command run at it (the grid's first bar follows that command).
+	last:     Option<(i64, Option<i32>)>,
 	/// The host's clip height as last applied (px).
 	clip:     Option<f32>,
 }
@@ -153,6 +157,7 @@ impl Inline {
 			away: None,
 			stamp: None,
 			past: Vec::new(),
+			last: None,
 			clip: None,
 		}
 	}
@@ -173,25 +178,23 @@ impl Inline {
 		ui.remove(self.step);
 	}
 
-	/// Brings the scrollback's failures up to date with `screen`'s command
-	/// marks: read again only when their stamp or the scrollback's length
-	/// changed.
+	/// Brings the scrollback's failures up to date with `screen`'s bars:
+	/// read again only when their stamp changed.
 	fn read_past(&mut self, screen: &Screen) {
-		let stamp = (screen.history_command_marks_stamp(), screen.lines_pushed());
+		let stamp = screen.history_bars_stamp();
 		if self.stamp == Some(stamp) {
 			return;
 		}
 		self.stamp = Some(stamp);
 		self.past.clear();
-		for (row, mark) in screen.history_command_marks() {
-			if let Some(last) = self.past.last_mut()
-				&& last.next.is_none()
+		self.last = None;
+		for (row, bar) in screen.history_bars() {
+			if let Some(above) = self.last
+				&& let Some(f) = failed(above, row, bar)
 			{
-				last.next = Some(row);
-			}
-			if let Some(f) = failed(row, mark) {
 				self.past.push(f);
 			}
+			self.last = Some((row, bar.status()));
 		}
 	}
 
@@ -287,11 +290,15 @@ fn build<A: 'static>(ui: &mut Ui<A>, host: NodeId, kind: Kind) -> Chip {
 	Chip { el, lbl, kind, text: String::new(), row: None, top: None }
 }
 
-/// The failure of the command marked with `mark` on range row `row`: `None`
-/// while still running or when it succeeded.
-fn failed(row: i64, mark: CommandMark) -> Option<Failed> {
-	let status = mark.status.filter(|&s| s != 0)?;
-	Some(Failed { row, next: None, status, ms: mark.duration_ms })
+/// The failure of the command run at the prompt on range row `above.0`,
+/// which finished with status `above.1`, followed by the next prompt's bar
+/// `bar` on range row `next` (whose shell state times it): `None` when it
+/// succeeded or no command ran there (an empty line).
+fn failed(above: (i64, Option<i32>), next: i64, bar: &RowBar) -> Option<Failed> {
+	let (row, status) = above;
+	let status = status.filter(|&s| s != 0)?;
+	let ms = bar.bar.shell_state().and_then(|state| state.duration_ms);
+	Some(Failed { row, next, status, ms })
 }
 
 /// `ms` as a command's duration: `840ms`, `1.4s`, `2m 05s`.
@@ -388,16 +395,15 @@ pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Met
 		let mut wants = Vec::new();
 		if !screen.alt_screen() {
 			inline.read_past(screen);
+			let mut above = inline.last;
 			let mut fails = inline.past.clone();
-			for (row, mark) in screen.grid_command_marks() {
-				if let Some(last) = fails.last_mut()
-					&& last.next.is_none()
+			for (row, bar) in screen.grid_bars() {
+				if let Some(at) = above
+					&& let Some(f) = failed(at, row, bar)
 				{
-					last.next = Some(row);
-				}
-				if let Some(f) = failed(row, mark) {
 					fails.push(f);
 				}
+				above = Some((row, bar.status()));
 			}
 			let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
 			let rows = i64::from(screen.rows());
@@ -411,7 +417,7 @@ pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Met
 					.surfaces
 					.anchors
 					.iter()
-					.any(|&(row, _)| row > f.row && f.next.is_none_or(|next| row < next))
+					.any(|&(row, _)| row > f.row && row < f.next)
 			};
 			for f in &fails {
 				let v = f.row + offset;
@@ -548,9 +554,7 @@ pub fn click<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_term::CommandMark;
-
-	use super::{Failed, duration, failed, fold_text};
+	use super::{duration, fold_text};
 
 	#[test]
 	fn durations_read_as_a_prompt_shows_them() {
@@ -564,15 +568,5 @@ mod tests {
 		assert_eq!(fold_text(248, false), "248 lines folded · Unfold");
 		assert_eq!(fold_text(248, true), "248 lines · Fold");
 		assert_eq!(fold_text(100_030, false), "100,030 lines folded · Unfold");
-	}
-
-	#[test]
-	fn command_marks_report_nonzero_exit_status_and_duration() {
-		assert_eq!(failed(0, CommandMark { status: None, duration_ms: None }), None);
-		assert_eq!(failed(0, CommandMark { status: Some(0), duration_ms: Some(120) }), None);
-		assert_eq!(
-			failed(-3, CommandMark { status: Some(101), duration_ms: Some(1_430) }),
-			Some(Failed { row: -3, next: None, status: 101, ms: Some(1_430) })
-		);
 	}
 }

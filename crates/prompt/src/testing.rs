@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use crate::{Cx, Host, Out, Segment, cx::Caches, model::ShellState};
+use stencil_term::ShellState;
+
+use crate::{Cx, Host, Out, Segment, cx::Caches};
 
 /// One pane's inputs for computing segments directly.
 pub(crate) struct Fixture {

@@ -6,6 +6,7 @@ phone
 home-indicator 34
 ready
 prefs terminal
+click ".tn-ps-o[data-style=classic]"
 palette "Prompt segments"
 key Enter
 wait 500

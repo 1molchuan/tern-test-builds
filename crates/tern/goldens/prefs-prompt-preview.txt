@@ -1,0 +1,18 @@
+# Settings › Terminal › Prompt previews on every terminal as you hover. With Classic picked, resting
+# on Tokyo Night redraws the pane's bar in it at once (nothing saved: Classic keeps its check);
+# resting on the Dracula colors previews Classic in Dracula's; moving the pointer off the pickers
+# puts the saved design back.
+size 1440 1600
+ready
+prefs terminal
+click ".tn-ps-o[data-style=classic]"
+wait 300
+hover ".tn-ps-o[data-style=tokyonight]"
+wait 300
+shot prefs-prompt-preview-style
+hover ".tn-psh[data-part=palette] .tn-ps-o[data-pick=dracula]"
+wait 300
+shot prefs-prompt-preview-part
+move 200 800
+wait 300
+shot prefs-prompt-preview-ended

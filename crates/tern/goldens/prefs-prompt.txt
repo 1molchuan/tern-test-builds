@@ -1,0 +1,22 @@
+# Settings › Terminal › Prompt: the native prompt switch, the presets to start from (each as it comes,
+# drawn by the terminal's own renderer from a fixed prompt), then a picker per part — colors, fill,
+# shape, frame, line end, gap, prompt character (with your own), separators, git, directory, icons,
+# clock — each option a sample of the current design with it, the preset's own marked "preset".
+# Picking Classic, then Nord colors and the λ character: the parts take their rings, Classic says
+# Custom with "Reset to Classic" above the presets, and the samples redraw in the new design. Text
+# fill then dims the shape picker and wakes the separators.
+size 1440 1600
+ready
+prefs terminal
+click ".tn-ps-o[data-style=classic]"
+wait 300
+click ".tn-psh[data-part=palette] .tn-ps-o[data-pick=nord]"
+click ".tn-psh[data-part=char] .tn-ps-o[data-pick=lambda]"
+wait 400
+shot prefs-prompt
+hover ".tn-pp-state .btn"
+wait 700
+shot prefs-prompt-custom
+click ".tn-psh[data-part=fill] .tn-ps-o[data-pick=text]"
+wait 400
+shot prefs-prompt-text

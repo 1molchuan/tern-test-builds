@@ -52,11 +52,6 @@ while :; do
 		continue
 	fi
 	buf=$buf$chunk
-	# Answers come as APC, or as OSC 877 where a ConPTY passes no APC
-	# strings on: one framing for the matches below.
-	while case $buf in *"${esc}]877;cmp;"*) true ;; *) false ;; esac; do
-		buf=${buf%%"${esc}]877;cmp;"*}${esc}_cmp\;${buf#*"${esc}]877;cmp;"}
-	done
 	if [ -z "$acked" ]; then
 		case $buf in
 			*"${esc}_cmp;ok;$1$st"*) acked=1; stty min 1 time 0 ;;
@@ -294,19 +289,9 @@ function __tern_complete --description "Tab: completion in Tern's native list"
 			set -l q (__tern_cmp_field "$reply[3]" q); or return
 			test "$q" = "$token"; or commandline -rt -- $q
 	end
-	# Keys typed while the list was open, up to an Enter: Tern sends the
-	# Enter that closed a list with no match after its answer, and it runs
-	# the line.
-	set -l typed (string replace -ra -- '\e_[^\e]*\e\\\\' '' "$answer" | string replace -ra -- '\e\[[0-9;?]*[A-Za-z~]' '' | string replace -a -- \n \r | string collect)
-	set -l parts (string split --max 1 -- \r "$typed")
-	set -l text (string replace -ra -- '[\x00-\x1f\x7f]' '' "$parts[1]" | string collect)
-	test -n "$text"; and commandline -i -- $text
-	set -q parts[2]; or return
-	if functions -q __ksi_accept
-		__ksi_accept
-	else
-		commandline -f execute
-	end
+	# Keys typed before the list opened.
+	set -l typed (string replace -ra -- '\e_[^\e]*\e\\\\' '' "$answer" | string replace -ra -- '\e\[[0-9;?]*[A-Za-z~]|[\x00-\x1f\x7f]' '' | string collect)
+	test -n "$typed"; and commandline -i -- $typed
 end
 
 function __tern_cmp_install --on-event fish_prompt --description "Takes over Tab unless the user's configuration bound it"

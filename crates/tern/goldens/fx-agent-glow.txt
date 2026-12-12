@@ -4,7 +4,7 @@
 # drops the bloom.
 ready
 split right
-feed "goldens/fixtures/shell-prompt.txt"
+feed "goldens/fixtures/prompt-native.txt"
 focus left
 freeze-anims
 feed "goldens/fixtures/agent-progress.txt"

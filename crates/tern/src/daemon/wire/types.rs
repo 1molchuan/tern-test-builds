@@ -792,6 +792,10 @@ pub struct Spawn {
 	pub theme:     Option<Box<Theme>>,
 	/// The pane stays after its program exits ([`Request::SetKeepOpen`]).
 	pub keep_open: bool,
+	/// A shell whose zsh runs powerlevel10k draws its prompt as a native bar
+	/// in this look (the window's Native prompt setting); `None`: p10k draws
+	/// as usual.
+	pub prompt:    Option<PromptStyle>,
 	/// A plugin block type to run instead of a program; when set,
 	/// `program` and `args` are ignored.
 	pub plugin:    Option<PluginLaunch>,

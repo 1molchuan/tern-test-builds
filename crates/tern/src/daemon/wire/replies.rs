@@ -205,12 +205,21 @@ pub enum Reply {
 		view: Option<TmuxView>,
 	},
 	/// What the daemon's prompt engine computed for pane `pane`'s bar
-	/// (level 20), for windows to store on the pane for the native prompt layer.
+	/// (level 20), for windows to apply to their mirror of its screen.
 	PromptValues {
 		/// The pane.
 		pane:   u64,
 		/// The values.
 		values: Arc<Values>,
+	},
+	/// How pane `pane`'s Tern-rendered prompt looks now, after a
+	/// [`Request::PromptConfig`] (level 20), for windows to apply to their
+	/// mirror of its screen.
+	PromptConfig {
+		/// The pane.
+		pane:   u64,
+		/// Its config.
+		config: PromptConfig,
 	},
 	/// The answer to [`Request::Inspect`] `id`.
 	Inspect {

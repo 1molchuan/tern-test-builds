@@ -57,7 +57,8 @@ use stencil_kit::{
 use stencil_plugins::clock::Clock;
 use stencil_surface::Chat;
 use stencil_term::{
-	ClipboardTarget, Event, PermissionAnswer, ProgressState, Sight, SurfaceClock, Terminal,
+	ClipboardTarget, Event, PermissionAnswer, ProgressState, PromptBar, PromptStyle, Sight,
+	SurfaceClock, Terminal,
 	status::{Record, Records, State, Update},
 };
 #[cfg(native)]
@@ -576,7 +577,7 @@ impl Session {
 		let scrollback = settings.scrollback_lines;
 		let native_prompt = settings.native_prompt;
 		let lenses = stencil_lens::Registry::new(&settings.lenses_disabled);
-		let prompt_layout = settings.prompt_layout.clone();
+		let prompt_config = settings.prompt_config();
 		let names = if ephemeral {
 			NAME_SEED
 		} else {
@@ -626,7 +627,6 @@ impl Session {
 				primary: None,
 				copy_asks: Vec::new(),
 				completions: Vec::new(),
-				asks: Vec::new(),
 				browser_calls: Vec::new(),
 				#[cfg(native)]
 				relayed_opens: Vec::new(),
@@ -670,7 +670,8 @@ impl Session {
 				theme: stencil_term::Theme::default(),
 				scrollback,
 				native_prompt,
-				prompt_layout,
+				prompt: prompt_config,
+				preview: None,
 				surfaces: stencil_term::SurfaceEnv {
 					enabled: native_surfaces,
 					dark: true,
@@ -1089,7 +1090,7 @@ impl Session {
 	/// Whether pane `pane`'s directory is one this window reads git in: on
 	/// this machine (a directory a program reports over ssh names another
 	/// machine's), and not a Carly block's, which names no directory.
-	pub(crate) fn reads_here(pane: &Pane) -> bool {
+	fn reads_here(pane: &Pane) -> bool {
 		hosts::host_of(pane.id) == hosts::LOCAL && pane.dir.host.is_none() && !pane.is_carly()
 	}
 
@@ -1426,6 +1427,7 @@ impl Session {
 		let colors = self.looks.theme;
 		let scrollback = self.looks.scrollback;
 		let surfaces = self.looks.surfaces;
+		let prompt = self.settings.prompt();
 		let host = hosts::host_of(id);
 		let here = hosts::on_this_machine(host);
 		// Where this machine's panes run waits on the stale daemon's answer,
@@ -1444,6 +1446,9 @@ impl Session {
 		let name = self.host(host).map_or_default(|h| h.name.clone());
 		// The shell setting names a program on this machine.
 		let program = self.settings.shell_program();
+		let expected = self
+			.pane(id)
+			.and_then(|p| self.expected_shell_bar(prompt, host, &p.dir.path));
 		let (cols, rows) = self.start_size(id);
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
@@ -1494,14 +1499,9 @@ impl Session {
 		// daemon resolves and starts with its login flags.
 		let program = if here { program } else { String::new() };
 		let args = pane.args(&program);
-		// The first keystrokes can beat even the integration's startup
-		// marker. Give the editor the whole line from the first frame.
-		// Remote hosts announce their own shell; never assume ours there.
-		let startup = (here
-			&& self.settings.native_prompt
-			&& pane.agent.command.is_none()
-			&& pane.plugin.is_none())
-		.then(|| profile::shell_name(&program));
+		// A shell block's first prompt shows at once and takes what is typed
+		// before the shell is up.
+		let shell = pane.agent.command.is_none() && pane.plugin.is_none();
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
@@ -1512,6 +1512,7 @@ impl Session {
 				rows,
 				theme: Some(Box::new(colors)),
 				keep_open: false,
+				prompt,
 				plugin: pane
 					.plugin
 					.as_ref()
@@ -1524,23 +1525,46 @@ impl Session {
 			};
 			daemon.surfaces(surfaces);
 			let mut term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
-			if let Some(shell) = startup {
-				term.screen_mut().begin_shell_startup(&shell);
+			if shell {
+				if let Some(bar) = expected {
+					term.screen_mut().expect_shell_bar(bar);
+				}
+				term.expect_prompt();
 			}
 			pane.term = Some(term);
 			pane.ended = None;
 			pane.error = None;
-		} else {
+			// A browser tab has nothing after: it spawns through the daemon only.
 			#[cfg(native)]
-			{
-				self.spawn_here(id, &program, &args, &cwd, limits);
-				if let Some(shell) = startup
-					&& let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut())
-				{
-					term.screen_mut().begin_shell_startup(&shell);
-				}
-			}
+			return;
 		}
+		#[cfg(native)]
+		self.spawn_here(id, &program, &args, &cwd, limits);
+	}
+
+	/// The bar a shell starting in `cwd` on host `host` is expected to bring
+	/// with its first prompt, when its prompt is native in `prompt`: in
+	/// [`PromptStyle::Imported`] (the shell's own powerlevel10k bar), the
+	/// one a prompt of another of the host's panes showed there in a fresh
+	/// shell's state ([`stencil_term::Screen::fresh_prompt_bar`]), which the
+	/// new pane shows at once instead of waiting for the shell's startup
+	/// files.
+	fn expected_shell_bar(
+		&self,
+		prompt: Option<PromptStyle>,
+		host: hosts::HostId,
+		cwd: &Path,
+	) -> Option<Arc<PromptBar>> {
+		if prompt != Some(PromptStyle::Imported) {
+			return None;
+		}
+		self
+			.panes
+			.iter()
+			.filter(|p| hosts::host_of(p.id) == host)
+			.filter_map(|p| p.term.as_ref()?.screen().fresh_prompt_bar())
+			.find(|(dir, _)| Path::new(dir) == cwd)
+			.map(|(_, bar)| Arc::clone(bar))
 	}
 
 	/// The size pane `id`'s program starts at until its view tells it the
@@ -1588,9 +1612,14 @@ impl Session {
 			self.settings.native_completion,
 		));
 		env.push(crate::settings::acp_var(&self.settings.agents));
-		let native = self.settings.native_prompt;
-		if native {
-			env.push(prompt::prompt_env());
+		let native = self.settings.prompt();
+		let expected = self.expected_shell_bar(native, hosts::host_of(id), cwd);
+		// A native prompt's bar is computed here, in the style shown now:
+		// its shell reports what the engine's segments read and follows
+		// its control file.
+		let shown = native.map(|_| self.shown_prompt().clone());
+		if let Some(config) = &shown {
+			env.extend(self.prompts.prepare(id, config));
 		}
 		let (mut program, mut args, mut cwd) = (program.to_owned(), args.to_vec(), cwd.to_path_buf());
 		// This process's panes share each tab's sandbox.
@@ -1630,29 +1659,31 @@ impl Session {
 			cols,
 			rows,
 			config: profile::config(self.looks.theme, self.looks.scrollback, lenses),
-			shell_integration: if native {
-				ShellIntegration::Enabled
-			} else {
-				ShellIntegration::Flags(String::from("enabled no-bridge"))
-			},
+			shell_integration: native
+				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
 			base_env: base_env.as_deref(),
 			env: &env,
 			resume: false,
 		};
 		let engine_wake = wake.clone();
 		let spawned = Terminal::spawn_with(options, wake);
-		let elements = self.looks.prompt_layout.elements();
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
 		};
 		match spawned {
 			Ok(mut term) => {
 				term.screen_mut().set_surface_env(surfaces);
-				term
-					.screen_mut()
-					.set_command_options(crate::settings::command_options(&self.settings.agents));
-				if native {
-					self.prompts.open(engine_wake, id, elements, cwd);
+				if let Some(config) = &shown {
+					term.screen_mut().set_prompt_config(config.clone());
+					self.prompts.open(engine_wake, id, config, cwd);
+				}
+				// A shell block's first prompt shows at once and takes what is
+				// typed before the shell is up.
+				if pane.agent.command.is_none() {
+					if let Some(bar) = expected {
+						term.screen_mut().expect_shell_bar(bar);
+					}
+					term.expect_prompt();
 				}
 				pane.term = Some(term);
 				pane.ended = None;
@@ -3678,10 +3709,21 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Sets the native prompt's segment layout and saves it; every prompt
-	/// engine follows.
-	pub fn set_prompt_layout(&mut self, layout: stencil_prompt::Layout) {
-		self.settings.prompt_layout = layout;
+	/// Starts the native prompt from preset `style` (or the user's p10k
+	/// config): every part goes back to the preset's but whether past
+	/// prompts collapse. Saves it; every terminal follows.
+	pub fn set_prompt_style(&mut self, style: stencil_term::PromptStyle) {
+		self.settings.prompt_style = style;
+		let collapse = self.settings.prompt_parts.collapse;
+		self.settings.prompt_parts =
+			stencil_term::prompt_bar::design::Parts { collapse, ..Default::default() };
+		self.save_settings();
+	}
+
+	/// Uses `parts` over the native prompt's preset and saves them; every
+	/// terminal draws them at once.
+	pub fn set_prompt_parts(&mut self, parts: stencil_term::prompt_bar::design::Parts) {
+		self.settings.prompt_parts = parts;
 		self.save_settings();
 	}
 
@@ -3891,7 +3933,7 @@ impl Session {
 		self.apply_scrollback();
 		self.apply_native_prompt();
 		self.apply_lenses();
-		self.apply_prompt_layout();
+		self.apply_prompt_config();
 		self.apply_omp_dir();
 		self.touch();
 	}
@@ -3934,7 +3976,7 @@ impl Session {
 		self.apply_scrollback();
 		self.apply_native_prompt();
 		self.apply_lenses();
-		self.apply_prompt_layout();
+		self.apply_prompt_config();
 		self.apply_omp_dir();
 		if self.ephemeral {
 			return;
@@ -4094,7 +4136,7 @@ pub use arrangement::{
 };
 pub use outbox::{Clip, Completing, Outbox, Toast};
 use pane::SurfaceFacts;
-pub use pane::{Alert, Body, Finished, Pane, RAN, Ran, Running, Shell};
+pub use pane::{Alert, Body, Finished, Pane, RAN, Ran, Running};
 pub use poll::Polled;
 pub use tab::{Space, Tab, TabColor};
 pub(crate) mod attach;

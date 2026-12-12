@@ -4,6 +4,11 @@
 //! mouse encoding. UI-independent: the app renders the grid (see
 //! `stencil-termview`) and feeds input.
 //!
+//! [`prompt_bar`] is the native prompt: zsh's integration can take over
+//! powerlevel10k (or draw a built-in [`PromptStyle`]) and send the prompt's
+//! information line as a [`PromptBar`] the app lays out itself, in a block
+//! above the prompt's input line.
+//!
 //! Profiling uses chunk-level `pty_read` → `pty_parse` → `vt` spans;
 //! scrollback packing and reflow have separate batch spans. Parser states,
 //! individual cells and terminal contents are never traced.
@@ -14,11 +19,9 @@
 
 #[cfg(feature = "bench")]
 pub mod bench;
-pub mod bridge;
 mod cell;
 mod clipboard;
 mod colors;
-pub mod command;
 pub mod completion;
 mod config;
 mod dnd;
@@ -34,7 +37,7 @@ mod notify;
 mod parser;
 mod pb;
 mod pointer;
-mod prompt;
+pub mod prompt_bar;
 mod pty;
 mod reflow;
 pub mod resume;
@@ -52,16 +55,14 @@ mod width;
 #[cfg(unix)]
 pub use self::pty::ssh_command;
 #[cfg(native)]
-pub use self::pty::{PATH_PREPEND_ENV, ShellIntegration, SpawnOptions, TermError, terminfo_dir};
+pub use self::pty::{PATH_PREPEND_ENV, ShellIntegration, SpawnOptions, TermError};
 pub use self::{
-	bridge::{BridgeAccept, BridgeMessage, BridgeReady},
-	cell::{Attrs, Color, CommandMark, Multicell, Pen, Prompt, Underline},
+	cell::{Attrs, Color, Multicell, Pen, Prompt, Underline},
 	clipboard::{
 		ClipboardPolicy, ClipboardStatus, ClipboardTarget, PermissionAnswer, PermissionRequest,
 		Protocol, ReadRequest,
 	},
 	colors::{Palette, PaletteGenerate, ResolvedColors, Role, Theme, TransparentColor},
-	command::{ResolveOptions, ResolvedCommand, ShellDefs, ShellDialect},
 	config::{Config, SURFACE_BUDGET, StripTrailingSpaces, URL_PREFIXES},
 	dnd::{
 		DndAction, DragData, DragImage, DragNotify, DragRequest, DropOffer, DropOps, Errno, FsObject,
@@ -84,7 +85,10 @@ pub use self::{
 		ProgressState, Urgency,
 	},
 	pointer::PointerShape,
-	prompt::{PromptBar, PromptPart},
+	prompt_bar::{
+		PromptBar, PromptShape, PromptStyle, RowBar,
+		model::{Layout, PromptConfig, ShellState, Values},
+	},
 	pty::{Inbox, Link, SYNC_TIMEOUT, ScreenSummary, Sight, SurfaceClock, Tee, Terminal},
 	screen::{
 		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,

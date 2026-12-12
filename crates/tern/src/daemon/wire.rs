@@ -21,8 +21,10 @@ use bytes::Bytes;
 use prost::Message;
 use serde::{Serialize, Serializer};
 use stencil_color::Rgb8;
-use stencil_prompt::Values;
-use stencil_term::{CaptureFormat, Key, Mods, MouseAction, MouseButton, SurfaceEnv, Theme};
+use stencil_term::{
+	CaptureFormat, Key, Mods, MouseAction, MouseButton, PromptConfig, PromptStyle, SurfaceEnv,
+	Theme, Values,
+};
 
 use super::{
 	identity::{Hop, Identity, MAX_HOPS, Method},

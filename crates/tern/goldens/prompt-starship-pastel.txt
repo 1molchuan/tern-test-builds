@@ -1,0 +1,4 @@
+# Prompt style pastel, in its own shape (prompt shape Auto): Starship's Pastel Powerline: a rounded start, powerline arrows in a pastel palette, a pointed end. A failed command's past bar (faded) over the live one; no powerline glyphs.
+ready
+feed "goldens/fixtures/prompt-starship-pastel.txt"
+shot prompt-starship-pastel

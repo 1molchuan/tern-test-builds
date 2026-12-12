@@ -1,0 +1,4 @@
+# Prompt shape pill: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, rounded at both ends, chevrons between blocks; no powerline glyphs. The payloads carry the shape (`"shape":"pill"`).
+ready
+feed "goldens/fixtures/prompt-shape-pill.txt"
+shot prompt-shape-pill

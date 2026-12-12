@@ -1,8 +1,0 @@
-\e]2;zsh\a\e]133;A\a\e[36m~/work/stencil\e[0m \e[32m❯\e[0m \e]133;B\agit status --short\e]133;C\a
- \e[31mM\e[0m crates/termview/src/lib.rs
- \e[31mM\e[0m crates/termview/styles/termview.css
-\e]133;D;0\a\e]133;A\a\e[36m~/work/stencil\e[0m \e[32m❯\e[0m \e]133;B\acargo test --quiet\e]133;C\a
-\e[1m\e[92m   Compiling\e[0m stencil-termview v0.1.0 (/Users/me/work/stencil/crates/termview)
-\e[1m\e[91merror[E0432]\e[0m\e[1m: unresolved import `stencil_term::Pen`\e[0m
-  \e[1m\e[94m-->\e[0m crates/termview/src/lib.rs:15:16
-\e]133;D;101\a\e]133;A\a\e[36m~/work/stencil/crates/termview\e[0m \e[31m❯\e[0m \e]133;B\a\e[?25h

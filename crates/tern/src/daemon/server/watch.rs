@@ -613,6 +613,7 @@ impl Daemon {
 			pixels: (0, 0),
 			args: vec![format!("%{tmux}")],
 			keep_open: false,
+			prompt: None,
 			wrote_at: Instant::now(),
 			window,
 			handles: HandleTracker::new(),
@@ -633,7 +634,6 @@ impl Daemon {
 			attention: Attention::new(),
 			state_dirty: false,
 			persisted: false,
-			leaving: false,
 		});
 		self.announce(pane, None, takes_tmux);
 		self.tmux_feed(pane, start);

@@ -179,6 +179,7 @@ impl Daemon {
 			rows: screen.rows(),
 			exited: p.exited,
 			keep_open: p.keep_open,
+			prompt: p.prompt,
 			screen: Bytes::from(screen.save()),
 			history: Bytes::from(screen.save_history_within(history_cap)),
 			plugin: p.plugin.clone(),
@@ -359,6 +360,9 @@ impl Daemon {
 			rows: pane.rows,
 			theme: None,
 			keep_open: pane.keep_open,
+			// The native prompt is the window's to give (a viewer
+			// preference): a restored shell starts again with the one it had.
+			prompt: pane.prompt,
 			plugin: None,
 			limits: pane.limits,
 		};
@@ -407,6 +411,7 @@ impl Daemon {
 			rows:      pane.rows,
 			theme:     None,
 			keep_open: pane.keep_open,
+			prompt:    None,
 			plugin:    pane.plugin,
 			limits:    None,
 		};

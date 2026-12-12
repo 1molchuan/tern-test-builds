@@ -13,13 +13,14 @@ jiff.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
 # Cloud segments: azureProfile.json, Google credentials.
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 # The host and user names; programs on `PATH`; interface addresses for the
 # network segments; on native targets repository discovery for `vcs` and
 # `dir` and file watches for `Watch::files`.
 stencil-os.workspace = true
 stencil-sys.workspace = true
+# The types segments produce and the shell state they read.
+stencil-term.workspace = true
 stencil-thread.workspace = true
 # The time segment: the clock a headless run pins.
 stencil-time.workspace = true

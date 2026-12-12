@@ -7,6 +7,8 @@
 //! scrollback plus the grid row — so a selection stays on its text while
 //! output scrolls it into history.
 
+mod ahead;
+mod bar;
 mod colors;
 mod csi;
 mod dcs;
@@ -63,7 +65,7 @@ use self::{
 	selection::{Selection, SelectionState},
 };
 use crate::{
-	cell::{Cell, Color, CommandMark, Line, Multicell, Pen, Prompt, PromptFrame, Style, Width},
+	cell::{Cell, Color, Line, Multicell, Pen, Prompt, Style, Width},
 	clipboard::Clipboard,
 	colors::Palette,
 	config::Config,
@@ -75,6 +77,7 @@ use crate::{
 	notify::{Notifications, NotifySupport},
 	parser::{Feed, Parser},
 	pointer::PointerStack,
+	prompt_bar::RowBar,
 	reflow::{self, Output as _},
 	status::Records,
 	surface::{SurfaceId, Surfaces},
@@ -465,7 +468,7 @@ pub struct Screen {
 	look:      CursorLook,
 	/// Window and icon titles.
 	titles:    Titles,
-	/// Shell integration: prompts, commands, marks and folding.
+	/// Shell integration: prompts, commands, bars and folding.
 	shell:     ShellState,
 	/// Host-facing protocol state.
 	host:      HostState,
@@ -603,106 +606,53 @@ struct ShellInput {
 	paste_events: bool,
 }
 
-/// The rows (absolute) an editor reading keys under a native header draws
-/// its line on: from its input row at least to `low`, the row its cursor
-/// was on when it accepted the line, and through `end`, the row its first
-/// line feed from `low` or below left (the line's end), once one came.
-/// What a hook prints after that feed is not the editor's.
-#[derive(Clone, Copy, Debug)]
-struct EditorRows {
-	low: u64,
-	end: Option<u64>,
-}
-
-/// Command marks in `history`, oldest first: `(absolute line, CommandMark)`,
-/// plus a monotonic stamp bumped on any change.
-#[derive(Default)]
-struct CommandMarkIndex {
-	entries: VecDeque<(u64, CommandMark)>,
-	stamp:   u64,
-}
-
 /// What the shell integration reports: directory, user variables, OSC 133
-/// prompts and commands, command marks, folding and lenses built on them.
+/// prompts and commands, and the prompt bars, prompt-ahead, folding and lens
+/// built on them.
 struct ShellState {
 	/// OSC 7 working directory reported by the shell.
-	cwd:                Option<PathBuf>,
+	cwd:              Option<PathBuf>,
 	/// The host of the OSC 7 URL that reported `cwd` (`None` when empty or
 	/// `localhost`).
-	cwd_host:           Option<String>,
+	cwd_host:         Option<String>,
 	/// OSC 1337 user variables, oldest first (at most 64).
-	user_vars:          Vec<(String, String)>,
+	user_vars:        Vec<(String, String)>,
 	/// OSC 133 prompt options.
-	prompt_settings:    PromptSettings,
+	prompt_settings:  PromptSettings,
 	/// An OSC 133;B completed the current shell prompt: where its input
 	/// starts, as rows below the prompt's first row and a column.
-	prompt_input:       Option<(usize, usize)>,
+	prompt_input:     Option<(usize, usize)>,
 	/// Whether a resize took the prompt the cursor was on out of the reflow
 	/// for the shell to redraw, and no `OSC 133;B` (or command) followed yet.
-	prompt_redraw:      bool,
+	prompt_redraw:    bool,
 	/// Exit status of the last `OSC 133 D` (0 when it reported none).
-	last_exit_status:   i32,
+	last_exit_status: i32,
 	/// Whether an `OSC 133;C` started a command that has not ended yet.
-	command_running:    bool,
+	command_running:  bool,
 	/// The shell's input modes at the last `OSC 133;C`, which `OSC 133;D`
 	/// gives back: a program killed before it could reset them leaves them
 	/// behind.
-	command_input:      Option<ShellInput>,
+	command_input:    Option<ShellInput>,
 	/// The absolute row (in [`Screen::lines_pushed`]'s count) the last
 	/// `OSC 133;C` marked as its command's output start.
-	command_row:        Option<u64>,
+	command_row:      Option<u64>,
 	/// The running command (since its `OSC 133;C`; the pane's program without
 	/// shell integration) began a synchronized update: it draws its frames in
 	/// the cells.
-	command_drew:       bool,
-	/// When the running command started (`OSC 133;C`), for computing
-	/// [`CommandMark::duration_ms`] on `OSC 133;D`.
-	command_started_at: Option<web_time::Instant>,
-	/// Absolute row carrying the running command's [`CommandMark`].
-	command_mark_row:   Option<u64>,
-	/// Command marks in `history`, oldest first.
-	command_marks:      CommandMarkIndex,
+	command_drew:     bool,
 	/// Folded and over-budget command output (see `screen/elide.rs`).
-	elided:             elide::Elided,
+	elided:           elide::Elided,
+	/// Prompt bars in `history`: (absolute line, bar), oldest first (see
+	/// `screen/bar.rs`).
+	bar_index:        bar::BarIndex,
+	/// The prompt bars' lifecycle (see `screen/bar.rs`).
+	bars:             bar::Bars,
+	/// The first prompt, drawn before the shell draws it (see
+	/// `screen/ahead.rs`).
+	ahead:            Option<ahead::Ahead>,
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
-	lens:               Option<Box<lens::Capture>>,
-	/// Shell loading its startup files, before its first prompt.
-	bridge_starting:    Option<crate::ShellDialect>,
-	/// Whether the shell runs the native prompt (`tbr;r;` until `tbr;q`).
-	bridge_active:      bool,
-	/// The last ready report, without its alias and wrapper tables (those
-	/// are `bridge_defs`): what a viewer shows of the previous command.
-	bridge_report:      Option<crate::BridgeReady>,
-	/// A ready report's status and fallback header, for the frame its next
-	/// primary `OSC 133;A` starts.
-	bridge_next:        Option<(i32, std::sync::Arc<crate::PromptBar>)>,
-	/// The active header until its command starts. Its row keeps the
-	/// segments after `OSC 133;C`, independently of the next prompt.
-	bridge_prompt:      Option<std::sync::Arc<crate::PromptBar>>,
-	/// The shell's editor drew its prompt (`OSC 133;B`) under the active
-	/// header and reads keys.
-	bridge_editing:     bool,
-	/// The absolute row of the last frame's header, kept after its command
-	/// starts until the next frame compacts it, wherever the row scrolled.
-	bridge_header:      Option<u64>,
-	/// The rows the editor drew its line on, for the typed line to replace
-	/// them when its command starts.
-	bridge_line_rows:   Option<EditorRows>,
-	/// Commands a program started inside the running command with its own
-	/// `OSC 133;C` (a nested shell, ssh to an integrated host), whose
-	/// `OSC 133;D` end them and not the native prompt's command.
-	bridge_nested:      u32,
-	/// The native prompt's shell, its aliases and wrapper functions, as its
-	/// ready reports last told them: what [`crate::bridge::answer`] resolves
-	/// an accepted line against.
-	bridge_shell:       crate::ShellDialect,
-	bridge_defs:        crate::command::ShellDefs,
-	/// The shell exports a `GIT_EXTERNAL_DIFF`.
-	bridge_ext_diff:    bool,
-	/// How the pseudoterminal's owner rewrites accepted lines
-	/// ([`Screen::set_command_options`]); none runs them as typed.
-	bridge_options:     Option<std::sync::Arc<crate::command::ResolveOptions>>,
+	lens:             Option<Box<lens::Capture>>,
 }
 
 /// Requests and state exchanged with the host: notifications, status,
@@ -875,35 +825,22 @@ impl Screen {
 				title_stack: Vec::new(),
 			},
 			shell: ShellState {
-				cwd:                None,
-				cwd_host:           None,
-				user_vars:          Vec::new(),
-				prompt_settings:    PromptSettings::default(),
-				prompt_input:       None,
-				prompt_redraw:      false,
-				last_exit_status:   0,
-				command_running:    false,
-				command_input:      None,
-				command_row:        None,
-				command_drew:       false,
-				command_started_at: None,
-				command_mark_row:   None,
-				command_marks:      CommandMarkIndex::default(),
-				elided:             elide::Elided::default(),
-				lens:               None,
-				bridge_starting:    None,
-				bridge_active:      false,
-				bridge_report:      None,
-				bridge_next:        None,
-				bridge_prompt:      None,
-				bridge_editing:     false,
-				bridge_header:      None,
-				bridge_line_rows:   None,
-				bridge_nested:      0,
-				bridge_shell:       crate::ShellDialect::Zsh,
-				bridge_defs:        crate::command::ShellDefs::default(),
-				bridge_ext_diff:    false,
-				bridge_options:     None,
+				cwd:              None,
+				cwd_host:         None,
+				user_vars:        Vec::new(),
+				prompt_settings:  PromptSettings::default(),
+				prompt_input:     None,
+				prompt_redraw:    false,
+				last_exit_status: 0,
+				command_running:  false,
+				command_input:    None,
+				command_row:      None,
+				command_drew:     false,
+				elided:           elide::Elided::default(),
+				bar_index:        bar::BarIndex::default(),
+				bars:             bar::Bars::default(),
+				ahead:            None,
+				lens:             None,
 			},
 			host: HostState {
 				visibility: Visibility::Unknown,
@@ -1075,8 +1012,11 @@ impl Screen {
 
 	/// [`Screen::cursor_cell`] in a viewport scrolled back `offset` lines.
 	fn cursor_cell_at(&self, offset: usize) -> Option<(u16, u16)> {
-		let row = self.cursor.row + offset;
-		(row < self.rows).then_some((row as u16, self.cursor.col as u16))
+		let (row, col) = self
+			.predicted_cursor()
+			.unwrap_or((self.cursor.row, self.cursor.col));
+		let row = row + offset;
+		(row < self.rows).then_some((row as u16, col as u16))
 	}
 
 	/// Whether the cursor sits in the last column with its character
@@ -1149,7 +1089,7 @@ impl Screen {
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let row = usize::from(row);
 		self.visible_line(row).map_or_default(|line| {
-			self.line_runs(
+			Self::line_runs(
 				line,
 				self.selection.range(),
 				self.scroll.marker.as_ref(),
@@ -1170,12 +1110,22 @@ impl Screen {
 		let selection = self.selection.range();
 		let sel_span = selection.and_then(|s| s.span(abs, line.cells().len()));
 		let has_marker = self.scroll.marker.is_some();
-		let mark = line.command_mark();
-		if sel_span.is_none() && !has_marker && mark.is_none() {
+		let has_ahead = self.shell.ahead.is_some();
+		let bar = line.bar.as_ref();
+		if sel_span.is_none() && !has_marker && !has_ahead && bar.is_none() {
 			return u64::from(line.stamp());
 		}
+		let bar_key = bar.map(|b| (std::sync::Arc::as_ptr(&b.bar).addr(), b.state as u8, b.status()));
+		let ahead_key = has_ahead.then_some(self.version);
 		let marker_key = has_marker.then_some(self.scroll.marker_version);
-		stencil_hash::hash((line.stamp(), sel_span, marker_key, mark))
+		stencil_hash::hash((
+			line.stamp(),
+			sel_span,
+			marker_key,
+			ahead_key,
+			bar_key,
+			bar.is_some().then_some(self.cols),
+		))
 	}
 
 	/// Per-row content stamp for a frozen synchronized-update row.
@@ -1186,32 +1136,29 @@ impl Screen {
 		selection: Option<Selection>,
 		has_marker: bool,
 		marker_version: u64,
+		cols: u16,
 	) -> u64 {
 		let sel_span = selection.and_then(|s| s.span(abs, line.cells().len()));
+		let bar = line.bar.as_ref();
+		let bar_key = bar.map(|b| (std::sync::Arc::as_ptr(&b.bar).addr(), b.state as u8, b.status()));
 		stencil_hash::hash((
 			frozen_version,
 			line.stamp(),
 			sel_span,
 			has_marker.then_some(marker_version),
-			line.command_mark(),
+			bar_key,
+			bar.is_some().then_some(cols),
 		))
 	}
 
 	/// The runs of `line`, absolute line `abs`, with `selection` and virtual
 	/// `marker` highlighted ([`Screen::runs`]).
 	fn line_runs(
-		&self,
 		line: &Line,
 		selection: Option<Selection>,
 		marker: Option<&Marker>,
 		abs: u64,
 	) -> Vec<Run> {
-		if let PromptFrame::Header(bar) = line.prompt_frame()
-			&& line.prompt == Prompt::Start
-			&& line.content_len() == 0
-		{
-			return bar.runs(self.cols());
-		}
 		let span = selection
 			.and_then(|s| s.span(abs, line.cells().len()))
 			.map(|(from, to)| selection::whole_tabs(line.cells(), from, to));
@@ -1305,21 +1252,6 @@ impl Screen {
 			}
 			col += 1;
 		}
-		// The closing corner is paint only: never copied, wrapped, or in
-		// the way of a command that used the end of the row.
-		if matches!(line.prompt_frame(), PromptFrame::Input) && end + 2 < self.cols {
-			runs.push(Run {
-				text:      "─╯".into(),
-				clusters:  Vec::new(),
-				pen:       osc::frame_pen(),
-				link:      0,
-				mark:      0,
-				selected:  false,
-				col:       self.cols() - 2,
-				cols:      2,
-				multicell: None,
-			});
-		}
 		runs
 	}
 
@@ -1375,200 +1307,6 @@ impl Screen {
 	pub(crate) const fn at_line_start(&self) -> bool {
 		self.cursor.col == 0
 	}
-
-	/// The [`CommandMark`] on visible `row` (honoring the scroll offset).
-	#[must_use]
-	pub fn row_command_mark(&self, row: usize) -> Option<CommandMark> {
-		self.visible_line(row)?.command_mark()
-	}
-
-	/// Monotonic stamp bumped whenever the scrollback's command marks change.
-	#[must_use]
-	pub const fn history_command_marks_stamp(&self) -> u64 {
-		self.shell.command_marks.stamp
-	}
-
-	/// Command marks in the scrollback, oldest first, as `(range_row, mark)`
-	/// where `range_row < 0`.
-	pub fn history_command_marks(&self) -> impl Iterator<Item = (i64, CommandMark)> + '_ {
-		let pushed = self.scroll.pushed;
-		self
-			.shell
-			.command_marks
-			.entries
-			.iter()
-			.map(move |&(abs, mark)| (abs as i64 - pushed as i64, mark))
-	}
-
-	/// Command marks on the active grid, top to bottom, as `(range_row, mark)`
-	/// where `range_row >= 0`.
-	pub fn grid_command_marks(&self) -> impl Iterator<Item = (i64, CommandMark)> + '_ {
-		self
-			.grid
-			.iter()
-			.enumerate()
-			.filter_map(|(row, line)| Some((row as i64, line.command_mark()?)))
-	}
-
-	/// All command marks across scrollback and the active grid, oldest first,
-	/// as `(range_row, mark)` (`range_row < 0` in scrollback, `>= 0` on grid).
-	pub fn command_marks(&self) -> impl Iterator<Item = (i64, CommandMark)> + '_ {
-		self
-			.history_command_marks()
-			.chain(self.grid_command_marks())
-	}
-
-	/// The `Prompt::Start` row at or above the cursor (stopping at
-	/// `Prompt::Output`), falling back to [`Self::prompt_row`].
-	pub(super) fn prompt_start_row(&self) -> Option<usize> {
-		let mut row = self.cursor.row;
-		loop {
-			match self.grid[row].prompt {
-				Prompt::Start => return Some(row),
-				Prompt::Output => return self.prompt_row(),
-				Prompt::Secondary | Prompt::None => {},
-			}
-			let Some(prev) = row.checked_sub(1) else {
-				return self.prompt_row();
-			};
-			row = prev;
-		}
-	}
-
-	/// Updates the [`CommandMark`] at absolute line `abs` (in the grid or
-	/// scrollback).
-	pub(super) fn set_command_mark_at(&mut self, abs: u64, mark: CommandMark) {
-		if abs >= self.scroll.pushed {
-			let row = usize::try_from(abs - self.scroll.pushed).unwrap_or(usize::MAX);
-			if let Some(line) = self.grid.get_mut(row) {
-				line.set_command_mark(Some(mark));
-			}
-			return;
-		}
-		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
-		if abs < oldest {
-			return;
-		}
-		let idx = usize::try_from(abs - oldest).unwrap_or(usize::MAX);
-		if let Some(line) = self.scroll.history.get_mut(idx) {
-			line.set_command_mark(Some(mark));
-		}
-		let entries = &mut self.shell.command_marks.entries;
-		match entries.binary_search_by_key(&abs, |&(a, _)| a) {
-			Ok(at) => entries[at].1 = mark,
-			Err(at) => entries.insert(at, (abs, mark)),
-		}
-		self.shell.command_marks.stamp += 1;
-	}
-
-	/// Records a command mark entering scrollback at absolute line `abs`.
-	pub(super) fn command_mark_line_pushed(&mut self, abs: u64, line: &Line) {
-		if let Some(mark) = line.command_mark() {
-			self.shell.command_marks.entries.push_back((abs, mark));
-			self.shell.command_marks.stamp += 1;
-		}
-	}
-
-	/// Drops command-mark index entries outside the scrollback's kept range.
-	pub(super) fn command_marks_trim(&mut self) {
-		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
-		let newest = self.scroll.pushed;
-		let mut changed = false;
-		while self
-			.shell
-			.command_marks
-			.entries
-			.front()
-			.is_some_and(|&(abs, _)| abs < oldest)
-		{
-			self.shell.command_marks.entries.pop_front();
-			changed = true;
-		}
-		while self
-			.shell
-			.command_marks
-			.entries
-			.back()
-			.is_some_and(|&(abs, _)| abs >= newest)
-		{
-			self.shell.command_marks.entries.pop_back();
-			changed = true;
-		}
-		if changed {
-			self.shell.command_marks.stamp += 1;
-		}
-	}
-
-	/// Clears all scrollback command-mark index entries.
-	pub(super) fn command_marks_history_cleared(&mut self) {
-		if !self.shell.command_marks.entries.is_empty() {
-			self.shell.command_marks.entries.clear();
-			self.shell.command_marks.stamp += 1;
-		}
-	}
-
-	/// Rebuilds the scrollback command-mark index after a reflow.
-	pub(super) fn command_marks_history_rebuilt(&mut self, marks: Vec<(usize, CommandMark)>) {
-		let base = self.scroll.pushed - self.scroll.history.len() as u64;
-		self.shell.command_marks.entries = marks
-			.into_iter()
-			.map(|(index, mark)| (base + index as u64, mark))
-			.collect();
-		self.shell.command_marks.stamp += 1;
-	}
-
-	/// Prepends restored history command marks (`added` lines prepended).
-	pub(super) fn command_marks_history_prepending(
-		&mut self,
-		added: u64,
-		marks: VecDeque<(u64, CommandMark)>,
-	) {
-		for (abs, _) in &mut self.shell.command_marks.entries {
-			*abs += added;
-		}
-		if let Some(row) = &mut self.shell.command_mark_row {
-			*row += added;
-		}
-		let base = (self.scroll.pushed + added) - (self.scroll.history.len() as u64 + added);
-		for (index, mark) in marks.into_iter().rev() {
-			self
-				.shell
-				.command_marks
-				.entries
-				.push_front((base + index, mark));
-		}
-		self.shell.command_marks.stamp += 1;
-	}
-
-	/// Shifts scrollback command-mark absolute rows by `delta`.
-	pub(super) fn command_marks_shift(&mut self, delta: i64) {
-		if self.shell.command_marks.entries.is_empty() {
-			return;
-		}
-		for (abs, _) in &mut self.shell.command_marks.entries {
-			*abs = abs.wrapping_add_signed(delta);
-		}
-		self.shell.command_marks.stamp += 1;
-	}
-
-	/// Adjusts command-mark absolute rows across a history splice (`elide.rs`).
-	pub(super) fn command_marks_splice(&mut self, end: u64, removed: u64, inserted: u64) {
-		let mut changed = false;
-		for (abs, _) in &mut self.shell.command_marks.entries {
-			if *abs >= end {
-				*abs = *abs - removed + inserted;
-				changed = true;
-			}
-		}
-		if let Some(row) = &mut self.shell.command_mark_row
-			&& *row >= end
-		{
-			*row = *row - removed + inserted;
-		}
-		if changed {
-			self.shell.command_marks.stamp += 1;
-		}
-	}
 }
 
 /// Fits `lines` to `cols`×`rows` **without** rewrapping: every row is
@@ -1602,15 +1340,15 @@ struct Fitted {
 /// so the rewrapped scrollback is packed as it grows rather than held whole.
 struct Rewrapped {
 	/// The new scrollback.
-	history:       scrollback::Scrollback,
+	history:  scrollback::Scrollback,
 	/// The newest rows, at most `keep`.
-	grid:          VecDeque<Line>,
+	grid:     VecDeque<Line>,
 	/// Rows `grid` holds at most: the new height.
-	keep:          usize,
+	keep:     usize,
 	/// Surfaces anchored in `history`: (index, surface), oldest first.
-	surfaces:      Vec<(usize, SurfaceId)>,
-	/// Command marks in `history`: (index, mark), oldest first.
-	command_marks: Vec<(usize, CommandMark)>,
+	surfaces: Vec<(usize, SurfaceId)>,
+	/// Prompt bars in `history`: (index, bar), oldest first.
+	bars:     Vec<(usize, RowBar)>,
 }
 
 impl Rewrapped {
@@ -1621,19 +1359,19 @@ impl Rewrapped {
 			grid: VecDeque::with_capacity(keep + 1),
 			keep,
 			surfaces: Vec::new(),
-			command_marks: Vec::new(),
+			bars: Vec::new(),
 		}
 	}
 
-	/// Moves a row into the scrollback, noting its surface and command mark.
+	/// Moves a row into the scrollback, noting its surface and bar.
 	fn retire(&mut self, mut line: Line) {
 		line.truncate(line.content_len());
 		let at = self.history.len();
 		if let Some(key) = line.surface {
 			self.surfaces.push((at, key));
 		}
-		if let Some(mark) = line.command_mark() {
-			self.command_marks.push((at, mark));
+		if let Some(bar) = &line.bar {
+			self.bars.push((at, bar.clone()));
 		}
 		self.history.push_back(line);
 	}
@@ -1664,20 +1402,20 @@ impl reflow::Output for Rewrapped {
 		}
 	}
 
-	fn put_command_mark(&mut self, index: usize, mark: CommandMark) {
+	fn put_bar(&mut self, index: usize, bar: RowBar) {
 		if let Some(at) = index.checked_sub(self.history.len()) {
-			if let Some(line) = self.grid.get_mut(at)
-				&& line.command_mark().is_none()
-			{
-				line.set_command_mark(Some(mark));
+			if let Some(line) = self.grid.get_mut(at) {
+				line.bar.get_or_insert(bar);
 			}
 			return;
 		}
+		// Only the first row of a logical line takes a bar, and the rows
+		// retired after it continue that line: `bars` stays in order.
 		if let Some(line) = self.history.get_mut(index)
-			&& line.command_mark().is_none()
+			&& line.bar.is_none()
 		{
-			line.set_command_mark(Some(mark));
-			self.command_marks.push((index, mark));
+			line.bar = Some(bar.clone());
+			self.bars.push((index, bar));
 		}
 	}
 }

@@ -1,7 +1,7 @@
 //! Native shell completion (protocol: [`stencil_term::completion`]).
 //!
-//! The shell's own completion widget asks (`cmp;q`) when native completion
-//! is on. This popover shows its candidates
+//! The focused pane's shell sends its Tab candidates (`cmp;q`); the session
+//! acks them and queues them ([`Completing`]), and this popover shows them
 //! under the terminal cursor (over it when there is no room below), the
 //! words' first column lined up with the word being completed. Rows carry
 //! an icon by kind (a file's by its name), the word in mono with its fuzzy
@@ -20,7 +20,6 @@
 //! | ⇧⇥ | move up |
 //! | ⇞ ⇟ | move a page (stopping at the ends) |
 //! | ⇥, ↵, → | accept (`cmp;pick`) |
-//! | ↵, space with no row matching | dismiss, then the key goes on to the line |
 //! | Esc, ⌃G | dismiss (`cmp;none`) |
 //! | letters, ⌫ | edit the filter; ⌫ on an empty one dismisses, then erases on the line |
 //! | ⌃W | clear the filter |
@@ -173,10 +172,9 @@ enum Act {
 	Accept,
 	/// Close, keeping what was typed.
 	Dismiss,
-	/// Dismiss, then send the key's bytes to the shell's line: ⌫ on an
-	/// empty filter erases there, ↵ and space with no row matching end the
-	/// word (the line runs, the next word starts) rather than vanish.
-	Leave(&'static [u8]),
+	/// Dismiss, then erase a character on the shell's line (⌫ on an empty
+	/// filter).
+	Erase,
 	/// Empty the filter.
 	Clear,
 }
@@ -336,14 +334,14 @@ fn position(app: &mut Tern) {
 	let Tern { ui, stage, session, complete, .. } = app;
 	let root = complete.root;
 	let z = ui.zoom_of(root);
-	let anchor = session
+	let cell = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
-		.and_then(|t| t.screen().cursor_cell())
-		.and_then(|(row, col)| {
-			let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
-			stage.grid(pane)?.cell_rect(ui, row, start, 1)
-		});
+		.and_then(|t| t.screen().cursor_cell());
+	let anchor = cell.and_then(|(row, col)| {
+		let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
+		stage.grid(pane)?.cell_rect(ui, row, start, 1)
+	});
 	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	let bounds = Rect::new(0.0, 0.0, vw, vh);
@@ -500,8 +498,7 @@ fn dismiss(app: &mut Tern) {
 	let Some(o) = &app.complete.open else {
 		return;
 	};
-	let pane = o.pane;
-	let bytes = completion::dismiss(o.request.id, &query(app, &o.request));
+	let (pane, bytes) = (o.pane, completion::dismiss(o.request.id, &query(app, &o.request)));
 	close(app);
 	send(app, pane, &bytes);
 }
@@ -757,13 +754,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let empty = app.ui.input_value(app.complete.input).is_empty();
-	let rows = app
-		.complete
-		.open
-		.as_ref()
-		.is_some_and(|o| !o.hits.is_empty());
 	let held = ev.mods.physical(app.session.settings.keyboard().keymap());
-	let Some(act) = act(key, held, empty, rows) else {
+	let Some(act) = act(key, held, empty) else {
 		return;
 	};
 	ev.prevent();
@@ -786,13 +778,11 @@ fn run(app: &mut Tern, act: Act) {
 			accept(app, sel);
 		},
 		Act::Dismiss => dismiss(app),
-		Act::Leave(bytes) => {
+		Act::Erase => {
 			let pane = app.complete.open.as_ref().map(|o| o.pane);
 			dismiss(app);
 			if let Some(pane) = pane {
-				super::native_prompt::sending(app, pane);
-				app.session.submitting(pane, bytes);
-				send(app, pane, bytes);
+				send(app, pane, b"\x7f");
 			}
 		},
 		Act::Clear => {
@@ -839,21 +829,19 @@ fn capitalized(text: &str) -> String {
 }
 
 /// What `key` with physical keys `held` does in the filter; `empty`: the
-/// filter is empty; `rows`: a row matches it.
-const fn act(key: Key, held: Held, empty: bool, rows: bool) -> Option<Act> {
+/// filter is empty.
+const fn act(key: Key, held: Held, empty: bool) -> Option<Act> {
 	let ctrl = held.ctrl && !held.meta && !held.alt;
 	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
 	Some(match key {
 		Key::Tab if held.shift => Act::Move(-1),
-		Key::Enter if plain && !rows => Act::Leave(b"\r"),
-		Key::Space if !held.ctrl && !held.meta && !held.alt && !rows => Act::Leave(b" "),
 		Key::Tab | Key::Enter if plain => Act::Accept,
 		Key::Char('p') if ctrl => Act::Move(-1),
 		Key::Char('n') if ctrl => Act::Move(1),
 		Key::Right if plain => Act::Accept,
 		Key::Char('g') if ctrl => Act::Dismiss,
 		Key::Char('w') if ctrl => Act::Clear,
-		Key::Backspace if empty && plain => Act::Leave(b"\x7f"),
+		Key::Backspace if empty && plain => Act::Erase,
 		_ => return None,
 	})
 }
@@ -1238,27 +1226,16 @@ mod tests {
 		let ctrl = Held { ctrl: true, ..Held::default() };
 		let shift = Held { shift: true, ..Held::default() };
 		// ⇥ picks the selected candidate, closing the list; ⇧⇥ moves up.
-		assert_eq!(act(Key::Tab, none, false, true), Some(Act::Accept));
-		assert_eq!(act(Key::Tab, none, true, true), Some(Act::Accept));
-		assert_eq!(act(Key::Tab, shift, false, true), Some(Act::Move(-1)));
-		assert_eq!(act(Key::Char('p'), ctrl, false, true), Some(Act::Move(-1)));
-		assert_eq!(act(Key::Char('p'), none, false, true), None, "a letter edits the filter");
-		assert_eq!(act(Key::Right, none, false, true), Some(Act::Accept));
-		assert_eq!(act(Key::Right, shift, false, true), None, "⇧→ selects in the field");
-		assert_eq!(act(Key::Char('g'), ctrl, true, true), Some(Act::Dismiss));
-		assert_eq!(act(Key::Char('w'), ctrl, false, true), Some(Act::Clear));
-		assert_eq!(act(Key::Backspace, none, true, true), Some(Act::Leave(b"\x7f")));
-		assert_eq!(act(Key::Backspace, none, false, true), None, "⌫ edits a non-empty filter");
-	}
-
-	#[test]
-	fn enter_and_space_over_no_match_reach_the_line() {
-		let none = Held::default();
-		// ↵ with rows picks; with none it runs the line instead of vanishing.
-		assert_eq!(act(Key::Enter, none, false, true), Some(Act::Accept));
-		assert_eq!(act(Key::Enter, none, false, false), Some(Act::Leave(b"\r")));
-		// A space narrows matches, but over none it ends the word.
-		assert_eq!(act(Key::Space, none, false, true), None);
-		assert_eq!(act(Key::Space, none, false, false), Some(Act::Leave(b" ")));
+		assert_eq!(act(Key::Tab, none, false), Some(Act::Accept));
+		assert_eq!(act(Key::Tab, none, true), Some(Act::Accept));
+		assert_eq!(act(Key::Tab, shift, false), Some(Act::Move(-1)));
+		assert_eq!(act(Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
+		assert_eq!(act(Key::Char('p'), none, false), None, "a letter edits the filter");
+		assert_eq!(act(Key::Right, none, false), Some(Act::Accept));
+		assert_eq!(act(Key::Right, shift, false), None, "⇧→ selects in the field");
+		assert_eq!(act(Key::Char('g'), ctrl, true), Some(Act::Dismiss));
+		assert_eq!(act(Key::Char('w'), ctrl, false), Some(Act::Clear));
+		assert_eq!(act(Key::Backspace, none, true), Some(Act::Erase));
+		assert_eq!(act(Key::Backspace, none, false), None, "⌫ edits a non-empty filter");
 	}
 }

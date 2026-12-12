@@ -396,21 +396,7 @@ impl Screen {
 		} else {
 			self.cursor_vertical(1, false, false);
 		}
-	}
-
-	/// A line feed the program wrote (LF/VT/FF, NEL), not an autowrap. The
-	/// first one leaving the row a native prompt's editor accepted its line
-	/// on, or one below, ends that line's rows.
-	pub(super) fn written_linefeed(&mut self) {
-		if let Some(rows) = &mut self.shell.bridge_line_rows
-			&& rows.end.is_none()
-		{
-			let at = self.scroll.pushed + self.cursor.row as u64;
-			if at >= rows.low {
-				rows.end = Some(at);
-			}
-		}
-		self.linefeed();
+		self.prompt_bar_newline();
 	}
 
 	/// LF/VT/FF: index, plus a carriage return in LNM mode.
@@ -452,7 +438,7 @@ impl Screen {
 				.saturating_sub(1)
 				.min(self.scroll.history.len());
 			self.surface_line_popped(line);
-			self.command_marks_trim();
+			self.bar_index_trim();
 			self.elide_trim();
 		}
 		line
@@ -547,7 +533,7 @@ impl Screen {
 			}
 			line.wrapped = false;
 			line.prompt = Prompt::None;
-			line.set_command_mark(None);
+			line.bar = None;
 		}
 	}
 
@@ -697,8 +683,7 @@ impl Screen {
 	/// is left.
 	pub(super) fn full_reset(&mut self) {
 		self.surfaces_reset();
-		self.shell.command_started_at = None;
-		self.shell.command_mark_row = None;
+		self.shell.bars = bar::Bars::default();
 		if self.alt_screen() {
 			self.toggle_alt(true);
 		}

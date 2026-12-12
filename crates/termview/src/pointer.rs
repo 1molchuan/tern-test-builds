@@ -62,7 +62,8 @@ impl Grid {
 			return Some(((clamp(dy, m.h, screen.rows()), col), px));
 		}
 		// Through the layout: a point on a block selects up to its anchor
-		// row's start or end, one in the gap above a row from the row's start.
+		// row's start or end, one in the gap above a row (a prompt bar) from
+		// the row's start.
 		let y = f64::from(dy).clamp(0.0, (self.view.view_h - 0.001).max(0.0));
 		let (row, into) = self.view.layout.at(y + self.view.scroll);
 		let col = match self.view.layout.block(row) {

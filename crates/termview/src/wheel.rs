@@ -96,9 +96,9 @@ pub fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	// A covering surface (a settings page) and surface overlays (pickers)
-	// scroll their own content, as does a scrollable box in the dock or
-	// inline prompt: leave the wheel to the DOM.
-	if ui.closest(ev.target, ".tv-cover,.tv-layer").is_some() || in_overlay_scroller(ui, ev.target) {
+	// scroll their own content, as does a scrollable box in the dock (the todo
+	// popover): leave the wheel to the DOM.
+	if ui.closest(ev.target, ".tv-cover,.tv-layer").is_some() || in_dock_scroller(ui, ev.target) {
 		return;
 	}
 	ev.prevent();
@@ -107,15 +107,14 @@ pub fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	scroll_by(ui, grid, term, id, ev, ev.delta[1], ev.precise);
 }
 
-/// Only scrollable content inside the dock or the host's element under the
-/// input row ([`Grid::mount_prompt`]) takes the wheel away from the terminal.
-pub fn in_overlay_scroller<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
-	ui.closest(target, ".tv-dock,.tv-prompt")
-		.is_some_and(|root| {
-			ui.inclusive_ancestors(target)
-				.take_while(|&n| n != root)
-				.any(|n| ui.user_scrollable(n)[1])
-		})
+/// Whether `target` sits in a vertically scrollable box inside the dock; the
+/// rest of the dock (the composer, status chips) scrolls the scrollback.
+pub fn in_dock_scroller<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
+	ui.closest(target, ".tv-dock").is_some_and(|dock| {
+		ui.inclusive_ancestors(target)
+			.take_while(|&n| n != dock)
+			.any(|n| ui.user_scrollable(n)[1])
+	})
 }
 
 /// Scrolls by `dy` px of wheel travel (positive: toward the live screen) at

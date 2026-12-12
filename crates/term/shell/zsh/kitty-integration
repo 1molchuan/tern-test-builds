@@ -1,577 +1,557 @@
-# Tern's zsh shell integration: OSC 133/7 marks, and the native prompt (`tbr;`)
-# drawn by Tern around zsh's own line editor.
+# The zsh half of the terminal's shell integration. Sourced by .zshenv, only in
+# an interactive shell the terminal started.
+#
+# What the terminal wants to know, and what this writes to the terminal:
+#
+#   OSC 133;A          the prompt is starting, `k=s` for the continuation prompt
+#   OSC 133;B          the prompt has been printed
+#   OSC 133;C          a command is starting; its output follows
+#   OSC 133;D;<status> a command finished with <status>
+#   OSC 7              the working directory, as a file:// URL
+#   OSC 2              the window title: the directory, or the running command
+#   CSI 5 SP q         the cursor is a bar while the prompt is up
+#   CSI 2 SP q         the cursor is a block while a command runs
+#
+# `ssh` becomes a function that carries the terminal's terminfo entry to the
+# host (see ../ssh/ssh.sh), unless the user's own .zshenv defined one.
+#
+# `tern`'s command line completes through the Tern that started the shell,
+# which names itself in TERN_EXE (see _ksi_tern), and a line that starts with
+# `?` asks omp through it (see tern-ask).
+#
+# The marks that belong to the prompt are put into PS1 and PS2, and are put
+# there again before every prompt: zsh reads its startup files after this, and
+# themes are free to replace the prompt afterwards.
+#
+# KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
+# no-title, no-cursor and no-ssh. native-prompt=<style> has the terminal draw
+# the prompt in that style, bar and prompt character, over blank columns the
+# shell leaves (a preset, which the terminal computes from the state this
+# shell reports, as wide as TERN_PROMPT_COLUMNS says, with the variables
+# TERN_PROMPT_ENV names; or `imported`, the user's powerlevel10k
+# configuration), switching style whenever the file TERN_PROMPT_FILE names
+# says so: see native-prompt. TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and
+# TERN_PROMPT_FILE are for this shell only and never reach its children.
+# `wsl` says Tern on Windows started the shell in WSL: the directory goes as
+# Windows names it (_ksi_wsl_url).
+#
+# TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
+# first on PATH. The startup files read after this one may rebuild PATH
+# (macOS's path_helper in /etc/zprofile, a profile's own exports), so they are
+# put first at the first prompt, once every startup file has run
+# (_ksi_path_first). It never reaches the shell's children either.
+#
+# zsh expands aliases as it reads, and the user's .zshenv may have defined
+# some: this file, and the files it reads, are read with aliases off, which
+# come back as they were when it ends; each hook turns them off again
+# (`-o no_aliases`) for what zsh parses as it runs.
+
 'builtin' 'typeset' -g _ksi_aliases=${options[aliases]}
 'builtin' 'setopt' 'no_aliases'
 if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-}" ]]; then
-	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PATH_PREPEND' 'TERN_PROMPT_ENV' \
-		'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_FILE' 'TERN_RESUME_FILE'
+	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV' 'TERN_PROMPT_FILE' \
+		'TERN_PATH_PREPEND' 'TERN_RESUME_FILE'
 	options[aliases]=$_ksi_aliases
 	'builtin' 'unset' '_ksi_aliases'
 	'builtin' 'return' 0
 fi
-'builtin' 'typeset' -g _ksi_loaded=1 _ksi_marks=1 _ksi_cwd=1 _ksi_title=1 _ksi_cursor=1 _ksi_bridge=1 _ksi_wsl=
+'builtin' 'typeset' -g _ksi_loaded=1
+
+'builtin' 'typeset' -g _ksi_marks=1 _ksi_cwd=1 _ksi_title=1 _ksi_cursor=1 _ksi_ssh=1 _ksi_native_prompt=
+# The WSL distribution the shell runs in, under the `wsl` flag.
+'builtin' 'typeset' -g _ksi_wsl=
 for _ksi_flag in ${(s: :)KITTY_SHELL_INTEGRATION}; do
 	case $_ksi_flag in
 		no-prompt-mark) _ksi_marks=0 ;;
 		no-cwd) _ksi_cwd=0 ;;
 		no-title) _ksi_title=0 ;;
 		no-cursor) _ksi_cursor=0 ;;
-		no-bridge) _ksi_bridge=0 ;;
+		no-ssh) _ksi_ssh=0 ;;
+		native-prompt=*) _ksi_native_prompt=${_ksi_flag#*=} ;;
 		wsl) _ksi_wsl=${WSL_DISTRO_NAME-} ;;
 	esac
 done
-'builtin' 'typeset' -g _ksi_path_prepend=${TERN_PATH_PREPEND-} _ksi_env_keys=${TERN_PROMPT_ENV-} _ksi_resume_file=${TERN_RESUME_FILE-}
+'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' '_ksi_flag'
+'builtin' 'typeset' -g _ksi_path_prepend=${TERN_PATH_PREPEND-}
+'builtin' 'typeset' -g _ksi_resume_file=${TERN_RESUME_FILE-}
+'builtin' 'unset' 'TERN_PATH_PREPEND' 'TERN_RESUME_FILE'
+
+# 0 while a prompt is up, 1 from the moment a command starts until its status
+# has been reported.
 'builtin' 'typeset' -gi _ksi_running=0
-'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PATH_PREPEND' 'TERN_PROMPT_ENV' \
-	'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_FILE' 'TERN_RESUME_FILE' '_ksi_flag'
 
-_ksi_can_bridge() {
-	(( _ksi_bridge )) && [[ -t 0 && -t 1 && -z ${TMUX-}${STY-}${ZELLIJ-} ]]
-}
-# Let Tern take typeahead while the login files load. A shell theme's
-# instant prompt would redirect the descriptors we need at precmd.
-if _ksi_can_bridge; then
-	'builtin' 'typeset' -gi __p9k_instant_prompt_disabled=1
-	[[ -n $_ksi_resume_file ]] || 'builtin' 'print' -nr -- $'\e_tbr;s;zsh\e\\'
-fi
+# `sched +0` runs a command after every precmd hook (see _ksi_precmd).
+'builtin' 'zmodload' zsh/sched 2>/dev/null
 
+# Writes to the terminal rather than to stdout, so that a redirected command
+# does not swallow the marks. Falls back to stdout when there is no tty.
 _ksi_emit() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	{ 'builtin' 'print' -nr -- "$1" >/dev/tty; } 2>/dev/null || 'builtin' 'print' -nru 1 -- "$1"
+	{ 'builtin' 'print' -nr -- "$1" >/dev/tty } 2>/dev/null ||
+		'builtin' 'print' -nru 1 -- "$1"
 }
-_ksi_osc() { _ksi_emit $'\e]'"$1"$'\a'; }
+
+# Writes one OSC sequence, whose body is given without the introducer.
+_ksi_osc() { _ksi_emit $'\e]'"$1"$'\a' }
+
+# REPLY = a path percent-encoded, keeping the characters that are safe in a URL
+# path, byte by byte. (`path` is not used for it: in zsh it is tied to PATH.)
+# These helpers run at every prompt and command: they set REPLY rather than
+# print, since `$(…)` would fork.
 _ksi_url() {
-	'builtin' 'local' LC_ALL=C text=$1 out='' i ch hex
-	[[ $text != *[^a-zA-Z0-9/._~-]* ]] && { REPLY=$text; 'builtin' 'return' 0; }
+	'builtin' 'local' LC_ALL=C text="$1" out='' i ch hex
+	if [[ $text != *[^a-zA-Z0-9/._~-]* ]]; then
+		REPLY=$text
+		'builtin' 'return' 0
+	fi
 	for (( i = 1; i <= ${#text}; i++ )); do
 		ch=${text[$i]}
 		case $ch in
 			[a-zA-Z0-9/._~-]) out+=$ch ;;
-			*) 'builtin' 'printf' -v hex '%%%02X' "'$ch"; out+=$hex ;;
+			*)
+				'builtin' 'printf' -v hex '%%%02X' "'$ch"
+				out+=$hex
+				;;
 		esac
 	done
 	REPLY=$out
 }
+
+# REPLY = text without what is not safe inside an OSC body, then with the
+# escapes `print` processes and no trailing newlines (as the title has always
+# been written, through `$(…)`).
+_ksi_sanitize() {
+	'builtin' 'print' -v REPLY -n -- "${1//[[:cntrl:]]/}"
+	while [[ $REPLY == *$'\n' ]]; do REPLY=${REPLY%$'\n'}; done
+}
+
 _ksi_set_title() {
 	(( _ksi_title )) || 'builtin' 'return' 0
-	'builtin' 'local' t=${1//[[:cntrl:]]/}
-	_ksi_osc "2;$t"
+	'builtin' 'local' REPLY
+	_ksi_sanitize "$1"
+	_ksi_osc "2;$REPLY"
 }
+
+# REPLY = a directory in WSL as Windows names it, in a file URL with no host,
+# percent-encoded: a drive's mount as the drive (/mnt/c/x is /C:/x), anything
+# else in the distribution's share (//wsl.localhost/<distribution>/home/me).
+_ksi_wsl_url() {
+	if [[ $1 == /mnt/[a-zA-Z] || $1 == /mnt/[a-zA-Z]/* ]]; then
+		'builtin' 'local' drive=${(U)1[6]} rest=${1[7,-1]}
+		_ksi_url "${rest:-/}"
+		REPLY="/${drive}:$REPLY"
+	else
+		_ksi_url "$_ksi_wsl$1"
+		REPLY="//wsl.localhost/$REPLY"
+	fi
+}
+
 _ksi_report_cwd() {
 	(( _ksi_cwd )) || 'builtin' 'return' 0
 	'builtin' 'local' REPLY
 	if [[ -n $_ksi_wsl ]]; then
-		if [[ $PWD == /mnt/[a-zA-Z] || $PWD == /mnt/[a-zA-Z]/* ]]; then
-			'builtin' 'local' drive=${(U)PWD[6]} rest=${PWD[7,-1]}
-			_ksi_url "${rest:-/}"; _ksi_osc "7;file:///${drive}:$REPLY"
-		else
-			_ksi_url "$_ksi_wsl$PWD"; _ksi_osc "7;file:////wsl.localhost/$REPLY"
-		fi
+		_ksi_wsl_url "$PWD"
+		_ksi_osc "7;file://$REPLY"
 		'builtin' 'return' 0
 	fi
-	_ksi_url "$PWD"; _ksi_osc "7;file://${HOST:-localhost}$REPLY"
+	_ksi_url "$PWD"
+	_ksi_osc "7;file://${HOST:-localhost}$REPLY"
 }
-_ksi_jstr() {
-	'builtin' 'local' s=$1
-	s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\r'/\\r}
-	s=${s//$'\t'/\\t}; s=${s//$'\b'/\\b}; s=${s//$'\f'/\\f}
-	[[ $s == *[[:cntrl:]]* ]] && s=${s//[[:cntrl:]]/}
-	REPLY="\"$s\""
+
+# The cursor of a prompt is a bar, so that it stands out from the block that
+# marks a running command.
+_ksi_set_cursor() {
+	(( _ksi_cursor )) || 'builtin' 'return' 0
+	_ksi_emit "$1"
 }
-# The encoder doubles every literal backslash before escaping TAB, CR and LF.
-_ksi_unesc() { 'builtin' 'printf' -v REPLY '%b' "$1"; }
+
+# Puts the marks that belong to the prompt into it, if they are not there
+# already. With the prompt_percent option zsh wants them wrapped, so that it
+# knows they take no space; without it zsh prints the prompt as it stands.
+# `$1` is the user's prompt_percent (`on` or `off`), which the caller reads
+# before `emulate` resets it.
+_ksi_mark_prompt() {
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	(( _ksi_marks )) || 'builtin' 'return' 0
+	'builtin' 'local' -a marks
+	if [[ $1 == on ]]; then
+		marks=($'%{\e]133;A\a%}' $'%{\e]133;B\a%}' $'%{\e]133;A;k=s\a%}')
+	else
+		marks=($'\e]133;A\a' $'\e]133;B\a' $'\e]133;A;k=s\a')
+	fi
+	[[ $PS1 == *$marks[1]* ]] || PS1="$marks[1]$PS1"
+	[[ $PS1 == *$marks[2]* ]] || PS1="$PS1$marks[2]"
+	[[ $PS2 == *$marks[3]* ]] || PS2="$marks[3]$PS2"
+}
+
+# Pager and progress variables exported for the command that is running, each
+# followed by what it was before: `x` exported, `s` set but not exported, `u`
+# unset, then the old value.
+'builtin' 'typeset' -ga _ksi_hinted
+
+# With `TERN_LENSES=1`, the variables that keep command line `$1` from paging
+# or redrawing its progress, as name/value pairs in `reply`, so Tern can show
+# its output natively. Lines with pipes, lists or redirections get none.
+_ksi_hints() {
+	'builtin' 'setopt' local_options extended_glob
+	reply=()
+	[[ $TERN_LENSES == 1 && $1 != *[\|\;\&\<\>]* ]] || return 0
+	'builtin' 'local' -a w
+	w=(${(z)1})
+	while (( $#w )) && [[ $w[1] == [[:alpha:]_][[:alnum:]_]#=* ||
+		$w[1] == (sudo|env|time|command|nice|nohup) ]]; do
+		if [[ $w[1] == (sudo|env|time|command|nice|nohup) ]]; then
+			shift w
+			while [[ $w[1] == -* ]]; do shift w; done
+		else
+			shift w
+		fi
+	done
+	'builtin' 'local' prog=${w[1]:t}
+	# `sudo -v` or a bare `env` leaves no words: `shift` would complain.
+	(( $#w )) && shift w
+	case $prog in
+		git)
+			while [[ $w[1] == -* ]]; do
+				# `git -p log` asks for the pager: leave it be.
+				[[ $w[1] == (-p|--paginate) ]] && return 0
+				[[ $w[1] == -[Cc] ]] && shift w
+				(( $#w )) && shift w
+			done
+			if [[ $w[1] == diff ]]; then
+				_ksi_ext_diff $w[2,-1] || reply=(GIT_PAGER cat)
+			elif [[ $w[1] == (log|show|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree) ]]; then
+				reply=(GIT_PAGER cat)
+			fi
+			;;
+		gh) reply=(GH_PAGER cat) ;;
+		man) reply=(MANPAGER cat) ;;
+		systemctl|journalctl) reply=(SYSTEMD_PAGER cat) ;;
+		aws) reply=(AWS_PAGER '') ;;
+		bat) reply=(BAT_PAGING never) ;;
+		psql) reply=(PSQL_PAGER cat) ;;
+		ls) reply=(CLICOLOR 1) ;;
+		docker)
+			[[ $w[1] == build || ( $w[1] == (compose|buildx) && $w[2] == build ) ]] &&
+				reply=(BUILDKIT_PROGRESS plain)
+			;;
+	esac
+}
+
+# Whether `git diff` with arguments `$@` runs an external diff tool
+# (`GIT_EXTERNAL_DIFF` or `diff.external`, as difftastic is set up): no lens
+# reads what it prints, so git's pager stays.
+_ksi_ext_diff() {
+	(( ${@[(Ie)--no-ext-diff]} )) && return 1
+	[[ -n ${GIT_EXTERNAL_DIFF-} ]] && return 0
+	[[ -n $('command' 'git' config --get diff.external 2>/dev/null) ]]
+}
+
+# Exports the hints for command line `$1`, remembering what they replace.
+_ksi_hint() {
+	'builtin' 'local' -a reply
+	_ksi_hints "$1"
+	'builtin' 'local' name value
+	for name value in "${reply[@]}"; do
+		case ${parameters[$name]-} in
+			'') _ksi_hinted+=("$name" u '') ;;
+			*export*) _ksi_hinted+=("$name" x "${(P)name}") ;;
+			*) _ksi_hinted+=("$name" s "${(P)name}") ;;
+		esac
+		'builtin' 'export' "$name=$value"
+	done
+}
+
+# Puts back what the hints replaced.
+_ksi_unhint() {
+	(( $#_ksi_hinted )) || return 0
+	'builtin' 'local' name state value
+	for name state value in "${_ksi_hinted[@]}"; do
+		'builtin' 'unset' "$name"
+		case $state in
+			x) 'builtin' 'export' "$name=$value" ;;
+			s) 'builtin' 'typeset' -g "$name=$value" ;;
+		esac
+	done
+	_ksi_hinted=()
+}
+
+# Runs first before each prompt, so no other hook sees a hint.
+_ksi_unhint_hook() {
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	_ksi_unhint
+}
+
+# Puts the directories TERN_PATH_PREPEND named first on PATH, in their order
+# and each once; run at the first prompt, after every startup file.
 _ksi_path_first() {
-	[[ -n ${_ksi_path_prepend-} ]] || 'builtin' 'return' 0
-	'builtin' 'local' dir; 'builtin' 'local' -a dirs
+	'builtin' 'local' dir
+	'builtin' 'local' -a dirs
 	dirs=(${(s.:.)_ksi_path_prepend})
 	'builtin' 'unset' '_ksi_path_prepend'
-	for dir in ${(Oa)dirs}; do [[ -n $dir ]] && path=("$dir" ${path:#${(b)dir}}); done
-}
-_ksi_raw_precmd() {
-	'builtin' 'local' rc=$? pp=${options[prompt_percent]}
-	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	(( _ksi_running && _ksi_marks )) && _ksi_osc "133;D;$rc"
-	_ksi_running=0; _ksi_report_cwd; _ksi_set_title "$PWD"
-	(( _ksi_cursor )) && _ksi_emit $'\e[5 q'
-	if (( _ksi_marks )); then
-		'builtin' 'local' -a m
-		if [[ $pp == on ]]; then m=($'%{\e]133;A\a%}' $'%{\e]133;B\a%}' $'%{\e]133;A;k=s\a%}')
-		else m=($'\e]133;A\a' $'\e]133;B\a' $'\e]133;A;k=s\a'); fi
-		[[ $PS1 == *$m[1]* ]] || PS1="$m[1]$PS1"
-		[[ $PS1 == *$m[2]* ]] || PS1="$PS1$m[2]"
-		[[ $PS2 == *$m[3]* ]] || PS2="$m[3]$PS2"
-	fi
-}
-_ksi_raw_preexec() {
-	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	'builtin' 'local' REPLY; _ksi_running=1
-	if (( _ksi_marks )); then _ksi_url "$1"; _ksi_osc "133;C;cmdline_url=$REPLY"; fi
-	_ksi_set_title "$1"; (( _ksi_cursor )) && _ksi_emit $'\e[2 q'
-}
-_ksi_install_raw() {
-	precmd_functions=(${precmd_functions:#_ksi_*} _ksi_raw_precmd)
-	preexec_functions=(${preexec_functions:#_ksi_*} _ksi_raw_preexec)
-	chpwd_functions=(${chpwd_functions:#_ksi_*} _ksi_report_cwd)
-}
-
-_ksi_set_status() { 'builtin' 'return' $1; }
-_ksi_run_resume() {
-	[[ -n ${_ksi_resume_file-} ]] || 'builtin' 'return' 0
-	'builtin' 'local' rf=$_ksi_resume_file REPLY line
-	'builtin' 'unset' '_ksi_resume_file'
-	[[ -r $rf ]] || 'builtin' 'return' 0
-	'builtin' 'local' -a _rargs
-	_rargs=()
-	while IFS= 'builtin' 'read' -r line || [[ -n $line ]]; do _rargs+=("$line"); done < "$rf"
-	'command' rm -f -- "$rf" 2>/dev/null
-	(( ${#_rargs} )) || 'builtin' 'return' 0
-	(( _ksi_cursor )) && _ksi_emit $'\e[2 q'
-	_ksi_set_title "${_rargs[*]}"
-	if (( _ksi_marks )); then _ksi_url "${_rargs[*]}"; _ksi_osc "133;C;cmdline_url=$REPLY"; fi
-	'command' "${_rargs[1]}" "${_rargs[@]:1}"
-	_ksi_rc=$?
-	(( _ksi_marks )) && _ksi_osc "133;D;$_ksi_rc"
-}
-
-# The native prompt: zsh's own editor (ZLE) edits every line, with the
-# user's plugins and key bindings. Before each prompt the shell reports its
-# state (`tbr;r`); the prompt prints two rows, the header row Tern paints
-# (`OSC 133;A;tern_header=1`) and the input row whose first cells Tern frames
-# (`OSC 133;B`). Each accepted line is answered with how to run it (`tbr;x`).
-_ksi_status() {
-	# First precmd hook: the status before any other hook changes it, and
-	# the command's end before what the hooks print.
-	_ksi_pst=($? "${pipestatus[@]}")
-	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	# A continued line Tern rewrote comes back whole (_ksi_accept): the
-	# status stays the one of the last command.
-	[[ -n ${_ksi_redo+x} ]] && 'builtin' 'return' 0
-	_ksi_rc=${_ksi_pst[1]} _ksi_ps=("${(@)_ksi_pst[2,-1]}")
-	(( _ksi_running )) || 'builtin' 'return' 0
-	_ksi_running=0
-	_ksi_osc "133;D;$_ksi_rc"
-	(( _ksi_dur = (EPOCHREALTIME - _ksi_t0) * 1000 )) 2>/dev/null || _ksi_dur=0
-	(( _ksi_dur < 0 )) && _ksi_dur=0
-}
-_ksi_bytes() { 'builtin' 'local' LC_ALL=C; REPLY=${#1}; }
-_ksi_report() {
-	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	_ksi_report_cwd; _ksi_set_title "$PWD"
-	(( _ksi_cursor )) && _ksi_emit $'\e[5 q'
-	'builtin' 'local' REPLY jcwd jenv='' jps='' sep='' k v sig extra='' tab body
-	_ksi_jstr "$PWD"; jcwd=$REPLY
-	for v in "${_ksi_ps[@]}"; do jps+="$sep$v"; sep=','; done
-	sep=''
-	for k in ${(s.:.)_ksi_env_keys}; do
-		[[ -n $k ]] && (( $+parameters[$k] )) || continue
-		_ksi_jstr "$k"; v=$REPLY; _ksi_jstr "${(P)k}"
-		jenv+="$sep$v:$REPLY"; sep=','
+	for dir in ${(Oa)dirs}; do
+		path=("$dir" ${path:#${(b)dir}})
 	done
-	# The tables go only when they changed. One expansion of the aliases
-	# tells; the functions are read again only after a command that may
-	# have defined some (_ksi_may_define), and only those a line can name
-	# (not `_…`).
-	sig=${(pj:\0:)${(@kv)aliases}}
-	if [[ -z ${_ksi_sig_a+x} || $sig != "$_ksi_sig_a" ]]; then
-		_ksi_sig_a=$sig tab='{' sep=''
-		for k in ${(ko)aliases}; do
-			_ksi_jstr "$k"; v=$REPLY; _ksi_jstr "${aliases[$k]}"
-			tab+="$sep$v:$REPLY"; sep=','
-		done
-		extra+=",\"aliases\":$tab}"
-	fi
-	if (( _ksi_scan )); then
-		_ksi_scan=0
-		sig="${(kv)functions[(I)[^_]*]}"
-		if [[ -z ${_ksi_sig_w+x} || $sig != "$_ksi_sig_w" ]]; then
-			_ksi_sig_w=$sig tab='{' sep=''
-			for k in ${(ko)functions[(I)[^_]*]}; do
-				[[ $k == [\-.+]* || $k == TRAP* || $k == */* ]] && continue
-				body=${functions[$k]}
-				body=${body#${body%%[^$'\t '$'\n']*}}
-				body=${body%${body##*[^$'\t '$'\n']}}
-				[[ -n $body && $body != *$'\n'* && $body != 'builtin autoload -X'* ]] || continue
-				_ksi_jstr "$k"; v=$REPLY; _ksi_jstr "$body"
-				tab+="$sep$v:$REPLY"; sep=','
-			done
-			tab+='}'
-			if [[ $tab != "${_ksi_prev_w-}" ]]; then
-				_ksi_prev_w=$tab
-				extra+=",\"wrappers\":$tab"
+}
+
+_ksi_set_status() { 'builtin' 'return' $1 }
+
+# Runs the OSC 7577 resume command stored one-argument-per-line in
+# `_ksi_resume_file`, removing the file before executing. Resolves bare names
+# strictly on `$PATH` (bypassing aliases, functions, and builtins) and passes
+# every argument verbatim without shell parsing, bracketing it in OSC 133;C/D.
+# When `$1` is given (scheduled via `sched +0`), re-runs `precmd` hooks after
+# it exits so the prompt sees its exit status and current state.
+_ksi_resume() {
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	'builtin' 'local' f=${_ksi_resume_file-} line resolved cmdline fn
+	'builtin' 'local' -i orig=${1:-0} rcode=0
+	'builtin' 'unset' '_ksi_resume_file'
+	'builtin' 'local' -a args
+	if [[ -n $f && -r $f ]]; then
+		while IFS= 'builtin' 'read' -r line; do
+			args+=("$line")
+		done < "$f"
+		'builtin' 'command' rm -f -- "$f" 2>/dev/null
+		if (( ${#args} )); then
+			if [[ ${args[1]} == /* ]]; then
+				resolved=${args[1]}
+			else
+				resolved=$('builtin' 'whence' -p -- "${args[1]}" 2>/dev/null)
 			fi
 		fi
 	fi
-	_ksi_emit $'\e_tbr;r;{"v":2,"shell":"zsh","cwd":'"$jcwd"',"status":'"$_ksi_rc"',"pipestatus":['"$jps"'],"duration_ms":'"$_ksi_dur"',"jobs":'"${#jobstates}"',"uid":'"$EUID"',"env":{'"$jenv"'}'"$extra"'}'$'\e\\'
-	# The header row starts at the first column. PROMPT_SP gets there after
-	# output that did not end its line; without it, so do these spaces.
-	if [[ ! -o prompt_sp || ! -o prompt_cr ]] && (( COLUMNS > 1 )); then
-		_ksi_emit "${(l:COLUMNS-1:)}"$'\r'
+	if [[ -n $resolved ]]; then
+		cmdline=${(j: :)${(@q)args}}
+		(( _ksi_marks )) && _ksi_command_start "$cmdline"
+		_ksi_hint "$cmdline"
+		_ksi_set_title "$cmdline"
+		_ksi_set_cursor $'\e[2 q'
+		( 'builtin' 'exec' -a "${args[1]}" -- "$resolved" "${args[@]:1}" )
+		rcode=$?
+		_ksi_unhint
+		(( _ksi_marks )) && _ksi_osc "133;D;$rcode"
+	else
+		rcode=$orig
 	fi
-}
-# Whether hook $1 belongs to a prompt theme, which the header replaces.
-_ksi_theme_hook() {
-	case $1 in
-		_ksi_*) 'builtin' 'return' 1 ;;
-		_p9k_*|powerlevel9k_*|prompt_*|*starship*|*spaceship*|*powerline*|omp_precmd|_omp_*|__omp_*|*oh_my_posh*|*posh_hook*) 'builtin' 'return' 0 ;;
-	esac
-	# Custom themes often use a project-specific function name.
-	case ${functions_source[$1]-} in
-		*/themes/*.zsh-theme|*/powerlevel10k/*|*/starship/*|*/oh-my-posh/*) 'builtin' 'return' 0 ;;
-	esac
-	case ${functions[$1]-} in
-		*PROMPT=*|*RPROMPT=*|*PS1=*|*RPS1=*|*'starship prompt'*|*'oh-my-posh print'*) 'builtin' 'return' 0 ;;
-	esac
-	'builtin' 'return' 1
-}
-# Set the themes' hooks aside (a reloaded theme registers them again) and
-# keep ours around the user's: the status first, the report last.
-_ksi_quiet_themes() {
-	'builtin' 'local' hook
-	'builtin' 'local' -a keep
-	if (( ${__p9k_enabled:-0} && $+functions[prompt_powerlevel9k_teardown] )); then
-		_ksi_restore_p9k=1
-		prompt_powerlevel9k_teardown
-	fi
-	for hook in "${precmd_functions[@]}"; do
-		if _ksi_theme_hook "$hook"; then
-			_ksi_themes+=("$hook")
-		elif [[ $hook != _ksi_* ]]; then
-			keep+=("$hook")
+	if (( ${+1} )); then
+		for fn in "${precmd_functions[@]}"; do
+			_ksi_set_status $rcode
+			"$fn"
+		done
+		if (( $+functions[precmd] )); then
+			_ksi_set_status $rcode
+			precmd
 		fi
-	done
-	precmd_functions=(_ksi_status "${keep[@]}" _ksi_line_precmd)
+		_ksi_set_status $rcode
+	else
+		_ksi_report_cwd
+		_ksi_set_title "$PWD"
+		_ksi_set_cursor $'\e[5 q'
+	fi
+	'builtin' 'return' $rcode
 }
-_ksi_line_precmd() {
+
+# Completes `tern`'s command line through the Tern that started this shell:
+# `$TERN_EXE __complete WORD…` (protocol: crates/tern/src/completion.rs)
+# answers with candidates in groups, file or directory names too with
+# `:files` or `:dirs`, or `:line N`: the words from its Nth on complete as a
+# command line of their own (`tern ssh …` as `ssh …`).
+_ksi_tern() {
+	'builtin' 'local' -a out tags items
+	'builtin' 'local' rec tag word desc paths='' at=''
+	'builtin' 'local' -i ret=1
+	out=("${(@f)$(command "$TERN_EXE" __complete "${(@Q)words[2,CURRENT-1]}" "${(Q)PREFIX}" 2>/dev/null)}")
+	for rec in $out; do
+		case $rec in
+			(:files|:dirs) paths=$rec ;;
+			(:line\ *) at=${rec#:line } ;;
+			(*$'\t'*$'\t'*)
+				tag=${rec%%$'\t'*}
+				(( ${tags[(Ie)$tag]} )) || tags+=("$tag")
+				;;
+		esac
+	done
+	if [[ -n $at ]]; then
+		# Word N of those given is words[N+2]: it becomes the first.
+		'builtin' 'shift' $(( at + 1 )) words
+		(( CURRENT -= at + 1 ))
+		_normal
+		'builtin' 'return'
+	fi
+	for tag in $tags; do
+		items=()
+		for rec in ${(M)out:#$tag$'\t'*}; do
+			rec=${rec#*$'\t'}
+			word=${rec%%$'\t'*}
+			desc=${rec#*$'\t'}
+			items+=("${word//:/\\:}${desc:+:$desc}")
+		done
+		_describe -t "$tag" "$tag" items && ret=0
+	done
+	case $paths in
+		(:files) _files && ret=0 ;;
+		(:dirs) _files -/ && ret=0 ;;
+	esac
+	'builtin' 'return' ret
+}
+
+# Runs just before each prompt is printed: close the command that just ended,
+# then report where we are and put the marks back.
+_ksi_precmd() {
+	'builtin' 'local' -i code=$?
+	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	# A widget running the prompt hooks (fzf's cd) redraws its own prompt.
-	'builtin' 'zle' && 'builtin' 'return' 0
-	_ksi_quiet_themes
-	_ksi_report
-	PS1=$_ksi_ps1 RPS1=''
-}
-_ksi_line_preexec() {
-	# The rewritten command was parsed without aliases; the next is not.
-	# (Not under emulate -L, which would restore the option on return.)
-	[[ -n ${_ksi_sa-} ]] && { options[aliases]=$_ksi_sa; _ksi_sa=''; }
-	# Adding the typed line drops the rewritten one, which zsh keeps on top
-	# of its history until the next entry (_ksi_addhistory).
-	if [[ -n ${_ksi_hist+x} ]] && ! [[ -o hist_ignore_space && $_ksi_hist == ' '* ]]; then
-		'builtin' 'print' -rs -- "$_ksi_hist"
+	# A `?` line asks omp now, as the command it stands for (see tern-ask).
+	(( ! ${+_tern_ask_line} )) || { _tern_ask $code; code=$? }
+	# A rewritten ACP CLI ran at the start of precmd (see tern-acp).
+	if (( ${+_tern_acp_status} )); then
+		code=$_tern_acp_status
+		'builtin' 'unset' _tern_acp_status
 	fi
-	_ksi_may_define "$3" && _ksi_scan=1
-	_ksi_command_start "$1"
-}
-# Whether running command text $1 (aliases expanded) may define or change
-# shell functions. External commands with their arguments do not: what they
-# substitute runs in subshells. Anything else, or a name not known as a
-# command, might.
-_ksi_may_define() {
-	'builtin' 'emulate' -L zsh -o extended_glob
-	'builtin' 'local' w
-	'builtin' 'local' -i at=1
-	for w in ${(z)1}; do
-		if [[ $w == ('('|')'|'()'|'(('|'{'|'}'|function) ]]; then
-			'builtin' 'return' 0
-		elif (( at )); then
-			# Assignments and precommand modifiers before the command word.
-			[[ $w == [[:IDENT:]]##(|'['*']')(|+)=* || $w == (command|exec|noglob|nocorrect|time|'!'|-) ]] && continue
-			[[ -n ${functions[$w]+1}${builtins[$w]+1} ]] && 'builtin' 'return' 0
-			(( ${reswords[(Ie)$w]} )) && 'builtin' 'return' 0
-			[[ $w == */* || -n ${commands[$w]-} ]] || 'builtin' 'return' 0
-			at=0
-		elif [[ $w == ('|'|'||'|'&&'|';'|'&'|'|&'|'&!'|'&|'|$'\n') ]]; then
-			at=1
+	[[ -z ${_ksi_path_prepend-} ]] || _ksi_path_first
+	# `tern` completes through _ksi_tern once compinit has run (at any prompt:
+	# a plugin manager may run it late, or again), unless something else
+	# completes it by then.
+	[[ -z ${TERN_EXE-} || -n ${_comps[tern]-} ]] || (( ! $+functions[compdef] )) ||
+		compdef _ksi_tern tern
+	_ksi_unhint
+	if (( _ksi_running )); then
+		(( _ksi_marks )) && _ksi_osc "133;D;$code"
+	fi
+	(( _ksi_running = 0 ))
+	_ksi_report_cwd
+	_ksi_set_title "$PWD"
+	_ksi_set_cursor $'\e[5 q'
+	_ksi_mark_prompt $percent
+	if [[ -n ${_ksi_resume_file-} ]] && ! 'builtin' 'zle'; then
+		if (( $+builtins[sched] )); then
+			# Run once every startup/theme hook has run, then re-run precmd
+			# hooks with the resumed command's exit status before printing PS1.
+			'builtin' 'sched' +0 "'_ksi_resume' '$code'"
+			'builtin' 'return' $code
 		fi
-	done
-	'builtin' 'return' 1
+		_ksi_resume
+	fi
+	# A hook after this one (a theme's, added by .zshrc) may set PS1 again:
+	# zsh runs what `sched` holds for now once every hook has run, right
+	# before it prints the prompt.
+	if (( _ksi_marks && ${precmd_functions[(I)_ksi_precmd]} < $#precmd_functions )) &&
+	   (( $+builtins[sched] )) && ! 'builtin' 'zle'; then
+		# What it runs sets $?: put the command's status back, which an
+		# empty line keeps. zsh parses it then, with the user's aliases and
+		# options: one command, every word quoted.
+		'builtin' 'sched' +0 "'_ksi_sched_mark' '$code'"
+	fi
 }
+
+# Run by `sched` once every precmd hook has run (see _ksi_precmd): puts the
+# marks back and returns `$1`, the command's status.
+_ksi_sched_mark() {
+	'builtin' 'local' percent=${options[prompt_percent]}
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	_ksi_mark_prompt $percent
+	'builtin' 'return' $1
+}
+
+# Reports the start of a command's output, with the command line the shell read,
+# shell-quoted so that the terminal can show it and run it again, and the line
+# with aliases expanded (`$2`) when the line starts with an alias (`$3` also
+# differs for plain lines: zsh rewrites `a; b` as two lines).
 _ksi_command_start() {
+	'builtin' 'local' fmt=$'\e]133;C;cmdline=%q\a'
+	'builtin' 'local' -a args
+	args=("$1")
+	# `(A)` keeps a one-word line an array: without it `[1]` takes the first
+	# character, and a lone `gst` would never be found among the aliases.
+	'builtin' 'local' first=${${(Az)1}[1]}
+	if [[ -n $2 && $2 != "$1" ]] && (( ${+aliases[$first]} )); then
+		fmt=$'\e]133;C;cmdline=%q;cmdline_expanded=%q\a'
+		args+=("$2")
+	fi
+	{ 'builtin' 'print' -nr -f "$fmt" -- "${args[@]}" >/dev/tty } 2>/dev/null ||
+		'builtin' 'print' -nru 1 -f "$fmt" -- "${args[@]}"
+}
+
+# Runs just before a command starts, which is when its output is about to
+# follow. The command line is the first argument, with aliases expanded the
+# third.
+_ksi_preexec() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	'builtin' 'local' REPLY hist=${_ksi_hist-$1}
-	'builtin' 'unset' '_ksi_hist'
-	_ksi_running=1 _ksi_t0=${EPOCHREALTIME:-0}
-	(( _ksi_cursor )) && _ksi_emit $'\e[2 q'
-	# One character can occupy 12 URL bytes. Keep OSC below 256 KiB
-	# without limiting the history entry or the command being run.
-	if (( ${#hist} > 20000 )); then
-		_ksi_osc '133;C'
-	else
-		_ksi_set_title "$hist"
-		_ksi_url "$hist"; _ksi_osc "133;C;cmdline_url=$REPLY"
-	fi
+	(( _ksi_running = 1 ))
+	(( _ksi_marks )) && _ksi_command_start "$1" "$3"
+	_ksi_hint "${3:-$1}"
+	_ksi_set_title "$1"
+	_ksi_set_cursor $'\e[2 q'
 }
-# History keeps what was typed, not the command Tern rewrote it to: the
-# rewrite is never saved, and _ksi_line_preexec adds the typed line.
-_ksi_addhistory() {
-	[[ -n ${_ksi_hist+x} ]] || 'builtin' 'return' 0
-	'builtin' 'return' 1
-}
-# Whether zsh runs line $1 now rather than read more lines for it (an open
-# quote, block, substitution or here-document, a trailing `\`, `&&`, `||`
-# or `|`). zsh's own parser decides, under the user's options and aliases;
-# a line it rejects counts too, since it runs nothing either.
-_ksi_complete() {
-	_ksi_continued "$1" && 'builtin' 'return' 1
-	{ functions[_ksi_parsed]=$1; } 2>/dev/null
-	(( $+functions[_ksi_parsed] )) || 'builtin' 'return' 1
-	'builtin' 'unfunction' _ksi_parsed
-}
-# What a function body takes as complete but the command line continues:
-# a trailing `&&`, `||` or `\`, or a here-document without its end line.
-_ksi_continued() {
-	'builtin' 'emulate' -L zsh -o extended_glob
-	[[ $1 == *('&&'|'||')[[:space:]]# || $1 == (|*[^\\])(\\\\)#\\ ]] && 'builtin' 'return' 0
-	[[ $1 == *'<<'* ]] || 'builtin' 'return' 1
-	'builtin' 'local' -a words ends rows
-	'builtin' 'local' -i i
-	'builtin' 'local' op stop row
-	words=(${(z)1})
-	for (( i = 1; i < ${#words}; i++ )); do
-		[[ ${words[i]} == ('<<'|'<<-') ]] && ends+=("${words[i]}" "${(Q)words[i+1]}")
-	done
-	rows=("${(@f)1}")
-	rows=("${(@)rows[2,-1]}")
-	for op stop in "${ends[@]}"; do
-		while (( ${#rows} )); do
-			row=${rows[1]}
-			'builtin' 'shift' rows
-			[[ $op == '<<-' ]] && row=${row##$'\t'#}
-			[[ $row == "$stop" ]] && 'builtin' 'continue' 2
-		done
-		'builtin' 'return' 0
-	done
-	'builtin' 'return' 1
-}
-# Whether line $1 is a question for Tern's Ask (`? …`).
-_ksi_question() {
-	'builtin' 'emulate' -L zsh -o extended_glob
-	[[ $1 == [[:space:]]#'?'* ]]
-}
-# Asks Tern how to run line $1 (`tbr;x`) and reads the answer through ZLE's
-# input (`read -k` in a widget, where Enter arrives as CR); keys typed
-# before it come back afterwards. Only a whole frame, up to its end of line,
-# answering this very line counts: one cut short, or one that program output
-# forged for another line, does not. Sets _ksi_kind (R: run, L: keep
-# editing), _ksi_f1 (flags), _ksi_ax (command, or line to keep) and
-# _ksi_ahead (keys typed meanwhile). Fails without an answer within 5 s, or
-# when Tern could not read the request.
-_ksi_answer() {
+
+# Runs whenever the directory changes, which in `cd dir && program` is before
+# the program starts: the prompt would report it only once the program is done.
+# A subshell's directory is not the shell's, and the next prompt would put the
+# report right again, so a subshell keeps quiet.
+_ksi_chpwd() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	'builtin' 'local' REPLY req frame='' c
-	'builtin' 'local' -i framed=0
-	'builtin' 'local' -F end left
-	_ksi_jstr "$1"
-	req=$'\e_tbr;x;{"line":'"$REPLY"$'}\e\\'
-	# Tern drops an APC string over 256 KiB (parser.rs
-	# MAX_ESCAPE_CODE_LENGTH), which would never be answered.
-	_ksi_bytes "$req"
-	(( REPLY > 262000 )) && 'builtin' 'return' 1
-	_ksi_emit "$req"
-	(( end = EPOCHREALTIME + 5 ))
-	while (( (left = end - EPOCHREALTIME) > 0 )) && IFS= 'builtin' 'read' -r -t $left -k 1 c; do
-		if [[ $c == $'\x1e' ]]; then
-			framed=1 frame=''
-		elif (( ! framed )); then
-			_ksi_ahead+=$c
-		elif [[ $c == [$'\r\n'] ]]; then
-			framed=0
-			_ksi_answers "$1" "$frame" && 'builtin' 'return' 0
-		else
-			frame+=$c
-		fi
-	done
-	'builtin' 'return' 1
+	(( ZSH_SUBSHELL )) || _ksi_report_cwd
 }
-# Whether frame $2 (without RS and end of line) answers line $1.
-_ksi_answers() {
-	'builtin' 'local' REPLY in=$2 flags
-	case $in in
-		R$'\t'*$'\t'*$'\t'*)
-			in=${in#R$'\t'}
-			flags=${in%%$'\t'*}; in=${in#*$'\t'}
-			_ksi_unesc "${in%%$'\t'*}"
-			[[ $REPLY == "$1" ]] || 'builtin' 'return' 1
-			_ksi_unesc "${in#*$'\t'}"
-			_ksi_kind=R _ksi_f1=$flags _ksi_ax=$REPLY ;;
-		L$'\t'*)
-			_ksi_unesc "${in#L$'\t'}"
-			[[ $REPLY == "$1" ]] || { [[ -z $REPLY ]] && _ksi_question "$1"; } || 'builtin' 'return' 1
-			_ksi_kind=L _ksi_ax=$REPLY ;;
-		*) 'builtin' 'return' 1 ;;
-	esac
-}
-# Runs the accepted line typed as $1 as command $2 (flags $3): history and
-# the start mark keep $1.
-_ksi_rewrite() {
-	'builtin' 'typeset' -g _ksi_hist=$1
-	BUFFER=$2
-	if [[ $3 == *a* ]]; then
-		'builtin' 'typeset' -g _ksi_sa=${options[aliases]}
-		options[aliases]=off
-	fi
-}
-# Enter: what was typed goes to history and the title; Tern may run it
-# rewritten (agents as chats, lenses, ssh), or take a `?` question. A line
-# zsh would continue goes on to its continuation prompt without a request:
-# the whole command is asked about once it is complete.
-_ksi_accept() {
-	(( _ksi_line )) || { 'builtin' 'zle' _ksi_accept_orig -- "$@"; 'builtin' 'return'; }
-	'builtin' 'local' line=$PREBUFFER$BUFFER
-	'builtin' 'local' -i ask=0
-	# A question's apostrophe leaves no quote open.
-	[[ -z $PREBUFFER ]] && _ksi_question "$BUFFER" && ask=1
-	if (( ! ask )) && { [[ $line != *[^[:space:]]* ]] || ! _ksi_complete "$line"; }; then
-		'builtin' 'zle' _ksi_accept_orig -- "$@"
-		'builtin' 'return'
-	fi
-	'builtin' 'typeset' -g _ksi_kind='' _ksi_f1='' _ksi_ax='' _ksi_ahead=''
-	if ! _ksi_answer "$line"; then
-		[[ -n $_ksi_ahead ]] && 'builtin' 'zle' -U -- "$_ksi_ahead"
-		# A question is never run as shell syntax.
-		(( ask )) && 'builtin' 'return' 0
-		'builtin' 'zle' _ksi_accept_orig -- "$@"
-		'builtin' 'return'
-	fi
-	[[ -n $_ksi_ahead ]] && 'builtin' 'zle' -U -- "$_ksi_ahead"
-	if [[ $_ksi_kind == L ]]; then
-		BUFFER=$_ksi_ax CURSOR=${#_ksi_ax}
-		'builtin' 'return' 0
-	fi
-	if [[ $_ksi_ax != "$line" ]]; then
-		if [[ -n $PREBUFFER ]]; then
-			# The continuation's first lines are zsh's already: the whole
-			# command comes back to a new prompt, and runs from there
-			# (_ksi_line_init).
-			'builtin' 'typeset' -g _ksi_redo=$line _ksi_redo_x=$_ksi_ax _ksi_redo_f=$_ksi_f1
-			'builtin' 'zle' .push-line-or-edit
-			'builtin' 'return'
-		fi
-		_ksi_rewrite "$line" "$_ksi_ax" "$_ksi_f1"
-	fi
-	'builtin' 'zle' _ksi_accept_orig -- "$@"
-}
-# Tern's frames reach the editor as keys after RS: leaving the native
-# prompt, or an answer that came after _ksi_answer stopped waiting.
-_ksi_frame() {
-	'builtin' 'local' in='' c
-	while IFS= 'builtin' 'read' -r -t 1 -k 1 c && [[ $c != [$'\r\n'] ]]; do
-		in+=$c
-	done
-	[[ $in == E ]] && _ksi_leave
-}
-# Back to the shell's own prompt, as with the native prompt off.
-_ksi_leave() {
-	(( _ksi_line )) || 'builtin' 'return' 0
-	_ksi_line=0
-	_ksi_emit $'\e_tbr;q\e\\'
-	zshaddhistory_functions=(${zshaddhistory_functions:#_ksi_*})
-	precmd_functions+=("${_ksi_themes[@]}")
-	_ksi_themes=()
-	PS1=$_ksi_user_ps1 RPS1=$_ksi_user_rps1
-	if (( _ksi_restore_p9k && $+functions[prompt_powerlevel9k_setup] )); then
-		prompt_powerlevel9k_setup
-	fi
-	_ksi_install_raw
-	'builtin' 'local' hook
-	for hook in "${precmd_functions[@]}"; do
-		_ksi_set_status $_ksi_rc
-		"$hook"
-	done
-	'builtin' 'zle' && 'builtin' 'zle' reset-prompt
-}
-# zsh copies precmd_functions before running them, so the hooks after
-# _ksi_init still run once it returns: mute them until the first line
-# (_ksi_line_init puts them back).
-_ksi_mute() {
-	'builtin' 'typeset' -gA _ksi_muted
-	'builtin' 'local' hook
-	for hook; do
-		(( $+functions[$hook] )) || 'builtin' 'continue'
-		_ksi_muted[$hook]=${functions[$hook]}
-		functions[$hook]=':'
-	done
-}
-_ksi_line_init() {
-	if (( ${#_ksi_muted} )); then
-		'builtin' 'local' hook
-		for hook in ${(k)_ksi_muted}; do functions[$hook]=${_ksi_muted[$hook]}; done
-		_ksi_muted=()
-	fi
-	# A continued line Tern rewrote, back whole (_ksi_accept): run it.
-	if [[ -n ${_ksi_redo+x} ]]; then
-		'builtin' 'local' line=$_ksi_redo x=$_ksi_redo_x f=$_ksi_redo_f
-		'builtin' 'unset' '_ksi_redo' '_ksi_redo_x' '_ksi_redo_f'
-		if [[ $BUFFER == "$line" ]]; then
-			_ksi_rewrite "$line" "$x" "$f"
-			'builtin' 'zle' _ksi_accept_orig
-			'builtin' 'return'
-		fi
-	fi
-	# A theme's hook that ran after ours (the first prompt) set its own prompt.
-	(( _ksi_line )) && [[ $PS1 != "$_ksi_ps1" || -n $RPS1 ]] || 'builtin' 'return' 0
-	PS1=$_ksi_ps1 RPS1=''
-	'builtin' 'zle' reset-prompt
-}
-_ksi_native() {
-	'builtin' 'zmodload' zsh/datetime zsh/parameter 2>/dev/null
-	'builtin' 'typeset' -gi _ksi_line=1 _ksi_dur=0 _ksi_restore_p9k=0 _ksi_scan=1
-	'builtin' 'typeset' -gF _ksi_t0
-	'builtin' 'typeset' -ga _ksi_ps _ksi_pst _ksi_themes
-	'builtin' 'typeset' -g _ksi_sa=''
-	'builtin' 'unset' '_ksi_sig_a' '_ksi_sig_w' '_ksi_prev_w'
-	'builtin' 'typeset' -g _ksi_user_ps1=$PS1 _ksi_user_rps1=$RPS1
-	# Two rows: the header's, cleared before its mark (clearing it after
-	# would take Tern's frame off), and the input row, whose first two
-	# cells Tern frames. zsh redraws both, from the header row, whenever it
-	# redraws its prompt.
-	if [[ ${options[prompt_percent]} == on ]]; then
-		_ksi_ps1=$'%{\e[K\e]133;A;tern_header=1\a%}\n%{\e[K%}   %{\e]133;B\a%}'
-	else
-		_ksi_ps1=$'\e[K\e]133;A;tern_header=1\a\n\e[K   \e]133;B\a'
-	fi
-	_ksi_quiet_themes
-	preexec_functions=(_ksi_line_preexec ${preexec_functions:#_ksi_*})
-	chpwd_functions=(${chpwd_functions:#_ksi_*} _ksi_report_cwd)
-	zshaddhistory_functions=(${zshaddhistory_functions:#_ksi_*} _ksi_addhistory)
-	if [[ ${widgets[accept-line]-} != user:_ksi_accept ]]; then
-		'builtin' 'zle' -A accept-line _ksi_accept_orig
-		'builtin' 'zle' -N accept-line _ksi_accept
-	fi
-	'builtin' 'zle' -N _ksi_frame
-	'builtin' 'local' km
-	for km in emacs viins vicmd; do 'builtin' 'bindkey' -M $km '^^' _ksi_frame; done
-	'builtin' 'autoload' -Uz add-zle-hook-widget && add-zle-hook-widget line-init _ksi_line_init
-}
-_ksi_init() {
-	'builtin' 'local' -i at=${precmd_functions[(ie)_ksi_init]}
-	'builtin' 'local' -a later
-	later=("${(@)precmd_functions[at+1,-1]}")
-	precmd_functions=(${precmd_functions:#_ksi_init})
-	_ksi_path_first
-	'builtin' 'typeset' -gi _ksi_rc=0
-	_ksi_run_resume
-	if _ksi_can_bridge; then
-		_ksi_native
-		# Run the user's later hooks here, before the report draws the
-		# header, with the status of what resumed; zsh's own pass over them
-		# would give them the status before it. Themes stay quiet.
-		'builtin' 'local' hook
-		for hook in "${later[@]}"; do
-			_ksi_theme_hook "$hook" || (( ! $+functions[$hook] )) && 'builtin' 'continue'
-			_ksi_set_status $_ksi_rc
-			"$hook"
-		done
-		_ksi_line_precmd
-		_ksi_mute "${later[@]}"
-	else
-		_ksi_install_raw
-		_ksi_set_status $_ksi_rc
-		_ksi_raw_precmd
-	fi
-}
-precmd_functions+=(_ksi_init)
-if [[ ${TERN_COMPLETE-} == 1 && -r ${${(%):-%x}:A:h}/tern-complete ]]; then
-	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-complete"
+
+'builtin' 'typeset' -ga precmd_functions preexec_functions chpwd_functions
+precmd_functions=(_ksi_unhint_hook ${${precmd_functions:#_ksi_precmd}:#_ksi_unhint_hook} _ksi_precmd)
+preexec_functions=(${preexec_functions:#_ksi_preexec} _ksi_preexec)
+chpwd_functions=(${chpwd_functions:#_ksi_chpwd} _ksi_chpwd)
+
+if [[ -n $_ksi_native_prompt ]]; then
+	# `${(%):-%x}` is this file; the script sits next to it.
+	'builtin' 'typeset' _ksi_dir="${${(%):-%x}:A:h}"
+	[[ ! -r "$_ksi_dir/native-prompt" ]] ||
+		'builtin' 'source' '--' "$_ksi_dir/native-prompt" "$_ksi_native_prompt"
+	'builtin' 'unset' '_ksi_dir'
 fi
+'builtin' 'unset' '_ksi_native_prompt' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV' 'TERN_PROMPT_FILE'
+
+# `${(%):-%x}` is this file; ssh.sh is in ../ssh. A function the user defines
+# later, in .zshrc, replaces this one.
+if (( _ksi_ssh && ! $+functions[ssh] )); then
+	'builtin' 'typeset' -g _ksi_ssh_script="${${(%):-%x}:A:h:h}/ssh/ssh.sh"
+	ssh() {
+		if [[ -r $_ksi_ssh_script ]]; then
+			command sh "$_ksi_ssh_script" "$@"
+		else
+			command ssh "$@"
+		fi
+	}
+fi
+'builtin' 'unset' '_ksi_ssh'
+
+# With `TERN_ACP` set (Tern's executable), ACP agent CLIs open as ACP chats
+# through `tern acp`, unless the user's .zshenv defined one; a definition made
+# later, in .zshrc, replaces these.
+if [[ -n ${TERN_ACP-} ]]; then
+	_ksi_acp() {
+		'builtin' 'local' cli=$1
+		'builtin' 'shift'
+		if [[ -x $TERN_ACP ]] || (( $+commands[$TERN_ACP] )); then
+			command "$TERN_ACP" acp "--typed=$cli" "$@"
+		else
+			command "$cli" "$@"
+		fi
+	}
+	for _ksi_cli in claude codex copilot agy; do
+		(( $+functions[$_ksi_cli] || $+aliases[$_ksi_cli] )) ||
+			functions[$_ksi_cli]="_ksi_acp $_ksi_cli \"\$@\""
+	done
+	'builtin' 'unset' '_ksi_cli'
+fi
+
+# A line that starts with `?` asks omp: see tern-ask, next to this file.
+[[ -z ${TERN_EXE-} || ! -r "${${(%):-%x}:A:h}/tern-ask" ]] ||
+	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-ask"
+# Typed ACP CLIs (including aliases, `command`, wrapper functions and paths):
+# see tern-acp, next to this file.
+[[ -z ${TERN_ACP-} || ! -r "${${(%):-%x}:A:h}/tern-acp" ]] ||
+	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-acp"
+# Tab opens Tern's native completion list: see tern-complete, next to this file.
+[[ ${TERN_COMPLETE-} != 1 || ! -r "${${(%):-%x}:A:h}/tern-complete" ]] ||
+	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-complete"
+
 options[aliases]=$_ksi_aliases
-'builtin' 'unset' '_ksi_aliases'
+'builtin' 'unset' _ksi_aliases

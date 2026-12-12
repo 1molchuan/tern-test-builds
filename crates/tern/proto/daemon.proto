@@ -219,9 +219,9 @@ message Spawn {
   Theme theme = 7;
   // The pane stays after its program exits.
   bool keep_open = 8;
-  // 9: `prompt` (`PromptStyle`), retired: native prompt is now controlled by
-  // `Request.NativePrompt` and `Request.PromptLayout`.
-  reserved 9;
+  // A native prompt style by name (`PromptStyle::name`); unset: p10k draws
+  // as usual. A name this build does not know is the default style.
+  optional string prompt = 9;
   // A plugin block type to run instead of a program; when set, `program`
   // and `args` are ignored.
   PluginLaunch plugin = 10;
@@ -673,10 +673,21 @@ message Request {
     uint64 id = 1;
     string request = 2;
   }
-  // Which prompt segments the daemon's prompt engine computes for every pane
-  // (level 77): element names from `stencil_prompt::Engine::catalog()`.
-  message PromptLayout {
-    repeated string elements = 1;
+  // How every pane's Tern-rendered prompt looks from now on (level 20):
+  // `json` is a `stencil_term::PromptConfig` (the preset style and the
+  // parts picked over it; a style, part value or field a build does not
+  // know reads as the preset's). Every native prompt takes it at once
+  // (its shell's width at its next prompt, through its control file), and
+  // so do panes started later; windows send it on attach and when settings
+  // change.
+  message PromptConfig {
+    string json = 1;
+  }
+  // Show every native prompt as `json` (a `stencil_term::PromptConfig`)
+  // says without it being the config — the user hovers a choice — or, unset,
+  // as the config again (level 20). A `PromptConfig` ends it too.
+  message PromptPreview {
+    optional string json = 1;
   }
   // A message for process session `id` of this client (level 21): `request`
   // is `daemon::procs::ProcsRequest` JSON (sample the daemon machine's
@@ -878,6 +889,9 @@ message Request {
     CloseWindow close_window = 40;
     // Level 17.
     Git git = 41;
+    // Level 20.
+    PromptConfig prompt_config = 42;
+    PromptPreview prompt_preview = 43;
     // Level 21.
     Procs procs = 44;
     // Level 22.
@@ -936,13 +950,9 @@ message Request {
     PluginLocale plugin_locale = 77;
     // Level 74.
     Checkout checkout = 78;
-    // Level 77.
-    PromptLayout prompt_layout = 79;
   }
-  // 42, 43: `PromptConfig`, `PromptPreview` (level 20), retired.
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
-  // 80: `Complete` (level 78), retired: the shell's own editor completes.
-  reserved 23, 29, 42, 43, 71, 80;
+  reserved 23, 29, 71;
 }
 
 // What a phone gives a host to push notifications to it (level 50): the
@@ -1573,11 +1583,20 @@ message Reply {
     bool active = 6;
   }
   // What the daemon's prompt engine computed for a pane's bar (level 20):
-  // `values` is a `stencil_prompt::Values` (JSON); windows keep it on the
-  // pane for the native prompt layer.
+  // `values` is a `stencil_term::Values` (JSON); windows apply it to their
+  // mirror of the pane's screen. Snapshots already carry the values the
+  // screen had.
   message PromptValues {
     uint64 pane = 1;
     string values = 2;
+  }
+  // How a pane's Tern-rendered prompt looks now (level 20), after a
+  // `Request.PromptConfig`: `json` is a `stencil_term::PromptConfig`;
+  // windows apply it to their mirror of the pane's screen, whose bars
+  // re-render.
+  message PromptConfig {
+    uint64 pane = 1;
+    string json = 2;
   }
   // What process session `id` (`Request.Procs`) reports (level 21): `reply`
   // is `daemon::procs::ProcsReply` JSON.
@@ -1720,6 +1739,7 @@ message Reply {
     PasswordInput password_input = 31;
     // Level 20.
     PromptValues prompt_values = 32;
+    PromptConfig prompt_config = 33;
     // Level 21.
     Procs procs = 34;
     // Level 22.
@@ -1772,10 +1792,8 @@ message Reply {
     Recording recording = 62;
     Recorded recorded = 63;
   }
-  // 33: `PromptConfig` (level 20), retired.
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
-  // 64: `Completions` (level 78), retired: the shell's own editor completes.
-  reserved 17, 21, 33, 59, 64;
+  reserved 17, 21, 59;
 }
 
 // One pane in the daemon's state file.
@@ -1803,8 +1821,8 @@ message PaneState {
   optional sint32 exited = 11;
   // It stays after its program exits.
   bool keep_open = 12;
-  // 13: `prompt` (`PromptStyle`), retired.
-  reserved 13;
+  // Its native prompt style, kept when it restarts.
+  optional string prompt = 13;
   // Its screen: a `stencil.term.Screen` protobuf
   // (`stencil_term::Screen::save`); a level-12 daemon wrote `TSS5`, which
   // `stencil_term::Screen::restore` also reads.

@@ -927,6 +927,7 @@ impl Script {
 			rows: 24,
 			theme: None,
 			keep_open: launch.keep_open,
+			prompt: settings.prompt(),
 			plugin: None,
 			limits,
 		});

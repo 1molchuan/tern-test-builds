@@ -15,7 +15,6 @@ use std::{
 	collections::BTreeMap,
 	io,
 	path::{Path, PathBuf},
-	sync::LazyLock,
 };
 
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
@@ -24,12 +23,11 @@ pub use layout::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-#[cfg(native)]
-pub use shell::saved_command_options;
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
 	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
-	SplitDir, TabDir, acp_var, command_options, pane_vars, prompt_segment_names, start_folder_in,
+	SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars, prompt_segment_names,
+	prompt_style_label, start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -37,6 +35,7 @@ use stencil_macros::Sides;
 use stencil_math::Size;
 use stencil_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 use stencil_sys::user::Env;
+use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
 pub use theme::{
@@ -120,57 +119,31 @@ pub const MAX_FRAMES_QUEUED: u8 = 3;
 /// Longest [`CursorSettings::glide`] (ms).
 pub const MAX_CURSOR_GLIDE: u16 = 240;
 
-/// Local defaults, read once on native startup, never on a new shell's hot
-/// path. Save, reset and the segment designer must agree on the same baseline.
-static PROMPT_PROFILE: LazyLock<stencil_prompt::Profile> =
-	LazyLock::new(|| read_prompt_profile(Env::current()));
-
-/// Literal preferences from the viewer's Powerlevel10k file, if available.
-pub(crate) fn prompt_profile() -> Option<&'static stencil_prompt::Profile> {
-	LazyLock::get(&PROMPT_PROFILE).filter(|p| p.layout.is_some())
-}
-
-/// The segment order before any changes in Tern's prompt designer.
-pub(crate) fn default_prompt_layout() -> stencil_prompt::Layout {
-	prompt_profile()
-		.and_then(|profile| profile.layout.clone())
-		.unwrap_or_else(stencil_prompt::Layout::default_layout)
-}
-
-fn read_prompt_profile(env: Env<'_>) -> stencil_prompt::Profile {
-	let file = env.path("POWERLEVEL9K_CONFIG_FILE").or_else(|| {
-		env.path("ZDOTDIR")
-			.or_else(|| env.home())
-			.map(|dir| dir.join(".p10k.zsh"))
-	});
-	let Some(text) = file
-		.filter(|p| {
-			p.is_absolute()
-				&& p
-					.metadata()
-					.is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
-		})
-		.and_then(|path| std::fs::read_to_string(path).ok())
-	else {
-		return stencil_prompt::Profile::default();
-	};
-	let mut profile = stencil_prompt::Profile::parse(&text);
-	if let Some(layout) = &mut profile.layout {
-		// Custom shell functions can't run as native segments. Never pass
-		// their names to the editor or the plugin preference validator.
-		let known = prompt_segment_names();
-		layout.left.retain(|name| known.contains(&name.as_str()));
-		layout.right.retain(|name| known.contains(&name.as_str()));
-	}
-	profile
-}
-
-/// [`Settings::prompt_layout`]: anything that isn't a layout loads the default.
-fn prompt_layout_lenient<'de, D: Deserializer<'de>>(
-	d: D,
-) -> Result<stencil_prompt::Layout, D::Error> {
+/// [`Settings::prompt_parts`]: anything that isn't parts loads the preset as
+/// it comes (each part already reads leniently on its own).
+fn prompt_parts_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Parts, D::Error> {
 	let value = serde_json::Value::deserialize(d)?;
-	Ok(stencil_prompt::Layout::deserialize(value).unwrap_or_else(|_| default_prompt_layout()))
+	Ok(Parts::deserialize(value).unwrap_or_default())
+}
+
+/// [`Settings::prompt_style`] stored by [`PromptStyle::name`]; an unknown
+/// name loads the default.
+mod prompt_style_serde {
+	use serde::{Deserialize, Deserializer, Serializer};
+	use stencil_term::PromptStyle;
+
+	#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's `with` passes a reference")]
+	pub fn serialize<S: Serializer>(style: &PromptStyle, s: S) -> Result<S::Ok, S::Error> {
+		s.serialize_str(style.name())
+	}
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PromptStyle, D::Error> {
+		let value = serde_json::Value::deserialize(d)?;
+		Ok(value
+			.as_str()
+			.and_then(PromptStyle::parse)
+			.unwrap_or_default())
+	}
 }
 
 /// [`Settings::adjust_cell_width`] and [`Settings::adjust_cell_height`]: a
@@ -780,12 +753,24 @@ pub struct Settings {
 	/// restore after a crash. Clear (⇧⌘K) and a program's `ESC [3J` drop the
 	/// scrollback and its pages in the daemon and every window.
 	pub scrollback_lines:        usize,
-	/// Shells run Tern's native prompt and input layer (off: raw shell prompt);
-	/// applies to shells started afterwards.
+	/// Shells draw their prompt as a native bar in [`Self::prompt_style`]
+	/// (zsh, bash, fish, nushell and PowerShell; `Imported` only where zsh runs
+	/// powerlevel10k); applies to shells started afterwards.
 	pub native_prompt:           bool,
-	/// The native prompt's segments: element names for the left and right sides.
-	#[serde(deserialize_with = "prompt_layout_lenient")]
-	pub prompt_layout:           stencil_prompt::Layout,
+	/// The native prompt's preset (what [`Self::prompt_parts`] start from),
+	/// or the user's p10k config.
+	#[serde(with = "prompt_style_serde")]
+	pub prompt_style:            PromptStyle,
+	/// The native prompt's parts the user picked over the preset: colors,
+	/// fill, shape, frame and its line ends, gap, prompt character,
+	/// separators, git, directory and clock formats, icons, a blank line
+	/// before each prompt, the segments (p10k element names for the left and
+	/// right sides) and whether past prompts collapse to their prompt
+	/// character. Each part left out (`null`) takes the preset's; picking a
+	/// preset clears them. Don't apply to "Your p10k config"; apply at once
+	/// to every pane and every bar on screen.
+	#[serde(deserialize_with = "prompt_parts_lenient")]
+	pub prompt_parts:            Parts,
 	/// Where new tabs start.
 	pub new_tabs:                TabDir,
 	/// The folder on this machine where windows, sessions and tabs start
@@ -1232,7 +1217,8 @@ impl Default for Settings {
 			shell:                   String::new(),
 			scrollback_lines:        crate::profile::SCROLLBACK_LINES,
 			native_prompt:           true,
-			prompt_layout:           default_prompt_layout(),
+			prompt_style:            PromptStyle::default(),
+			prompt_parts:            Parts::default(),
 			new_tabs:                TabDir::default(),
 			start_folder:            String::new(),
 			new_blocks:              NewBlocks::default(),
@@ -1369,10 +1355,6 @@ impl Settings {
 	#[cfg(native)]
 	pub fn load() -> Self {
 		flush();
-		#[cfg(unix)]
-		if stencil_login::home::current().is_none() {
-			LazyLock::force(&PROMPT_PROFILE);
-		}
 		config_dir().map_or_default(|dir| Self::load_from(&dir))
 	}
 
@@ -1907,6 +1889,7 @@ pub mod disasm;
 mod keybinds;
 mod layout;
 pub mod notebook;
+pub mod prompt;
 pub(crate) mod schema;
 mod shell;
 pub mod side;

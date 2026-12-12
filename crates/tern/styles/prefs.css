@@ -485,6 +485,188 @@ html .tn-stage > .pf.sheet {
 	}
 }
 
+/* ---------- prompt styles (prompt.rs): each style's name over a sample of its prompt, drawn by the grid's renderer on the
+   terminal's background; the chosen one ringed in accent with a check, like the theme gallery's tiles */
+.tn-ps {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 100%;
+}
+.tn-ps-o {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 6px 6px 6px;
+	border-radius: 10px;
+	text-align: left;
+	box-shadow: 0 0 0 1px var(--l1);
+	transition: box-shadow 0.15s var(--ease);
+	&:hover {
+		box-shadow: 0 0 0 1px var(--l4);
+		transition: box-shadow 0s;
+	}
+	&.on {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+	&.on:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/30%);
+	}
+}
+.tn-ps-h {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 0 4px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--t2);
+	white-space: nowrap;
+	.cap {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-weight: 400;
+		color: var(--t3);
+	}
+	.ico {
+		display: none;
+		flex: none;
+		width: 12px;
+		height: 12px;
+		margin-left: auto;
+		color: var(--accent-ink);
+	}
+	.tn-ps-o.on & {
+		color: var(--t1);
+	}
+}
+.tn-ps-o.on .tn-ps-h .ico {
+	display: block;
+}
+.tn-ps-sw {
+	display: block;
+	padding: 7px 9px;
+	border-radius: 7px;
+	background: var(--tv-bg);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+
+/* a part's options: side by side while the sheet is wide enough for two samples */
+.tn-psh {
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 6px;
+	> .tn-ps-o {
+		flex: 1 1 260px;
+		min-width: 0;
+		gap: 4px;
+		padding: 5px;
+	}
+	.tn-ps-sw {
+		padding: 5px 8px;
+	}
+	/* the short samples (a character, a branch, a path, a time) take two to a line */
+	&[data-part='char'],
+	&[data-part='git'],
+	&[data-part='dir'],
+	&[data-part='clock'] {
+		> .tn-ps-o {
+			flex-basis: 150px;
+		}
+	}
+}
+/* the preset's own option of a part says so; the chosen preset says Custom while parts differ from it */
+.tn-ps-h {
+	.own,
+	.tag {
+		display: none;
+		flex: none;
+		padding: 1px 6px;
+		border-radius: 999px;
+		font-size: 11px;
+		font-weight: 400;
+		line-height: 15px;
+	}
+	.own {
+		color: var(--t3);
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	.tag {
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b/12%);
+	}
+	.tn-ps-o.pre & .own,
+	.tn-ps-o.custom & .tag {
+		display: block;
+	}
+}
+/* "Your parts over Classic" and its reset button, over the presets */
+.tn-pp-state {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	&:empty {
+		display: none;
+	}
+	.cap {
+		flex: 1;
+		min-width: 0;
+		font-size: 12px;
+		color: var(--t3);
+	}
+}
+/* the user's own prompt character, under the built-in ones: ringed like a chosen option while it is the one */
+.tn-pp-own {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	width: 100%;
+	margin-top: 8px;
+	padding: 6px 6px 6px 10px;
+	border-radius: 10px;
+	box-shadow: 0 0 0 1px var(--l1);
+	transition: box-shadow 0.15s var(--ease);
+	.t {
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--t2);
+	}
+	.pf-in {
+		flex: 1;
+		min-width: 120px;
+	}
+	.err {
+		display: none;
+		width: 100%;
+		font-size: 12px;
+		color: var(--bad);
+	}
+	&.on {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+		.t {
+			color: var(--t1);
+		}
+	}
+	&.bad .err {
+		display: block;
+	}
+}
+
 /* ---------- prompt segments (segments.rs): a live preview, the Left and Right lists to reorder, the catalog to add from */
 .tn-sd {
 	display: flex;
@@ -499,38 +681,14 @@ html .tn-stage > .pf.sheet {
 	.tn-sd-pv {
 		overflow-x: auto;
 		overflow-y: hidden;
-		padding: 8px 10px;
 		border-radius: 8px;
 		background: var(--tv-bg);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
-	.tn-sd-bar-pv {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		min-width: max-content;
-	}
-	.tn-sd-pv-side {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-	.tn-sd-chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		padding: 2px 8px;
-		border-radius: 6px;
-		background: var(--well);
-		box-shadow: inset 0 0 0 1px var(--l2);
-		font-family: var(--mono);
-		font-size: 12px;
-		color: var(--t1);
-		white-space: nowrap;
-		.gl {
-			color: var(--t2);
-		}
+	.tn-sd-sw {
+		background: none;
+		box-shadow: none;
+		border-radius: 0;
 	}
 	.tn-sd-cols {
 		display: grid;

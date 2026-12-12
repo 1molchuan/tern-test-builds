@@ -36,9 +36,6 @@ pub struct Outbox {
 	/// Completion requests and prompt changes for the view, oldest first
 	/// ([`Self::take_completions`]).
 	pub(super) completions:    Vec<Completing>,
-	/// Lines the shells' editors accepted for Tern to answer (a `?` line
-	/// opens Ask), by pane, oldest first ([`Self::take_asks`]).
-	pub(super) asks:           Vec<(u64, String)>,
 	/// Browser automation ops the daemons relayed, oldest first, for the
 	/// view to run ([`Self::take_browser_calls`]).
 	pub(super) browser_calls:  Vec<web::BrowserCall>,
@@ -198,12 +195,6 @@ impl Outbox {
 	/// view's popover to apply.
 	pub fn take_completions(&mut self) -> Vec<Completing> {
 		std::mem::take(&mut self.completions)
-	}
-
-	/// The lines shells' editors accepted for Tern since the last call, by
-	/// pane, oldest first.
-	pub fn take_asks(&mut self) -> Vec<(u64, String)> {
-		std::mem::take(&mut self.asks)
 	}
 
 	/// The files `media` nodes named since the last call, with their pane,

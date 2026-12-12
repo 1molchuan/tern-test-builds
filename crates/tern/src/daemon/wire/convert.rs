@@ -234,6 +234,17 @@ pub(super) fn identity_of(identity: Option<pb::Identity>) -> Result<Identity, De
 	identity.ok_or(DecodeError::Malformed)?.try_into()
 }
 
+/// A native prompt style by name, as the schema carries it.
+pub(super) fn prompt_code(style: PromptStyle) -> String {
+	style.name().to_owned()
+}
+
+/// The prompt style called `name`; one this build does not know is the
+/// default style.
+pub(super) fn prompt_of(name: &str) -> PromptStyle {
+	PromptStyle::parse(name).unwrap_or_default()
+}
+
 /// `value` as the JSON a schema string carries.
 pub(super) fn json_of(value: &impl Serialize) -> String {
 	serde_json::to_string(value).unwrap_or_default()
@@ -451,6 +462,7 @@ impl From<&Spawn> for pb::Spawn {
 			rows:      u32::from(spawn.rows),
 			theme:     spawn.theme.as_deref().map(pb::Theme::from),
 			keep_open: spawn.keep_open,
+			prompt:    spawn.prompt.map(prompt_code),
 			plugin:    spawn.plugin.as_ref().map(pb::PluginLaunch::from),
 			limits:    spawn.limits.as_ref().map(pb::TabLimits::from),
 		}
@@ -473,6 +485,7 @@ impl TryFrom<pb::Spawn> for Spawn {
 				.map(|theme| Theme::try_from(theme).map(Box::new))
 				.transpose()?,
 			keep_open: pb.keep_open,
+			prompt:    pb.prompt.as_deref().map(prompt_of),
 			plugin:    pb.plugin.map(PluginLaunch::from),
 			limits:    limits_of(pb.limits)?,
 		})

@@ -300,7 +300,7 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 			return;
 		},
 		"mark" => {
-			spindle(ui, el);
+			mark(ui, el);
 			return;
 		},
 		"brain" => {
@@ -337,9 +337,10 @@ fn loop_start(now: f64) -> f64 {
 	(now / SPINDLE_FRAME_MS).floor() * SPINDLE_FRAME_MS
 }
 
-/// Appends the composer's animated Spindle to `el`. The `sf-spindle`
-/// span draws in `currentColor` and pauses under `--sf-spindle: still`.
-pub fn spindle<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> NodeId {
+/// Appends the Spindle mark to `el`: a `span.sf-spindle` drawn by
+/// [`paint_spindle`], its loop starting on the frame grid before now
+/// ([`loop_start`]).
+fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	let mark = ui.create(Tag::Span);
 	ui.add_class(mark, "sf-spindle");
 	ui.set_attr(mark, "aria-hidden", "true");
@@ -348,7 +349,6 @@ pub fn spindle<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> NodeId {
 	ui.append(el, mark);
 	// Its repaint every loop frame records it alone.
 	ui.set_retention(mark, Retention::FRAGMENT);
-	mark
 }
 
 /// A Spindle mark's paint state.

@@ -1,0 +1,4 @@
+# Prompt style catppuccin-latte, in its own shape (prompt shape Auto): Starship's Catppuccin Powerline (Latte palette, for light themes): rounded caps, filled arrows between colored blocks. A failed command's past bar (faded) over the live one; no powerline glyphs.
+ready
+feed "goldens/fixtures/prompt-starship-catppuccin-latte.txt"
+shot prompt-starship-catppuccin-latte

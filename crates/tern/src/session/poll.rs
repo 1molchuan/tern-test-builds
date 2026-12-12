@@ -125,32 +125,14 @@ impl Session {
 						pane.dir.path = path;
 						self.prompts.observe(pane.id, &pane.dir.path, None, false);
 					},
-					ShellEvent::BridgeReady(ready) => {
-						if !ready.cwd.is_empty() {
-							pane.dir.reported = true;
-							pane.dir.path = PathBuf::from(&ready.cwd);
-						}
-						let shell_state = shell_events::shell_state_from_ready(&ready);
+					// A pane running here (a mirror's shell is the daemon's
+					// to observe).
+					ShellEvent::PromptState { state, new_prompt } => {
 						self
 							.prompts
-							.observe(pane.id, &pane.dir.path, Some(shell_state), true);
-						pane.bridge.observe(ready);
-						// A Return sent before this prompt submitted nothing.
-						pane.submit = pane.submit.saturating_sub(1);
-						self.out.completions.push(Completing::Moved(pane.id));
-					},
-					// Every window showing the pane sees the line: only the
-					// one whose Return submitted it answers.
-					ShellEvent::BridgeAccept(line) => {
-						if std::mem::take(&mut pane.submit) > 0 {
-							self.out.asks.push((pane.id, line));
-						}
+							.observe(pane.id, &pane.dir.path, Some(state), new_prompt);
 					},
 					ShellEvent::CommandStarted { cmdline } => {
-						// A question asked before is over with its prompt,
-						// even within this drain ([`crate::view`] ends a
-						// shown Ask on the new generation).
-						self.out.asks.retain(|&(id, _)| id != pane.id);
 						pane.commands.handles.command_started();
 						self.out.completions.push(Completing::Moved(pane.id));
 						self

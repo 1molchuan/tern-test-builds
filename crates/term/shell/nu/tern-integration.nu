@@ -1,364 +1,565 @@
-# Tern's nushell integration: OSC 133/7 marks, and the native prompt (`tbr;`)
-# drawn by Tern around Reedline.
+# The nushell half of the terminal's shell integration.
+#
+# The terminal starts nu with `-e "source <this file>"`, which nu runs once
+# it has read the user's own files (env.nu, config.nu, the autoload
+# directories and, for a login shell, login.nu), just before its first
+# prompt. Everything here is set up then, inside one block: all it leaves
+# behind are the hooks, the prompt closures and the completer below, and
+# `$env.__tern` (a record, which nu never passes to the programs it starts).
+#
+# What is written to the terminal:
+#
+#   OSC 133;A          the prompt is starting
+#   OSC 133;B          the prompt has been printed
+#   OSC 133;C          a command is starting; its output follows, with the
+#                      command line
+#   OSC 133;D;<status> a command finished with <status>
+#   OSC 7              the working directory, as a file:// URL; a drive path is
+#                      file://host/C:/dir
+#   OSC 2              the window title: the directory, or the running command
+#   CSI 5 SP q         the cursor is a bar while the prompt is up
+#   CSI 2 SP q         the cursor is a block while a command runs
+#
+# The marks are part of the prompt nu draws: the start in front of
+# PROMPT_COMMAND, the end after the prompt indicator (whichever of the
+# indicators the edit mode shows), so every redraw marks the prompt again.
+# The prompt variables are the integration's own from the first prompt on;
+# the user's are kept in `$env.__tern.user` and drawn inside the marks, and a
+# prompt set later (by hand, or by an overlay) is taken over at the next
+# prompt. nu's own marks, directory and title (`$env.config.shell_integration`
+# osc133, osc7 and osc9_9, osc2) are turned off where the integration sends
+# them instead: nu's command mark carries no command line.
+#
+# `ssh` (ssh.nu, which carries the terminal's terminfo entry to the host)
+# and the ACP agent CLIs (acp.nu) are files of their own, which the terminal
+# has nu read after this one only when they apply: a nu command can't be
+# defined conditionally.
+#
+# `tern`'s command line completes through the Tern that started the shell,
+# which names itself in TERN_EXE: the integration wraps nu's external
+# completer (`$env.config.completions.external.completer`), handing every
+# other command to the one the user set; and `?` at an empty prompt asks omp
+# through it (a key binding: see below).
+#
+# Needs nushell 0.103 or later.
+#
+# KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
+# no-title and no-cursor. native-prompt=<style> has the prompt drawn by the
+# terminal: see "The native prompt" below.
+#
+# TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
+# first on PATH: they go first now, once the user's files, which may change
+# it, have run. It never reaches the programs nu starts.
+
 do --env {
 	let flags = ($env.KITTY_SHELL_INTEGRATION? | default "" | split row " " | where $it != "")
-	let env_keys = ($env.TERN_PROMPT_ENV? | default "" | split row ":" | where $it =~ '^[A-Za-z_][A-Za-z0-9_]*$')
+	let spawn_columns = ($env.TERN_PROMPT_COLUMNS? | default "")
+	let env_keys = (
+		$env.TERN_PROMPT_ENV? | default "" | split row ":" | where $it =~ '^[A-Za-z_][A-Za-z0-9_]*$'
+	)
+	let control_file = ($env.TERN_PROMPT_FILE? | default "")
 	let path_first = ($env.TERN_PATH_PREPEND? | default "" | split row (char esep) | where $it != "" | uniq)
+	let resume_file = ($env.TERN_RESUME_FILE? | default "")
+	# For this shell only: never for the programs it starts.
 	hide-env -i KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND TERN_RESUME_FILE
-	if ($flags | is-empty) or ("disabled" in $flags) or not $nu.is-interactive { return }
+	if ($flags | is-empty) or ("disabled" in $flags) or not $nu.is-interactive {
+		return
+	}
 
+	# The directories TERN_PATH_PREPEND named, first on PATH in their order
+	# and each once.
 	if ($path_first | is-not-empty) {
-		let path = if ($env.PATH | describe) == "string" { $env.PATH | split row (char esep) } else { $env.PATH }
+		let path = if ($env.PATH | describe) == "string" {
+			$env.PATH | split row (char esep)
+		} else {
+			$env.PATH
+		}
 		$env.PATH = ($path_first | append ($path | where $it not-in $path_first))
 	}
 
 	let marks = "no-prompt-mark" not-in $flags
-	let cwd_on = "no-cwd" not-in $flags
-	let title_on = "no-title" not-in $flags
-	let cursor_on = "no-cursor" not-in $flags
-	let native_on = (
-		("no-bridge" not-in $flags)
-		and (is-terminal --stdin) and (is-terminal --stdout)
-		and (($env.TMUX? | default "") == "")
-		and (($env.STY? | default "") == "")
-		and (($env.ZELLIJ? | default "") == "")
+	let cwd = "no-cwd" not-in $flags
+	let title = "no-title" not-in $flags
+	let cursor = "no-cursor" not-in $flags
+	# `native-prompt=<style>`: the style the pane started with.
+	let spawn_style = (
+		$flags | where $it starts-with "native-prompt=" | each { str substring 14.. } | get 0?
 	)
 	let windows = $nu.os-info.name == "windows"
-	# Tern takes the keys typed until the first prompt and shows its header.
-	# (Through standard error, which nu writes out at once.)
-	if $native_on { print -e -n "\e_tbr;s;nu\e\\" }
 	let host = (try { sys host | get hostname } catch { "" } | default "")
-	let uid = if $windows { null } else { try { ^id -u | str trim | into int } catch { null } }
-	let osc133_user = ($env.config.shell_integration?.osc133? | default false)
+	# The effective uid, which stays for the session.
+	let uid = if $windows {
+		null
+	} else {
+		try { ^id -u | str trim | into int } catch { null }
+	}
 
 	try {
-		if $marks or $native_on { $env.config.shell_integration.osc133 = false }
-		if $cwd_on {
+		if $marks { $env.config.shell_integration.osc133 = false }
+		if $cwd {
 			$env.config.shell_integration.osc7 = false
 			$env.config.shell_integration.osc9_9 = false
 		}
-		if $title_on { $env.config.shell_integration.osc2 = false }
+		if $title { $env.config.shell_integration.osc2 = false }
 	}
 
-	let emit = {|t| print -n $t }
-	let report_cwd = {||
-		if not $cwd_on { return }
-		mut p = $env.PWD
-		if $windows {
-			$p = ($p | str replace -a '\' '/')
-			if not ($p starts-with "/") { $p = "/" + $p }
-		}
-		let url = ($p | url encode | str replace -a "%2D" "-" | str replace -a "%5F" "_" | str replace -a "%7E" "~")
-		do $emit $"\e]7;file://($host)($url)\a"
-	}
-	let set_title = {|t| if $title_on { do $emit $"\e]2;($t | str replace -ar '[\x00-\x1f\x7f]' '')\a" } }
-	let unesc = {|s|
-		if not ($s | str contains '\') { return $s }
-		mut out = ""; mut i = 0; let chars = ($s | split chars); let n = ($chars | length)
-		while $i < $n {
-			let c = ($chars | get $i)
-			if $c == '\' and ($i + 1) < $n {
-				$i = $i + 1
-				let nx = ($chars | get $i)
-				$out = $out + (match $nx { '\' => '\', 'n' => "\n", 'r' => "\r", 't' => "\t", _ => ('\' + $nx) })
-			} else { $out = $out + $c }
-			$i = $i + 1
-		}
-		$out
+	# The marks in the prompt end in ST, which nu's line editor knows takes
+	# no room on the row.
+	let prompt_start = if $marks { "\e]133;A\e\\" } else { "" }
+	let prompt_end = if $marks { "\e]133;B\e\\" } else { "" }
+
+	# What nu draws when a prompt variable is unset.
+	let defaults = {
+		PROMPT_COMMAND: {|| $env.PWD }
+		PROMPT_COMMAND_RIGHT: ""
+		PROMPT_INDICATOR: "> "
+		PROMPT_INDICATOR_VI_INSERT: ": "
+		PROMPT_INDICATOR_VI_NORMAL: "> "
+		PROMPT_MULTILINE_INDICATOR: "::: "
 	}
 
-	# Raw mode wraps the user's prompt in marks. The native prompt is two
-	# rows Reedline knows of: the header's (`tern_header=1`: Tern draws the
-	# header there) and the input row, whose frame Tern paints in the blanks
-	# left for it. Reedline repaints both by row, as a Windows console host
-	# keeps them. Clearing a whole row takes Tern's frame off it, so the
-	# header's row is cleared before A. B ends the prompt's own text: a menu
-	# puts its marker in place of the indicator.
-	let p_start = if $marks { "\e]133;A\e\\" } else { "" }
-	let p_end = if $marks { "\e]133;B\e\\" } else { "" }
-	let line_start = "\e[K\e]133;A;tern_header=1\a\r\n\e[K   \e]133;B\a"
-	let line_end = ""
-	let defaults = { PROMPT_COMMAND: {|| $env.PWD }, PROMPT_COMMAND_RIGHT: "", PROMPT_INDICATOR: "> ",
-		PROMPT_INDICATOR_VI_INSERT: ": ", PROMPT_INDICATOR_VI_NORMAL: "> ", PROMPT_MULTILINE_INDICATOR: "::: " }
-	let user_p = {|name|
-		let u = $env.__tern.user
-		let v = if $name in $u { $u | get $name } else if $name in $defaults { $defaults | get $name } else { "" }
-		match ($v | describe | str replace -r '<.*' '') {
-			"closure" => { do $v | default "" | into string }, "nothing" => "", _ => ($v | into string)
+	# The user's prompt variable `name` (or its transient twin), drawn.
+	let user = {|name|
+		let users = $env.__tern.user
+		let value = if $name in $users { $users | get $name } else { null }
+		let value = if $value != null { $value } else if $name in $defaults { $defaults | get $name } else { "" }
+		match ($value | describe | str replace -r '<.*' '') {
+			"closure" => { do $value | default "" | into string }
+			"nothing" => ""
+			_ => ($value | into string)
 		}
+	}
+
+	# The integration's prompt variables, each drawing the user's within the
+	# marks, or the native prompt: the blank columns Tern draws over, in the
+	# marks, and nothing else.
+	let left = {|name|
+		let columns = $env.__tern.columns
+		if $columns != null {
+			$prompt_start + ("" | fill -w $columns)
+		} else {
+			$prompt_start + (do $user $name)
+		}
+	}
+	let right = {|name|
+		if $env.__tern.columns != null { "" } else { do $user $name }
+	}
+	let indicator = {|name|
+		if $env.__tern.columns != null { $prompt_end } else { (do $user $name) + $prompt_end }
+	}
+	let multiline = {|name|
+		if $env.__tern.columns != null { "" } else { do $user $name }
 	}
 	let ours = {
-		PROMPT_COMMAND: {|| if $env.__tern.native { $line_start } else { $p_start + (do $user_p PROMPT_COMMAND) } }
-		PROMPT_COMMAND_RIGHT: {|| if $env.__tern.native { "" } else { do $user_p PROMPT_COMMAND_RIGHT } }
-		PROMPT_INDICATOR: {|| if $env.__tern.native { $line_end } else { (do $user_p PROMPT_INDICATOR) + $p_end } }
-		PROMPT_INDICATOR_VI_INSERT: {|| if $env.__tern.native { $line_end } else { (do $user_p PROMPT_INDICATOR_VI_INSERT) + $p_end } }
-		PROMPT_INDICATOR_VI_NORMAL: {|| if $env.__tern.native { $line_end } else { (do $user_p PROMPT_INDICATOR_VI_NORMAL) + $p_end } }
-		PROMPT_MULTILINE_INDICATOR: {|| do $user_p PROMPT_MULTILINE_INDICATOR }
+		PROMPT_COMMAND: {|| do $left PROMPT_COMMAND }
+		PROMPT_COMMAND_RIGHT: {|| do $right PROMPT_COMMAND_RIGHT }
+		PROMPT_INDICATOR: {|| do $indicator PROMPT_INDICATOR }
+		PROMPT_INDICATOR_VI_INSERT: {|| do $indicator PROMPT_INDICATOR_VI_INSERT }
+		PROMPT_INDICATOR_VI_NORMAL: {|| do $indicator PROMPT_INDICATOR_VI_NORMAL }
+		PROMPT_MULTILINE_INDICATOR: {|| do $multiline PROMPT_MULTILINE_INDICATOR }
+		TRANSIENT_PROMPT_COMMAND: {|| do $left TRANSIENT_PROMPT_COMMAND }
+		TRANSIENT_PROMPT_COMMAND_RIGHT: {|| do $right TRANSIENT_PROMPT_COMMAND_RIGHT }
+		TRANSIENT_PROMPT_INDICATOR: {|| do $indicator TRANSIENT_PROMPT_INDICATOR }
+		TRANSIENT_PROMPT_INDICATOR_VI_INSERT: {|| do $indicator TRANSIENT_PROMPT_INDICATOR_VI_INSERT }
+		TRANSIENT_PROMPT_INDICATOR_VI_NORMAL: {|| do $indicator TRANSIENT_PROMPT_INDICATOR_VI_NORMAL }
+		TRANSIENT_PROMPT_MULTILINE_INDICATOR: {|| do $multiline TRANSIENT_PROMPT_MULTILINE_INDICATOR }
 	}
-	# A transient prompt (a theme's) would redraw the accepted line with the
-	# user's prompt; the native prompt keeps its own row instead.
-	let transient = {
-		TRANSIENT_PROMPT_COMMAND: {|| $line_start }
-		TRANSIENT_PROMPT_COMMAND_RIGHT: ""
-		TRANSIENT_PROMPT_INDICATOR: {|| $line_end }
-		TRANSIENT_PROMPT_INDICATOR_VI_INSERT: {|| $line_end }
-		TRANSIENT_PROMPT_INDICATOR_VI_NORMAL: {|| $line_end }
-		TRANSIENT_PROMPT_MULTILINE_INDICATOR: {|| do $user_p PROMPT_MULTILINE_INDICATOR }
-	}
-	$env.__tern = { user: {}, user_t: {}, ran: false, native: $native_on, prev_a: "",
-		ahead: "", host: false, status: 0, code: null, overlay: false, unhook: false }
 
+	$env.__tern = {
+		# The user's prompt variables, by name.
+		user: {}
+		# The native prompt's blank columns for this prompt; null: the user's.
+		columns: null
+		# Whether a command line ran since the last prompt.
+		ran: false
+		# What the pager hints replaced: name, whether it was set, its value.
+		hinted: []
+		# One-time file holding OSC 7577 resume argv lines.
+		resume_file: $resume_file
+		# The last command line run, which a question may be about.
+		last: ""
+		# What `?` at an empty prompt runs (below), when Tern's executable is
+		# known.
+		ask: null
+	}
+
+	# Takes the prompt variables: one that isn't the integration's was set
+	# since (at the start, by the user's files) and becomes the user's. A
+	# transient prompt is taken only when the user has one: nu draws the
+	# usual prompt in its place otherwise.
 	let claim = {||
 		for name in ($ours | columns) {
-			let cur = if $name in $env { $env | get $name } else { null }
+			let current = if $name in $env { $env | get $name } else { null }
 			let own = ($ours | get $name)
-			if $cur == $own { continue }
-			$env.__tern.user = ($env.__tern.user | merge {$name: $cur})
-			load-env {$name: $own}
-		}
-		if not $env.__tern.native { return }
-		for name in ($transient | columns | where $it in $env) {
-			let cur = ($env | get $name)
-			let own = ($transient | get $name)
-			if $cur == $own { continue }
-			$env.__tern.user_t = ($env.__tern.user_t | merge {$name: $cur})
+			if $current == $own { continue }
+			if ($name starts-with "TRANSIENT_") and $current == null {
+				if $name in $env.__tern.user {
+					$env.__tern.user = ($env.__tern.user | reject $name)
+				}
+				continue
+			}
+			# `merge`, as `upsert` would call a closure for the value.
+			$env.__tern.user = ($env.__tern.user | merge {$name: $current})
 			load-env {$name: $own}
 		}
 	}
-	if $marks or $native_on { do --env $claim }
-	# The hooks that run one rewritten line (see __tern_submit).
-	let overlay_new = "overlay new __tern_run"
-	let overlay_hide = "overlay hide __tern_run --keep-env [LAST_EXIT_CODE CMD_DURATION_MS]"
-	let external_hook = "def --wrapped run-external [...rest] { __tern_run }"
+	# Without marks or a native prompt the user's prompt stays as it is.
+	let prompts = $marks or $spawn_style != null
+	if $prompts {
+		do --env $claim
+	}
 
-	# The status before a theme's hook changes it, and the command's end
-	# before what the hooks print.
+	# Writes to the terminal.
+	let emit = {|text| print -n $text }
+
+	let report_cwd = {||
+		if not $cwd { return }
+		mut path = $env.PWD
+		if $windows {
+			# C:\dir becomes /C:/dir and \\server\share //server/share.
+			$path = ($path | str replace -a '\' '/')
+			if not ($path starts-with "/") { $path = "/" + $path }
+		}
+		# Percent-encoded, but for what a URL path keeps as it is.
+		let url = ($path | url encode | str replace -a "%2D" "-" | str replace -a "%5F" "_" | str replace -a "%7E" "~")
+		do $emit $"\e]7;file://($host)($url)\a"
+	}
+
+	let set_title = {|text|
+		if $title {
+			do $emit $"\e]2;($text | str replace -ar '[\x00-\x1f\x7f]' '')\a"
+		}
+	}
+
+	# With `TERN_LENSES=1`, the variables that keep command line `line` from
+	# paging or redrawing its progress, as name/value records, so Tern can
+	# show its output natively. Lines with pipes, lists or redirections get
+	# none.
+	let hints = {|line|
+		if ($env.TERN_LENSES? | default "") != "1" or ($line =~ '[|;&<>]') {
+			return []
+		}
+		mut w = ($line | split row " " | where $it != "")
+		let wrappers = [sudo env time command nice nohup]
+		while ($w | is-not-empty) and (($w.0 in $wrappers) or ($w.0 =~ '^[A-Za-z_][A-Za-z0-9_]*=')) {
+			let first = $w.0
+			$w = ($w | skip 1)
+			if $first in $wrappers {
+				while ($w | is-not-empty) and ($w.0 starts-with "-") { $w = ($w | skip 1) }
+			}
+		}
+		if ($w | is-empty) { return [] }
+		let prog = ($w.0 | split row "/" | last)
+		$w = ($w | skip 1)
+		match $prog {
+			"git" => {
+				while ($w | is-not-empty) and ($w.0 starts-with "-") {
+					# `git -p log` asks for the pager: leave it be.
+					if $w.0 in [-p --paginate] { return [] }
+					if $w.0 in [-C -c] { $w = ($w | skip 1) }
+					$w = ($w | skip 1)
+				}
+				let verb = ($w | get 0? | default "")
+				if $verb == "diff" {
+					# An external diff tool (`GIT_EXTERNAL_DIFF` or
+					# `diff.external`, as difftastic is set up) prints what no
+					# lens reads: git's pager stays.
+					if "--no-ext-diff" not-in $w {
+						if ($env.GIT_EXTERNAL_DIFF? | default "" | is-not-empty) { return [] }
+						let external = (try { ^git config --get diff.external | complete | get stdout } catch { "" })
+						if ($external | str trim | is-not-empty) { return [] }
+					}
+					[{name: GIT_PAGER, value: cat}]
+				} else if $verb in [log show branch tag stash reflog blame shortlog grep ls-files ls-tree] {
+					[{name: GIT_PAGER, value: cat}]
+				} else {
+					[]
+				}
+			}
+			"docker" => {
+				let first = ($w | get 0? | default "")
+				let second = ($w | get 1? | default "")
+				if $first == "build" or ($first in [compose buildx] and $second == "build") {
+					[{name: BUILDKIT_PROGRESS, value: plain}]
+				} else {
+					[]
+				}
+			}
+			"gh" => [{name: GH_PAGER, value: cat}]
+			"man" => [{name: MANPAGER, value: cat}]
+			"systemctl" | "journalctl" => [{name: SYSTEMD_PAGER, value: cat}]
+			"aws" => [{name: AWS_PAGER, value: ""}]
+			"bat" => [{name: BAT_PAGING, value: never}]
+			"psql" => [{name: PSQL_PAGER, value: cat}]
+			"ls" => [{name: CLICOLOR, value: "1"}]
+			_ => []
+		}
+	}
+
+	# Puts back what the pager hints replaced.
+	let unhint = {||
+		for hint in ($env.__tern.hinted | reverse) {
+			if $hint.set {
+				load-env {$hint.name: $hint.value}
+			} else {
+				hide-env -i $hint.name
+			}
+		}
+		$env.__tern.hinted = []
+	}
+
+	# The native prompt.
+	#
+	# The style can change while nu runs (a pick in Tern's settings, or a
+	# preview while one is hovered): TERN_PROMPT_FILE holds one line
+	# `<style>\t<columns>`, read at every prompt; without it the spawn's
+	# style and columns stay. A preset style has the native prompt; the
+	# `imported` style (the user's own powerlevel10k configuration, which
+	# only zsh draws) has the user's own prompt, marked as the plain
+	# integration marks it.
+	#
+	# Before each prompt is drawn, nu writes the shell state (stencil-term's
+	# `ShellState`) to the terminal:
+	#
+	#   ESC _ npp;s;<json> ESC \
+	#
+	#   {"status":1,"duration_ms":2300,"jobs":1,"uid":501,
+	#    "env":{"HOME":"/Users/can","PATH":"…"}}
+	#
+	# `duration_ms` only when a command line ran since the previous prompt,
+	# `env` the TERN_PROMPT_ENV variables that are set (a list joined as nu
+	# passes it on: by the path separator). The prompt nu draws is the start
+	# mark, the columns blank, the end mark: no right prompt, no indicator,
+	# no continuation indicator. The state is not part of the prompt, so a
+	# redraw doesn't resend it.
+	let native_style = {||
+		mut spec = [$spawn_style $spawn_columns]
+		if ($control_file | is-not-empty) {
+			let line = (try { open --raw $control_file | lines | get 0? } catch { null })
+			if $line != null {
+				let fields = ($line | split row "\t")
+				if ($fields | length) >= 2 and ($fields.0 | is-not-empty) and ($fields.1 | is-not-empty) {
+					$spec = ($fields | first 2)
+				}
+			}
+		}
+		if $spec.0 == "imported" or not ($spec.1 =~ '^[0-9]+$') {
+			null
+		} else {
+			$spec.1 | into int
+		}
+	}
+
+	let state = {|ran|
+		mut state = {status: ($env.LAST_EXIT_CODE? | default 0)}
+		if $ran {
+			let duration = ($env.CMD_DURATION_MS? | default "")
+			if ($duration | into string) =~ '^[0-9]+$' {
+				$state.duration_ms = ($duration | into int)
+			}
+		}
+		$state.jobs = (try { job list | length } catch { 0 })
+		if $uid != null { $state.uid = $uid }
+		mut vars = {}
+		for key in ($env_keys | where $it in $env) {
+			let value = ($env | get $key)
+			let text = match ($value | describe | str replace -r '<.*' '') {
+				"list" => (try { $value | each { into string } | str join (char esep) } catch { null })
+				"string" => $value
+				_ => (try { $value | into string } catch { null })
+			}
+			if $text != null { $vars = ($vars | insert $key $text) }
+		}
+		$state.env = $vars
+		$state | to json -r
+	}
+
+	# First of the prompt hooks: the command that ran is done, before
+	# anything the user's hooks print.
 	let finished = {||
-		if $env.__tern.host { return }
-		if $env.__tern.native {
-			if not $env.__tern.ran { return }
-			$env.__tern.status = ($env.LAST_EXIT_CODE? | default 0)
-			do $emit $"\e]133;D;($env.__tern.status)\a"
-		} else if $env.__tern.ran and $marks {
+		do --env $unhint
+		if $env.__tern.ran and $marks {
 			do $emit $"\e]133;D;($env.LAST_EXIT_CODE? | default 0)\a"
 		}
 	}
+
+	# Last of the prompt hooks: what the user's hooks changed is in.
 	let prompt = {||
-		# Reedline returns to the prompt after each host command (Enter, a
-		# frame); that is the same prompt, not another ready shell.
-		if $env.__tern.host { $env.__tern.host = false; return }
-		if $env.__tern.unhook {
-			$env.__tern.unhook = false
-			$env.config.hooks.pre_prompt = ($env.config.hooks.pre_prompt | where {|h| $h != $overlay_hide })
+		let rf = ($env.__tern.resume_file? | default "")
+		if ($rf | is-not-empty) {
+			$env.__tern.resume_file = ""
+			if ($rf | path exists) {
+				let raw = (try { open --raw $rf | decode utf-8 } catch { "" })
+				try { rm -f $rf }
+				if ($raw | is-not-empty) {
+					let trimmed = if ($raw | str ends-with "\n") { $raw | str substring 0..-2 } else { $raw }
+					let args = ($trimmed | split row "\n")
+					if ($args | is-not-empty) {
+						let prog = ($args | first)
+						let rest = ($args | skip 1)
+						let line = ($args | each { to text } | str join " ")
+						if $marks {
+							do $emit $"\e]133;C;cmdline_url=($line | url encode --all)\a"
+						}
+						do $set_title $line
+						if $cursor { do $emit "\e[2 q" }
+						try { ^($prog) ...($rest) }
+						let code = ($env.LAST_EXIT_CODE? | default 0)
+						if $marks {
+							do $emit $"\e]133;D;($code)\a"
+						}
+					}
+				}
+			}
 		}
-		let ran = $env.__tern.ran; $env.__tern.ran = false
-		if $marks or $env.__tern.native { do --env $claim }
-		do $report_cwd; do $set_title $env.PWD
-		if $cursor_on { do $emit "\e[5 q" }
-		if not $env.__tern.native { return }
-		mut ev = {}
-		for k in ($env_keys | where $it in $env) {
-			let v = ($env | get $k)
-			let txt = if ($v | describe | str starts-with "list") { $v | each { into string } | str join (char esep) } else { $v | into string }
-			$ev = ($ev | insert $k $txt)
+		let ran = $env.__tern.ran
+		$env.__tern.ran = false
+		if $prompts {
+			do --env $claim
 		}
-		let am = (scope aliases | reduce -f {} {|r, acc| $acc | insert $r.name $r.expansion })
-		let aj = ($am | to json -r)
-		let dur = if $ran { try { $env.CMD_DURATION_MS | into int } catch { 0 } } else { 0 }
-		mut msg = { v: 2, shell: "nu", cwd: $env.PWD, status: $env.__tern.status, pipestatus: [],
-			duration_ms: $dur, jobs: (try { job list | length } catch { 0 }), env: $ev }
-		if $uid != null { $msg = ($msg | insert uid $uid) }
-		if $aj != $env.__tern.prev_a { $msg = ($msg | insert aliases $am); $env.__tern.prev_a = $aj }
-		do $emit $"\e_tbr;r;($msg | to json -r)\e\\"
-		# Keys typed while Tern answered the last line: a line with its Enter
-		# runs as if typed now, the rest stays for the next prompt.
-		if $env.__tern.ahead != "" {
-			let lines = ($env.__tern.ahead | split row "\r")
-			$env.__tern.ahead = ($lines | skip 1 | str join "\r")
-			commandline edit --replace ($lines | first)
-			if ($lines | length) > 1 { do --env $env.__tern_submit ($lines | first) }
+		$env.__tern.columns = if $spawn_style != null { do $native_style } else { null }
+		if $spawn_style != null {
+			do $emit $"\e_npp;s;(do $state $ran)\e\\"
 		}
+		do $report_cwd
+		do $set_title $env.PWD
+		if $cursor { do $emit "\e[5 q" }
 	}
-	# Ctrl+C while Tern's code runs (waiting for an answer) stops it with an
-	# error showing that code: not the user's error, so it shows nothing.
-	let accept_cmd = 'try { do --env $env.__tern_accept } catch {|e| do $env.__tern_failed $e }'
-	let frame_cmd = 'try { do --env $env.__tern_frame } catch {|e| do $env.__tern_failed $e }'
-	$env.__tern_failed = {|e| if $e.msg != "Operation interrupted" { print -e $e.rendered } }
+
+	# The command a `?` runs at an empty prompt (below). nu runs the hooks
+	# around it as around a command line: it is not one.
+	let ask_command = "do $env.__tern.ask"
+
+	# Last of the hooks before a command line runs, right before its output.
 	let execute = {||
 		let line = (commandline)
-		if $line == $accept_cmd or $line == $frame_cmd { return }
-		# The host commands before this line reset the last status.
-		if $env.__tern.code != null { $env.LAST_EXIT_CODE = $env.__tern.code; $env.__tern.code = null }
-		if $env.__tern.overlay {
-			# This line's hooks define the rewrite; the next prompt drops it
-			# first thing, keeping the status the line leaves.
-			$env.__tern.overlay = false
-			$env.__tern.unhook = true
-			$env.config.hooks.pre_execution = ($env.config.hooks.pre_execution | where {|h|
-				not ($h | describe | str starts-with "string") or not (($h starts-with $overlay_new) or $h == $external_hook)
-			})
-			$env.config.hooks.pre_prompt = ($env.config.hooks.pre_prompt | prepend $overlay_hide)
-		}
-		if ($line | str trim | is-empty) { return }
+		if ($line | str trim | is-empty) or $line == $ask_command { return }
 		$env.__tern.ran = true
-		let mark = $marks or $env.__tern.native
-		if $cursor_on { do $emit "\e[2 q" }
-		# Each UTF-8 byte can occupy three URL bytes. Keep OSC below 256 KiB.
-		if ($line | str length --utf-8-bytes) > 80000 {
-			if $mark { do $emit "\e]133;C\a" }
-		} else {
-			do $set_title $line
-			if $mark { do $emit $"\e]133;C;cmdline_url=($line | url encode --all)\a" }
+		$env.__tern.last = $line
+		if $marks {
+			do $emit $"\e]133;C;cmdline_url=($line | url encode --all)\a"
 		}
+		mut hinted = []
+		for hint in (do $hints $line) {
+			let set = $hint.name in $env
+			let value = if $set { $env | get $hint.name } else { null }
+			$hinted = ($hinted | append {name: $hint.name, set: $set, value: $value})
+			load-env {$hint.name: $hint.value}
+		}
+		$env.__tern.hinted = $hinted
+		do $set_title $line
+		if $cursor { do $emit "\e[2 q" }
 	}
-	$env.config.hooks.pre_prompt = ($env.config.hooks.pre_prompt? | default [] | prepend $finished | append $prompt)
+
+	$env.config.hooks.pre_prompt = (
+		$env.config.hooks.pre_prompt? | default [] | prepend $finished | append $prompt
+	)
 	$env.config.hooks.pre_execution = ($env.config.hooks.pre_execution? | default [] | append $execute)
 
-	if not $native_on { return }
-
-	# Asks Tern how to run `line`: the answer frame (R: run, L: keep editing),
-	# and the keys typed before it came. `term query` reads it raw, without
-	# echo, up to its end (Ctrl+C gives up waiting), but first drops the events
-	# Reedline read past the Enter; those are taken (as text) beforehand. A
-	# frame ends with LF, or with RS CR behind Windows' console host, which
-	# turns an LF into a key that reads as no text (a CR alone could be an
-	# Enter typed ahead).
-	let frame_end = if $windows { "\u{1e}\r" } else { "\n" }
-	# A Windows console holds keys it reports no event for (Shift going down
-	# for a capital) between those typed ahead: waiting a moment for the
-	# next one keeps them from `term query`, which drops what is left.
-	let drain_wait = if $windows { 10ms } else { 0sec }
-	let ask = {|line|
-		let req = $"\e_tbr;x;({line: $line} | to json -r)\e\\"
-		# The screen takes APC strings up to 256 KiB: a longer request would
-		# never be answered, so that line runs as typed.
-		if ($req | str length --utf-8-bytes) > 262000 { return { kind: "", ahead: "" } }
-		mut keys = ""
-		loop {
-			let e = (try { input listen --types [key] --timeout $drain_wait } catch { null })
-			if $e == null { break }
-			let ctrl = ($e.modifiers | any {|m| $m =~ 'control' })
-			if $ctrl and $e.key_type == "char" and $e.code in ["6" "^"] { $keys += "\u{1e}"; continue }
-			if $ctrl and $e.key_type == "char" and $e.code == "j" { $keys += "\n"; continue }
-			if ($e.modifiers | any {|m| $m !~ 'shift' }) { continue }
-			$keys += if $e.key_type == "char" { $e.code } else { match $e.code { "enter" => "\r", "tab" => "\t", _ => "" } }
-		}
-		# Frames read before the request went out answer none: forged. An LF
-		# outside one is an Enter the terminal turned into one (ICRNL, while
-		# a command ran).
-		$keys = ($keys | str replace -ar "\u{1e}[^\n]*\n?" "" | str replace -a "\n" "\r")
-		# Only a whole frame answering this very line counts: one that
-		# program output forged (for another line, or cut short by the real
-		# one) is passed over, and the wait goes on.
-		mut query = $req
-		loop {
-			let got = (try { term query $query --terminator $frame_end | decode utf-8 } catch { null })
-			if $got == null { return null }
-			$query = ""
-			let parts = ($got | str trim -r -c "\r" | split row "\u{1e}")
-			let typed = ($parts | first)
-			$keys += if ($typed | str contains "\e") { "" } else { $typed | str replace -ar '[\x00-\x08\x0a-\x0c\x0e-\x1f\x7f]' '' }
-			# An LF ended this read outside a frame: an Enter typed ahead.
-			if ($parts | length) < 2 { $keys += "\r"; continue }
-			let f = ($parts | last | split row "\t")
-			let n = ($f | length)
-			if ($f | first) == "R" and $n == 4 and (do $unesc ($f | get 2)) == $line {
-				return { kind: "R", flags: ($f | get 1), exec: (do $unesc ($f | get 3)), ahead: $keys }
-			}
-			if ($f | first) == "L" and $n == 2 {
-				let keep = (do $unesc ($f | get 1))
-				if $keep == "" or $keep == $line { return { kind: "L", exec: $keep, ahead: $keys } }
-			}
-		}
-	}
-	# Enter: what was typed goes to history and the title; Tern may run it
-	# rewritten (agents as chats, lenses, ssh), or take a `?` question. Blank
-	# and unfinished lines take Reedline's own path. Tern's rewrites call
-	# externals with `^`, which aliases never reach, so flag `a` needs nothing.
-	let hold_code = {||
-		if $env.__tern.code == null { $env.__tern.code = ($env.LAST_EXIT_CODE? | default 0) }
-	}
-	$env.__tern_accept = {||
-		# A frame that ended with CR (on Windows) reaches Enter.
-		if (commandline | str contains "\u{1e}") { do --env $env.__tern_frame; return }
-		do --env $hold_code
-		$env.__tern.host = true
-		do --env $env.__tern_submit (commandline)
-	}
-	# Runs `line`, the editor's buffer, as Tern answers (from Enter, or for
-	# a line typed ahead with its Enter).
-	$env.__tern_submit = {|line|
-		if not $env.__tern.native or ($line | str trim | is-empty) {
-			commandline edit --replace --accept $line
-			return
-		}
-		let err = (try { ast --json $line | get error | from json } catch { null })
-		if ($err | describe | str starts-with "record") and (($err | columns | first) in [UnexpectedEof Unclosed]) {
-			commandline edit --insert "\n"
-			return
-		}
-		let a = (do $ask $line)
-		if $a == null { return }
-		# Keys typed ahead before this line's run come before the new ones.
-		let ahead = $env.__tern.ahead + $a.ahead
-		$env.__tern.ahead = ""
-		if $a.kind == "L" {
-			commandline edit --replace ($a.exec + ($ahead | split row "\r" | first))
-			return
-		}
-		$env.__tern.ahead = $ahead
-		if $a.kind != "R" or $a.exec == $line {
-			commandline edit --replace --accept $line
-			return
-		}
-		# Reedline keeps the line it accepts, so it accepts the typed one:
-		# for that line only (in an overlay of its own, shadowing nothing for
-		# good), its command word is an alias of Tern's command, or, for an
-		# external named otherwise (`^claude`, a path, a quoted name), every
-		# external call is. The blank lines keep the hook's own lines out of
-		# the context an error in Tern's command shows.
-		let words = ($line | str trim | split row -r '\s+' | skip while {|w| $w =~ '^[A-Za-z_][A-Za-z0-9_]*=' })
-		let word = if ($words | is-empty) { "" } else { $words | first }
-		let run = $"($overlay_new)\ndef --wrapped __tern_run [...rest] {\n\n\n($a.exec)\n\n\n}"
-		let hooks = if $word =~ '^[A-Za-z_][A-Za-z0-9_-]*$' {
-			[$"($run)\nalias ($word) = __tern_run"]
+	# `tern`'s command line, completed by the Tern that started this shell:
+	# `$TERN_EXE __complete WORD…` (protocol: crates/tern/src/completion.rs).
+	# Any other command line completes as before: through the user's
+	# external completer when there is one, as nu's file names otherwise
+	# (`null`). So do a `tern` word that takes a file or a directory and has
+	# no other candidates, and the words that start a command line of their
+	# own (`tern ssh …`).
+	#
+	# nu 0.116 hands a completer the inputs its parameters name (`token`,
+	# `place`, `buffer`; `place.command` is the old positional word list),
+	# and the user's is called with those it names; an older nu hands it the
+	# words.
+	let tern_exe = ($env.TERN_EXE? | default "")
+	if ($tern_exe | is-not-empty) {
+		let previous = ($env.config.completions?.external?.completer?)
+		let named = (
+			scope commands | where name == "commandline complete"
+			| get 0?.signatures? | default {} | values | flatten
+			| any {|p| $p.parameter_name? == "input" }
+		)
+		let wants = if $previous == null {
+			[]
 		} else {
-			[$run $external_hook]
+			view source $previous | parse -r '^\{\s*\|(?<p>[^|]*)\|' | get 0?.p? | default ""
+			| str replace -ar ':\s*[^,\s]+' '' | split row -r '[,\s]+' | where $it != ""
 		}
-		$env.config.hooks.pre_execution = ($env.config.hooks.pre_execution | append $hooks)
-		$env.__tern.overlay = true
-		commandline edit --replace --accept $line
+		let others = {|inputs|
+			if $previous == null { return null }
+			if not $named { return (do $previous $inputs.place.command) }
+			let args = ($wants | each {|name|
+				match $name {
+					"token" => $inputs.token
+					"place" => $inputs.place
+					"buffer" => $inputs.buffer
+					_ => $inputs.place.command
+				}
+			})
+			do $previous ...$args
+		}
+		let complete = {|inputs|
+			let spans = $inputs.place.command
+			if ($spans | is-empty) or ($spans.0 | path basename) != "tern" {
+				return (do $others $inputs)
+			}
+			let words = ($spans | skip 1)
+			let current = ($words | last)
+			let records = (try { ^$tern_exe __complete ...$words | complete | get stdout | lines } catch { [] })
+			mut found = []
+			for rec in $records {
+				if ($rec starts-with ":line ") {
+					# Word N of those given starts a command line of its own.
+					let at = ($rec | str substring 6.. | into int) + 1
+					return (do $others ($inputs | upsert place.command ($spans | skip $at)))
+				}
+				let parts = ($rec | split row "\t")
+				if ($parts | length) == 3 and ($parts.1 starts-with $current) {
+					$found = ($found | append {value: $parts.1, description: $parts.2})
+				}
+			}
+			if ($found | is-empty) { null } else { $found }
+		}
+		$env.config.completions.external.completer = if $named {
+			{|token, place, buffer| do $complete {token: $token, place: $place, buffer: $buffer} }
+		} else {
+			{|spans| do $complete {token: null, place: {command: $spans}, buffer: null} }
+		}
+
+		# `?` at an empty prompt asks omp (`tern ask`, see crates/tern/src/ask.rs),
+		# which asks for the question in the pane; anywhere else it is typed. The
+		# exchange is output under the prompt, between the marks of a command's
+		# start and end, and a command the user takes from the answer becomes
+		# the line of the prompt nu draws after it. omp hears the last command
+		# and the status it left. nu checks Enter's line for unclosed quotes
+		# before any hook sees it, so a `?` typed ahead of a question (`? what's
+		# this`) could not reach one.
+		$env.__tern.ask = {||
+			if not ((commandline) | str trim | is-empty) {
+				commandline edit --insert "?"
+				return
+			}
+			let status = ($env.LAST_EXIT_CODE? | default 0)
+			let out = (mktemp -t tern-ask.XXXXXX)
+			mut args = [ask --shell nushell --status $status --out $out]
+			if ($env.__tern.last | is-not-empty) { $args = ($args | append [--last $env.__tern.last]) }
+			if $marks { do $emit "\e]133;C;cmdline_url=%3F\a" }
+			try { ^$tern_exe ...$args -- "" } catch { }
+			let code = ($env.LAST_EXIT_CODE? | default 0)
+			if $marks { do $emit $"\e]133;D;($code)\a" }
+			let taken = (try { open --raw $out | decode utf-8 } catch { "" })
+			rm -f $out
+			commandline edit --replace $taken
+		}
+		let keys = ($env.config.keybindings? | default [])
+		if not ($keys | any {|key| ($key.keycode? | default "") == "char_?" }) {
+			# Shifted where the keyboard protocol reports Shift.
+			$env.config.keybindings = ($keys | append ([none shift] | each {|modifier|
+				{
+					name: tern_ask
+					modifier: $modifier
+					keycode: "char_?"
+					mode: [emacs vi_insert]
+					event: {send: executehostcommand, cmd: $ask_command}
+				}
+			}))
+		}
 	}
-	# Tern's frames reach the editor as keys after RS (inserted as text up to
-	# the LF): leaving the native prompt, or an answer that came after
-	# Ctrl+C stopped the wait. A bare Ctrl+J stays Enter.
-	let leave = {||
-		$env.__tern.native = false
-		do $emit "\e_tbr;q\e\\"
-		$env.config.keybindings = ($env.config.keybindings | where name not-in [__tern_enter __tern_rs __tern_lf])
-		if not $marks { $env.config.shell_integration.osc133 = $osc133_user }
-		load-env $env.__tern.user_t
-		$env.__tern.user_t = {}
-		do $report_cwd; do $set_title $env.PWD
-		if $cursor_on { do $emit "\e[5 q" }
-	}
-	$env.__tern_frame = {||
-		let l = (commandline | str trim -r -c "\u{1e}")
-		if not ($l | str contains "\u{1e}") { do --env $env.__tern_accept; return }
-		do --env $hold_code
-		$env.__tern.host = true
-		let parts = ($l | split row "\u{1e}")
-		commandline edit --replace ($parts | drop 1 | str join "\u{1e}")
-		if ($parts | last) == "E" and $env.__tern.native { do --env $leave }
-	}
-	let modes = [emacs vi_insert vi_normal]
-	$env.config.keybindings = ($env.config.keybindings? | default [] | append [
-		{ name: __tern_enter, modifier: none, keycode: enter, mode: $modes,
-			event: { until: [{ send: menuaccept } { send: executehostcommand, cmd: $accept_cmd }] } }
-		# RS: Ctrl+^ on a terminal, Ctrl+Shift+6 from a Windows console.
-		{ name: __tern_rs, modifier: (if $windows { "control_shift" } else { "control" }), keycode: char_6,
-			mode: $modes, event: { edit: insertchar, value: "\u{1e}" } }
-		{ name: __tern_lf, modifier: control, keycode: char_j, mode: $modes,
-			event: { send: executehostcommand, cmd: $frame_cmd } }
-	])
 }

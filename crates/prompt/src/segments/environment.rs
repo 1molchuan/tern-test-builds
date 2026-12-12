@@ -11,8 +11,9 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_term::prompt_bar::model::Generic;
 
-use crate::{Cx, Family, Out, Segment, Watch, model::Generic};
+use crate::{Cx, Family, Out, Segment, Watch};
 
 /// p10k's default foreground on the dark color scheme (zsh's `_npp_color1`).
 const COLOR1: &str = "0";

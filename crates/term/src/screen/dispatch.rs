@@ -94,39 +94,25 @@ impl Handler for Screen {
 		self.dcs_dispatch(data);
 	}
 
-	/// TSP messages (`tsp;`) go to the surfaces, shell-bridge messages
-	/// (`tbr;`) to the native prompt,
-	/// [`Event::BridgeReady`](crate::Event::BridgeReady)
-	/// and [`Event::BridgeAccept`](crate::Event::BridgeAccept), completion
-	/// requests (`cmp;`) to the host as
+	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
+	/// prompt's rows, completion requests (`cmp;`) to the host as
 	/// [`Event::Completion`](crate::Event::Completion) (their ends as
 	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded), what a
 	/// filter found as
 	/// [`Event::CompletionFound`](crate::Event::CompletionFound)), references
 	/// to relayed images (`tern;img;`) to the images, the rest to the
-	/// graphics protocol.
+	/// graphics protocol. Anything but a prompt bar ends a lens capture
+	/// first.
 	fn apc(&mut self, data: &[u8]) -> Chunk {
 		self.reach();
-		if self.shell.lens.is_some() {
+		let bar = data.strip_prefix(crate::prompt_bar::PREFIX);
+		if self.shell.lens.is_some() && bar.is_none() {
 			self.lens_abort();
 		}
 		if let Some(inner) = data.strip_prefix(crate::surface::wire::PREFIX) {
 			self.surface_apc(inner);
-		} else if let Some(inner) = data.strip_prefix(crate::bridge::APC_PREFIX) {
-			if !self.alt_screen()
-				&& let Some(msg) = crate::bridge::parse_apc(inner)
-			{
-				match msg {
-					crate::bridge::BridgeMessage::Starting(shell) => self.shell_starting(shell),
-					crate::bridge::BridgeMessage::Ready(ready) => {
-						self.take_bridge_report(&ready);
-						self.events.push(crate::Event::BridgeReady(ready));
-					},
-					crate::bridge::BridgeMessage::Legacy(shell) => self.bridge_legacy(shell),
-					crate::bridge::BridgeMessage::Accept(accept) => self.bridge_accept(accept.line),
-					crate::bridge::BridgeMessage::Quit => self.bridge_quit(),
-				}
-			}
+		} else if let Some(inner) = bar {
+			self.prompt_bar_apc(inner);
 		} else if let Some(inner) = data.strip_prefix(crate::completion::PREFIX) {
 			if let Some(request) = crate::completion::Request::parse_message(inner) {
 				self.events.push(crate::Event::Completion(request));

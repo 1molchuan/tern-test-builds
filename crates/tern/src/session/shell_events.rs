@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use stencil_term::{
-	BridgeReady, Event, Notification, PermissionRequest, ReadRequest, SurfaceId, TransferRequest,
+	Event, Notification, PermissionRequest, ReadRequest, ShellState, SurfaceId, TransferRequest,
 	resume::Report as ResumeReport, status::Update,
 };
 
@@ -150,11 +150,13 @@ pub enum ShellEvent {
 		/// Remote host named by the `file://` URL, if any.
 		host: Option<String>,
 	},
-	/// Shell bridge prompt-ready state (`tbr;r;<json>`).
-	BridgeReady(BridgeReady),
-	/// The shell's editor accepted this line; stencil-term already answered
-	/// it. A `?` line opens Tern's Ask.
-	BridgeAccept(String),
+	/// Native shell prompt state report.
+	PromptState {
+		/// Reported prompt state.
+		state:      ShellState,
+		/// Whether this report starts a new prompt.
+		new_prompt: bool,
+	},
 	/// Terminal bell (BEL).
 	Bell,
 	/// Program status update (OSC 7501 / legacy progress).
@@ -175,20 +177,6 @@ pub enum ShellEvent {
 	TransferRequest(TransferRequest),
 	/// Window-only or unclassified terminal event.
 	Other(Event),
-}
-
-/// Converts a shell-bridge [`BridgeReady`] payload into a
-/// [`stencil_prompt::ShellState`] for the prompt segment engine.
-pub fn shell_state_from_ready(ready: &BridgeReady) -> stencil_prompt::ShellState {
-	stencil_prompt::ShellState {
-		status:      ready.status,
-		pipestatus:  ready.pipestatus.clone(),
-		duration_ms: (ready.duration_ms > 0).then_some(ready.duration_ms),
-		jobs:        ready.jobs,
-		vi:          String::new(),
-		uid:         ready.uid,
-		env:         ready.env.clone(),
-	}
 }
 
 /// Classifies an OSC 1337 user variable into a [`HandleVar`] if it names a
@@ -217,8 +205,7 @@ pub fn classify_event(event: Event) -> ShellEvent {
 		},
 		Event::TitleChanged { title, .. } => ShellEvent::TitleChanged { title },
 		Event::CwdChanged { path, host } => ShellEvent::CwdChanged { path, host },
-		Event::BridgeReady(ready) => ShellEvent::BridgeReady(ready),
-		Event::BridgeAccept(line) => ShellEvent::BridgeAccept(line),
+		Event::PromptState { state, new_prompt } => ShellEvent::PromptState { state, new_prompt },
 		Event::Bell => ShellEvent::Bell,
 		Event::Status(update) => ShellEvent::Status(update),
 		Event::Resume(report) => ShellEvent::Resume(report),
@@ -342,23 +329,9 @@ mod tests {
 				host: Some(String::from("devbox")),
 			}
 		);
-		let ready = BridgeReady {
-			v:           stencil_term::bridge::PROTOCOL_VERSION,
-			shell:       String::from("zsh"),
-			cwd:         String::from("/tmp"),
-			status:      0,
-			pipestatus:  Vec::new(),
-			duration_ms: 0,
-			jobs:        0,
-			uid:         None,
-			env:         std::collections::BTreeMap::new(),
-			aliases:     None,
-			wrappers:    None,
-		};
-		assert_eq!(classify_event(Event::BridgeReady(ready.clone())), ShellEvent::BridgeReady(ready));
 		assert_eq!(
-			classify_event(Event::BridgeAccept(String::from("? why"))),
-			ShellEvent::BridgeAccept(String::from("? why"))
+			classify_event(Event::PromptState { state: ShellState::default(), new_prompt: true }),
+			ShellEvent::PromptState { state: ShellState::default(), new_prompt: true }
 		);
 		assert_eq!(classify_event(Event::Bell), ShellEvent::Bell);
 		let status = Update { record: None, entered: true };

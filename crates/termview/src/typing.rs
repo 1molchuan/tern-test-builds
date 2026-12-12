@@ -8,9 +8,8 @@
 //! It goes to the program as it would have, keys encoded as the program
 //! reads them by then, once the host lets each go ([`release_ready`]), or
 //! all of it ahead of input that would overtake it ([`release_held`]: a
-//! paste, the keys a terminal turns into signals). Ctrl+C and Ctrl+D
-//! discard it instead and go on themselves, as at a prompt: the line they
-//! interrupt or end is the one held.
+//! paste, the keys a terminal turns into signals). Ctrl+C discards it
+//! instead, as at a prompt.
 
 use std::mem;
 
@@ -189,21 +188,17 @@ fn signals(key: TermKey, mods: Mods) -> bool {
 
 /// Takes `input` (a key's US key `base`) for grid `id`'s program before it
 /// goes: holds it while the grid holds anything (so it never overtakes what
-/// waits) or the host holds it ([`TermHost::grid_holds`]). Ctrl+C and
-/// Ctrl+D discard held typing and go on (the line they would interrupt or
-/// end is the one held). A paste and the other keys that signal go on,
-/// after what was held ([`release_held`]). True when it does not go on now.
+/// waits) or the host holds it ([`TermHost::grid_holds`]); Ctrl+C over held
+/// typing discards it. A paste and the other keys that signal go on, after
+/// what was held ([`release_held`]). True when it does not go on now.
 fn hold<A: TermHost>(app: &mut A, id: u64, input: Sending<'_>, base: Option<char>) -> bool {
 	let holding = app.grid(id).is_some_and(|g| g.grid.holds());
 	match input {
-		Sending::Key(TermKey::Char('c' | 'd'), Mods::CTRL) => {
-			if holding {
-				if let Some(GridMut { grid, .. }) = app.grid(id) {
-					grid.typing.held.clear();
-				}
-				show_held(app, id);
+		Sending::Key(TermKey::Char('c'), Mods::CTRL) if holding => {
+			if let Some(GridMut { grid, .. }) = app.grid(id) {
+				grid.typing.held.clear();
 			}
-			return false;
+			return true;
 		},
 		Sending::Key(key, mods) if signals(key, mods) => {
 			release_held(app, id);

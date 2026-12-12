@@ -11,10 +11,10 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_term::ShellState;
 
 use crate::{
 	Host,
-	model::ShellState,
 	run::{self, Ran},
 };
 

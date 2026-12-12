@@ -2542,11 +2542,13 @@ impl Session {
 				},
 				Update::Effects(json) => self.hear_effects(&json),
 				Update::Widgets(json) => self.hear_widgets(host, &json),
+				// A pane whose screen has not come yet takes it with its
+				// screen.
 				Update::Prompt { pane } => {
-					if let Some(p) = self.pane_mut(tag(pane))
-						&& let Some(values) = daemon.take_prompt(pane)
+					if let Some(term) = self.pane_mut(tag(pane)).and_then(|p| p.term.as_mut())
+						&& let Some(news) = daemon.take_prompt(pane)
 					{
-						p.prompt_values = Some(values);
+						news.apply(term.screen_mut());
 					}
 				},
 				#[cfg(native)]
@@ -3316,7 +3318,6 @@ fn seed(pane: &mut Pane) {
 		pane.signals.progress = screen.progress();
 		pane.commands.reports |= pane.signals.progress.is_some() || !screen.status().is_empty();
 	}
-	pane.seed_bridge();
 }
 
 /// Redials this machine's daemon on a worker, from [`REDIAL_FIRST`] apart

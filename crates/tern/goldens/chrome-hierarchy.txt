@@ -4,9 +4,9 @@
 ready
 theme dark "dark-nord"
 theme light "light-catppuccin"
-feed "goldens/fixtures/shell-prompt.txt"
+feed "goldens/fixtures/prompt-native.txt"
 split right
-feed "goldens/fixtures/shell-prompt.txt"
+feed "goldens/fixtures/prompt-native.txt"
 font 18
 pane-headers split
 widgets classic

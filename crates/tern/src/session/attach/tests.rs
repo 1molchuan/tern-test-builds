@@ -1295,37 +1295,3 @@ fn a_sent_tab_opens_with_its_splits_sizes_focus_name_and_color() {
 	assert_eq!(tab.name.as_deref(), Some("work"));
 	assert_eq!(tab.color, Some(TabColor::Teal));
 }
-
-/// A link to no program.
-struct Quiet;
-
-impl stencil_term::Link for Quiet {
-	fn write(&mut self, _: &[u8]) {}
-
-	fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
-
-	fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
-
-	fn exit_status(&mut self) -> Option<i32> {
-		None
-	}
-
-	fn clear(&mut self) {}
-}
-
-#[test]
-fn an_attached_shell_keeps_what_it_last_reported_to_the_native_prompt() {
-	let mut s =
-		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-	let id = s.focus_id().expect("the shell");
-	// The shell's last prompt failed in a fish, before this window saw it.
-	let mut screen = stencil_term::Screen::new(40, 10);
-	screen.feed(b"\x1b_tbr;r;{\"v\":2,\"shell\":\"fish\",\"cwd\":\"/tmp\",\"status\":3}\x1b\\");
-	screen.feed(b"\x1b]133;A\x07> \x1b]133;B\x07");
-	let inbox = stencil_term::Inbox::new();
-	let pane = s.pane_mut(id).expect("the pane");
-	pane.term = Some(stencil_term::Terminal::remote(screen, Quiet, &inbox));
-	seed(pane);
-	assert_eq!(pane.bridge.ready().map(|r| r.status), Some(3));
-	assert_eq!(pane.bridge.dialect(), stencil_term::ShellDialect::Fish);
-}

@@ -16,8 +16,8 @@ use crate::{
 /// grid notes each draw ([`Text::note`]), its document reads it.
 #[derive(Default)]
 pub struct Text {
-	/// How many of the frame's rows are the grid's (the rest is an IME
-	/// composition drawn over them).
+	/// How many of the frame's rows are the grid's (the rest are prompt
+	/// bars and an IME composition drawn over them).
 	rows:       usize,
 	/// The terminal cursor's (row, column) in the shown rows.
 	caret:      Option<(u16, u16)>,

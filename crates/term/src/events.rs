@@ -139,10 +139,13 @@ pub enum Event {
 	/// filter of its request's popover ([`crate::completion::find`]); they
 	/// replace those it showed.
 	CompletionFound(crate::completion::Found),
-	/// APC `tbr;r;<json>`: a shell running the native prompt reported its
-	/// state before its next prompt.
-	BridgeReady(crate::bridge::BridgeReady),
-	/// APC `tbr;x;<json>`: the shell's editor accepted this line and waits
-	/// for the pseudoterminal's owner to answer ([`crate::bridge::answer`]).
-	BridgeAccept(String),
+	/// The shell reported its state for a native prompt: at a new prompt
+	/// (`npp;s`, `new_prompt`) or while it is up (`npp;m`). Tern's segment
+	/// engine watches it.
+	PromptState {
+		/// What the shell reported.
+		state:      crate::prompt_bar::model::ShellState,
+		/// It is the next prompt's (`s`), not a change while it is up (`m`).
+		new_prompt: bool,
+	},
 }

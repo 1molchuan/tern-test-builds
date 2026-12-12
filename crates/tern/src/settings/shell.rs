@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use stencil_term::ClipboardPolicy;
+use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle};
 use stencil_termview::{Pointer, Scrollbar as GridScrollbar};
 use stencil_window::grammar::Grammar;
 
@@ -54,50 +54,6 @@ pub fn acp_var(agents: &agents::AgentSettings) -> (String, String) {
 		crate::exe().unwrap_or("tern")
 	};
 	(String::from(ACP_ENV), String::from(value))
-}
-
-/// How a new pane's shell runs the lines its editor accepts
-/// ([`stencil_term::Screen::set_command_options`]).
-///
-/// Typed agent CLIs open as ACP chats until the user answered "no"
-/// ([`acp_var`]), but those whose TUI `agents` keeps, and `ssh` goes through
-/// `tern ssh`. The screen adds lens hints and leaves agents alone without
-/// native surfaces, as they are when a line is accepted.
-pub fn command_options(agents: &agents::AgentSettings) -> stencil_term::command::ResolveOptions {
-	let exe = crate::exe().map(str::to_owned);
-	let mut options = stencil_term::command::ResolveOptions {
-		acp_exe: exe.clone().filter(|_| agents.auto_acp != Some(false)),
-		ssh_exe: exe,
-		..stencil_term::command::ResolveOptions::default()
-	};
-	options
-		.acp_clis
-		.retain(|cli| !agents.keep_tui.contains(cli));
-	options
-}
-
-/// [`command_options`] for this machine's saved settings.
-///
-/// They are read again only once the settings file changed: a daemon's
-/// shells resolve the lines they accept with what the agents settings say
-/// now, not when the shell started.
-#[cfg(native)]
-pub fn saved_command_options() -> stencil_term::command::ResolveOptions {
-	type Stamp = Option<(std::time::SystemTime, u64)>;
-	type Saved = Option<(Stamp, stencil_term::command::ResolveOptions)>;
-	static SAVED: parking_lot::Mutex<Saved> = parking_lot::Mutex::new(None);
-	let stamp = super::file()
-		.and_then(|file| std::fs::metadata(file).ok())
-		.and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-	let mut saved = SAVED.lock();
-	if let Some((at, options)) = &*saved
-		&& *at == stamp
-	{
-		return options.clone();
-	}
-	let options = command_options(&Settings::load().agents);
-	*saved = Some((stamp, options.clone()));
-	options
 }
 
 /// Environment variables for a new pane: [`EXE_ENV`], [`LENSES_ENV`] and
@@ -348,13 +304,55 @@ pub enum AgentPlacement {
 	NewTab,
 }
 
-/// Every element a [`Settings::prompt_layout`] may list: the
+/// Every element a [`Settings::prompt_parts`] layout may list: the
 /// names of Tern's prompt segments, in the designer's order.
 pub fn prompt_segment_names() -> Vec<&'static str> {
 	stencil_prompt::Engine::catalog()
 		.iter()
 		.map(|segment| segment.name())
 		.collect()
+}
+
+/// A prompt style's label for the picker and the palette.
+pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
+	match style {
+		PromptStyle::Imported => "Your p10k config",
+		PromptStyle::Tern => "Tern",
+		PromptStyle::Lean => "Lean",
+		PromptStyle::Classic => "Classic",
+		PromptStyle::Rainbow => "Rainbow",
+		PromptStyle::Pure => "Pure",
+		PromptStyle::Starship => "Starship",
+		PromptStyle::Spaceship => "Spaceship",
+		PromptStyle::Robbyrussell => "Robby Russell",
+		PromptStyle::Agnoster => "Agnoster",
+		PromptStyle::Catppuccin => "Catppuccin Powerline",
+		PromptStyle::Gruvbox => "Gruvbox Rainbow",
+		PromptStyle::Pastel => "Pastel Powerline",
+		PromptStyle::Tokyonight => "Tokyo Night",
+	}
+}
+
+/// The prompt style name in the active locale.
+pub fn localized_prompt_style_label(style: PromptStyle) -> std::borrow::Cow<'static, str> {
+	match style {
+		PromptStyle::Imported => stencil_i18n::tr!("core.settings_prompt_style.your_p10k_config"),
+		PromptStyle::Tern => stencil_i18n::tr!("core.settings_prompt_style.tern"),
+		PromptStyle::Lean => stencil_i18n::tr!("core.settings_prompt_style.lean"),
+		PromptStyle::Classic => stencil_i18n::tr!("core.settings_prompt_style.classic"),
+		PromptStyle::Rainbow => stencil_i18n::tr!("core.settings_prompt_style.rainbow"),
+		PromptStyle::Pure => stencil_i18n::tr!("core.settings_prompt_style.pure"),
+		PromptStyle::Starship => stencil_i18n::tr!("core.settings_prompt_style.starship"),
+		PromptStyle::Spaceship => stencil_i18n::tr!("core.settings_prompt_style.spaceship"),
+		PromptStyle::Robbyrussell => stencil_i18n::tr!("core.settings_prompt_style.robby_russell"),
+		PromptStyle::Agnoster => stencil_i18n::tr!("core.settings_prompt_style.agnoster"),
+		PromptStyle::Catppuccin => {
+			stencil_i18n::tr!("core.settings_prompt_style.catppuccin_powerline")
+		},
+		PromptStyle::Gruvbox => stencil_i18n::tr!("core.settings_prompt_style.gruvbox_rainbow"),
+		PromptStyle::Pastel => stencil_i18n::tr!("core.settings_prompt_style.pastel_powerline"),
+		PromptStyle::Tokyonight => stencil_i18n::tr!("core.settings_prompt_style.tokyo_night"),
+	}
 }
 
 impl Settings {
@@ -382,6 +380,18 @@ impl Settings {
 	/// home ([`start_folder_in`]).
 	pub fn start_folder_dir(&self) -> PathBuf {
 		start_folder_in(&self.start_folder, &crate::session::home_dir())
+	}
+
+	/// The native prompt style new shells start with; `None` when
+	/// [`Settings::native_prompt`] is off.
+	pub fn prompt(&self) -> Option<PromptStyle> {
+		self.native_prompt.then_some(self.prompt_style)
+	}
+
+	/// How native prompt bars look: [`Settings::prompt_style`] with
+	/// [`Settings::prompt_parts`] (what every pane's daemon is told).
+	pub fn prompt_config(&self) -> PromptConfig {
+		PromptConfig { style: self.prompt_style, parts: self.prompt_parts.clone() }
 	}
 
 	/// What programs may do with the clipboard: write it unless

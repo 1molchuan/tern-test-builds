@@ -103,7 +103,7 @@
 		}
 	}
 }
-/* a mini terminal (mini::Mini): output inline in other content, as tall as its lines; only the shown window paints; the mouse selects its cells */
+/* a mini terminal (mini::Mini): output inline in other content, as tall as its lines; only the shown window paints; the mouse selects its cells (not a prompt sample's) */
 .tv-mini {
 	position: relative;
 	overflow: hidden;
@@ -112,7 +112,9 @@
 	font-weight: var(--tv-weight, 400);
 	font-size: var(--tv-fs, 12px);
 	line-height: var(--tv-lh, 17px);
-	cursor: text;
+	&:not(.tv-sample) {
+		cursor: text;
+	}
 }
 /* the painted window: moved to wherever the viewport is */
 .tv-mini-rows {
@@ -1207,6 +1209,270 @@ html.tn-phone {
 		opacity: 0;
 		transform: none;
 	}
+}
+
+/* ---------- native prompt bars (prompt.rs): a shell prompt's information
+   line as chips over its row, left and right sides; a past prompt's bar is a
+   quiet divider between commands. Chips are chrome, set in the UI face: the
+   fit lays out and measures each shortened directory.
+   .measure lays a bar out whole while the grid measures it; .cut drops a
+   right-hand segment that doesn't fit. Tones set --pb-tone */
+.tv-pbars {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+/* native bars are Tern-drawn chrome: the UI face (prompt.rs measures it) */
+.tv-pb {
+	position: absolute;
+	left: 0;
+	display: flex;
+	align-items: center;
+	height: var(--tv-lh, 17px);
+	font-family: var(--sans);
+	font-size: 12px;
+	letter-spacing: -0.003em;
+	font-variant-numeric: tabular-nums;
+	overflow: hidden;
+	white-space: pre;
+	&.gone {
+		display: none;
+	}
+}
+.tv.covered .tv-pbars {
+	visibility: hidden;
+}
+.tv-pb-l,
+.tv-pb-r {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.tv-pb-l {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+}
+.tv-pb-r {
+	flex: none;
+}
+/* the air between the sides: at most the three cells prompt.rs keeps */
+.tv-pb-rule {
+	flex: 1 1 0;
+	min-width: 16px;
+}
+.tv-pb.measure .tv-pb-l,
+.tv-pb.measure .tv-pb-chip {
+	flex: none;
+	overflow: visible;
+}
+.kit-chip.tv-pb-chip {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	flex: 0 1 auto;
+	min-width: 0;
+	height: calc(var(--tv-lh, 17px) - 3px);
+	padding: 0 7px;
+	border-radius: 6px;
+	font-family: var(--sans);
+	overflow: hidden;
+	color: var(--t2);
+	background: var(--l1);
+	--pb-tone: var(--t3);
+	&.cut {
+		display: none;
+	}
+	.ico {
+		flex: none;
+		width: 12px;
+		height: 12px;
+		color: var(--pb-tone);
+		&.lock {
+			width: 11px;
+			height: 11px;
+			margin-left: -1px;
+			color: var(--t3);
+		}
+	}
+}
+.tv-pb-t {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* a row too narrow even for the shortened directory clips git first */
+.tv-pb-chip.k-dir {
+	flex-shrink: 0;
+}
+.tv-pb-t .sp {
+	margin-left: 0.6em;
+}
+.tv-pb-chip {
+	&.t-accent,
+	&.t-info {
+		--pb-tone: var(--accent);
+		--pb-ink: var(--accent-ink, var(--accent));
+	}
+	&.t-success {
+		--pb-tone: var(--ok);
+		--pb-ink: var(--ok-ink, var(--ok));
+	}
+	&.t-warning {
+		--pb-tone: var(--warn);
+		--pb-ink: var(--warn-ink, var(--warn));
+	}
+	&.t-error {
+		--pb-tone: var(--bad);
+		--pb-ink: var(--bad-ink, var(--bad));
+	}
+	&.t-pending,
+	&.t-muted {
+		--pb-tone: var(--t4);
+		color: var(--t3);
+	}
+	&.t-accent,
+	&.t-info,
+	&.t-success,
+	&.t-warning,
+	&.t-error {
+		color: var(--pb-ink);
+		background: none;
+	}
+	&.t-accent::before,
+	&.t-info::before,
+	&.t-success::before,
+	&.t-warning::before,
+	&.t-error::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		background: var(--pb-tone);
+		opacity: 0.1;
+	}
+	&.t-pending .tv-pb-t {
+		animation: tvPbWait 1.4s var(--ease) infinite;
+	}
+}
+@keyframes tvPbWait {
+	50% {
+		opacity: 0.45;
+	}
+}
+/* the time of day is a fact, not a chip */
+.tv-pb-chip.k-time {
+	padding: 0 2px;
+	background: none;
+	color: var(--t3);
+}
+/* spans: a directory reads dim up to its anchor; git counts carry their meaning */
+.tv-pb {
+	.s-path {
+		color: var(--t3);
+	}
+	.s-anchor,
+	.s-branch {
+		color: var(--t1);
+	}
+	.s-strong {
+		font-weight: 550;
+	}
+	.s-tag,
+	.s-commit,
+	.s-ahead,
+	.s-behind {
+		color: var(--t2);
+	}
+	.s-stash,
+	.s-untracked,
+	.s-muted {
+		color: var(--t3);
+	}
+	.s-staged {
+		color: var(--ok-ink, var(--ok));
+	}
+	.s-modified {
+		color: var(--warn-ink, var(--warn));
+		/* git's modified count: a 5px dot, the pane header's mark */
+		&::before {
+			content: '';
+			display: inline-block;
+			width: 5px;
+			height: 5px;
+			margin: 0 3px 1px 0;
+			border-radius: 50%;
+			background: currentColor;
+			vertical-align: middle;
+		}
+	}
+	.s-conflicted,
+	.s-action,
+	.s-error {
+		color: var(--bad-ink, var(--bad));
+	}
+	.s-num {
+		font-variant-numeric: tabular-nums;
+	}
+	/* a past prompt: a hairline divider carrying the facts, dim, no fills */
+	&.past {
+		.tv-pb-l,
+		.tv-pb-r {
+			gap: 12px;
+		}
+		.tv-pb-rule {
+			min-width: 0;
+			height: 1px;
+			margin: 0 10px;
+			background: var(--l2);
+		}
+		.tv-pb-chip {
+			padding: 0;
+			gap: 4px;
+			background: none;
+			color: var(--t4);
+			--pb-tone: var(--t4);
+			&::before {
+				display: none;
+			}
+			.ico {
+				width: 11px;
+				height: 11px;
+			}
+		}
+		.s-path,
+		.s-branch,
+		.s-tag,
+		.s-commit,
+		.s-ahead,
+		.s-behind,
+		.s-stash,
+		.s-untracked,
+		.s-staged,
+		.s-modified {
+			color: var(--t4);
+		}
+		.s-anchor {
+			color: var(--t3);
+			font-weight: 400;
+		}
+		.tv-pb-chip.t-error {
+			color: var(--bad-ink, var(--bad));
+			--pb-tone: var(--bad);
+		}
+	}
+}
+
+/* ---------- shaped prompt bars (shape.rs): the grid paints their blocks as
+   vector shapes in the user's prompt shape. --tv-pb-rule: how far a thin
+   divider between two blocks of one color is off their background (toward
+   white on a dark one, black on a light one); --tv-pb-past: how much of its
+   colors a past prompt's bar keeps over the grid's background */
+:root {
+	--tv-pb-rule: 0.3;
+	--tv-pb-past: 0.25;
 }
 
 /* ---------- the find's current match, over the other marks: a solid

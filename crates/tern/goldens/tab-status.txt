@@ -7,7 +7,7 @@
 ready
 layout tiles
 split right
-feed "goldens/fixtures/shell-prompt.txt"
+feed "goldens/fixtures/prompt-native.txt"
 alert bell
 focus left
 feed "goldens/fixtures/status-working.txt"

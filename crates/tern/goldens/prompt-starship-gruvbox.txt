@@ -1,0 +1,4 @@
+# Prompt style gruvbox, in its own shape (prompt shape Auto): Starship's Gruvbox Rainbow: rounded start, arrow transitions, rounded end. A failed command's past bar (faded) over the live one; no powerline glyphs.
+ready
+feed "goldens/fixtures/prompt-starship-gruvbox.txt"
+shot prompt-starship-gruvbox

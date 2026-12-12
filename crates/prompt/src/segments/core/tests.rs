@@ -398,7 +398,6 @@ fn bun_follows_the_nearest_project_without_disabling_a_node_only_layout() {
 		panic!("expected Bun without a package.json");
 	};
 	assert_eq!(bun[0].content, "1.2.3");
-	assert_eq!(crate::icon_glyph(&bun[0].icon), Some("\u{e76f}"));
 	let bun = Out::Segments(bun);
 	assert_eq!(fx.compute(&BunVersion), bun);
 	assert_eq!(runs(&bin, "bun"), 1);

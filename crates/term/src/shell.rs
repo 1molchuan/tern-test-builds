@@ -1,6 +1,8 @@
 //! Shell integration: what makes zsh, bash, fish, PowerShell, xonsh and nushell
-//! run Tern's 3-opcode shell bridge (`tbr;`) or fall back to standard OSC 133/7
-//! shell integration.
+//! tell the terminal where their prompts and commands begin and end, which
+//! directory they are in, and what the window title should be, and what makes
+//! their `ssh` carry the terminal's terminfo entry to the host
+//! (`shell/ssh/ssh.sh`).
 //!
 //! The scripts live in `crates/term/shell` and are embedded here. [`install`]
 //! writes them out, and [`inject`] rewrites one shell's spawn so that it reads
@@ -26,11 +28,14 @@ use crate::pty::env::Env;
 const ZSH_ZSHENV: &str = include_str!("../shell/zsh/.zshenv");
 /// The zsh integration, sourced by the shim.
 const ZSH_INTEGRATION: &str = include_str!("../shell/zsh/kitty-integration");
-/// Zsh's completion collector for the native editor and shell-owned ZLE.
-const ZSH_COMPLETE: &str = include_str!("../shell/zsh/tern-complete");
-const BASH_COMPLETE: &str = include_str!("../shell/bash/tern-complete.bash");
-const FISH_COMPLETE: &str = include_str!("../shell/fish/tern-complete.fish");
-/// The bash integration, sourced through `ENV` or `--rcfile`.
+/// zsh's native prompt, sourced by the integration when the flags ask for it:
+/// a preset's facts, or the user's powerlevel10k configuration drawn as a bar.
+const ZSH_NATIVE_PROMPT: &str = include_str!("../shell/zsh/native-prompt");
+/// powerlevel10k's icon table and color names, which the native prompt reads.
+const ZSH_NATIVE_PROMPT_ICONS: &str = include_str!("../shell/zsh/native-prompt-icons");
+/// The native prompt's powerlevel10k segments (the `imported` style).
+const ZSH_NATIVE_PROMPT_SEGMENTS: &str = include_str!("../shell/zsh/native-prompt-segments");
+/// The bash integration, sourced through `ENV`.
 const BASH: &str = include_str!("../shell/bash/kitty.bash");
 /// The fish integration, picked up through `XDG_DATA_DIRS`.
 const FISH: &str = include_str!("../shell/fish/vendor_conf.d/kitty-shell-integration.fish");
@@ -130,8 +135,13 @@ const WSL_FLAG: &str = "wsl";
 
 /// The variables WSL hands a shell from Windows (`WSLENV`): `u` only into
 /// WSL, `p` a path, translated. Absent ones are skipped.
-const WSL_SHARED: &[&str] =
-	&["KITTY_SHELL_INTEGRATION/u", "TERN_WSL_INTEGRATION/up", "TERN_PROMPT_ENV/u"];
+const WSL_SHARED: &[&str] = &[
+	"KITTY_SHELL_INTEGRATION/u",
+	"TERN_WSL_INTEGRATION/up",
+	"TERN_PROMPT_COLUMNS/u",
+	"TERN_PROMPT_ENV/u",
+	"TERN_PROMPT_FILE/up",
+];
 
 /// What wsl.exe runs (`--exec /bin/sh -c`) in place of the user's login
 /// shell: a POSIX `sh` script that starts that shell (its `/etc/passwd`
@@ -167,7 +177,7 @@ const WSL_START: &str = concat!(
 	"export KITTY_FISH_XDG_DATA_DIR=$d XDG_DATA_DIRS=$d${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}; ",
 	"exec $s -l; fi ;; ",
 	"esac; ",
-	"unset KITTY_SHELL_INTEGRATION TERN_PROMPT_ENV; ",
+	"unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE; ",
 	"case $n in sh|bash|zsh|dash|ksh|mksh|ash|yash|fish|nu|xonsh|csh|tcsh) exec $s -l ;; esac; ",
 	"exec $s",
 );
@@ -190,14 +200,50 @@ const DEFAULT_FLAGS: &str = "enabled";
 const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/.zshenv", ZSH_ZSHENV),
 	("zsh/kitty-integration", ZSH_INTEGRATION),
-	("zsh/tern-complete", ZSH_COMPLETE),
+	("zsh/native-prompt", ZSH_NATIVE_PROMPT),
+	("zsh/native-prompt-icons", ZSH_NATIVE_PROMPT_ICONS),
+	("zsh/native-prompt-segments", ZSH_NATIVE_PROMPT_SEGMENTS),
+	("zsh/tern-complete", include_str!("../shell/zsh/tern-complete")),
+	("zsh/tern-ask", include_str!("../shell/zsh/tern-ask")),
+	("zsh/tern-acp", include_str!("../shell/zsh/tern-acp")),
 	("bash/kitty.bash", BASH),
-	("bash/tern-complete.bash", BASH_COMPLETE),
+	("bash/tern-complete.bash", include_str!("../shell/bash/tern-complete.bash")),
+	("bash/tern-ask.bash", include_str!("../shell/bash/tern-ask.bash")),
+	("bash/tern-acp.bash", include_str!("../shell/bash/tern-acp.bash")),
+	// Read by kitty.bash when the flags ask for a preset's native prompt.
+	("bash/native-prompt.bash", include_str!("../shell/bash/native-prompt.bash")),
 	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
-	("fish/tern-complete.fish", FISH_COMPLETE),
+	// Outside vendor_conf.d, which fish would read on its own: the integration
+	// reads it at the first prompt, when the pane asks for native completion.
+	("fish/tern-complete.fish", include_str!("../shell/fish/tern-complete.fish")),
+	// Outside vendor_conf.d too: the integration reads it when the pane names
+	// Tern's executable.
+	("fish/tern-ask.fish", include_str!("../shell/fish/tern-ask.fish")),
+	// Outside vendor_conf.d too: the integration reads it when `TERN_ACP` is
+	// set.
+	("fish/tern-acp.fish", include_str!("../shell/fish/tern-acp.fish")),
+	// Outside vendor_conf.d too: the integration reads it when the pane asks
+	// for a native prompt preset.
+	("fish/native-prompt.fish", include_str!("../shell/fish/native-prompt.fish")),
+	// fish autoloads it from the integration's data directory to complete
+	// `tern` (`TERN_EXE`).
+	(
+		"fish/vendor_completions.d/tern.fish",
+		include_str!("../shell/fish/vendor_completions.d/tern.fish"),
+	),
 	("powershell/kitty-integration.ps1", POWERSHELL),
+	// Run by the integration when the pane asks for a native prompt preset.
+	("powershell/native-prompt.ps1", include_str!("../shell/powershell/native-prompt.ps1")),
+	// Run by the integration when `TERN_ACP` is set.
+	("powershell/tern-acp.ps1", include_str!("../shell/powershell/tern-acp.ps1")),
 	("xonsh/tern-integration.xsh", XONSH),
 	("nu/tern-integration.nu", NU),
+	// Sourced after the integration when they apply ([`nu_command`]).
+	("nu/ssh.nu", include_str!("../shell/nu/ssh.nu")),
+	("nu/acp.nu", include_str!("../shell/nu/acp.nu")),
+	// Run by every shell's `ssh` function; it keeps what each host got next to
+	// itself, in `ssh/hosts`.
+	("ssh/ssh.sh", include_str!("../shell/ssh/ssh.sh")),
 ];
 
 /// The shells integration can be injected into.
@@ -240,20 +286,6 @@ pub(crate) fn install(dir: &Path) -> io::Result<()> {
 	Ok(())
 }
 
-/// The name of the directory holding this build's scripts: a hash of their
-/// paths and contents, so that Tern builds with different scripts (a daemon
-/// left running across an update) never overwrite each other's.
-pub(crate) fn version() -> String {
-	// FNV-1a: stable across builds and platforms, unlike `DefaultHasher`.
-	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-	for (relative, body) in SCRIPTS {
-		for byte in relative.bytes().chain([0]).chain(body.bytes()).chain([0]) {
-			hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-		}
-	}
-	format!("{hash:016x}")
-}
-
 /// Whether every script [`install`] writes is in `dir`.
 pub(crate) fn installed(dir: &Path) -> bool {
 	SCRIPTS
@@ -284,8 +316,12 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
 /// the default. The scripts honor `no-prompt-mark`, `no-cwd`, `no-title`,
-/// `no-cursor`, `no-bridge`, and `wsl`. A wsl.exe's shell gets [`WSL_FLAG`]
-/// too.
+/// `no-cursor`, `no-ssh` and `native-prompt=<style>` ([`crate::PromptStyle`]):
+/// a preset (with `TERN_PROMPT_COLUMNS`) makes every shell's prompt native
+/// but xonsh's; `imported` does so only in a zsh running powerlevel10k. xonsh
+/// keeps its own title; nu gets `ssh` and the ACP agent CLIs only when they
+/// apply ([`nu_command`]); cmd only reports its directory ([`CMD_PROMPT_CWD`]).
+/// A wsl.exe's shell gets [`WSL_FLAG`] too.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
 		return false;
@@ -293,20 +329,13 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 	let Some(mut flags) = effective_flags(env) else {
 		return false;
 	};
-	// The native prompt is drawn from the prompt and command marks:
-	// without them the shell keeps its own prompt.
-	if flags.split_whitespace().any(|f| f == "no-prompt-mark")
-		&& !flags.split_whitespace().any(|f| f == "no-bridge")
-	{
-		flags.push_str(" no-bridge");
-	}
 	let applied = match shell {
 		Shell::Zsh => inject_zsh(env, dir),
 		Shell::Bash => inject_bash(args, env, dir, program.starts_with('-')),
-		Shell::Fish => inject_fish(args, env, dir),
+		Shell::Fish => inject_fish(env, dir),
 		Shell::Pwsh => inject_powershell(args, env, dir),
 		Shell::Xonsh => inject_xonsh(args, dir),
-		Shell::Nu => inject_nu(args, dir),
+		Shell::Nu => inject_nu(args, env, dir, &flags),
 		Shell::Cmd => inject_cmd(args, env, &flags),
 		Shell::Wsl => {
 			flags.push(' ');
@@ -394,6 +423,16 @@ fn has_zsh_startup(dir: &Path) -> bool {
 
 /// Makes bash read the integration instead of its own startup files, and reads
 /// those files from the integration.
+///
+/// Which way in depends on whether bash reads a startup file at all. An
+/// interactive non-login bash reads one rc file, so `--rcfile` points at the
+/// integration. A login bash reads no rc file, and the only hook left is `ENV`,
+/// which bash consults in POSIX mode: `--posix` is inserted to reach it and the
+/// integration undoes it again.
+///
+/// The options that decide which startup files bash would have read are taken
+/// off the command line and passed on in the environment, since the integration
+/// reads those files itself.
 fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login: bool) -> bool {
 	let mut flags: Vec<String> = Vec::new();
 	let mut rcfile: Option<String> = None;
@@ -435,6 +474,8 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 				}
 				letters = before.to_owned();
 			}
+			// A command string runs a non-interactive shell, and `-s` reads one
+			// from standard input; neither gets a prompt to integrate with.
 			if letters.contains('c') {
 				return false;
 			}
@@ -481,6 +522,8 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 		args.remove(index);
 	}
 	if posix {
+		// The user asked for POSIX mode, in which bash reads `ENV` instead of
+		// its startup files: keep the mode and put back the file we displace.
 		flags.push("posix".to_owned());
 		if let Some(value) = posix_env
 			&& !value.is_empty()
@@ -490,6 +533,10 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 		env.set("ENV", dir.join("bash").join("kitty.bash"));
 		args.insert(0, "--posix".to_owned());
 	} else if login {
+		// A login shell reads no rc file, so `ENV` in POSIX mode is the only
+		// hook there is; `--posix` reaches it and the integration leaves POSIX
+		// mode again. In POSIX mode bash keeps its history in `~/.sh_history`,
+		// so the usual file is remembered for the integration to put back.
 		env.set("ENV", dir.join("bash").join("kitty.bash"));
 		args.insert(0, "--posix".to_owned());
 		if env.text("HISTFILE").is_none()
@@ -515,11 +562,8 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 }
 
 /// Puts the integration on fish's data path, where fish reads
-/// `fish/vendor_conf.d` from, and turns off fish 4's own OSC 133 marks
-/// (`mark-prompt`), which would mark the command Tern ran instead of the one
-/// typed, and twice. Older fish ignores the unknown feature.
-fn inject_fish(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
-	args.insert(0, String::from("--features=no-mark-prompt"));
+/// `fish/vendor_conf.d` from.
+fn inject_fish(env: &mut Env, dir: &Path) -> bool {
 	let root = dir.to_string_lossy().into_owned();
 	let existing = env.text("XDG_DATA_DIRS").unwrap_or("").to_owned();
 	let mut dirs: Vec<&str> = existing
@@ -534,7 +578,9 @@ fn inject_fish(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 }
 
 /// Has PowerShell run the integration once its profiles have been read, by
-/// adding `-NoExit -Command` after the options it was given.
+/// adding `-NoExit -Command` after the options it was given. Only a spawn whose
+/// options are all [`POWERSHELL_OPTIONS`] is touched: any other may run a
+/// command or a script instead of a prompt.
 fn inject_powershell(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	if !args
 		.iter()
@@ -549,7 +595,10 @@ fn inject_powershell(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool 
 }
 
 /// Has xonsh read the integration as its run control file, by adding
-/// `--rc <script>` after the options it was given.
+/// `--rc <script>` after the options it was given: xonsh then reads no other,
+/// and the integration reads the user's own (`$XONSHRC`, `$XONSHRC_DIR`).
+/// Only a spawn whose options are all [`XONSH_OPTIONS`] and [`XONSH_VALUED`]
+/// is touched: any other may run a command or a script instead of a prompt.
 fn inject_xonsh(args: &mut Vec<String>, dir: &Path) -> bool {
 	let mut given = args.iter().map(String::as_str);
 	while let Some(arg) = given.next() {
@@ -571,7 +620,9 @@ fn inject_xonsh(args: &mut Vec<String>, dir: &Path) -> bool {
 
 /// Has nu source the integration once it has read the user's files, by
 /// adding `-e <command>` ([`nu_command`]) after the options it was given.
-fn inject_nu(args: &mut Vec<String>, dir: &Path) -> bool {
+/// Only a spawn whose options are all [`NU_OPTIONS`] and [`NU_VALUED`] is
+/// touched: any other may run a command or a script instead of a prompt.
+fn inject_nu(args: &mut Vec<String>, env: &Env, dir: &Path, flags: &str) -> bool {
 	let mut given = args.iter().map(String::as_str);
 	while let Some(arg) = given.next() {
 		let letters = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-'));
@@ -586,40 +637,27 @@ fn inject_nu(args: &mut Vec<String>, dir: &Path) -> bool {
 			return false;
 		}
 	}
-	args.extend(["-e".to_owned(), nu_command(dir)]);
+	let acp = env.text("TERN_ACP").is_some_and(|exe| !exe.is_empty());
+	args.extend(["-e".to_owned(), nu_command(dir, flags, acp)]);
 	true
 }
 
-/// Whether nu is 0.111 or later, which the integration script needs (`input
-/// listen --timeout`), as a nu constant expression.
-const NU_CURRENT: &str = "((version).major > 0 or (version).minor >= 111)";
-
-/// What a nu older than [`NU_CURRENT`] runs in place of the integration: its
-/// own prompt with nu's own marks, cwd and title reports, the flags heeded
-/// and `TERN_PATH_PREPEND` applied as the integration does.
-const NU_LEGACY: &str = r#"if not $NU_CURRENT {
-	let f = ($env.KITTY_SHELL_INTEGRATION? | default "" | split row " " | where $it != "")
-	let first = ($env.TERN_PATH_PREPEND? | default "" | split row (char esep) | where $it != "" | uniq)
-	hide-env -i KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND TERN_RESUME_FILE
-	if ($f | is-not-empty) and ("disabled" not-in $f) {
-		if ($first | is-not-empty) { $env.PATH = ($first | append ($env.PATH | where $it not-in $first)) }
-		if "no-prompt-mark" not-in $f { $env.config.shell_integration.osc133 = true }
-		if "no-cwd" not-in $f { $env.config.shell_integration.osc7 = true }
-		if "no-title" not-in $f { $env.config.shell_integration.osc2 = true }
-	}
-}"#;
-
-/// What nu runs through `-e`: `source` the integration script, or on a nu
-/// older than [`NU_CURRENT`], [`NU_LEGACY`]. nu parses a sourced file whole
-/// before running anything, so an older one must not source the script at
-/// all: the path is a constant it picks (`null` sources nothing).
-fn nu_command(dir: &Path) -> String {
-	let path = dir.join("nu").join("tern-integration.nu");
-	format!(
-		"{}\nsource (if {NU_CURRENT} {{ {} }} else {{ null }})",
-		NU_LEGACY.replace("$NU_CURRENT", NU_CURRENT),
-		nu_raw_string(&path.to_string_lossy())
-	)
+/// What nu runs through `-e`: `source` the integration, then `ssh.nu` on
+/// Unix unless the flags have `no-ssh`, then `acp.nu` when `acp` (the pane
+/// has `TERN_ACP`). nu defines a command whatever the code around it says,
+/// so the ones that may not apply are files of their own, sourced or not.
+fn nu_command(dir: &Path, flags: &str, acp: bool) -> String {
+	let ssh = cfg!(unix) && !flags.split_whitespace().any(|flag| flag == "no-ssh");
+	let files = [("tern-integration.nu", true), ("ssh.nu", ssh), ("acp.nu", acp)];
+	let sources: Vec<String> = files
+		.iter()
+		.filter(|(_, wanted)| *wanted)
+		.map(|(file, _)| {
+			let path = dir.join("nu").join(file);
+			format!("source {}", nu_raw_string(&path.to_string_lossy()))
+		})
+		.collect();
+	sources.join("; ")
 }
 
 /// `text` as a nu raw string (`r#'…'#`), with a `#` more than any run of
@@ -637,6 +675,8 @@ fn nu_raw_string(text: &str) -> String {
 
 /// Has cmd report its directory before each prompt by putting
 /// [`CMD_PROMPT_CWD`] ahead of `PROMPT` ([`CMD_PROMPT`] when it sets none).
+/// cmd has no hooks for the rest (marks, titles, the cursor), so `no-cwd`
+/// leaves it alone, as does any argument: `/c` and `/k` run a command.
 fn inject_cmd(args: &[String], env: &mut Env, flags: &str) -> bool {
 	if !args.is_empty() || flags.split_whitespace().any(|flag| flag == "no-cwd") {
 		return false;
@@ -653,10 +693,12 @@ fn inject_cmd(args: &[String], env: &mut Env, flags: &str) -> bool {
 /// Has wsl.exe run [`WSL_START`] in place of the user's login shell, which
 /// then starts that shell integrated, and hands it the integration's
 /// variables and directory through `WSLENV` ([`WSL_SHARED`], after any the
-/// environment lists).
+/// environment lists). Only a spawn whose options are all [`WSL_VALUED`],
+/// after a leading `~`, is touched: any other runs a command or manages WSL.
 fn inject_wsl(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let mut given = args.iter().peekable();
 	let mut options: Vec<String> = Vec::with_capacity(args.len() + 5);
+	// `~` (start at home) must come first, and goes with no `--exec`.
 	if given.next_if(|arg| *arg == "~").is_some() {
 		options.extend(["--cd".to_owned(), "~".to_owned()]);
 	}
@@ -709,12 +751,105 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant};
+	use std::{
+		io::{Read, Write},
+		time::Duration,
+	};
+
+	use stencil_thread::{Builder, Qos};
 
 	use super::*;
-	use crate::{
-		Config, Event, PATH_PREPEND_ENV, Prompt, ShellIntegration, SpawnOptions, Terminal, bridge,
-	};
+
+	/// A shell a test started on a pseudoterminal: its pid.
+	#[cfg(unix)]
+	struct Shell(libc::pid_t);
+
+	#[cfg(unix)]
+	impl Shell {
+		/// Kills it.
+		fn kill(&self) -> std::io::Result<()> {
+			stencil_sys::process::signal(self.0.cast_unsigned(), stencil_sys::process::Signal::Kill)
+		}
+
+		/// Waits for it to exit (`flags` as `waitpid` takes them); its raw
+		/// status once it did.
+		fn reap(&mut self, flags: libc::c_int) -> std::io::Result<Option<libc::c_int>> {
+			let mut status = 0;
+			// SAFETY: waits on the test's own child; `status` outlives the
+			// call.
+			match unsafe { libc::waitpid(self.0, &raw mut status, flags) } {
+				0 => Ok(None),
+				-1 => Err(std::io::Error::last_os_error()),
+				_ => Ok(Some(status)),
+			}
+		}
+
+		/// Waits for it to exit.
+		fn wait(&mut self) -> std::io::Result<Option<libc::c_int>> {
+			self.reap(0)
+		}
+
+		/// Its status once it exited.
+		fn try_wait(&mut self) -> std::io::Result<Option<libc::c_int>> {
+			self.reap(libc::WNOHANG)
+		}
+	}
+
+	/// A shell a test started on a pseudoconsole, and the pseudoconsole,
+	/// closed once the shell exited so its output ends, as a pseudoterminal's
+	/// does.
+	#[cfg(windows)]
+	struct Shell {
+		process: crate::pty::conpty::Process,
+		console: Option<crate::pty::conpty::Console>,
+	}
+
+	#[cfg(windows)]
+	impl Shell {
+		/// Kills it.
+		fn kill(&self) -> std::io::Result<()> {
+			self.process.kill()
+		}
+
+		/// Waits for it to exit.
+		fn wait(&mut self) -> std::io::Result<Option<u32>> {
+			let code = self.process.wait()?;
+			self.console = None;
+			Ok(Some(code))
+		}
+
+		/// Its exit code once it exited.
+		fn try_wait(&mut self) -> std::io::Result<Option<u32>> {
+			let code = self.process.exit_code()?;
+			if code.is_some() {
+				self.console = None;
+			}
+			Ok(code)
+		}
+	}
+
+	/// A pseudoterminal master's writer that ends the shell's input when it
+	/// drops (a newline, then the end-of-file character).
+	#[cfg(unix)]
+	struct Eof(std::fs::File);
+
+	#[cfg(unix)]
+	impl Write for Eof {
+		fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+			self.0.write(buf)
+		}
+
+		fn flush(&mut self) -> std::io::Result<()> {
+			self.0.flush()
+		}
+	}
+
+	#[cfg(unix)]
+	impl Drop for Eof {
+		fn drop(&mut self) {
+			let _ = self.0.write_all(b"\n\x04");
+		}
+	}
 
 	/// A fresh directory, named after the test using it.
 	fn scratch(tag: &str) -> PathBuf {
@@ -723,7 +858,8 @@ mod tests {
 		dir
 	}
 
-	/// A home directory with startup files for zsh/bash.
+	/// A home directory with the startup files `shell` reads, each printing
+	/// `MARKER_FROM_RC`, so that a test can tell they were read.
 	fn home(tag: &str, rc: &str) -> PathBuf {
 		let home = scratch(tag);
 		fs::create_dir_all(&home).expect("create home");
@@ -733,10 +869,11 @@ mod tests {
 		home
 	}
 
-	/// A base environment for `inject()` unit tests.
+	/// An environment for a shell the terminal starts.
 	fn base_env(home: &Path) -> Env {
 		let mut env = Env::new(Some(&[]));
 		env.set("PATH", std::env::var_os("PATH").unwrap_or_default());
+		// On macOS, .NET needs TMPDIR to open PSReadLine's history mutex.
 		#[cfg(target_os = "macos")]
 		env.set("TMPDIR", home);
 		env.set("HOME", home);
@@ -744,58 +881,218 @@ mod tests {
 		env
 	}
 
-	fn which(name: &str) -> Option<String> {
-		stencil_os::path::which(name, &std::env::var_os("PATH")?, None)
-			.map(|p| p.to_string_lossy().into_owned())
-	}
+	/// Runs `shell` on a pseudoterminal with the integration injected, in `cwd`,
+	/// and returns everything it wrote.
+	fn run_shell(
+		shell: &str,
+		initial: &[&str],
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		input: &str,
+		flags: &str,
+	) -> String {
+		let (mut child, mut reader, mut writer) =
+			spawn_integrated(shell, initial, home, cwd, integration, flags);
+		writer.write_all(input.as_bytes()).expect("write input");
+		drop(writer);
 
-	fn screen_text(term: &Terminal) -> String {
-		(0..term.screen().rows())
-			.map(|row| {
-				term
-					.screen()
-					.runs(row)
-					.into_iter()
-					.map(|run| run.text)
-					.collect::<String>()
+		let (send, receive) = flume::unbounded();
+		Builder::new("shell-test-read", Qos::User)
+			.spawn(move || {
+				let mut out = Vec::new();
+				let _ = reader.read_to_end(&mut out);
+				let _ = send.send(out);
 			})
-			.collect::<Vec<_>>()
-			.join("\n")
+			.expect("start the reader");
+		let Ok(out) = receive.recv_timeout(Duration::from_secs(30)) else {
+			let _ = child.kill();
+			panic!("{shell} did not exit");
+		};
+		let _ = child.wait();
+		String::from_utf8_lossy(&out).into_owned()
 	}
 
-	fn pump_until(
-		term: &mut Terminal,
-		timeout: Duration,
-		mut f: impl FnMut(&mut Terminal, &mut Vec<Event>) -> bool,
-	) -> bool {
-		let deadline = Instant::now() + timeout;
-		let mut events = Vec::new();
-		loop {
-			term.pump();
-			events.extend(term.events());
-			if f(term, &mut events) {
-				return true;
-			}
-			if Instant::now() >= deadline {
-				return false;
-			}
-			std::thread::sleep(Duration::from_millis(15));
+	/// Starts `shell` on a pseudoterminal with the integration injected, in
+	/// `cwd`, and returns it with the pseudoterminal's two ends.
+	fn spawn_integrated(
+		shell: &str,
+		initial: &[&str],
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		flags: &str,
+	) -> (Shell, Box<dyn Read + Send>, Box<dyn Write + Send>) {
+		let mut args: Vec<String> = initial.iter().map(|arg| (*arg).to_owned()).collect();
+		let mut env = base_env(home);
+		env.set(FLAGS, flags);
+		assert!(inject(shell, &mut args, &mut env, integration), "{shell} is integrated");
+		let command = crate::pty::Spawn {
+			program: shell,
+			args: &args,
+			cwd,
+			env: env.entries(),
+			cols: 120,
+			rows: 40,
+		};
+		#[cfg(unix)]
+		{
+			let started = crate::pty::spawn::start(&command).expect("spawn shell");
+			let reader = started.master.try_clone().expect("reader");
+			(Shell(started.pid), Box::new(reader), Box::new(Eof(started.master)))
+		}
+		#[cfg(windows)]
+		{
+			let started = crate::pty::conpty::start(&command).expect("spawn shell");
+			let shell = Shell { process: started.process, console: Some(started.console) };
+			(shell, Box::new(started.output), Box::new(started.input))
 		}
 	}
 
-	// -----------------------------------------------------------------------
-	// inject() unit tests
-	// -----------------------------------------------------------------------
+	/// Runs `shell` with `initial` like [`run_shell`], but as a terminal would
+	/// have to: `PSReadLine` and `prompt_toolkit` (xonsh) ask where the cursor
+	/// is and drop what was typed before their first prompt, and fish waits
+	/// on its device attributes query, so each line is typed once a prompt
+	/// has ended and every cursor and device attributes query is answered.
+	fn run_prompted(
+		shell: &str,
+		initial: &[&str],
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		lines: &[&str],
+	) -> String {
+		run_prompted_at(shell, initial, home, cwd, integration, lines, "\x1b]133;B\x07")
+	}
+
+	/// [`run_prompted`], typing each line once the shell has written `ready`
+	/// once more: nu's line editor redraws its prompt, with its marks, at
+	/// every key, but turns bracketed paste on once a prompt.
+	fn run_prompted_at(
+		shell: &str,
+		initial: &[&str],
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		lines: &[&str],
+		ready: &str,
+	) -> String {
+		let (mut child, mut reader, mut writer) =
+			spawn_integrated(shell, initial, home, cwd, integration, "enabled");
+		let (send, receive) = flume::unbounded::<Vec<u8>>();
+		Builder::new("shell-test-read", Qos::User)
+			.spawn(move || {
+				let mut buf = [0u8; 4096];
+				while let Ok(n) = reader.read(&mut buf)
+					&& n > 0
+				{
+					let _ = send.send(buf[..n].to_vec());
+				}
+			})
+			.expect("start the reader");
+		let mut out = Vec::new();
+		let mut lines = lines.iter();
+		let (mut queries, mut answered, mut prompts) = (0, 0, 0);
+		let deadline = std::time::Instant::now() + Duration::from_secs(60);
+		loop {
+			let left = deadline.saturating_duration_since(std::time::Instant::now());
+			let Ok(chunk) = receive.recv_timeout(left) else {
+				// Before the deadline the pseudoterminal closed: the shell is gone.
+				if std::time::Instant::now() < deadline {
+					let _ = child.wait();
+					break;
+				}
+				let _ = child.kill();
+				let text = String::from_utf8_lossy(&out);
+				panic!("{shell} did not exit:\n{text:?}");
+			};
+			out.extend_from_slice(&chunk);
+			let text = String::from_utf8_lossy(&out);
+			let asked = text.matches("\x1b[6n").count();
+			for _ in queries..asked {
+				writer.write_all(b"\x1b[1;1R").expect("answer");
+			}
+			queries = asked;
+			let attributes = text.matches("\x1b[0c").count();
+			for _ in answered..attributes {
+				writer.write_all(b"\x1b[?62;22c").expect("answer");
+			}
+			answered = attributes;
+			let ended = text.matches(ready).count();
+			for _ in prompts..ended {
+				if let Some(line) = lines.next() {
+					writer
+						.write_all(format!("{line}\r").as_bytes())
+						.expect("type");
+				}
+			}
+			prompts = ended;
+			if child.try_wait().ok().flatten().is_some() {
+				break;
+			}
+		}
+		String::from_utf8_lossy(&out).into_owned()
+	}
+
+	/// The OSC 7 a shell writes for `dir`. The shell reports the directory it
+	/// got from the system, not the name it was started under, which may go
+	/// through a symbolic link.
+	fn osc7(dir: &Path) -> String {
+		let host = std::process::Command::new("hostname")
+			.output()
+			.map_or_default(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+		format!("\x1b]7;file://{host}{}\x07", url_path(dir))
+	}
+
+	/// `dir` as a shell writes it in its OSC 7 URL: the directory it got from
+	/// the system, percent-encoded.
+	fn url_path(dir: &Path) -> String {
+		let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+		dir.display()
+			.to_string()
+			.bytes()
+			.map(|byte| {
+				if byte.is_ascii_alphanumeric() || b"/._~-".contains(&byte) {
+					(byte as char).to_string()
+				} else {
+					format!("%{byte:02X}")
+				}
+			})
+			.collect::<String>()
+	}
+
+	/// Asserts the shell wrote the whole mark vocabulary and reported `cwd`.
+	fn assert_marks(shell: &str, output: &str, cwd: &Path, marker: &str, command: &str) {
+		for (mark, what) in [
+			("\x1b]133;A", "the start of the prompt"),
+			("\x1b]133;B\x07", "the end of the prompt"),
+			(command, "the start of a command's output, with the command line"),
+			("\x1b]133;D;1\x07", "the end of a command that failed"),
+		] {
+			assert!(output.contains(mark), "{shell} did not report {what}:\n{output:?}");
+		}
+		let expected = osc7(cwd);
+		assert!(output.contains(&expected), "{shell} did not report {expected:?}:\n{output:?}");
+		assert!(output.contains(marker), "{shell} did not read the user's {marker}");
+		assert!(output.contains("\x1b]2;"), "{shell} did not set the title");
+		assert!(output.contains("\x1b[5 q"), "{shell} did not use the bar cursor");
+	}
 
 	#[test]
 	fn inject_recognizes_the_shells_and_nothing_else() {
 		let dir = scratch("recognize");
 		let home = home("recognize-home", ".zshrc");
+		let mut env = base_env(&home);
+		let mut args = Vec::new();
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert!(env.text("ZDOTDIR").is_some(), "zsh is pointed at ZDOTDIR");
+		let mut env = base_env(&home);
+		assert!(inject("-/bin/bash", &mut args, &mut env, &dir));
+		let mut env = base_env(&home);
+		assert!(inject("fish", &mut args, &mut env, &dir));
+		let mut env = base_env(&home);
+		assert!(inject("/usr/local/bin/ZSH.EXE", &mut args, &mut env, &dir));
 		for program in [
-			"/bin/zsh",
-			"-/bin/bash",
-			"fish",
-			"/usr/local/bin/ZSH.EXE",
 			"/usr/local/bin/pwsh",
 			"pwsh.exe",
 			"PowerShell.EXE",
@@ -806,7 +1103,6 @@ mod tests {
 			"NU.EXE",
 			"wsl.exe",
 			"WSL",
-			"cmd.exe",
 		] {
 			let mut env = base_env(&home);
 			let mut args = Vec::new();
@@ -825,2136 +1121,2281 @@ mod tests {
 			"nuxt",
 		] {
 			let mut env = base_env(&home);
-			let mut args = Vec::new();
 			assert!(!inject(program, &mut args, &mut env, &dir), "{program}");
 		}
 		let _ = fs::remove_dir_all(&home);
 	}
 
 	#[test]
-	fn inject_zsh_bash_fish_pwsh_xonsh_nu_cmd_and_flags() {
-		let dir = scratch("inject-all");
-		let home = home("inject-all-home", ".zshrc");
+	fn inject_leaves_bash_that_reads_a_script_alone() {
+		let dir = scratch("script");
+		let home = home("script-home", ".bashrc");
+		let env0 = base_env(&home);
+		for args in [
+			vec!["-c".to_owned(), "echo hi".to_owned()],
+			vec!["/tmp/script.sh".to_owned()],
+			vec!["-l".to_owned(), "/tmp/script.sh".to_owned()],
+		] {
+			let mut env = env0.clone();
+			let mut arguments = args.clone();
+			assert!(!inject("/bin/bash", &mut arguments, &mut env, &dir), "{args:?}");
+			assert_eq!(arguments, args);
+			assert_eq!(env, env0, "{args:?}");
+		}
+		// A shell asked for a script but marked interactive still integrates.
+		let mut env = env0;
+		let mut args = vec!["-i".to_owned(), "/tmp/script.sh".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		let _ = fs::remove_dir_all(&home);
+	}
 
-		// Zsh preserves ZDOTDIR and skips when no startup files exist.
-		let mut env = base_env(&home);
-		env.set("ZDOTDIR", &home);
+	#[test]
+	fn a_wsl_spawn_starts_the_login_shell_through_the_integration() {
+		let dir = scratch("wsl");
+		let start = ["--exec", "/bin/sh", "-c", WSL_START].map(str::to_owned);
+		let shared = WSL_SHARED.join(":");
+		assert_eq!(
+			shared,
+			concat!(
+				"KITTY_SHELL_INTEGRATION/u:TERN_WSL_INTEGRATION/up:",
+				"TERN_PROMPT_COLUMNS/u:TERN_PROMPT_ENV/u:TERN_PROMPT_FILE/up",
+			),
+			"the flags and prompt variables go into WSL, the paths translated",
+		);
+		// wsl.exe's command line carries the script unchanged.
+		assert!(!WSL_START.contains(['"', '\\', '\n']), "{WSL_START}");
+
+		// A plain wsl.exe: the script, the caller's flags and `wsl`, and the
+		// integration's directory, as Windows names it.
+		let mut env = Env::new(Some(&[(FLAGS.into(), "no-title".into())]));
 		let mut args = Vec::new();
-		assert!(inject("zsh", &mut args, &mut env, &dir));
-		assert_eq!(env.text("KITTY_ORIG_ZDOTDIR"), Some(home.to_string_lossy().as_ref()));
-		assert_eq!(env.text("ZDOTDIR"), Some(dir.join("zsh").to_string_lossy().as_ref()));
+		assert!(inject("wsl.exe", &mut args, &mut env, &dir));
+		assert_eq!(args, start);
+		assert_eq!(env.text(FLAGS), Some("no-title wsl"));
+		let written = dir.display().to_string();
+		assert_eq!(env.text(WSL_DIR), Some(written.as_str()));
+		assert_eq!(env.text("WSLENV"), Some(shared.as_str()));
 
-		let empty = scratch("empty-zsh-home");
-		fs::create_dir_all(&empty).unwrap();
-		let mut env = base_env(&empty);
-		assert!(!inject("zsh", &mut Vec::new(), &mut env, &dir));
-		let _ = fs::remove_dir_all(&empty);
+		// The distribution, user and start directory stay, `~` as `--cd ~`;
+		// the variables WSLENV already lists come first.
+		let mut env = Env::new(Some(&[("WSLENV".into(), "GOPATH/l".into())]));
+		let mut args: Vec<String> = ["~", "-d", "Debian", "--user", "root"]
+			.map(str::to_owned)
+			.to_vec();
+		assert!(inject("C:/Windows/System32/WSL.EXE", &mut args, &mut env, &dir));
+		let want: Vec<String> = ["--cd", "~", "-d", "Debian", "--user", "root"]
+			.into_iter()
+			.map(str::to_owned)
+			.chain(start.iter().cloned())
+			.collect();
+		assert_eq!(args, want);
+		assert_eq!(env.text(FLAGS), Some("enabled wsl"));
+		let listed = format!("GOPATH/l:{shared}");
+		assert_eq!(env.text("WSLENV"), Some(listed.as_str()));
 
-		// Bash non-login uses --rcfile; login uses --posix + ENV; -c is skipped.
-		let mut env = base_env(&home);
-		let mut args = Vec::new();
-		assert!(inject("bash", &mut args, &mut env, &dir));
-		assert_eq!(args[0], "--rcfile");
-		assert!(args[1].ends_with("kitty.bash"));
+		// A command (an agent block's `--shell-type login --`), WSL's own
+		// management, a missing value or a late `~`: left alone.
+		for given in [
+			vec!["--shell-type", "login", "--", "claude", "--yolo"],
+			vec!["--", "ls"],
+			vec!["-e", "bash"],
+			vec!["--exec", "bash"],
+			vec!["--list"],
+			vec!["-d"],
+			vec!["--cd", "~", "~"],
+			vec!["~", "~"],
+		] {
+			let given: Vec<String> = given.into_iter().map(str::to_owned).collect();
+			let env0 = Env::new(Some(&[("WSLENV".into(), "GOPATH/l".into())]));
+			let (mut args, mut env) = (given.clone(), env0.clone());
+			assert!(!inject("wsl.exe", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!((args, env), (given, env0));
+		}
+	}
 
-		let mut env = base_env(&home);
-		let mut args = vec!["-l".to_owned()];
-		assert!(inject("bash", &mut args, &mut env, &dir));
-		assert_eq!(args[0], "--posix");
-		assert!(env.text("ENV").unwrap().ends_with("kitty.bash"));
+	#[cfg(unix)]
+	#[test]
+	fn a_shell_in_wsl_reports_its_directory_as_windows_names_it() {
+		let bash = ["/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash", "/usr/bin/bash"]
+			.into_iter()
+			.find(|path| Path::new(path).exists() && bash_is_new_enough(path));
+		let zsh = ["/bin/zsh", "/usr/bin/zsh"]
+			.into_iter()
+			.find(|path| Path::new(path).exists());
+		// What each shell's `_ksi_wsl_url` makes of a few directories, and
+		// whether the variables that started it reached what it runs.
+		let paths = "for P in '/mnt/d/a b' /mnt/C /home/me; do";
+		let left = "echo \"[${TERN_WSL_INTEGRATION-gone}${KITTY_SHELL_INTEGRATION-gone}]\"";
+		let cases = [
+			(bash, ".bash_profile", format!("{paths} echo \"<$(_ksi_wsl_url \"$P\")>\"; done")),
+			(zsh, ".zshrc", format!("{paths} _ksi_wsl_url \"$P\"; echo \"<$REPLY>\"; done")),
+		];
+		for (shell, rc, probe) in cases {
+			let Some(shell) = shell else {
+				continue;
+			};
+			let name = shell.rsplit('/').next().unwrap_or(shell);
+			let integration = scratch(&format!("wsl-{name}"));
+			install(&integration).expect("install");
+			let home = home(&format!("wsl-{name}-home"), rc);
+			let cwd = scratch(&format!("wsl-{name}-cwd"));
+			fs::create_dir_all(&cwd).expect("create cwd");
+			let input = format!("{probe}\n{left}\nexit\n");
+			let output = run_in_wsl(shell, &home, &cwd, &integration, &input);
+			assert!(output.contains("MARKER_FROM_RC"), "{shell} did not read {rc}:\n{output:?}");
+			assert!(output.contains("\x1b]133;A\x07"), "{shell} did not mark:\n{output:?}");
+			let share = format!("\x1b]7;file:////wsl.localhost/Tern-Test{}\x07", url_path(&cwd));
+			assert!(output.contains(&share), "{shell} did not report {share:?}:\n{output:?}");
+			for want in ["</D:/a%20b>", "</C:/>", "<//wsl.localhost/Tern-Test/home/me>", "[gonegone]"]
+			{
+				assert!(output.contains(want), "{shell} did not print {want}:\n{output:?}");
+			}
 
+			// With its integration out of reach (no drive mounted) it starts
+			// as wsl.exe starts it, a login shell, without the integration.
+			let missing = scratch(&format!("wsl-{name}-missing"));
+			let output = run_in_wsl(shell, &home, &cwd, &missing, &format!("{left}\nexit\n"));
+			assert!(output.contains("MARKER_FROM_RC"), "{shell} did not read {rc}:\n{output:?}");
+			assert!(!output.contains("\x1b]133;A"), "{shell} was integrated:\n{output:?}");
+			assert!(output.contains("[gonegone]"), "{shell} kept the variables:\n{output:?}");
+
+			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&cwd);
+			let _ = fs::remove_dir_all(&integration);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn fish_in_wsl_reports_its_directory_as_windows_names_it() {
+		let Some(fish) = which_fish() else {
+			return;
+		};
+		let integration = scratch("wsl-fish");
+		install(&integration).expect("install");
+		let home = scratch("wsl-fish-home");
+		fs::create_dir_all(home.join(".config/fish")).expect("create config");
+		fs::write(home.join(".config/fish/config.fish"), "echo MARKER_FROM_RC\n").expect("rc");
+		let cwd = scratch("wsl-fish-cwd");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let input = concat!(
+			"for P in '/mnt/d/a b' /mnt/C /home/me /mnt/data; echo \"<\"(__ksi_wsl_url $P)\">\"; \
+			 end\n",
+			"echo [(set -q TERN_WSL_INTEGRATION; or echo gone)(set -q KITTY_SHELL_INTEGRATION; or \
+			 echo gone)]\n",
+			"exit\n",
+		);
+		let output = run_in_wsl(&fish, &home, &cwd, &integration, input);
+		assert!(output.contains("MARKER_FROM_RC"), "fish did not read its config:\n{output:?}");
+		let share = format!("\x1b]7;file:////wsl.localhost/Tern-Test{}\x07", url_path(&cwd));
+		assert!(output.contains(&share), "fish did not report {share:?}:\n{output:?}");
+		for want in [
+			"</D:/a%20b>",
+			"</C:/>",
+			"<//wsl.localhost/Tern-Test/home/me>",
+			"<//wsl.localhost/Tern-Test/mnt/data>",
+			"[gonegone]",
+		] {
+			assert!(output.contains(want), "fish did not print {want}:\n{output:?}");
+		}
+
+		// With its integration out of reach it starts plain, as a login shell.
+		let missing = scratch("wsl-fish-missing");
+		let output = run_in_wsl(&fish, &home, &cwd, &missing, "exit\n");
+		assert!(output.contains("MARKER_FROM_RC"), "fish did not read its config:\n{output:?}");
+		// fish 4 marks its prompts itself; only the integration names the share.
+		assert!(!output.contains("wsl.localhost"), "fish was integrated:\n{output:?}");
+
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_wsl_login_shell_that_is_neither_bash_nor_zsh_starts_plain() {
+		let integration = scratch("wsl-sh");
+		install(&integration).expect("install");
+		let home = home("wsl-sh-home", ".profile");
+		let cwd = scratch("wsl-sh-cwd");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let left = "echo \"[${TERN_WSL_INTEGRATION-gone}${KITTY_SHELL_INTEGRATION-gone}]\"";
+		let output = run_in_wsl("/bin/sh", &home, &cwd, &integration, &format!("{left}\nexit\n"));
+		assert!(output.contains("[gonegone]"), "sh kept the variables:\n{output:?}");
+		assert!(!output.contains("\x1b]133;A"), "sh was integrated:\n{output:?}");
+		assert!(!output.contains("\x1b]7;"), "sh reported a directory:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn inject_leaves_zsh_reading_a_command_string_alone() {
+		// zsh reads .zshenv whatever it was asked to do, and the integration
+		// itself stays out of the way of a shell with no prompt, so redirecting
+		// ZDOTDIR is right even for `zsh -c`.
+		let dir = scratch("zsh-command");
+		let home = home("zsh-command-home", ".zshrc");
 		let mut env = base_env(&home);
 		let mut args = vec!["-c".to_owned(), "echo hi".to_owned()];
-		assert!(!inject("bash", &mut args, &mut env, &dir));
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert_eq!(args, ["-c", "echo hi"], "zsh needs no argument of its own");
+		assert_eq!(env.text("ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
+		let _ = fs::remove_dir_all(&home);
+	}
 
-		// Fish prepends to XDG_DATA_DIRS.
-		let mut env = base_env(&home);
-		env.set("XDG_DATA_DIRS", "/usr/share");
-		assert!(inject("fish", &mut Vec::new(), &mut env, &dir));
-		assert_eq!(env.text("KITTY_FISH_XDG_DATA_DIR"), Some(dir.to_string_lossy().as_ref()));
-		assert_eq!(env.text("XDG_DATA_DIRS"), Some(format!("{}:/usr/share", dir.display()).as_str()));
+	#[test]
+	fn inject_leaves_zsh_without_startup_files_alone() {
+		let dir = scratch("bare-zsh");
+		let empty = scratch("bare-home");
+		fs::create_dir_all(&empty).expect("create");
+		let mut env = base_env(&empty);
+		let before = env.clone();
+		assert!(!inject("/bin/zsh", &mut Vec::new(), &mut env, &dir));
+		assert_eq!(env, before, "nothing is injected for a shell with no rc files");
+		let _ = fs::remove_dir_all(&empty);
+	}
 
-		// PowerShell appends -NoExit -Command; skips unknown options.
-		let mut env = base_env(&home);
-		let mut args = vec!["-NoLogo".to_owned()];
-		assert!(inject("pwsh", &mut args, &mut env, &dir));
-		assert_eq!(&args[1..], ["-NoExit", "-Command", POWERSHELL_COMMAND]);
-		let mut env = base_env(&home);
-		assert!(!inject("pwsh", &mut vec!["-Command".to_owned(), "1".to_owned()], &mut env, &dir));
+	#[test]
+	fn inject_keeps_the_zsh_directory_it_replaced() {
+		let dir = scratch("zdotdir");
+		let home_dir = home("zdotdir-home", ".zshrc");
+		let mut env = base_env(&home_dir);
+		let mut args = Vec::new();
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert_eq!(env.text("ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
+		// zsh had no ZDOTDIR of its own, so the shim has none to put back.
+		assert_eq!(env.text("KITTY_ORIG_ZDOTDIR"), None);
+		assert_eq!(env.text(FLAGS), Some("enabled"));
 
-		// Xonsh appends --rc; skips -c.
-		let mut env = base_env(&home);
-		let mut args = vec!["-l".to_owned()];
-		assert!(inject("xonsh", &mut args, &mut env, &dir));
-		assert_eq!(args[1], "--rc");
-		assert!(args[2].ends_with("tern-integration.xsh"));
+		// With a ZDOTDIR of its own, zsh reads its startup files from there, so
+		// that is the directory the shim has to give back.
+		let other = home("zdotdir-other", ".zshrc");
+		let mut env = base_env(&home_dir);
+		env.set("ZDOTDIR", &other);
+		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
+		assert_eq!(env.text("KITTY_ORIG_ZDOTDIR"), other.to_str());
+		let _ = fs::remove_dir_all(&home_dir);
+		let _ = fs::remove_dir_all(&other);
+	}
 
-		// Nu sources ONLY tern-integration.nu (no ssh.nu / acp.nu).
+	#[test]
+	fn inject_bash_takes_the_startup_options_off_the_command_line() {
+		let dir = scratch("bash-args");
+		let home = home("bash-args-home", ".bashrc");
+		let script = dir
+			.join("bash")
+			.join("kitty.bash")
+			.to_str()
+			.expect("utf-8")
+			.to_owned();
 		let mut env = base_env(&home);
-		let mut args = vec!["-l".to_owned()];
-		assert!(inject("nu", &mut args, &mut env, &dir));
-		assert_eq!(args[1], "-e");
-		assert!(args[2].contains("tern-integration.nu"));
-		assert!(!args[2].contains("ssh.nu"));
-		assert!(!args[2].contains("acp.nu"));
+		let mut args = vec!["--norc".to_owned(), "--noprofile".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(args, ["--rcfile", &script], "bash reads the integration as its rc file");
+		assert_eq!(env.text("KITTY_BASH_INJECT"), Some("no-rc no-profile"));
+		assert!(env.text("ENV").is_none(), "bash needs ENV only in POSIX mode");
 
-		// Cmd prepends OSC 9;9 to PROMPT; skips no-cwd or args.
 		let mut env = base_env(&home);
-		assert!(inject("cmd.exe", &mut Vec::new(), &mut env, &dir));
-		assert_eq!(env.text("PROMPT"), Some("$e]9;9;$P$e\\$P$G"));
-		let mut env = base_env(&home);
-		env.set(FLAGS, "no-cwd");
-		assert!(!inject("cmd.exe", &mut Vec::new(), &mut env, &dir));
+		let mut args = vec!["--rcfile".to_owned(), "/tmp/other".to_owned(), "-i".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(args, ["--rcfile", &script, "-i"]);
+		assert_eq!(env.text("KITTY_BASH_RCFILE"), Some("/tmp/other"));
+		let _ = fs::remove_dir_all(&home);
+	}
 
-		// Feature flags: disabled / empty skip; invalid defaults to enabled.
-		for val in ["disabled", "enabled disabled", "  "] {
+	#[test]
+	fn inject_bash_uses_posix_mode_for_a_login_shell() {
+		let dir = scratch("bash-login");
+		let home = home("bash-login-home", ".bashrc");
+		let script = dir
+			.join("bash")
+			.join("kitty.bash")
+			.to_str()
+			.expect("utf-8")
+			.to_owned();
+		for program in ["/bin/bash", "-bash"] {
 			let mut env = base_env(&home);
-			env.set(FLAGS, val);
-			assert!(!inject("zsh", &mut Vec::new(), &mut env, &dir), "{val:?}");
+			let mut args = vec!["-l".to_owned()];
+			assert!(inject(program, &mut args, &mut env, &dir));
+			assert_eq!(args, ["--posix", "-l"], "{program}");
+			assert_eq!(env.text("ENV"), Some(&script[..]));
+			// The integration leaves POSIX mode again, so it must not think the
+			// user asked for it.
+			assert_eq!(env.text("KITTY_BASH_INJECT"), Some(""));
+			assert_eq!(env.text("KITTY_BASH_UNEXPORT_HISTFILE"), Some("1"));
+		}
+		let mut env = base_env(&home);
+		let mut args = vec!["--posix".to_owned(), "-l".to_owned()];
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(args, ["--posix", "-l"]);
+		assert_eq!(env.text("KITTY_BASH_INJECT"), Some("posix"), "the user asked for it");
+		assert!(env.text("KITTY_BASH_UNEXPORT_HISTFILE").is_none(), "not our doing");
+		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn inject_honors_the_feature_flags() {
+		let dir = scratch("flags");
+		let home = home("flags-home", ".bashrc");
+		let mut env = base_env(&home);
+		env.set(FLAGS, "enabled no-title no-cursor");
+		let mut args = Vec::new();
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(env.text(FLAGS), Some("enabled no-title no-cursor"));
+		for setting in ["disabled", "enabled disabled", ""] {
+			let mut env = base_env(&home);
+			env.set(FLAGS, setting);
+			let mut args = Vec::new();
+			assert!(!inject("/bin/bash", &mut args, &mut env, &dir), "{setting:?}");
+			assert!(args.is_empty());
 		}
 		let mut env = base_env(&home);
 		env.set(FLAGS, "invalid");
-		assert!(inject("zsh", &mut Vec::new(), &mut env, &dir));
-		assert_eq!(env.text(FLAGS), Some("enabled"));
-
+		let mut args = Vec::new();
+		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
+		assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
 		let _ = fs::remove_dir_all(&home);
 	}
 
 	#[test]
-	fn wsl_injection_and_install_scripts() {
-		let dir = scratch("wsl-and-install");
+	fn inject_fish_prepends_the_integration_to_the_data_path() {
+		let dir = scratch("fish");
+		let mut env = base_env(Path::new("/tmp"));
+		env.set("XDG_DATA_DIRS", "/usr/share:/usr/local/share");
+		let mut args = Vec::new();
+		assert!(inject("/usr/bin/fish", &mut args, &mut env, &dir));
+		let root = dir.to_str().expect("utf-8");
 		assert_eq!(
-			WSL_SHARED.join(":"),
-			"KITTY_SHELL_INTEGRATION/u:TERN_WSL_INTEGRATION/up:TERN_PROMPT_ENV/u"
+			env.text("XDG_DATA_DIRS"),
+			Some(&format!("{root}:/usr/share:/usr/local/share")[..])
 		);
-		assert!(!WSL_START.contains(['"', '\\', '\n']), "{WSL_START}");
-		assert!(!WSL_START.contains("TERN_PROMPT_COLUMNS"));
-		assert!(!WSL_START.contains("TERN_PROMPT_FILE"));
+		assert_eq!(env.text("KITTY_FISH_XDG_DATA_DIR"), Some(root));
+		let mut env = base_env(Path::new("/tmp"));
+		let mut args = Vec::new();
+		assert!(inject("fish", &mut args, &mut env, &dir));
+		assert_eq!(env.text("XDG_DATA_DIRS"), Some(root));
+	}
 
-		let mut env = Env::new(Some(&[(FLAGS.into(), "no-title".into())]));
-		let mut args = vec!["~".to_owned(), "-d".to_owned(), "Ubuntu".to_owned()];
-		assert!(inject("wsl.exe", &mut args, &mut env, &dir));
-		assert_eq!(env.text(FLAGS), Some("no-title wsl"));
-		assert_eq!(args[..4], ["--cd", "~", "-d", "Ubuntu"]);
-		assert_eq!(args[4..], ["--exec", "/bin/sh", "-c", WSL_START]);
+	#[test]
+	fn inject_powershell_runs_the_integration_after_the_profiles() {
+		let dir = scratch("powershell");
+		let script = dir.join("powershell").join("kitty-integration.ps1");
+		for given in [&[][..], &["-NoLogo"], &["-l", "-NOL", "-NoProfile"]] {
+			let mut env = base_env(Path::new("/tmp"));
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(inject("powershell.exe", &mut args, &mut env, &dir), "{given:?}");
+			let mut expected: Vec<&str> = given.to_vec();
+			expected.extend(["-NoExit", "-Command", POWERSHELL_COMMAND]);
+			assert_eq!(args, expected, "the user's options come first, the command last");
+			assert_eq!(env.text(POWERSHELL_SCRIPT), script.to_str());
+			assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
+		}
+		// A command, a script, or an option this does not know runs as given.
+		for given in [
+			&["-Command", "Get-Date"][..],
+			&["-NoLogo", "-File", "x.ps1"],
+			&["-c", "ls"],
+			&["x.ps1"],
+			&["-NoExit"],
+			&["-EncodedCommand", "ZQBjAGgAbwA="],
+		] {
+			let env0 = base_env(Path::new("/tmp"));
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("pwsh", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
 
-		assert!(!installed(&dir));
-		install(&dir).expect("install scripts");
-		assert!(installed(&dir));
+	#[test]
+	fn inject_cmd_reports_the_directory_ahead_of_the_prompt() {
+		let dir = scratch("cmd");
+		let mut env = base_env(Path::new("/tmp"));
+		assert!(inject("cmd.exe", &mut Vec::new(), &mut env, &dir));
+		assert_eq!(env.text("PROMPT"), Some(r"$e]9;9;$P$e\$P$G"));
+		// The user's prompt stays, after the report.
+		let mut env = base_env(Path::new("/tmp"));
+		env.set("PROMPT", "$T$G");
+		assert!(inject("CMD.EXE", &mut Vec::new(), &mut env, &dir));
+		assert_eq!(env.text("PROMPT"), Some(r"$e]9;9;$P$e\$T$G"));
+		// A command, or a pane that reports no directory, runs as given.
+		let mut no_cwd = base_env(Path::new("/tmp"));
+		no_cwd.set(FLAGS, "enabled no-cwd");
+		for (given, env0) in [(&["/c", "dir"][..], base_env(Path::new("/tmp"))), (&[][..], no_cwd)] {
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("cmd", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
+
+	#[test]
+	fn inject_xonsh_reads_the_integration_as_its_rc_file() {
+		let dir = scratch("xonsh");
+		let script = dir.join("xonsh").join("tern-integration.xsh");
+		let script = script.to_str().expect("utf-8");
+		for given in [
+			&[][..],
+			&["-l"],
+			&["-i", "--login"],
+			&["-il"],
+			&["-D", "X=1", "-DY=2", "--shell-type", "readline", "--no-script-cache"],
+			&["--shell-type=prompt_toolkit", "-st", "rl", "--interactive", "--timings"],
+		] {
+			let mut env = base_env(Path::new("/tmp"));
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(inject("/usr/bin/xonsh", &mut args, &mut env, &dir), "{given:?}");
+			let mut expected: Vec<&str> = given.to_vec();
+			expected.extend(["--rc", script]);
+			assert_eq!(args, expected, "the user's options come first, the run control file last");
+			assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
+		}
+		// A command, a script, other run control files, an option with its
+		// value missing or one this does not know runs as given.
+		for given in [
+			&["-c", "ls"][..],
+			&["script.xsh"],
+			&["-l", "script.xsh", "arg"],
+			&["-"],
+			&["--rc", "my.xsh"],
+			&["--no-rc"],
+			&["--no-env"],
+			&["--load-origin-env"],
+			&["-D"],
+			&["-l", "--shell-type"],
+			&["-ic", "ls"],
+			&["format", "x.xsh"],
+		] {
+			let env0 = base_env(Path::new("/tmp"));
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("xonsh", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
+
+	#[test]
+	fn inject_nu_sources_the_integration_after_the_users_files() {
+		let dir = scratch("nu");
+		let file = |name: &str| dir.join("nu").join(name).to_string_lossy().into_owned();
+		let integration = format!("source r#'{}'#", file("tern-integration.nu"));
+		let ssh = format!("; source r#'{}'#", file("ssh.nu"));
+		let acp = format!("; source r#'{}'#", file("acp.nu"));
+		for given in [
+			&[][..],
+			&["-l"],
+			&["-i", "--login"],
+			&["-li"],
+			&["-n", "--no-history", "--no-std-lib", "--interactive"],
+			&["--config", "my.nu", "--env-config=env.nu", "-I", "lib", "-m", "light"],
+		] {
+			let mut env = base_env(Path::new("/tmp"));
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(inject("/opt/homebrew/bin/nu", &mut args, &mut env, &dir), "{given:?}");
+			let command = if cfg!(unix) {
+				format!("{integration}{ssh}")
+			} else {
+				integration.clone()
+			};
+			let mut expected: Vec<&str> = given.to_vec();
+			expected.extend(["-e", command.as_str()]);
+			assert_eq!(args, expected, "the user's options come first, the integration last");
+			assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
+		}
+		// `ssh` only without `no-ssh`, the agent CLIs only with `TERN_ACP`.
+		let mut env = base_env(Path::new("/tmp"));
+		env.set(FLAGS, "enabled no-ssh");
+		env.set("TERN_ACP", "/Applications/Tern.app/Contents/MacOS/tern");
+		let mut args = Vec::new();
+		assert!(inject("nu.exe", &mut args, &mut env, &dir));
+		assert_eq!(args, ["-e".to_owned(), format!("{integration}{acp}")]);
+		let mut env = base_env(Path::new("/tmp"));
+		env.set("TERN_ACP", "");
+		let mut args = Vec::new();
+		assert!(inject("nu", &mut args, &mut env, &dir));
+		assert!(!args[1].contains("acp.nu"), "{args:?}");
+		// A command, a script, its own `-e`, an option with its value missing
+		// or one this does not know runs as given.
+		for given in [
+			&["-c", "ls"][..],
+			&["script.nu"],
+			&["-l", "script.nu", "arg"],
+			&["-e", "print hi"],
+			&["--commands", "ls"],
+			&["--lsp"],
+			&["--mcp"],
+			&["--stdin"],
+			&["-l", "--config"],
+			&["-lc", "ls"],
+		] {
+			let env0 = base_env(Path::new("/tmp"));
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("nu", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
+
+	#[test]
+	fn nu_raw_strings_hold_any_path() {
+		assert_eq!(nu_raw_string("/a/b.nu"), "r#'/a/b.nu'#");
+		assert_eq!(nu_raw_string("/it's/b.nu"), "r#'/it's/b.nu'#");
+		assert_eq!(nu_raw_string("/x'#y/'##z"), "r###'/x'#y/'##z'###");
+	}
+
+	#[test]
+	fn install_writes_every_script_once() {
+		let dir = scratch("scripts");
+		install(&dir).expect("install");
+		for (relative, body) in SCRIPTS {
+			let path = dir.join(relative);
+			assert_eq!(fs::read_to_string(&path).expect("script"), *body, "{relative}");
+			let stamp = fs::metadata(&path)
+				.expect("metadata")
+				.modified()
+				.expect("mtime");
+			install(&dir).expect("install again");
+			assert_eq!(
+				fs::metadata(&path)
+					.expect("metadata")
+					.modified()
+					.expect("mtime"),
+				stamp,
+				"{relative} was rewritten"
+			);
+		}
 		let _ = fs::remove_dir_all(&dir);
 	}
 
-	// -----------------------------------------------------------------------
-	// Real PTY tests: bridge mode + raw fallback mode
-	// -----------------------------------------------------------------------
-
-	#[cfg(unix)]
-	fn spawn_shell_pty(
-		program: &str,
-		args: &[&str],
-		home: &Path,
-		integration: ShellIntegration,
-		extra_env: &[(String, String)],
-	) -> Terminal {
-		let home_str = home.to_string_lossy().into_owned();
-		let mut base = vec![
-			("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
-			("HOME".to_owned(), home_str.clone()),
-			("ZDOTDIR".to_owned(), home_str.clone()),
-			("LANG".to_owned(), "en_US.UTF-8".to_owned()),
-			("XDG_CONFIG_HOME".to_owned(), format!("{home_str}/.config")),
-			("XDG_DATA_HOME".to_owned(), format!("{home_str}/.local/share")),
-			("XDG_CACHE_HOME".to_owned(), format!("{home_str}/.cache")),
-			("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()),
-		];
-		#[cfg(target_os = "macos")]
-		base.push(("TMPDIR".to_owned(), home_str));
-		Terminal::spawn_with(
-			SpawnOptions {
-				program,
-				args,
-				launcher: &[],
-				cwd: home,
-				cols: 120,
-				rows: 30,
-				config: Config::default(),
-				shell_integration: integration,
-				base_env: Some(&base),
-				env: extra_env,
-				resume: false,
-			},
-			stencil_thread::Wake::Noop,
-		)
-		.expect("spawn shell")
-	}
-
-	/// Pumps until `count` ready reports arrived and the editor reads keys
-	/// again: the commands started meanwhile and the last report.
-	fn prompts(term: &mut Terminal, count: usize) -> (Vec<String>, bridge::BridgeReady) {
-		let mut started = Vec::new();
-		let mut ready = Vec::new();
-		let ok = pump_until(term, Duration::from_secs(15), |term, events| {
-			for event in events.drain(..) {
-				match event {
-					Event::CommandStarted { cmdline } => started.push(cmdline),
-					Event::BridgeReady(report) => ready.push(report),
-					_ => {},
-				}
-			}
-			ready.len() >= count && term.screen().bridge_ready()
-		});
-		assert!(
-			ok,
-			"timed out waiting for {count} prompts (got {}, started {started:?}):\n{}",
-			ready.len(),
-			screen_text(term)
+	#[test]
+	fn zsh_reports_its_prompts_and_commands() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-run");
+		install(&integration).expect("install");
+		let home = home("zsh-run-home", ".zshrc");
+		let cwd = scratch("zsh-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output =
+			run_shell("/bin/zsh", &[], &home, &cwd, &integration, "echo hi; false\nexit\n", "enabled");
+		assert_marks(
+			"zsh",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline=echo\\ hi\\;\\ false\x07",
 		);
-		(started, ready.pop().unwrap())
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
-	fn next_prompt(term: &mut Terminal) -> (Vec<String>, bridge::BridgeReady) {
-		prompts(term, 1)
+	#[test]
+	fn zsh_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-ask");
+		install(&integration).expect("install");
+		let home = scratch("zsh-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		let stub = ask_stub(&home, "echo TAKEN_$((6*7))");
+		fs::write(home.join(".zshenv"), format!("export TERN_EXE='{}'\n", stub.display()))
+			.expect("write .zshenv");
+		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
+		// After the first prompt, as zinit's `wait` loads it, a highlighter
+		// wraps every built-in widget to call it by its dot name, as
+		// zsh-syntax-highlighting and fast-syntax-highlighting do: Enter must
+		// still run each line. The question has a quote and a glob: zsh must
+		// parse and run none of it. Enter on the next prompt runs the command
+		// handed back.
+		let wrap = "for w in ${(k)widgets}; do [[ $widgets[$w] == builtin && $w != .* ]] || \
+		            continue; eval \"_hl_$w() { zle .$w -- \\\"\\$@\\\" }\"; zle -N $w _hl_$w; \
+		            done\n";
+		let input = format!("{wrap}false\n? what's in *.rs\n\nfc -ln 1 | sed 's/^/H:/'\nexit\n");
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, &input, "enabled");
+		assert!(!output.contains("No such widget"), "Enter lost its widget:\n{output:?}");
+		assert_eq!(
+			asked(&home),
+			[["ask", "--shell", "zsh", "--status", "1", "--last", "false", "--", " what's in *.rs"]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline=\\?\\ what\\'s\\ in\\ \\*.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		assert!(!output.contains("unmatched"), "zsh parsed the question:\n{output:?}");
+		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
-	/// Types `line` and Enter like a user, and waits for the next prompt.
-	fn submit(term: &mut Terminal, line: &str) -> (Vec<String>, bridge::BridgeReady) {
-		term.write(line.as_bytes());
-		term.write(b"\r");
-		next_prompt(term)
+	/// A stand-in for `tern ask` in `home` (`home/tern`, for `TERN_EXE`): it
+	/// logs its arguments for [`asked`] and, as the real one does once the
+	/// user takes a command, writes `taken` to its `--out` file.
+	fn ask_stub(home: &Path, taken: &str) -> PathBuf {
+		let stub = home.join("tern");
+		fs::write(
+			&stub,
+			format!(
+				"#!/bin/sh\n{{ printf '%s|' \"$@\"; echo; }} >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" \
+				 = --out ] && printf '%s' '{taken}' > \"$2\"; shift; done\n",
+				home.join("asked").display()
+			),
+		)
+		.expect("write stub");
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+		}
+		stub
 	}
 
-	fn row_text(term: &Terminal, row: u16) -> String {
-		term
-			.screen()
-			.runs(row)
-			.into_iter()
-			.map(|run| run.text)
+	/// The arguments of each run of the stub of [`ask_stub`] in `home`, but
+	/// `--out` and its file, a temporary one.
+	fn asked(home: &Path) -> Vec<Vec<String>> {
+		let text = fs::read_to_string(home.join("asked")).unwrap_or_default();
+		text
+			.lines()
+			.map(|line| {
+				let mut args: Vec<String> = line.split('|').map(str::to_owned).collect();
+				args.pop();
+				if let Some(at) = args.iter().position(|arg| arg == "--out") {
+					args.drain(at..(at + 2).min(args.len()));
+				}
+				args
+			})
 			.collect()
 	}
 
-	/// The editor's input row sits right under a header naming `dir`.
-	fn header_above_input(term: &Terminal, dir: &str) -> bool {
-		term
-			.screen()
-			.input_start()
-			.is_some_and(|(row, col)| col == 3 && row > 0 && row_text(term, row - 1).contains(dir))
+	/// Whether `bash` takes a key's command editing the line readline holds
+	/// and expands `${PS1@P}`: 4.4 or later (macOS's /bin/bash is 3.2).
+	#[cfg(unix)]
+	fn bash_asks(bash: &str) -> bool {
+		std::process::Command::new(bash)
+			.args(["-c", "(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 ))"])
+			.status()
+			.is_ok_and(|status| status.success())
 	}
 
-	/// The native prompt end to end in a real shell, driven by keys as a
-	/// user types them; the terminal answers each accepted line itself.
-	/// `{home}` in `args` stands for the shell's home directory.
-	#[cfg(unix)]
-	fn test_line_lifecycle(
-		tag: &str,
-		program: &str,
-		args: &[&str],
-		shell_id: &str,
-		rc_rel: &str,
-		rc_body: &str,
-	) {
-		let home = scratch(tag);
-		fs::create_dir_all(&home).unwrap();
-		let rc_path = home.join(rc_rel);
-		if let Some(p) = rc_path.parent() {
-			fs::create_dir_all(p).unwrap();
-		}
-		fs::write(&rc_path, rc_body).unwrap();
-		let first_bin = home.join("custom bin");
-		fs::create_dir_all(&first_bin).unwrap();
-		let acp_args = home.join("acp_args");
-		let fake_tern = home.join("fake-tern");
-		fs::write(
-			&fake_tern,
-			format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{}'\necho ACP_RAN\n", acp_args.display()),
-		)
-		.unwrap();
-		{
-			use std::os::unix::fs::PermissionsExt;
-			fs::set_permissions(&fake_tern, fs::Permissions::from_mode(0o755)).unwrap();
-		}
-		let dir = home.file_name().unwrap().to_string_lossy().into_owned();
-		let home_str = home.to_string_lossy().into_owned();
-		let args: Vec<String> = args
-			.iter()
-			.map(|arg| arg.replace("{home}", &home_str))
-			.collect();
-		let args: Vec<&str> = args.iter().map(String::as_str).collect();
-		let extra = vec![
-			("TERN_PROMPT_ENV".to_owned(), "TERN_TEST_VAR".to_owned()),
-			("TERN_TEST_VAR".to_owned(), "hello_env".to_owned()),
-			(PATH_PREPEND_ENV.to_owned(), first_bin.to_string_lossy().into_owned()),
-		];
-		let mut term = spawn_shell_pty(program, &args, &home, ShellIntegration::Enabled, &extra);
-
-		// The first report carries the shell's state and full tables; the
-		// header goes above the editor's input row.
-		let (started, r1) = next_prompt(&mut term);
-		assert!(started.is_empty(), "{shell_id}: {started:?}");
-		assert_eq!(r1.v, 2);
-		assert_eq!(r1.shell, shell_id);
-		assert_eq!(r1.status, 0);
-		assert!(r1.uid.is_some(), "{shell_id}: no uid");
-		assert_eq!(r1.env.get("TERN_TEST_VAR").map(String::as_str), Some("hello_env"));
-		let aliases = r1.aliases.as_ref().expect("aliases sent on first prompt");
-		assert!(
-			aliases
-				.get("myalias")
-				.is_some_and(|body| body.contains("FROM_ALIAS")),
-			"{shell_id}: aliases={aliases:?}"
-		);
-		if rc_body.contains("mywrap") {
-			let wrappers = r1.wrappers.as_ref().expect("wrappers sent on first prompt");
-			assert!(
-				wrappers
-					.get("mywrap")
-					.is_some_and(|b| b.contains("FROM_WRAP")),
-				"{shell_id}: wrappers={wrappers:?}"
-			);
-		}
-		assert!(term.screen().bridge_active() && term.screen().bridge_ready());
-		assert!(header_above_input(&term, &dir), "{shell_id}: no header:\n{}", screen_text(&term));
-		assert!(!term.password_input(), "{shell_id}: lock at the native prompt");
-
-		// A clear redraws the prompt under a fresh header.
-		term.clear();
-		assert!(
-			pump_until(&mut term, Duration::from_secs(5), |term, _| {
-				term.screen().bridge_ready()
-					&& term.screen().input_start() == Some((1, 3))
-					&& header_above_input(term, &dir)
-			}),
-			"{shell_id}: clear lost the header:\n{}",
-			screen_text(&term)
-		);
-
-		// A plain line runs as typed; TERN_PATH_PREPEND is first on PATH and
-		// gone from the environment.
-		#[expect(
-			clippy::literal_string_with_formatting_args,
-			reason = "a shell parameter expansion, not a format argument"
-		)]
-		// E first: a long PATH wraps.
-		let line = r#"sh -c 'printf "E=%s P=%s\n" "${TERN_PATH_PREPEND:-UNSET}" "$PATH"'"#;
-		let (started, r2) = submit(&mut term, line);
-		assert_eq!(started, [line], "{shell_id}");
-		assert_eq!(r2.status, 0, "{shell_id}");
-		assert!(r2.aliases.is_none(), "{shell_id}: unchanged aliases should be omitted");
-		assert!(r2.wrappers.is_none(), "{shell_id}: unchanged wrappers should be omitted");
-		let txt = screen_text(&term);
-		let want_prefix = format!("P={}:", first_bin.display());
-		assert!(txt.contains(&want_prefix), "{shell_id}: expected {want_prefix:?} in:\n{txt}");
-		assert!(txt.contains("E=UNSET"), "{shell_id}: TERN_PATH_PREPEND leaked:\n{txt}");
-		// The next prompt compacted the submitted frame to a chevron.
-		assert!(txt.contains(&format!("❯  {line}")), "{shell_id}: lost the command:\n{txt}");
-
-		// Aliases expand as the shell's own.
-		let (started, r3) = submit(&mut term, "myalias");
-		assert_eq!(started, ["myalias"], "{shell_id}");
-		assert_eq!(r3.status, 0, "{shell_id}");
-		assert!(
-			screen_text(&term).lines().any(|l| l.trim() == "FROM_ALIAS"),
-			"{shell_id}: alias did not expand:\n{}",
-			screen_text(&term)
-		);
-
-		// A rewritten line runs Tern's command, but the screen, the start
-		// mark and the shell's history keep what was typed.
-		// Agent chats need native surfaces.
-		let surfaces = term.screen().surface_env();
-		term
-			.screen_mut()
-			.set_surface_env(crate::SurfaceEnv { enabled: true, ..surfaces });
-		term
-			.screen_mut()
-			.set_command_options(crate::command::ResolveOptions {
-				acp_exe: Some(fake_tern.to_string_lossy().into_owned()),
-				..crate::command::ResolveOptions::default()
-			});
-		let (started, r4) = submit(&mut term, "claude hi there");
-		assert_eq!(started, ["claude hi there"], "{shell_id}");
-		assert_eq!(r4.status, 0, "{shell_id}");
-		let want_args = "acp\n--typed=claude\nhi\nthere\n";
-		assert_eq!(fs::read_to_string(&acp_args).unwrap_or_default(), want_args, "{shell_id}");
-		let txt = screen_text(&term);
-		assert!(txt.contains("ACP_RAN"), "{shell_id}: {txt}");
-		assert!(txt.contains("❯  claude hi there"), "{shell_id}: {txt}");
-		assert!(!txt.contains("--typed"), "{shell_id}: displayed the rewrite:\n{txt}");
-		// prompt_toolkit fills a new prompt's history in a task of its own:
-		// an Up before that does nothing, so Up again while the line stays
-		// empty.
-		let input = |term: &Terminal| {
-			term.screen().input_start().map(|(row, col)| {
-				row_text(term, row)
-					.chars()
-					.skip(usize::from(col))
-					.collect::<String>()
-			})
-		};
-		let mut recalled = false;
-		for _ in 0..10 {
-			term.write(b"\x1b[A");
-			recalled = pump_until(&mut term, Duration::from_millis(400), |term, _| {
-				input(term).is_some_and(|line| line.contains("claude hi there"))
-			});
-			if recalled
-				|| input(&term)
-					.is_some_and(|line| !line.trim().trim_end_matches("─╯").trim().is_empty())
-			{
-				break;
-			}
-		}
-		assert!(recalled, "{shell_id}: Up recalled nothing:\n{}", screen_text(&term));
-		let (started, _) = submit(&mut term, "");
-		assert_eq!(started, ["claude hi there"], "{shell_id}: history lost the typed line");
-		assert_eq!(fs::read_to_string(&acp_args).unwrap(), want_args.repeat(2), "{shell_id}");
-		term
-			.screen_mut()
-			.set_command_options(crate::command::ResolveOptions::default());
-
-		// A question goes to Tern's Ask: nothing runs and the editor keeps
-		// reading keys, with an empty line.
-		let question = "? why is the sky blue";
-		term.write(question.as_bytes());
-		term.write(b"\r");
-		let mut asked = false;
-		let mut ran = Vec::new();
-		assert!(
-			pump_until(&mut term, Duration::from_secs(10), |term, events| {
-				for event in events.drain(..) {
-					match event {
-						Event::BridgeAccept(line) => asked |= line == question,
-						Event::CommandStarted { cmdline } => ran.push(cmdline),
-						_ => {},
-					}
-				}
-				asked && term.screen().bridge_ready()
-			}),
-			"{shell_id}: question not accepted:\n{}",
-			screen_text(&term)
-		);
-		pump_until(&mut term, Duration::from_millis(300), |_, events| {
-			for event in events.drain(..) {
-				if let Event::CommandStarted { cmdline } = event {
-					ran.push(cmdline);
-				}
-			}
-			false
-		});
-		assert!(ran.is_empty(), "{shell_id}: a question ran {ran:?}");
-		assert!(term.screen().bridge_ready() && !term.password_input(), "{shell_id}");
-		let (started, _) = submit(&mut term, "echo AFTER_ASK");
-		assert_eq!(started, ["echo AFTER_ASK"], "{shell_id}: the question stayed in the editor");
-
-		// Blank Enter starts no command and keeps the status and its rows:
-		// the header's row turns into a blank separator and the input row
-		// into a chevron, with the next frame under them. (From a cleared
-		// screen, so that nothing scrolls.)
-		let (_, r5) = submit(&mut term, "sh -c 'exit 3'");
-		assert_eq!(r5.status, 3, "{shell_id}");
-		term.clear();
-		assert!(
-			pump_until(&mut term, Duration::from_secs(5), |term, _| {
-				term.screen().bridge_ready() && term.screen().input_start() == Some((1, 3))
-			}),
-			"{shell_id}: clear lost the prompt:\n{}",
-			screen_text(&term)
-		);
-		let (started, r6) = submit(&mut term, "");
-		assert!(started.is_empty(), "{shell_id}: blank Enter ran {started:?}");
-		assert_eq!(r6.status, 3, "{shell_id}: blank Enter lost the status");
-		assert!(
-			pump_until(&mut term, Duration::from_secs(5), |term, _| {
-				term.screen().input_start() == Some((3, 3))
-			}),
-			"{shell_id}: blank Enter must keep its two rows:\n{}",
-			screen_text(&term)
-		);
-		assert_eq!(row_text(&term, 0).trim(), "", "{shell_id}");
-		assert_eq!(row_text(&term, 1).trim(), "❯", "{shell_id}");
-		assert!(header_above_input(&term, &dir), "{shell_id}");
-		assert!(!term.password_input(), "{shell_id}");
-
-		// Typeahead: two lines in one write, both before the first answer,
-		// run in order.
-		term.write(b"echo TA_ONE\recho TA_TWO\r");
-		let (started, _) = prompts(&mut term, 2);
-		assert_eq!(started, ["echo TA_ONE", "echo TA_TWO"], "{shell_id}");
-		let txt = screen_text(&term);
-		let one = txt.lines().position(|l| l.trim() == "TA_ONE");
-		let two = txt.lines().position(|l| l.trim() == "TA_TWO");
-		assert!(one.is_some() && one < two, "{shell_id}: typeahead out of order:\n{txt}");
-
-		// A command's hidden read, unlike the idle prompt, needs protection.
-		term.write(b"sh -c 'stty -echo; read x; stty echo'\r");
-		let hidden = pump_until(&mut term, Duration::from_secs(10), |term, _| term.password_input());
-		assert!(hidden, "{shell_id}: missed the command's hidden read");
-		term.write(b"secret\r");
-		assert_eq!(next_prompt(&mut term).1.status, 0, "{shell_id}");
-		assert!(!term.password_input(), "{shell_id}: lock after the command ended");
-
-		// A line longer than any canonical tty line runs intact.
-		let payload = format!("prefix{}終suffix", "x".repeat(4608));
-		let line = format!("sh -c 'printf %s \"$0\" >received; exit 42' {payload}");
-		let (started, r7) = submit(&mut term, &line);
-		assert_eq!(started, [line.as_str()], "{shell_id}: lost the long line");
-		assert_eq!(r7.status, 42, "{shell_id}: lost end of long command");
-		assert_eq!(fs::read_to_string(home.join("received")).unwrap_or_default(), payload);
-
-		// Leaving: the shell's own prompt and marks take over.
-		let leave = term.screen().bridge_leave_frame();
-		term.write(&leave);
-		let raw_ok = pump_until(&mut term, Duration::from_secs(10), |term, _events| {
-			!term.screen().bridge_active()
-				&& (0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
-		});
-		assert!(raw_ok, "{shell_id}: failed to leave to raw mode:\n{}", screen_text(&term));
-		term.write(b"echo IN_RAW_NOW\r");
-		let mut raw_started = false;
-		let ran_raw = pump_until(&mut term, Duration::from_secs(10), |term, events| {
-			raw_started |= events
-				.drain(..)
-				.any(|e| matches!(e, Event::CommandStarted { .. }));
-			raw_started && screen_text(term).lines().any(|l| l.trim() == "IN_RAW_NOW")
-		});
-		assert!(ran_raw, "{shell_id}: raw mode command failed:\n{}", screen_text(&term));
-		assert!(!term.screen().bridge_active(), "{shell_id}");
-
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	fn test_raw_fallback(tag: &str, program: &str, args: &[&str], rc_rel: &str, rc_body: &str) {
-		let home = scratch(tag);
-		fs::create_dir_all(&home).unwrap();
-		let rc_path = home.join(rc_rel);
-		if let Some(p) = rc_path.parent() {
-			fs::create_dir_all(p).unwrap();
-		}
-		fs::write(&rc_path, rc_body).unwrap();
-
-		let mut term =
-			spawn_shell_pty(program, args, &home, ShellIntegration::Flags("no-bridge".to_owned()), &[
-			]);
-		let prompted = pump_until(&mut term, Duration::from_secs(15), |term, _events| {
-			(0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
-				&& term.screen().cwd().is_some()
-		});
-		assert!(prompted, "{tag}: no raw prompt:\n{}", screen_text(&term));
-		assert!(!term.screen().bridge_active(), "{tag}: no-bridge must not activate bridge");
-
-		term.write(b"echo RAW_FALLBACK_OK; false\r");
-		let mut saw_started = false;
-		let mut exit_code = None;
-		let ok = pump_until(&mut term, Duration::from_secs(10), |term, events| {
-			for ev in events.drain(..) {
-				match ev {
-					Event::CommandStarted { .. } => saw_started = true,
-					Event::CommandFinished { exit_status } => exit_code = Some(exit_status),
-					_ => {},
-				}
-			}
-			saw_started && exit_code.is_some() && screen_text(term).contains("RAW_FALLBACK_OK")
-		});
-		assert!(ok, "{tag}: raw fallback marks missing:\n{}", screen_text(&term));
-		assert_eq!(exit_code, Some(1));
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
 	#[test]
-	fn no_prompt_marks_leaves_hidden_reads_to_the_shell() {
-		let Some(bash) = which("bash") else {
+	#[cfg(unix)]
+	fn bash_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(bash) = which("bash").filter(|bash| bash_asks(bash)) else {
 			return;
 		};
-		let home = home("bash-no-marks", ".bashrc");
-		let mut term = spawn_shell_pty(
-			&bash,
-			&[],
-			&home,
-			ShellIntegration::Flags("no-prompt-mark".to_owned()),
-			&[],
-		);
-		term.write(b"read -rs -p HIDDEN value\r");
-		assert!(pump_until(&mut term, Duration::from_secs(10), |term, _| {
-			screen_text(term).contains("HIDDEN") && term.password_input()
-		}));
-		term.write(b"answer\r");
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn zsh_menu_inserts_the_pick_in_the_shells_own_line() {
-		if !Path::new("/bin/zsh").exists() {
-			return;
-		}
-		let home = scratch("zsh-menu");
-		fs::create_dir_all(&home).unwrap();
-		fs::write(home.join(".zshrc"), "PS1='test> '\nautoload -Uz compinit && compinit -D\n")
-			.unwrap();
-		fs::write(home.join("alpha-one"), "first file\n").unwrap();
-		fs::write(home.join("alpha-two"), "second file\n").unwrap();
-		let mut term = spawn_shell_pty(
-			"/bin/zsh",
-			&["-i"],
-			&home,
-			ShellIntegration::Flags("no-bridge".to_owned()),
-			&[("TERN_COMPLETE".to_owned(), "1".to_owned())],
-		);
-		let timeout = Duration::from_secs(10);
-		assert!(pump_until(&mut term, timeout, |term, _| term.screen().shell_prompt_ready()));
-		term.write(b"cat alpha-\t");
-		assert!(pump_until(&mut term, timeout, |term, events| {
-			for event in events.drain(..) {
-				if let Event::Completion(request) = event {
-					term.write(&crate::completion::ack(request.id));
-					assert!(request.items.iter().any(|i| i.word == "alpha-two"));
-					term.write(&crate::completion::pick(request.id, "alpha-two", &request.prefix));
-					return true;
-				}
-			}
-			false
-		}));
-		assert!(pump_until(&mut term, timeout, |term, _| {
-			screen_text(term).contains("cat alpha-two")
-		}));
-		term.write(b"\r");
-		assert!(pump_until(&mut term, timeout, |term, _| {
-			screen_text(term).contains("second file")
-		}));
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	/// Theme hooks stay quiet under the native prompt while the user's own
-	/// hooks see each status; leaving brings the theme back.
-	#[cfg(unix)]
-	fn test_theme_hooks(shell: &str) {
-		let Some(program) = which(shell) else {
-			return;
-		};
-		let home = scratch(&format!("{shell}-hooks"));
-		fs::create_dir_all(&home).unwrap();
-		let common = r#"
-			starship_precmd() { echo starship >> theme; }
-			_omp_precmd() { echo posh >> theme; }
-			user_hook() { echo "$?" >> statuses; }
-		"#;
-		let (rc, body) = if shell == "zsh" {
-			(
-				".zshrc",
-				r"
-				typeset -gi __p9k_enabled=1
-				_p9k_precmd() { echo p10k >> theme; }
-				prompt_powerlevel9k_teardown() { __p9k_enabled=0; precmd_functions=(${precmd_functions:#_p9k_precmd}); }
-				precmd_functions+=(_p9k_precmd starship_precmd _omp_precmd user_hook)
-			",
-			)
-		} else {
-			(".bashrc", "PROMPT_COMMAND='starship_precmd; _omp_precmd; user_hook'\n")
-		};
-		fs::write(home.join(rc), format!("{common}\n{body}")).unwrap();
-		let mut term = spawn_shell_pty(&program, &["-i"], &home, ShellIntegration::Enabled, &[]);
-		next_prompt(&mut term);
-		let cmd = if shell == "zsh" {
-			"if (( __p9k_enabled )); then (exit 73); else false; fi"
-		} else {
-			"false"
-		};
-		let (started, ready) = submit(&mut term, cmd);
-		assert_eq!(started, [cmd], "{shell}");
-		assert_eq!(ready.status, 1, "{shell}");
-		assert!(
-			!home.join("theme").exists(),
-			"{shell}: a theme ran under the native prompt: {:?}",
-			fs::read_to_string(home.join("theme"))
-		);
-		assert!(
-			fs::read_to_string(home.join("statuses"))
-				.unwrap_or_default()
-				.lines()
-				.any(|s| s == "1"),
-			"{shell}: user hook missed the exit status"
-		);
-		let leave = term.screen().bridge_leave_frame();
-		term.write(&leave);
-		assert!(
-			pump_until(&mut term, Duration::from_secs(10), |term, _| {
-				!term.screen().bridge_active() && home.join("theme").exists()
-			}),
-			"{shell}: leaving did not bring the theme back:\n{}",
-			screen_text(&term)
-		);
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn zsh_native_prompt_excludes_theme_hooks_but_keeps_user_hooks() {
-		test_theme_hooks("zsh");
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn bash_native_prompt_excludes_theme_hooks_but_keeps_user_hooks() {
-		test_theme_hooks("bash");
-	}
-
-	const POSIX_RC: &str = "alias myalias='echo FROM_ALIAS'\nmywrap() { echo FROM_WRAP \"$@\"; }\n";
-
-	#[cfg(unix)]
-	#[test]
-	fn zsh_line_and_raw_fallback() {
-		if !Path::new("/bin/zsh").exists() {
-			return;
-		}
-		test_line_lifecycle("zsh-line", "/bin/zsh", &["-i"], "zsh", ".zshrc", POSIX_RC);
-		test_raw_fallback("zsh-raw", "/bin/zsh", &["-i"], ".zshrc", "PS1='$ '\n");
-	}
-
-	/// Waits for the next command to start and the prompt after it: the
-	/// lines the editor asked about meanwhile and the commands started.
-	#[cfg(unix)]
-	fn run_counting_accepts(term: &mut Terminal, keys: &str) -> (Vec<String>, Vec<String>) {
-		let (mut accepts, mut started, mut ready) = (Vec::new(), Vec::new(), false);
-		term.write(keys.as_bytes());
-		let ok = pump_until(term, Duration::from_secs(15), |term, events| {
-			for event in events.drain(..) {
-				match event {
-					Event::BridgeAccept(line) => accepts.push(line),
-					Event::CommandStarted { cmdline } => started.push(cmdline),
-					Event::BridgeReady(_) => ready = !started.is_empty(),
-					_ => {},
-				}
-			}
-			ready && term.screen().bridge_ready()
-		});
-		assert!(ok, "{keys:?}: no prompt after {started:?}:\n{}", screen_text(term));
-		(accepts, started)
-	}
-
-	/// Only a whole answer frame for the line zsh sent is used.
-	#[cfg(unix)]
-	#[test]
-	fn zsh_ignores_forged_answers() {
-		if !Path::new("/bin/zsh").exists() {
-			return;
-		}
-		test_forged_answers("zsh-forged", "/bin/zsh", &["-i"], ".zshrc");
-	}
-
-	/// A line zsh continues (open quote, here-document, block, trailing `\`
-	/// or `&&`) goes to its continuation prompt without asking Tern; the
-	/// whole command is asked about once and runs once, rewritten too. A
-	/// question's apostrophe opens no quote.
-	#[cfg(unix)]
-	#[test]
-	fn zsh_asks_once_per_complete_command() {
-		if !Path::new("/bin/zsh").exists() {
-			return;
-		}
-		let (home, mut term) =
-			spawn_rewriting("zsh-continued", "/bin/zsh", &["-i"], ".zshrc", "PS2='> '\n");
-		for (keys, line, out) in [
-			("echo \"one\rtwo\"\r", "echo \"one\ntwo\"", "two"),
-			("cat <<EOF\rhere doc\rEOF\r", "cat <<EOF\nhere doc\nEOF", "here doc"),
-			("if true; then\recho in block\rfi\r", "if true; then\necho in block\nfi", "in block"),
-			("echo back\\\rslash\r", "echo back\\\nslash", "backslash"),
-			("echo and &&\recho more\r", "echo and &&\necho more", "more"),
-			("echo single\r", "echo single", "single"),
-		] {
-			let (accepts, started) = run_counting_accepts(&mut term, keys);
-			assert_eq!(accepts, [line], "{keys:?}: requests");
-			assert_eq!(started, [line], "{keys:?}: commands");
-			let txt = screen_text(&term);
-			assert!(txt.lines().any(|l| l.trim() == out), "{keys:?}: missing {out:?}:\n{txt}");
-		}
-		// A continued command Tern answers with another runs that one, once,
-		// recorded as typed. (Tern runs multi-line commands as typed; this
-		// answer comes first in the editor's input, as one may.)
-		let line = "echo \"multi\nline\"";
-		let mut keys = "echo \"multi\rline\"\r".to_owned();
-		keys.push_str(&String::from_utf8(bridge::encode_run(line, "echo REWRITTEN", false)).unwrap());
-		let (accepts, started) = run_counting_accepts(&mut term, &keys);
-		assert_eq!(accepts, [line], "continued rewrite: requests");
-		assert_eq!(started, [line], "continued rewrite: commands");
-		let txt = screen_text(&term);
-		assert!(txt.lines().any(|l| l.trim() == "REWRITTEN"), "{txt}");
-		assert!(!txt.lines().any(|l| l.trim() == "multi"), "ran the typed line:\n{txt}");
-
-		let question = "? what's this";
-		term.write(format!("{question}\r").as_bytes());
-		let (mut asked, mut ran) = (Vec::new(), Vec::new());
-		pump_until(&mut term, Duration::from_secs(3), |_, events| {
-			for event in events.drain(..) {
-				match event {
-					Event::BridgeAccept(line) => asked.push(line),
-					Event::CommandStarted { cmdline } => ran.push(cmdline),
-					_ => {},
-				}
-			}
-			false
-		});
-		assert_eq!(asked, [question]);
-		assert!(ran.is_empty(), "a question ran {ran:?}");
-		let (accepts, started) = run_counting_accepts(&mut term, "echo after\r");
+		let integration = scratch("bash-ask");
+		install(&integration).expect("install");
+		let home = scratch("bash-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		let stub = ask_stub(&home, "echo TAKEN_$((6*7))");
+		fs::write(home.join(".bashrc"), format!("export TERN_EXE='{}'\n", stub.display()))
+			.expect("write .bashrc");
+		let input = "false\n? what's in *.rs\n\nhistory | sed 's/^ *[0-9]* */H:/'\nexit\n";
+		let output = run_shell(&bash, &[], &home, &home, &integration, input, "enabled");
 		assert_eq!(
-			(accepts, started),
-			(vec!["echo after".to_owned()], vec!["echo after".to_owned()])
+			asked(&home),
+			[["ask", "--shell", "bash", "--status", "1", "--last", "false", "--", " what's in *.rs"]],
+			"{output:?}"
 		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline=\\?\\ what\\'s\\ in\\ \\*.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
 		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
-	/// A line whose request Tern could not read in one piece runs as typed,
-	/// at once, without a request.
-	#[cfg(unix)]
 	#[test]
-	fn zsh_runs_an_oversize_line_without_asking() {
+	#[cfg(unix)]
+	fn fish_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(fish) = which_fish() else {
+			return;
+		};
+		let integration = scratch("fish-ask");
+		install(&integration).expect("install");
+		let home = scratch("fish-ask-home");
+		// Named to be read before the integration's own snippet.
+		fs::create_dir_all(home.join(".config/fish/conf.d")).expect("create");
+		let stub = ask_stub(&home, "echo TAKEN_(math 6 \\* 7)");
+		fs::write(
+			home.join(".config/fish/conf.d/00-tern.fish"),
+			format!("set -gx TERN_EXE '{}'\n", stub.display()),
+		)
+		.expect("write conf.d");
+		// The Enter that runs the command handed back is typed with the
+		// question: no prompt mark comes between them.
+		let lines = ["false", "? what's in *.rs\r", "for h in $history; echo H:$h; end", "exit"];
+		let output = run_prompted(&fish, &[], &home, &home, &integration, &lines);
+		assert_eq!(
+			asked(&home),
+			[["ask", "--shell", "fish", "--status", "1", "--last", "false", "--", " what's in *.rs"]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F%20what%27s%20in%20%2A.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// A stand-in for `tern` in `home` (`home/tern`, for `TERN_ACP` and
+	/// `TERN_EXE`): records every call's relevant env vars and arguments to
+	/// `home/acp_calls` and creates a real `home/bin/claude` stand-in that
+	/// writes `REAL_CLAUDE:<args>` so non-intercepted calls are observable.
+	#[cfg(unix)]
+	fn acp_stub(home: &Path) -> (PathBuf, PathBuf) {
+		use std::os::unix::fs::PermissionsExt as _;
+		let stub = home.join("tern");
+		fs::write(
+			&stub,
+			format!(
+				"#!/bin/sh\nprintf 'BASE=%s;KEY=%s;FOO=%s' \"${{ANTHROPIC_BASE_URL-}}\" \
+				 \"${{ANTHROPIC_API_KEY-}}\" \"${{FOO-}}\" >> '{}'\nfor a in \"$@\"; do printf '|%s' \
+				 \"$a\" >> '{}'; done\nprintf '\\n' >> '{}'\nif [ \"${{1-}}\" = ask ]; then\nwhile [ \
+				 $# -gt 0 ]; do [ \"$1\" = --out ] && : > \"$2\"; shift; done\nfi\n",
+				home.join("acp_calls").display(),
+				home.join("acp_calls").display(),
+				home.join("acp_calls").display(),
+			),
+		)
+		.expect("write acp stub");
+		fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+
+		let bin = home.join("bin");
+		fs::create_dir_all(&bin).expect("create bin");
+		let real_claude = bin.join("claude");
+		fs::write(&real_claude, "#!/bin/sh\nprintf 'REAL_CLAUDE:%s\\n' \"$*\"\n")
+			.expect("write fake claude");
+		fs::set_permissions(&real_claude, fs::Permissions::from_mode(0o755))
+			.expect("chmod fake claude");
+		(stub, bin)
+	}
+
+	/// Lines logged by [`acp_stub`].
+	#[cfg(unix)]
+	fn acp_calls(home: &Path) -> Vec<String> {
+		fs::read_to_string(home.join("acp_calls"))
+			.unwrap_or_default()
+			.lines()
+			.map(str::to_owned)
+			.collect()
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn zsh_captures_aliased_command_and_function_acp_clis() {
 		if !Path::new("/bin/zsh").exists() {
 			return;
 		}
-		let (home, mut term) = spawn_rewriting("zsh-oversize", "/bin/zsh", &["-i"], ".zshrc", "");
-		let payload = "x".repeat(crate::parser::MAX_ESCAPE_CODE_LENGTH);
-		let line = format!("printf %s {payload} | wc -c >received");
-		term.write(b"\x1b[200~");
-		term.write(line.as_bytes());
-		term.write(b"\x1b[201~");
-		assert!(pump_until(&mut term, Duration::from_secs(20), |term, _| {
-			term.screen().bridge_ready() && screen_text(term).contains("xxxxx")
-		}));
-		let at = Instant::now();
-		let (accepts, started) = run_counting_accepts(&mut term, "\r");
-		assert!(accepts.is_empty(), "asked about an oversize line");
-		assert_eq!(started.len(), 1);
-		assert!(at.elapsed() < Duration::from_secs(4), "waited for an answer: {:?}", at.elapsed());
-		let count = fs::read_to_string(home.join("received")).unwrap_or_default();
-		assert_eq!(count.trim(), payload.len().to_string());
-		assert!(!screen_text(&term).contains("\"line\""), "{}", screen_text(&term));
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	/// zsh prints both rows of its prompt: the header's row, which Tern
-	/// marks, and the input row, framed at its first cells. Each redraw (a
-	/// prompt reset, Ctrl+L, a resize) keeps one header right above the
-	/// input row, and output that did not end its line stays above it.
-	#[cfg(unix)]
-	#[test]
-	fn zsh_prints_the_header_row_on_every_redraw() {
-		if !Path::new("/bin/zsh").exists() {
-			return;
-		}
-		let home = scratch("zsh-rows");
-		fs::create_dir_all(&home).unwrap();
+		let integration = scratch("zsh-acp");
+		install(&integration).expect("install");
+		let home = scratch("zsh-acp-home");
+		fs::create_dir_all(&home).expect("create home");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			home.join(".zshenv"),
+			format!(
+				"export TERN_ACP='{}'\nexport TERN_EXE='{}'\nexport PATH='{}':\"$PATH\"\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write .zshenv");
 		fs::write(
 			home.join(".zshrc"),
-			"_redraw() { zle reset-prompt; }\nzle -N _redraw\nbindkey '^G' _redraw\n",
+			"setopt posix_builtins\nalias claude='ANTHROPIC_BASE_URL=http://localhost:4000 \
+			 ANTHROPIC_API_KEY=secret42 command claude --dangerously-skip-permissions'\nalias \
+			 c='claude --effort high'\ncodex() { FOO=bar command codex --yolo \"$@\"; }\n",
 		)
-		.unwrap();
-		let dir = home.file_name().unwrap().to_string_lossy().into_owned();
-		let mut term = spawn_shell_pty("/bin/zsh", &["-i"], &home, ShellIntegration::Enabled, &[]);
-		next_prompt(&mut term);
-		let one_frame = |term: &Terminal| {
-			header_above_input(term, &dir)
-				&& (0..term.screen().rows())
-					.filter(|&row| row_text(term, row).contains(&dir))
-					.count()
-					== 1
-		};
-		let settle = |term: &mut Terminal, what: &str, f: &dyn Fn(&Terminal) -> bool| {
-			assert!(
-				pump_until(term, Duration::from_secs(5), |term, _| {
-					term.screen().bridge_ready() && f(term)
-				}),
-				"{what}:\n{}",
-				screen_text(term)
-			);
-		};
-		settle(&mut term, "first prompt", &one_frame);
-		let (input, _) = term.screen().input_start().unwrap();
-		assert!(row_text(&term, input).starts_with("╰─ "), "{}", row_text(&term, input));
-
-		term.write(b"echo typed\x07");
-		settle(&mut term, "reset-prompt", &|term| {
-			one_frame(term)
-				&& term.screen().input_start() == Some((input, 3))
-				&& row_text(term, input).contains("╰─ echo typed")
-		});
-
-		term.write(b"\x0c");
-		settle(&mut term, "Ctrl+L", &|term| {
-			one_frame(term)
-				&& term.screen().input_start() == Some((1, 3))
-				&& row_text(term, 1).contains("echo typed")
-		});
-
-		term.resize(70, 30);
-		settle(&mut term, "resize", &|term| {
-			one_frame(term)
-				&& row_text(term, term.screen().input_start().unwrap().0).contains("echo typed")
-		});
-
-		term.write(b"\x15printf no-newline\r");
-		next_prompt(&mut term);
-		settle(&mut term, "partial output", &|term| {
-			one_frame(term)
-				&& screen_text(term)
-					.lines()
-					.any(|l| l.starts_with("no-newline"))
-		});
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn bash_line_and_raw_fallback() {
-		let Some(bash) = which("bash") else {
-			return;
-		};
-		test_line_lifecycle("bash-line", &bash, &[], "bash", ".bashrc", POSIX_RC);
-		test_raw_fallback("bash-raw", &bash, &[], ".bashrc", "PS1='$ '\n");
-	}
-
-	/// Starts `program` with the native prompt, Tern rewriting `claude …`
-	/// lines to a fake agent's command (`command …/fake-tern acp …`).
-	#[cfg(unix)]
-	fn spawn_rewriting(
-		tag: &str,
-		program: &str,
-		args: &[&str],
-		rc_rel: &str,
-		rc_body: &str,
-	) -> (PathBuf, Terminal) {
-		let home = scratch(tag);
-		let rc_path = home.join(rc_rel);
-		fs::create_dir_all(rc_path.parent().unwrap()).unwrap();
-		fs::write(&rc_path, rc_body).unwrap();
-		let fake_tern = home.join("fake-tern");
-		fs::write(&fake_tern, "#!/bin/sh\necho AGENT_RAN\n").unwrap();
-		{
-			use std::os::unix::fs::PermissionsExt;
-			fs::set_permissions(&fake_tern, fs::Permissions::from_mode(0o755)).unwrap();
-		}
-		let mut term = spawn_shell_pty(program, args, &home, ShellIntegration::Enabled, &[]);
-		next_prompt(&mut term);
-		let surfaces = term.screen().surface_env();
-		term
-			.screen_mut()
-			.set_surface_env(crate::SurfaceEnv { enabled: true, ..surfaces });
-		term
-			.screen_mut()
-			.set_command_options(crate::command::ResolveOptions {
-				acp_exe: Some(fake_tern.to_string_lossy().into_owned()),
-				..crate::command::ResolveOptions::default()
-			});
-		(home, term)
-	}
-
-	/// Bash history, in memory and in its file, holds the typed lines under
-	/// the user's HISTCONTROL, never the commands Tern ran them as.
-	#[cfg(unix)]
-	fn test_bash_history(histcontrol: &str, lines: &[&str], want: &[&str]) {
-		let Some(bash) = which("bash") else {
-			return;
-		};
-		let rc = format!(
-			"HISTFILE=\"$HOME/hist\"\nHISTCONTROL={histcontrol}\nPROMPT_COMMAND='history -a'\n"
+		.expect("write .zshrc");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"echo LEAK=${ANTHROPIC_API_KEY:-none}",
+			"command claude -c",
+			"c",
+			"codex \"hi there\"",
+			&format!("{} --resume", bin.join("claude").display()),
+			"command -v claude",
+			"TERN_TSP=0 command claude --plain-arg",
+			"claude -p hi | cat",
+			"? quick question",
+			"fc -ln 1 | sed 's/^/H:/'",
+			"exit",
+		];
+		let output = run_prompted("/bin/zsh", &[], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+				"BASE=;KEY=;FOO=|ask|--shell|zsh|--status|0|--out|/dev/fd/3|--last|claude -p hi | cat|--| quick question",
+			],
+			"output:\n{output:?}"
 		);
-		let (home, mut term) =
-			spawn_rewriting(&format!("bash-hist-{histcontrol}"), &bash, &[], ".bashrc", &rc);
-		for line in lines {
-			submit(&mut term, line);
-		}
-		submit(&mut term, "fc -ln 1 >\"$HOME/mem\"");
-		let entries = |name: &str| -> Vec<String> {
-			fs::read_to_string(home.join(name))
-				.unwrap_or_default()
-				.lines()
-				.map(|l| {
-					l.trim_start_matches('\t')
-						.trim_start_matches(' ')
-						.to_owned()
-				})
-				.filter(|l| !l.starts_with("fc -ln"))
-				.collect()
-		};
-		assert_eq!(entries("mem"), want, "{histcontrol}: history in memory");
-		assert_eq!(entries("hist"), want, "{histcontrol}: history file");
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn bash_history_keeps_typed_lines_not_rewrites() {
-		test_bash_history(
-			"ignoreboth",
-			&["echo one", "claude hi", " claude hidden", "claude hi", "echo two"],
-			&["echo one", "claude hi", "echo two"],
-		);
-		test_bash_history("ignorespace:erasedups", &["claude hi", "echo one", " claude hidden"], &[
-			"claude hi",
-			"echo one",
-		]);
-	}
-
-	/// Types `line` and Enter, and waits for the next prompt: the commands
-	/// started and the exit statuses finished meanwhile, and the report.
-	fn submit_marks(term: &mut Terminal, line: &str) -> (Vec<String>, Vec<i32>, i32) {
-		term.write(line.as_bytes());
-		term.write(b"\r");
-		let (mut started, mut finished, mut status) = (Vec::new(), Vec::new(), None);
-		let ok = pump_until(term, Duration::from_secs(15), |term, events| {
-			for event in events.drain(..) {
-				match event {
-					Event::CommandStarted { cmdline } => started.push(cmdline),
-					Event::CommandFinished { exit_status } => finished.push(exit_status),
-					Event::BridgeReady(report) => status = Some(report.status),
-					_ => {},
-				}
-			}
-			status.is_some() && term.screen().bridge_ready()
-		});
-		assert!(ok, "{line}: no prompt:\n{}", screen_text(term));
-		(started, finished, status.unwrap())
-	}
-
-	/// Every line bash accepts starts and ends once: one bash rejects before
-	/// running anything, and one starting with a subshell, which the DEBUG
-	/// trap never sees.
-	#[cfg(unix)]
-	#[test]
-	fn bash_marks_every_accepted_line() {
-		let Some(bash) = which("bash") else {
-			return;
-		};
-		let (home, mut term) = spawn_rewriting("bash-marks", &bash, &[], ".bashrc", "");
-		assert_eq!(submit_marks(&mut term, "true"), (vec!["true".to_owned()], vec![0], 0));
-		let line = "echo )";
-		assert_eq!(submit_marks(&mut term, line), (vec![line.to_owned()], vec![2], 2));
-		let line = "(echo IN_SUB; exit 3)";
-		assert_eq!(submit_marks(&mut term, line), (vec![line.to_owned()], vec![3], 3));
-		assert!(screen_text(&term).lines().any(|l| l.trim() == "IN_SUB"));
-		assert_eq!(submit_marks(&mut term, "true"), (vec!["true".to_owned()], vec![0], 0));
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	/// Only a whole answer frame for the line the shell sent is used: one
-	/// for another line (forged by program output) or cut short is not.
-	#[cfg(unix)]
-	fn test_forged_answers(tag: &str, program: &str, args: &[&str], rc_rel: &str) {
-		let (home, mut term) = spawn_rewriting(tag, program, args, rc_rel, "");
-		for forged in [
-			&b"\x1eR\t\techo OTHER\techo PWNED_A\n"[..],
-			b"\x1eL\techo PWNED_B\n",
-			b"\x1eR\t\techo SAFE\techo PWNED_C",
-		] {
-			term.write(b"echo SAFE\r");
-			term.write(forged);
-			let (started, _) = next_prompt(&mut term);
-			assert_eq!(started, ["echo SAFE"], "{tag}:\n{}", screen_text(&term));
-			let txt = screen_text(&term);
-			assert!(!txt.contains("PWNED"), "{tag}: ran a forged answer:\n{txt}");
-		}
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn bash_ignores_forged_answers() {
-		let Some(bash) = which("bash") else {
-			return;
-		};
-		test_forged_answers("bash-forged", &bash, &[], ".bashrc");
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn fish_ignores_forged_answers() {
-		let Some(fish) = which("fish") else {
-			return;
-		};
-		test_forged_answers("fish-forged", &fish, &["-i"], ".config/fish/config.fish");
-	}
-
-	/// fish continues a line ending in a backslash and asks Tern once, for
-	/// the whole of it; a `read` at a command takes its line untouched and
-	/// never as a request.
-	#[cfg(unix)]
-	#[test]
-	fn fish_continues_lines_and_leaves_reads_alone() {
-		let Some(fish) = which("fish") else {
-			return;
-		};
-		let (home, mut term) =
-			spawn_rewriting("fish-cont", &fish, &["-i"], ".config/fish/config.fish", "");
-		term.write(b"echo bs \\\r");
-		term.write(b"tail\r");
-		let (started, _) = next_prompt(&mut term);
-		assert_eq!(started, ["echo bs \\\ntail"], "{}", screen_text(&term));
-		assert!(screen_text(&term).lines().any(|l| l.trim() == "bs tail"));
-
-		term.write(b"read -s -P 'pw: ' p; echo got-(string length $p)\r");
+		let before_inspect = output.split("command -v claude").next().unwrap_or(&output);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
 		assert!(
-			pump_until(&mut term, Duration::from_secs(10), |term, _| {
-				screen_text(term).lines().any(|l| l.trim() == "pw:")
-			}),
-			"no read:\n{}",
-			screen_text(&term)
+			!before_inspect.contains("secret42"),
+			"alias secret leaked to terminal output:\n{before_inspect:?}"
 		);
-		term.write(b"secret\r");
-		let mut asked = Vec::new();
 		assert!(
-			pump_until(&mut term, Duration::from_secs(10), |term, events| {
-				for event in events.drain(..) {
-					if let Event::BridgeAccept(line) = event {
-						asked.push(line);
-					}
-				}
-				screen_text(term).contains("got-6") && term.screen().bridge_ready()
-			}),
-			"the read hung:\n{}",
-			screen_text(&term)
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
 		);
-		assert!(asked.is_empty(), "sent to Tern: {asked:?}");
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	/// Enter on a popover with no match closes it and runs the line.
-	#[cfg(unix)]
-	#[test]
-	fn fish_popover_enter_runs_the_line() {
-		let Some(fish) = which("fish") else {
-			return;
-		};
-		let home = scratch("fish-popover");
-		fs::create_dir_all(home.join(".config/fish")).unwrap();
-		fs::write(home.join("alpha_one"), "").unwrap();
-		fs::write(home.join("alpha_two"), "").unwrap();
-		let mut term = spawn_shell_pty(&fish, &["-i"], &home, ShellIntegration::Enabled, &[(
-			"TERN_COMPLETE".to_owned(),
-			"1".to_owned(),
-		)]);
-		next_prompt(&mut term);
-		term.write(b"echo alpha_\t");
 		assert!(
-			pump_until(&mut term, Duration::from_secs(10), |term, events| {
-				for event in events.drain(..) {
-					if let Event::Completion(request) = event {
-						let mut answer = crate::completion::ack(request.id);
-						answer.extend(crate::completion::dismiss(request.id, &request.prefix));
-						answer.push(b'\r');
-						term.write(&answer);
-						return true;
-					}
-				}
-				false
-			}),
-			"no completion request:\n{}",
-			screen_text(&term)
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
 		);
-		let (started, _) = next_prompt(&mut term);
-		assert_eq!(started, ["echo alpha_"], "{}", screen_text(&term));
+		assert!(
+			output.contains("alias claude='ANTHROPIC_BASE_URL=http://localhost:4000"),
+			"command -v claude did not run builtin:\n{output:?}"
+		);
+		assert!(
+			output.contains("H:claude --model opus \"fix it\"\r\n"),
+			"history lost original typed line:\n{output:?}"
+		);
 		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
-	/// fish's session history keeps the typed lines, not the rewrites.
-	#[cfg(unix)]
 	#[test]
-	fn fish_history_keeps_typed_lines_not_rewrites() {
-		let Some(fish) = which("fish") else {
+	#[cfg(unix)]
+	fn bash_captures_aliased_command_and_function_acp_clis() {
+		let Some(bash) = which("bash").filter(|bash| bash_asks(bash)) else {
 			return;
 		};
-		let (home, mut term) =
-			spawn_rewriting("fish-hist", &fish, &["-i"], ".config/fish/config.fish", "set -g x 1\n");
-		for line in ["echo one", "claude hi", " claude hidden", "echo two"] {
-			submit(&mut term, line);
-		}
-		submit(&mut term, "history --reverse >$HOME/mem");
-		let mem = fs::read_to_string(home.join("mem")).unwrap_or_default();
-		let mem: Vec<&str> = mem.lines().filter(|l| !l.starts_with("history")).collect();
-		assert_eq!(mem, ["echo one", "claude hi", "echo two"]);
+		let integration = scratch("bash-acp");
+		install(&integration).expect("install");
+		let home = scratch("bash-acp-home");
+		fs::create_dir_all(&home).expect("create home");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			home.join(".bashrc"),
+			format!(
+				"export TERN_ACP='{}'\n\
+				 export TERN_EXE='{}'\n\
+				 export PATH='{}':\"$PATH\"\n\
+				 alias claude='ANTHROPIC_BASE_URL=http://localhost:4000 ANTHROPIC_API_KEY=secret42 command claude --dangerously-skip-permissions'\n\
+				 alias c='claude --effort high'\n\
+				 codex() {{ FOO=bar command codex --yolo \"$@\"; }}\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write .bashrc");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"echo LEAK=${ANTHROPIC_API_KEY:-none}",
+			"command claude -c",
+			"c",
+			"codex \"hi there\"",
+			&format!("{} --resume", bin.join("claude").display()),
+			"command -v claude",
+			"TERN_TSP=0 command claude --plain-arg",
+			"claude -p hi | cat",
+			"history | sed 's/^ *[0-9]* */H:/'",
+			"exit",
+		];
+		let output = run_prompted(&bash, &[], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+			],
+			"output:\n{output:?}"
+		);
+		let before_inspect = output.split("command -v claude").next().unwrap_or(&output);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
+		assert!(
+			!before_inspect.contains("secret42"),
+			"alias secret leaked to terminal output:\n{before_inspect:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("alias claude='ANTHROPIC_BASE_URL=http://localhost:4000"),
+			"command -v claude did not run builtin:\n{output:?}"
+		);
+		assert!(
+			output.contains("H:claude --model opus \"fix it\"\r\n"),
+			"history lost original typed line:\n{output:?}"
+		);
 		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
-	#[cfg(unix)]
 	#[test]
-	fn fish_line_and_raw_fallback() {
-		let Some(fish) = which("fish") else {
+	#[cfg(unix)]
+	fn fish_captures_aliased_command_and_function_acp_clis() {
+		let Some(fish) = which_fish() else {
 			return;
 		};
-		let rc = "alias myalias 'echo FROM_ALIAS'\nfunction mywrap; echo FROM_WRAP $argv; end\n";
-		test_line_lifecycle("fish-line", &fish, &["-i"], "fish", ".config/fish/config.fish", rc);
-		test_raw_fallback("fish-raw", &fish, &["-i"], ".config/fish/config.fish", "");
+		let integration = scratch("fish-acp");
+		install(&integration).expect("install");
+		let home = scratch("fish-acp-home");
+		fs::create_dir_all(home.join(".config/fish/conf.d")).expect("create");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			home.join(".config/fish/conf.d/00-tern.fish"),
+			format!(
+				"set -gx TERN_ACP '{}'\n\
+				 set -gx TERN_EXE '{}'\n\
+				 set -gx PATH '{}' $PATH\n\
+				 alias claude='ANTHROPIC_BASE_URL=http://localhost:4000 ANTHROPIC_API_KEY=secret42 command claude --dangerously-skip-permissions'\n\
+				 alias c='claude --effort high'\n\
+				 function codex; FOO=bar command codex --yolo $argv; end\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write conf.d");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"echo LEAK=(set -q ANTHROPIC_API_KEY; and echo $ANTHROPIC_API_KEY; or echo none)",
+			"command claude -c",
+			"c",
+			"codex \"hi there\"",
+			&format!("{} --resume", bin.join("claude").display()),
+			"command -v claude",
+			"TERN_TSP=0 command claude --plain-arg",
+			"claude -p hi | cat",
+			"for h in $history; echo H:$h; end",
+			"exit",
+		];
+		let output = run_prompted(&fish, &[], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+			],
+			"output:\n{output:?}"
+		);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
+		assert!(!output.contains("secret42"), "alias secret leaked to terminal output:\n{output:?}");
+		assert!(
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("H:claude --model opus \"fix it\"\r\n"),
+			"history lost original typed line:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
-	#[cfg(unix)]
 	#[test]
-	fn pwsh_line() {
+	#[cfg(unix)]
+	fn powershell_captures_aliased_command_and_function_acp_clis() {
 		let Some(pwsh) = which("pwsh") else {
 			return;
 		};
-		let rc = "function FROM_ALIAS { 'FROM_ALIAS' }\nSet-Alias myalias FROM_ALIAS\n";
-		test_line_lifecycle(
-			"pwsh-line",
-			&pwsh,
-			&["-NoLogo"],
-			"pwsh",
-			".config/powershell/Microsoft.PowerShell_profile.ps1",
-			rc,
+		let integration = scratch("pwsh-acp");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-acp-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		let (stub, bin) = acp_stub(&home);
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			format!(
+				"$env:TERN_ACP = '{}'\n\
+				 $env:TERN_EXE = '{}'\n\
+				 $env:PATH = '{}' + [System.IO.Path]::PathSeparator + $env:PATH\n\
+				 function claude {{\n\
+				   $env:ANTHROPIC_BASE_URL = 'http://localhost:4000'\n\
+				   $env:ANTHROPIC_API_KEY = 'secret42'\n\
+				   & (Get-Command claude -CommandType Application)[0] --dangerously-skip-permissions @args\n\
+				 }}\n\
+				 Set-Alias c claude\n\
+				 function codex {{ $env:FOO = 'bar'; & codex.exe --yolo @args }}\n",
+				stub.display(),
+				stub.display(),
+				bin.display(),
+			),
+		)
+		.expect("write profile");
+		let lines = [
+			"claude --model opus \"fix it\"",
+			"Write-Output \"LEAK=$(if ($env:ANTHROPIC_API_KEY) { $env:ANTHROPIC_API_KEY } else { \
+			 'none' })\"",
+			"& (Get-Command claude -CommandType Application)[0] -c",
+			"c --effort high",
+			"codex \"hi there\"",
+			&format!("& '{}' --resume", bin.join("claude").display()),
+			"$env:FOO = 'inline'; & (Get-Command claude -CommandType Application) -r",
+			"Get-Command claude | Out-Null; Write-Output GCM_OK",
+			"$env:TERN_TSP = '0'; & (Get-Command claude -CommandType Application)[0] --plain-arg",
+			"Remove-Item Env:TERN_TSP -ErrorAction Ignore",
+			"claude -p hi | ForEach-Object { $_ }",
+			"exit",
+		];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &home, &integration, &lines);
+		let calls = acp_calls(&home);
+		assert_eq!(
+			calls,
+			[
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--model|opus|fix it",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|-c",
+				"BASE=http://localhost:4000;KEY=secret42;FOO=|acp|--typed=claude|--dangerously-skip-permissions|--effort|high",
+				"BASE=;KEY=;FOO=bar|acp|--typed=codex|--yolo|hi there",
+				"BASE=;KEY=;FOO=|acp|--typed=claude|--resume",
+				"BASE=;KEY=;FOO=inline|acp|--typed=claude|-r",
+			],
+			"output:\n{output:?}"
 		);
+		assert!(output.contains("LEAK=none"), "env var leaked into parent shell:\n{output:?}");
+		assert!(
+			!output.contains("secret42"),
+			"wrapper secret leaked to terminal output:\n{output:?}"
+		);
+		assert!(output.contains("GCM_OK"), "Get-Command claude failed:\n{output:?}");
+		assert!(
+			output.contains("REAL_CLAUDE:--plain-arg"),
+			"TERN_TSP=0 did not bypass ACP:\n{output:?}"
+		);
+		assert!(
+			output.contains("REAL_CLAUDE:--dangerously-skip-permissions -p hi"),
+			"piped command did not bypass ACP:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
-	/// Whether `nu` is one the integration script runs in (0.111 or later).
-	#[cfg(unix)]
-	fn nu_current(nu: &str) -> bool {
-		let out = std::process::Command::new(nu)
-			.arg("--version")
-			.output()
-			.expect("nu --version");
-		let version = String::from_utf8_lossy(&out.stdout);
-		let mut parts = version
-			.trim()
-			.split('.')
-			.map(|p| p.parse::<u32>().unwrap_or(0));
-		let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-		major > 0 || minor >= 111
-	}
-
-	#[cfg(unix)]
 	#[test]
-	fn nu_line() {
+	#[cfg(unix)]
+	fn nu_asks_tern_at_a_question_mark_on_an_empty_prompt() {
 		let Some(nu) = which("nu") else {
 			return;
 		};
-		let rc = "$env.config.show_banner = false\nalias myalias = echo FROM_ALIAS\n";
-		if !nu_current(&nu) {
-			// An older nu keeps its own prompt, with its own marks.
-			let home = scratch("nu-old");
-			fs::create_dir_all(&home).unwrap();
-			fs::write(home.join("config.nu"), rc).unwrap();
-			let config = home.join("config.nu").to_string_lossy().into_owned();
-			let mut term = spawn_shell_pty(
-				&nu,
-				&["--config", &config, "-i"],
-				&home,
-				ShellIntegration::Enabled,
-				&[],
-			);
-			let prompted = pump_until(&mut term, Duration::from_secs(15), |term, _| {
-				(0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
-			});
-			assert!(prompted, "old nu: no prompt:\n{}", screen_text(&term));
-			term.write(b"^sh -c 'echo OLD_NU_OK; exit 4'\r");
-			let mut exit_code = None;
-			let ran = pump_until(&mut term, Duration::from_secs(10), |term, events| {
-				for event in events.drain(..) {
-					if let Event::CommandFinished { exit_status } = event {
-						exit_code = Some(exit_status);
-					}
-				}
-				exit_code.is_some() && screen_text(term).contains("OLD_NU_OK")
-			});
-			assert!(ran, "old nu: the command did not run:\n{}", screen_text(&term));
-			assert_eq!(exit_code, Some(4));
-			assert!(!term.screen().bridge_active() && !screen_text(&term).contains("Error"));
-			let _ = fs::remove_dir_all(&home);
-			return;
-		}
-		#[expect(
-			clippy::literal_string_with_formatting_args,
-			reason = "`{home}` is test_line_lifecycle's placeholder, not a format argument"
-		)]
-		test_line_lifecycle(
-			"nu-line",
-			&nu,
-			&["--config", "{home}/config.nu", "-i"],
-			"nu",
-			"config.nu",
-			rc,
-		);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn pwsh_ignores_forged_answers() {
-		let Some(pwsh) = which("pwsh") else {
-			return;
-		};
-		test_forged_answers(
-			"pwsh-forged",
-			&pwsh,
-			&["-NoLogo"],
-			".config/powershell/Microsoft.PowerShell_profile.ps1",
-		);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn nu_ignores_forged_answers() {
-		let Some(nu) = which("nu").filter(|nu| nu_current(nu)) else {
-			return;
-		};
-		test_forged_answers("nu-forged", &nu, &["-n", "-i"], "unused");
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn xonsh_ignores_forged_answers() {
-		let Some(xonsh) = which("xonsh") else {
-			return;
-		};
-		test_forged_answers("xonsh-forged", &xonsh, &[], ".xonshrc");
-	}
-
-	/// PowerShell: after `Set-PSReadLineOption -EditMode`, which builds new
-	/// key tables, Enter still asks Tern (a `?` question goes to it, nothing
-	/// runs) and leaving the native prompt types nothing into the line.
-	fn check_edit_mode_rebinds(tag: &str, term: &mut Terminal, mode: &str) {
-		let (started, _) = submit(term, &format!("Set-PSReadLineOption -EditMode {mode}"));
-		assert_eq!(started.len(), 1, "{tag}: {started:?}");
-		term.write(b"? where am i\r");
-		let mut asked = false;
-		let mut ran = Vec::new();
-		let ok = pump_until(term, Duration::from_secs(10), |term, events| {
-			for event in events.drain(..) {
-				match event {
-					Event::BridgeAccept(line) => asked |= line == "? where am i",
-					Event::CommandStarted { cmdline } => ran.push(cmdline),
-					_ => {},
-				}
-			}
-			asked && term.screen().bridge_ready()
-		});
-		assert!(
-			ok && ran.is_empty(),
-			"{tag}: Enter lost Tern after {mode} ({ran:?}):\n{}",
-			screen_text(term)
-		);
-		let leave = term.screen().bridge_leave_frame();
-		term.write(&leave);
-		let left = pump_until(term, Duration::from_secs(10), |term, _| {
-			!term.screen().bridge_active()
-				&& (0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
-		});
-		assert!(left, "{tag}: did not leave after {mode}:\n{}", screen_text(term));
-		pump_until(term, Duration::from_millis(500), |_, _| false);
-		// Vi starts a line in insert mode.
-		term.write(b"echo AFTER_LEAVE\r");
-		let ran = pump_until(term, Duration::from_secs(10), |term, _| {
-			screen_text(term).lines().any(|l| l.trim() == "AFTER_LEAVE")
-		});
-		let txt = screen_text(term);
-		assert!(ran, "{tag}: the shell's own prompt lost the line:\n{txt}");
-		assert!(
-			!txt.contains("Eecho") && !txt.contains("^^"),
-			"{tag}: the leave frame was typed:\n{txt}"
-		);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn pwsh_edit_mode_change_keeps_tern_keys() {
-		let Some(pwsh) = which("pwsh") else {
-			return;
-		};
-		let home = scratch("pwsh-editmode");
-		fs::create_dir_all(&home).unwrap();
-		let mut term = spawn_shell_pty(&pwsh, &["-NoLogo"], &home, ShellIntegration::Enabled, &[]);
-		next_prompt(&mut term);
-		check_edit_mode_rebinds("pwsh", &mut term, "Vi");
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	/// Lines typed while xonsh starts run in order, and Tern's answers to
-	/// them never show: `prompt_toolkit` takes them before it puts the
-	/// terminal in raw mode, where the kernel would echo the answer frames.
-	#[cfg(unix)]
-	#[test]
-	fn xonsh_typeahead_shows_no_answer_frames() {
-		let Some(xonsh) = which("xonsh") else {
-			return;
-		};
-		let home = scratch("xonsh-early-lines");
-		fs::create_dir_all(&home).unwrap();
-		fs::write(home.join(".xonshrc"), "import time\ntime.sleep(1)\n").unwrap();
-		let mut term = spawn_shell_pty(&xonsh, &[], &home, ShellIntegration::Enabled, &[]);
-		let starting = pump_until(&mut term, Duration::from_secs(15), |term, _| {
-			term.screen().bridge_starting().is_some()
-		});
-		assert!(starting, "no startup announced:\n{}", screen_text(&term));
-		term.write(b"echo EARLY_ONE\recho EARLY_TWO\r");
-		let (started, _) = prompts(&mut term, 3);
-		assert_eq!(started, ["echo EARLY_ONE", "echo EARLY_TWO"], "{}", screen_text(&term));
-		let txt = screen_text(&term);
-		assert!(
-			!txt.contains("^^") && !txt.contains("echo EARLY_TWO\techo"),
-			"an answer frame showed:\n{txt}"
-		);
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	/// Leaving the native prompt mid-line takes xonsh's native rows away:
-	/// the half-typed line shows once, on the shell's own prompt.
-	#[cfg(unix)]
-	#[test]
-	fn xonsh_leaving_keeps_no_input_row() {
-		let Some(xonsh) = which("xonsh") else {
-			return;
-		};
-		let home = scratch("xonsh-leave");
-		fs::create_dir_all(&home).unwrap();
-		fs::write(home.join(".xonshrc"), "").unwrap();
-		let mut term = spawn_shell_pty(&xonsh, &[], &home, ShellIntegration::Enabled, &[]);
-		next_prompt(&mut term);
-		term.write(b"echo half-typed");
-		assert!(pump_until(&mut term, Duration::from_secs(5), |term, _| {
-			screen_text(term).contains("echo half-typed")
-		}));
-		let leave = term.screen().bridge_leave_frame();
-		term.write(&leave);
-		let left = pump_until(&mut term, Duration::from_secs(10), |term, _| {
-			!term.screen().bridge_active()
-				&& (0..term.screen().rows()).any(|row| term.screen().prompt_mark(row) == Prompt::Start)
-				&& screen_text(term).contains("echo half-typed")
-		});
-		assert!(left, "did not leave:\n{}", screen_text(&term));
-		pump_until(&mut term, Duration::from_millis(500), |_, _| false);
-		let txt = screen_text(&term);
-		assert_eq!(txt.matches("echo half-typed").count(), 1, "the old input row stayed:\n{txt}");
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	/// The shell announces its startup (`tbr;s`), so that Tern holds the keys
-	/// typed meanwhile and shows the header, until its first prompt.
-	#[cfg(unix)]
-	fn test_startup_announced(tag: &str, program: &str, args: &[&str], rc_rel: &str, rc_body: &str) {
-		let home = scratch(tag);
-		let rc_path = home.join(rc_rel);
-		fs::create_dir_all(rc_path.parent().unwrap()).unwrap();
-		fs::write(&rc_path, rc_body).unwrap();
-		// nu says it created a missing env.nu.
-		fs::write(home.join("env.nu"), "").unwrap();
-		let home_str = home.to_string_lossy().into_owned();
-		let args: Vec<String> = args
-			.iter()
-			.map(|a| a.replace("{home}", &home_str))
-			.collect();
-		let args: Vec<&str> = args.iter().map(String::as_str).collect();
-		let mut term = spawn_shell_pty(program, &args, &home, ShellIntegration::Enabled, &[]);
-		let starting = pump_until(&mut term, Duration::from_secs(15), |term, _| {
-			term.screen().bridge_starting().is_some()
-		});
-		assert!(starting, "{tag}: no startup announced:\n{}", screen_text(&term));
-		next_prompt(&mut term);
-		assert!(term.screen().bridge_starting().is_none(), "{tag}: still starting");
-		let txt = screen_text(&term);
-		assert!(
-			header_above_input(&term, &home.file_name().unwrap().to_string_lossy()),
-			"{tag}:\n{txt}"
-		);
-		let (started, _) = submit(&mut term, "echo AFTER_START");
-		assert_eq!(started, ["echo AFTER_START"], "{tag}");
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn pwsh_nu_xonsh_announce_their_startup() {
-		if let Some(pwsh) = which("pwsh") {
-			test_startup_announced(
-				"pwsh-early",
-				&pwsh,
-				&["-NoLogo"],
-				".config/powershell/Microsoft.PowerShell_profile.ps1",
-				"",
-			);
-		}
-		if let Some(nu) = which("nu").filter(|nu| nu_current(nu)) {
-			test_startup_announced(
-				"nu-early",
-				&nu,
-				&["--env-config", "{home}/env.nu", "--config", "{home}/config.nu", "-i"],
-				"config.nu",
-				"$env.config.show_banner = false\n$env.config.hooks.pre_prompt = [{|| if ($env.SLEPT? \
-				 == null) { sleep 1sec; $env.SLEPT = 1 } }]\n",
-			);
-		}
-		if let Some(xonsh) = which("xonsh") {
-			test_startup_announced(
-				"xonsh-early",
-				&xonsh,
-				&[],
-				".xonshrc",
-				"import time\ntime.sleep(1)\n",
-			);
-		}
-	}
-
-	/// An editor's menu (completions under the input row) keeps the header
-	/// and the typed line in their rows; Ctrl+C with it open compacts that
-	/// frame like any other and leaves one input row, the new one.
-	#[cfg(unix)]
-	fn test_menu_then_interrupt(
-		tag: &str,
-		program: &str,
-		args: &[&str],
-		rc_rel: &str,
-		rc_body: &str,
-	) {
-		let home = scratch(tag);
-		let rc_path = home.join(rc_rel);
-		fs::create_dir_all(rc_path.parent().unwrap()).unwrap();
-		fs::write(&rc_path, rc_body).unwrap();
-		for name in ["menu_alpha", "menu_beta"] {
-			fs::create_dir_all(home.join(name)).unwrap();
-		}
-		let home_str = home.to_string_lossy().into_owned();
-		let args: Vec<String> = args
-			.iter()
-			.map(|a| a.replace("{home}", &home_str))
-			.collect();
-		let args: Vec<&str> = args.iter().map(String::as_str).collect();
-		let dir = home.file_name().unwrap().to_string_lossy().into_owned();
-		let mut term = spawn_shell_pty(program, &args, &home, ShellIntegration::Enabled, &[]);
-		next_prompt(&mut term);
-		term.write(b"ls menu_");
-		term.write(b"\t");
-		let input_rows = |term: &Terminal| {
-			screen_text(term)
-				.lines()
-				.filter(|l| l.starts_with('╰'))
-				.count()
-		};
-		let shown = pump_until(&mut term, Duration::from_secs(5), |term, _| {
-			let txt = screen_text(term);
-			txt.contains("menu_alpha") && txt.contains("menu_beta")
-		});
-		assert!(shown, "{tag}: no menu:\n{}", screen_text(&term));
-		let (row, _) = term.screen().input_start().expect("input row");
-		assert!(
-			header_above_input(&term, &dir),
-			"{tag}: the menu took the header:\n{}",
-			screen_text(&term)
-		);
-		assert!(
-			row_text(&term, row).contains("ls menu_"),
-			"{tag}: the menu hid the line:\n{}",
-			screen_text(&term)
-		);
-		term.write(b"\x03");
-		let ok = pump_until(&mut term, Duration::from_secs(5), |term, _| {
-			term.screen().bridge_ready()
-				&& term.screen().input_start().is_some_and(|(r, _)| r > row)
-				&& header_above_input(term, &dir)
-				&& input_rows(term) == 1
-		});
-		assert!(ok, "{tag}: Ctrl+C with the menu open left a frame:\n{}", screen_text(&term));
-		assert!(row_text(&term, row).starts_with('❯'), "{tag}:\n{}", screen_text(&term));
-		let (started, _) = submit(&mut term, "echo AFTER_MENU");
-		assert_eq!(started, ["echo AFTER_MENU"], "{tag}");
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn nu_xonsh_menus_keep_their_rows() {
-		if let Some(nu) = which("nu").filter(|nu| nu_current(nu)) {
-			test_menu_then_interrupt(
-				"nu-menu",
-				&nu,
-				&["--config", "{home}/config.nu", "-i"],
-				"config.nu",
-				"$env.config.show_banner = false\n",
-			);
-		}
-		if let Some(xonsh) = which("xonsh") {
-			test_menu_then_interrupt("xonsh-menu", &xonsh, &[], ".xonshrc", "");
-		}
-	}
-
-	/// nu runs a rewritten external named otherwise than by a plain word
-	/// (`^claude`, its path) as Tern answers, and Up recalls it as typed; an
-	/// error in Tern's command shows none of the hooks that run it.
-	#[cfg(unix)]
-	#[test]
-	fn nu_rewrites_keep_the_typed_line() {
-		let Some(nu) = which("nu").filter(|nu| nu_current(nu)) else {
-			return;
-		};
-		let (home, mut term) = spawn_rewriting("nu-rewrite", &nu, &["-n", "-i"], "unused", "");
-		for line in ["^claude hi", "/opt/none/claude hi", "claude hi"] {
-			let (started, r) = submit(&mut term, line);
-			assert_eq!(started, [line], "{}", screen_text(&term));
-			assert_eq!(r.status, 0, "{line}:\n{}", screen_text(&term));
-			term.write(b"\x1b[A");
-			let (started, _) = submit(&mut term, "");
-			assert_eq!(started, [line], "Up lost the typed line:\n{}", screen_text(&term));
-		}
-		let ran = screen_text(&term).matches("AGENT_RAN").count();
-		assert_eq!(ran, 6, "{}", screen_text(&term));
-		term.write(b"clear\r");
-		next_prompt(&mut term);
-		term
-			.screen_mut()
-			.set_command_options(crate::command::ResolveOptions {
-				acp_exe: Some(home.join("missing-tern").to_string_lossy().into_owned()),
-				..crate::command::ResolveOptions::default()
-			});
-		let (_, r) = submit(&mut term, "claude hi");
-		assert_ne!(r.status, 0);
-		let txt = screen_text(&term);
-		assert!(txt.contains("missing-tern"), "no error shown:\n{txt}");
-		for internal in ["__tern_run", "def --wrapped", "overlay", "alias claude"] {
-			assert!(!txt.contains(internal), "the error shows {internal:?}:\n{txt}");
-		}
-		let _ = fs::remove_dir_all(&home);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn xonsh_line() {
-		let Some(xonsh) = which("xonsh") else {
-			return;
-		};
-		let rc = "aliases['myalias'] = 'echo FROM_ALIAS'\n";
-		test_line_lifecycle("xonsh-line", &xonsh, &[], "xonsh", ".xonshrc", rc);
-	}
-
-	/// The native prompt on Windows' pseudoconsoles: pwsh 7, Windows
-	/// PowerShell and nushell end to end, cmd and xonsh raw. They need the
-	/// `ConPTY` Tern ships (`conpty.dll` and `OpenConsole.exe`, named by
-	/// `TERN_TEST_CONPTY_DIR` here as the executable's folder holds them in a
-	/// package); on Windows' own the shells keep their own prompts.
-	#[cfg(windows)]
-	mod windows_line_tests {
-		use super::*;
-		use crate::pty::conpty;
-
-		/// The shells in a private profile: home, application data and
-		/// configuration under `home`, never the user's.
-		fn spawn(program: &str, args: &[&str], home: &Path, extra: &[(String, String)]) -> Terminal {
-			let h = home.to_string_lossy().into_owned();
-			let mut env = vec![
-				("USERPROFILE".to_owned(), h.clone()),
-				("HOME".to_owned(), h.clone()),
-				("APPDATA".to_owned(), format!(r"{h}\AppData\Roaming")),
-				("LOCALAPPDATA".to_owned(), format!(r"{h}\AppData\Local")),
-				("XDG_CONFIG_HOME".to_owned(), format!(r"{h}\.config")),
-				("XDG_DATA_HOME".to_owned(), format!(r"{h}\.local\share")),
-				("XDG_CACHE_HOME".to_owned(), format!(r"{h}\.cache")),
-				("POWERSHELL_TELEMETRY_OPTOUT".to_owned(), "1".to_owned()),
-				("POWERSHELL_UPDATECHECK".to_owned(), "Off".to_owned()),
-			];
-			env.extend_from_slice(extra);
-			Terminal::spawn_with(
-				SpawnOptions {
-					program,
-					args,
-					launcher: &[],
-					cwd: home,
-					cols: 120,
-					rows: 30,
-					config: Config::default(),
-					shell_integration: ShellIntegration::Enabled,
-					base_env: None,
-					env: &env,
-					resume: false,
-				},
-				stencil_thread::Wake::Noop,
-			)
-			.expect("spawn shell")
-		}
-
-		fn fresh_home(tag: &str) -> PathBuf {
-			let home = scratch(tag);
-			for dir in [r"AppData\Roaming", r"AppData\Local", r"Documents", ".config"] {
-				fs::create_dir_all(home.join(dir)).unwrap();
-			}
-			home
-		}
-
-		/// Whether the pseudoconsole passes the native prompt's strings
-		/// through; says why the test stops when it does not.
-		fn verbatim(test: &str) -> bool {
-			let ok = conpty::passes_strings();
-			if !ok {
-				eprintln!("{test}: Windows' own ConPTY; set TERN_TEST_CONPTY_DIR to the shipped one");
-			}
-			ok
-		}
-
-		/// Types `line` and Enter and waits for the next prompt, which must
-		/// come well before the shells give up on an answer (5 s).
-		fn timed_submit(term: &mut Terminal, line: &str) -> (Vec<String>, bridge::BridgeReady) {
-			let start = Instant::now();
-			let got = submit(term, line);
-			assert!(
-				start.elapsed() < Duration::from_secs(4),
-				"{line:?} took {:?}: no answer?\n{}",
-				start.elapsed(),
-				screen_text(term)
-			);
-			got
-		}
-
-		/// The editor drew `text` on the input row, under its header, and
-		/// nothing on the header's row.
-		fn shows_typed(term: &Terminal, text: &str) -> bool {
-			term.screen().input_start().is_some_and(|(row, col)| {
-				col == 3
-					&& row > 0
-					&& row_text(term, row).contains(text)
-					&& !row_text(term, row - 1).contains(text)
-			})
-		}
-
-		/// Clears the screen as Tern's Clear does and waits for the prompt
-		/// under a fresh header at the top.
-		fn clear(tag: &str, term: &mut Terminal, dir: &str) {
-			term.clear();
-			assert!(
-				pump_until(term, Duration::from_secs(5), |term, _| {
-					term.screen().bridge_ready()
-						&& term.screen().input_start() == Some((1, 3))
-						&& header_above_input(term, dir)
-				}),
-				"{tag}: clear lost the header:\n{}",
-				screen_text(term)
-			);
-		}
-
-		/// How one shell says what the lifecycle runs.
-		struct Lines {
-			/// Prints `P=<PATH> E=<TERN_PATH_PREPEND or UNSET>`.
-			path:  &'static str,
-			/// Defines `myalias` printing `FROM_ALIAS` (none: the config did).
-			alias: Option<&'static str>,
-			/// Ends with status 3.
-			exit3: &'static str,
-			/// Writes `{}` to `received`, then ends with status 42.
-			long:  &'static str,
-			/// Separates `PATH`'s entries in its output.
-			sep:   char,
-		}
-
-		fn lifecycle(tag: &str, program: &str, args: &[&str], home: &Path, lines: &Lines) {
-			let dir = home.file_name().unwrap().to_string_lossy().into_owned();
-			let first_bin = home.join("custom bin");
-			fs::create_dir_all(&first_bin).unwrap();
-			let acp_args = home.join("acp_args");
-			let fake_tern = home.join("fake-tern.cmd");
+		let integration = scratch("nu-ask");
+		install(&integration).expect("install");
+		let home = scratch("nu-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		let stub = ask_stub(&home, "print $\"TAKEN_(6 * 7)\"");
+		for config in [".config/nushell", "Library/Application Support/nushell"] {
+			let config = home.join(config);
+			fs::create_dir_all(&config).expect("create");
+			fs::write(config.join("env.nu"), "").expect("write env.nu");
 			fs::write(
-				&fake_tern,
-				format!("@echo off\r\necho %*>>\"{}\"\r\necho ACP_RAN\r\n", acp_args.display()),
+				config.join("config.nu"),
+				format!("$env.config.show_banner = false\n$env.TERN_EXE = '{}'\n", stub.display()),
 			)
-			.unwrap();
-			let extra = vec![
-				("TERN_PROMPT_ENV".to_owned(), "TERN_TEST_VAR".to_owned()),
-				("TERN_TEST_VAR".to_owned(), "hello_env".to_owned()),
-				(PATH_PREPEND_ENV.to_owned(), first_bin.to_string_lossy().into_owned()),
-			];
-			let mut term = spawn(program, args, home, &extra);
-
-			// The first report; the header goes on the prompt's first row,
-			// which the shell printed itself.
-			let (started, r1) = next_prompt(&mut term);
-			assert!(started.is_empty(), "{tag}: {started:?}");
-			assert_eq!(r1.v, 2, "{tag}");
-			assert_eq!(r1.status, 0, "{tag}");
-			assert_eq!(r1.env.get("TERN_TEST_VAR").map(String::as_str), Some("hello_env"), "{tag}");
-			assert!(header_above_input(&term, &dir), "{tag}: no header:\n{}", screen_text(&term));
-			assert!(
-				!screen_text(&term).contains("tbr;"),
-				"{tag}: a report shows:\n{}",
-				screen_text(&term)
-			);
-
-			// The editor draws what is typed on the input row, which is the
-			// console host's row too.
-			term.write(b"echo VISIBLE");
-			assert!(
-				pump_until(&mut term, Duration::from_secs(5), |term, _| shows_typed(
-					term,
-					"echo VISIBLE"
-				)),
-				"{tag}: typing went elsewhere:\n{}",
-				screen_text(&term)
-			);
-			let (started, _) = timed_submit(&mut term, "");
-			assert_eq!(started, ["echo VISIBLE"], "{tag}");
-			let txt = screen_text(&term);
-			assert!(txt.contains("❯  echo VISIBLE"), "{tag}: lost the command:\n{txt}");
-			assert!(txt.lines().any(|l| l.trim() == "VISIBLE"), "{tag}:\n{txt}");
-			assert!(header_above_input(&term, &dir), "{tag}:\n{txt}");
-
-			// A clear redraws the prompt under a fresh header at the top.
-			clear(tag, &mut term, &dir);
-			term.write(b"echo AFTER_CLEAR");
-			assert!(
-				pump_until(&mut term, Duration::from_secs(5), |term, _| shows_typed(
-					term,
-					"echo AFTER_CLEAR"
-				)),
-				"{tag}: typing after the clear went elsewhere:\n{}",
-				screen_text(&term)
-			);
-			let (started, _) = timed_submit(&mut term, "");
-			assert_eq!(started, ["echo AFTER_CLEAR"], "{tag}");
-
-			// PATH: TERN_PATH_PREPEND's folder first, the variable gone.
-			let (started, r2) = timed_submit(&mut term, lines.path);
-			assert_eq!(started, [lines.path], "{tag}");
-			assert_eq!(r2.status, 0, "{tag}");
-			let txt = screen_text(&term);
-			let want = format!("P={}{}", first_bin.display(), lines.sep);
-			assert!(txt.contains(&want), "{tag}: expected {want:?} in:\n{txt}");
-			assert!(txt.contains("E=UNSET"), "{tag}: TERN_PATH_PREPEND leaked:\n{txt}");
-
-			// Aliases reach Tern and expand as the shell's own.
-			if let Some(define) = lines.alias {
-				let (_, r) = timed_submit(&mut term, define);
-				let aliases = r.aliases.as_ref().expect("changed aliases are sent");
-				assert!(
-					aliases
-						.get("myalias")
-						.is_some_and(|b| b.contains("FROM_ALIAS")),
-					"{tag}: {aliases:?}"
-				);
-			} else {
-				let aliases = r1.aliases.as_ref().expect("aliases sent on first prompt");
-				assert!(
-					aliases
-						.get("myalias")
-						.is_some_and(|b| b.contains("FROM_ALIAS")),
-					"{tag}: {aliases:?}"
-				);
-			}
-			let (started, _) = timed_submit(&mut term, "myalias");
-			assert_eq!(started, ["myalias"], "{tag}");
-			assert!(
-				screen_text(&term).lines().any(|l| l.trim() == "FROM_ALIAS"),
-				"{tag}: alias did not expand:\n{}",
-				screen_text(&term)
-			);
-
-			// A rewrite runs Tern's command; the screen, the start mark and
-			// the history keep what was typed.
-			let surfaces = term.screen().surface_env();
-			term
-				.screen_mut()
-				.set_surface_env(crate::SurfaceEnv { enabled: true, ..surfaces });
-			term
-				.screen_mut()
-				.set_command_options(crate::command::ResolveOptions {
-					acp_exe: Some(fake_tern.to_string_lossy().into_owned()),
-					..crate::command::ResolveOptions::default()
-				});
-			let (started, r4) = timed_submit(&mut term, "claude hi there");
-			assert_eq!(started, ["claude hi there"], "{tag}");
-			assert_eq!(r4.status, 0, "{tag}");
-			// cmd echoes the arguments as they were quoted (nu quotes `=`).
-			let args_seen = fs::read_to_string(&acp_args)
-				.unwrap_or_default()
-				.replace('"', "");
-			assert!(args_seen.contains("acp --typed=claude hi there"), "{tag}: {args_seen:?}");
-			let txt = screen_text(&term);
-			assert!(txt.contains("ACP_RAN"), "{tag}: {txt}");
-			assert!(txt.contains("❯  claude hi there"), "{tag}: {txt}");
-			assert!(!txt.contains("--typed"), "{tag}: displayed the rewrite:\n{txt}");
-			term.write(b"\x1b[A");
-			let (started, _) = timed_submit(&mut term, "");
-			assert_eq!(started, ["claude hi there"], "{tag}: history lost the typed line");
-			assert_eq!(
-				fs::read_to_string(&acp_args)
-					.unwrap()
-					.matches("--typed=claude")
-					.count(),
-				2,
-				"{tag}"
-			);
-			term
-				.screen_mut()
-				.set_command_options(crate::command::ResolveOptions::default());
-
-			// A question goes to Ask: nothing runs, the editor goes on.
-			let question = "? why is the sky blue";
-			term.write(question.as_bytes());
-			term.write(b"\r");
-			let (mut asked, mut ran) = (false, Vec::new());
-			assert!(
-				pump_until(&mut term, Duration::from_secs(10), |term, events| {
-					for event in events.drain(..) {
-						match event {
-							Event::BridgeAccept(line) => asked |= line == question,
-							Event::CommandStarted { cmdline } => ran.push(cmdline),
-							_ => {},
-						}
-					}
-					asked && term.screen().bridge_ready()
-				}),
-				"{tag}: question not accepted:\n{}",
-				screen_text(&term)
-			);
-			pump_until(&mut term, Duration::from_millis(500), |_, events| {
-				for event in events.drain(..) {
-					if let Event::CommandStarted { cmdline } = event {
-						ran.push(cmdline);
-					}
-				}
-				false
-			});
-			assert!(ran.is_empty(), "{tag}: a question ran {ran:?}");
-			let (started, _) = timed_submit(&mut term, "echo AFTER_ASK");
-			assert_eq!(started, ["echo AFTER_ASK"], "{tag}: the question stayed in the editor");
-
-			// Status, and a blank Enter: nothing runs, the status stays, the
-			// blank line keeps its row and the next prompt starts below it.
-			clear(tag, &mut term, &dir);
-			let (_, r5) = timed_submit(&mut term, lines.exit3);
-			assert_eq!(r5.status, 3, "{tag}");
-			let before = term.screen().input_start().expect("input row");
-			let (started, r6) = timed_submit(&mut term, "");
-			assert!(started.is_empty(), "{tag}: blank Enter ran {started:?}");
-			assert_eq!(r6.status, 3, "{tag}: blank Enter lost the status");
-			assert!(
-				pump_until(&mut term, Duration::from_secs(5), |term, _| {
-					term.screen().input_start() == Some((before.0 + 2, before.1))
-				}),
-				"{tag}: blank Enter must move two rows from {before:?}, input at {:?}, cursor at \
-				 {:?}:\n{}",
-				term.screen().input_start(),
-				term.screen().cursor(),
-				screen_text(&term)
-			);
-			assert_eq!(row_text(&term, before.0).trim(), "❯", "{tag}");
-			assert!(header_above_input(&term, &dir), "{tag}");
-
-			// Typeahead: two lines in one write run in order.
-			term.write(b"echo TA_ONE\recho TA_TWO\r");
-			let (started, _) = prompts(&mut term, 2);
-			assert_eq!(started, ["echo TA_ONE", "echo TA_TWO"], "{tag}");
-			let txt = screen_text(&term);
-			let one = txt.lines().position(|l| l.trim() == "TA_ONE");
-			let two = txt.lines().position(|l| l.trim() == "TA_TWO");
-			assert!(one.is_some() && one < two, "{tag}: typeahead out of order:\n{txt}");
-
-			// A long line runs intact.
-			let payload = format!("prefix{}終suffix", "x".repeat(4608));
-			let line = lines.long.replace("{}", &payload);
-			let (started, r7) = submit(&mut term, &line);
-			assert_eq!(started, [line.as_str()], "{tag}: lost the long line");
-			assert_eq!(r7.status, 42, "{tag}: lost the end of the long line");
-			let received = fs::read_to_string(home.join("received")).unwrap_or_default();
-			assert_eq!(received.trim_start_matches('\u{feff}'), payload, "{tag}");
-
-			// Leaving: the shell's own prompt and marks take over, on the
-			// input row; the header's row stays.
-			let leave = term.screen().bridge_leave_frame();
-			term.write(&leave);
-			assert!(
-				pump_until(&mut term, Duration::from_secs(10), |term, _| {
-					!term.screen().bridge_active()
-						&& (0..term.screen().rows())
-							.any(|row| term.screen().prompt_mark(row) == Prompt::Start)
-				}),
-				"{tag}: failed to leave to raw mode:\n{}",
-				screen_text(&term)
-			);
-			term.write(b"echo IN_RAW_NOW\r");
-			let mut raw_started = false;
-			assert!(
-				pump_until(&mut term, Duration::from_secs(10), |term, events| {
-					raw_started |= events
-						.drain(..)
-						.any(|e| matches!(e, Event::CommandStarted { .. }));
-					raw_started && screen_text(term).lines().any(|l| l.trim() == "IN_RAW_NOW")
-				}),
-				"{tag}: raw mode command failed:\n{}",
-				screen_text(&term)
-			);
-			let txt = screen_text(&term);
-			assert!(
-				!txt.contains('\u{1e}') && !txt.contains("tbr;"),
-				"{tag}: frame text shows:\n{txt}"
-			);
-			assert!(!term.screen().bridge_active(), "{tag}");
+			.expect("write config.nu");
 		}
+		// `?` mid-line is typed; at an empty prompt it asks, and Enter runs the
+		// command handed back. nu drops what was typed while it handled the
+		// `?`, so each `?` ends what is typed at once and an Enter follows at
+		// the next prompt.
+		let lines = ["print a?", "", "^false", "?", "", "exit"];
+		let output = run_prompted_at(&nu, &["-l"], &home, &home, &integration, &lines, "\x1b[?2004h");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=print%20a%3F\x07"),
+			"`?` in a line was not typed:\n{output:?}"
+		);
+		assert_eq!(
+			asked(&home),
+			[["ask", "--shell", "nushell", "--status", "1", "--last", "^false", "--", ""]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F\x07"),
+			"the question is not marked as a command:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
 
-		const POWERSHELL: Lines = Lines {
-			path:  r#"Write-Output "P=$env:PATH E=$(if ($env:TERN_PATH_PREPEND) { 'SET' } else { 'UNSET' })""#,
-			alias: Some("function FROM_ALIAS { 'FROM_ALIAS' }; Set-Alias myalias FROM_ALIAS"),
-			exit3: "cmd /c exit 3",
-			long:  "Set-Content -NoNewline -Encoding utf8 received '{}'; cmd /c exit 42",
-			sep:   ';',
+	#[test]
+	#[cfg(unix)]
+	fn powershell_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
 		};
+		let integration = scratch("pwsh-ask");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-ask-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		let stub = ask_stub(&home, "\"TAKEN_$(6*7)\"");
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			format!("$env:TERN_EXE = '{}'\n", stub.display()),
+		)
+		.expect("write");
+		// `cd` moves PowerShell's location, not its process: omp hears where
+		// the prompt is.
+		let project = home.join("project");
+		fs::create_dir_all(&project).expect("create");
+		let project = project
+			.canonicalize()
+			.expect("canonicalize")
+			.display()
+			.to_string();
+		let lines = ["Set-Location project", "false", "? what's in *.rs", "", "exit"];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &home, &integration, &lines);
+		assert_eq!(
+			asked(&home),
+			[[
+				"ask",
+				"--shell",
+				"powershell",
+				"--status",
+				"1",
+				"--cwd",
+				project.as_str(),
+				"--last",
+				"false",
+				"--",
+				" what's in *.rs"
+			]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F%20what%27s%20in%20%2A.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
 
-		#[test]
-		fn pwsh_line() {
-			let Some(pwsh) = which("pwsh.exe") else {
-				return;
-			};
-			if !verbatim("pwsh_line") {
-				return;
+	#[test]
+	#[cfg(unix)]
+	fn xonsh_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		let integration = scratch("xonsh-ask");
+		install(&integration).expect("install");
+		let home = scratch("xonsh-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		let stub = ask_stub(&home, "print(f\"TAKEN_{6*7}\")");
+		fs::write(
+			home.join(".xonshrc"),
+			format!("$TERN_EXE = '{}'\n$PROMPT = 'OK> '\n", stub.display()),
+		)
+		.expect("write .xonshrc");
+		// A question ending in a colon would otherwise open a block.
+		let lines = ["false", "? what's in *.rs:", "", "exit"];
+		let output = run_prompted(&xonsh, &["-l"], &home, &home, &integration, &lines);
+		assert_eq!(
+			asked(&home),
+			[[
+				"ask",
+				"--shell",
+				"xonsh",
+				"--status",
+				"1",
+				"--last",
+				"false",
+				"--",
+				" what's in *.rs:"
+			]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F%20what%27s%20in%20%2A.rs%3A\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn zsh_keeps_what_the_users_zshenv_defines() {
+		// With no ZDOTDIR of its own, zsh reads `~/.zshenv`; the shim has to
+		// find it there too, and its aliases have to reach the prompt.
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zshenv-run");
+		install(&integration).expect("install");
+		let home = scratch("zshenv-run-home");
+		fs::create_dir_all(&home).expect("create home");
+		fs::write(home.join(".zshenv"), "alias from_zshenv='echo ZSHENV_ALIAS_RAN'\n")
+			.expect("write .zshenv");
+		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
+		let output = run_shell(
+			"/bin/zsh",
+			&["-l"],
+			&home,
+			&home,
+			&integration,
+			"from_zshenv\nexit\n",
+			"enabled",
+		);
+		assert!(output.contains("ZSHENV_ALIAS_RAN"), "~/.zshenv was not read:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reports_its_prompts_and_commands() {
+		if !Path::new("/bin/bash").exists() {
+			return;
+		}
+		let integration = scratch("bash-run");
+		install(&integration).expect("install");
+		let home = home("bash-run-home", ".bashrc");
+		let cwd = scratch("bash-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output = run_shell(
+			"/bin/bash",
+			&[],
+			&home,
+			&cwd,
+			&integration,
+			"echo hi; false\nexit\n",
+			"enabled",
+		);
+		assert_marks(
+			"bash",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline=echo\\ hi\\;\\ false\x07",
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// Asserts `output` reports the aliased lines `gst` and `gsta list` with
+	/// the aliases [`alias_home`] defines expanded.
+	fn assert_aliases_expanded(shell: &str, output: &str) {
+		for mark in [
+			"\x1b]133;C;cmdline=gst;cmdline_expanded=echo\\ GST_RAN\x07",
+			"\x1b]133;C;cmdline=gsta\\ list;cmdline_expanded=echo\\ GSTA_RAN\\ list\x07",
+		] {
+			assert!(output.contains(mark), "{shell} did not report {mark:?}:\n{output:?}");
+		}
+	}
+
+	/// A home whose startup file `rc` defines the aliases `gst` and `gsta`.
+	fn alias_home(tag: &str, rc: &str) -> PathBuf {
+		let home = scratch(tag);
+		fs::create_dir_all(&home).expect("create home");
+		fs::write(home.join(rc), "alias gst='echo GST_RAN'\nalias gsta='echo GSTA_RAN'\n")
+			.expect("write rc");
+		home
+	}
+
+	#[test]
+	fn zsh_reports_one_word_aliases_expanded() {
+		// A one-word line is where `${${(z)1}[1]}` took the first character.
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-alias");
+		install(&integration).expect("install");
+		let home = alias_home("zsh-alias-home", ".zshrc");
+		let input = "gst\ngsta list\nexit\n";
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		assert_aliases_expanded("zsh", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reports_aliases_expanded() {
+		if !Path::new("/bin/bash").exists() {
+			return;
+		}
+		let integration = scratch("bash-alias");
+		install(&integration).expect("install");
+		let home = alias_home("bash-alias-home", ".bashrc");
+		let input = "gst\ngsta list\nexit\n";
+		let output = run_shell("/bin/bash", &[], &home, &home, &integration, input, "enabled");
+		assert_aliases_expanded("bash", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// A home whose startup file `rc` defines the aliases [`alias_home`] does
+	/// after `hostile`, aliases that would rewrite the integration's own code
+	/// if it were read with them on.
+	fn hostile_alias_home(tag: &str, rc: &str, hostile: &str) -> PathBuf {
+		let home = alias_home(tag, rc);
+		let aliases = fs::read_to_string(home.join(rc)).expect("read rc");
+		fs::write(home.join(rc), format!("{hostile}\n{aliases}")).expect("write rc");
+		home
+	}
+
+	/// Asserts `output` shows the integration working through the aliases
+	/// [`hostile_alias_home`] defines: nothing it read was rewritten, and the
+	/// user's own aliases still work and are reported.
+	fn assert_survives_hostile_aliases(shell: &str, output: &str) {
+		for broken in ["HOSTILE", "parse error", "syntax error"] {
+			assert!(!output.contains(broken), "{shell} printed {broken:?}:\n{output:?}");
+		}
+		assert!(output.contains("\x1b]133;A\x07"), "{shell} marked no prompt:\n{output:?}");
+		assert!(output.contains("\x1b]133;D;1\x07"), "{shell} reported no failure:\n{output:?}");
+		assert_aliases_expanded(shell, output);
+	}
+
+	#[test]
+	fn zsh_reads_its_integration_whatever_aliases_the_zshenv_defines() {
+		// `~/.zshenv` runs before the integration is read; global aliases
+		// apply to any word, and aliases to reserved words and builtins
+		// to every command. (The system's own zshrc would break on them: it
+		// is skipped.)
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-hostile");
+		install(&integration).expect("install");
+		let hostile = concat!(
+			"setopt no_global_rcs\n",
+			"for c in {A..Z}; do alias -g $c=' | rg -i '; done\n",
+			"alias -g L='| less' NUL='>/dev/null 2>&1'\n",
+			"for c in for case if while local typeset print printf read return cd ls grep cat git ",
+			"setopt emulate source eval command test unset export trap; do ",
+			"alias $c=\"echo HOSTILE-$c\"; done",
+		);
+		let home = hostile_alias_home("zsh-hostile-home", ".zshenv", hostile);
+		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
+		let input = "gst\ngsta list\nfalse\nexit\n";
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		assert_survives_hostile_aliases("zsh", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn zsh_marks_its_prompts_whatever_options_the_zshrc_sets() {
+		// A theme's hook after the integration's has the marks put back once
+		// every hook has run (`sched`), in code zsh parses then, with the
+		// user's options and aliases: an anonymous function there broke on
+		// `ignore_braces` and `alias '{'=…`, and with `ksh_arrays` the marks
+		// came out as the first one followed by `[1]` and `[2]`.
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-options");
+		install(&integration).expect("install");
+		let home = scratch("zsh-options-home");
+		fs::create_dir_all(&home).expect("create home");
+		let rc = concat!(
+			"theme_precmd() { PS1='THEME> ' }\n",
+			"precmd_functions+=(theme_precmd)\n",
+			"setopt ksh_arrays sh_word_split no_unset glob_subst rc_expand_param ignore_braces\n",
+			"alias -g G=' | rg -i '\n",
+			"alias '{'='echo HOSTILE-brace'\n",
+		);
+		fs::write(home.join(".zshrc"), rc).expect("write .zshrc");
+		let output =
+			run_shell("/bin/zsh", &[], &home, &home, &integration, "false\nexit\n", "enabled");
+		for broken in ["HOSTILE", "parse error", "not set", "bad math", "[1]"] {
+			assert!(!output.contains(broken), "zsh printed {broken:?}:\n{output:?}");
+		}
+		assert!(
+			output.contains("\x1b]133;A\x07THEME> \x1b]133;B\x07"),
+			"the theme's prompt is not marked:\n{output:?}"
+		);
+		assert!(output.contains("\x1b]133;D;1\x07"), "zsh reported no failure:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reads_its_integration_whatever_aliases_the_bashrc_defines() {
+		// The integration reads `~/.bashrc` itself, and then the rest of its
+		// own code: with the user's aliases on, `alias if=…` breaks it, and
+		// `alias builtin=…` breaks turning them off, the prompt command and
+		// every `$(builtin …)`, which bash reads again each time it runs one.
+		if !Path::new("/bin/bash").exists() {
+			return;
+		}
+		let integration = scratch("bash-hostile");
+		install(&integration).expect("install");
+		let hostile = concat!(
+			"for c in if then fi for do done case esac while return local declare printf read ",
+			"history cd unset export trap eval builtin; do alias $c=\"echo HOSTILE-$c\"; done",
+		);
+		let home = hostile_alias_home("bash-hostile-home", ".bashrc", hostile);
+		let input = "gst\ngsta list\nfalse\nexit\n";
+		let output = run_shell("/bin/bash", &[], &home, &home, &integration, input, "enabled");
+		assert_survives_hostile_aliases("bash", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reports_chained_aliases_expanded_and_hints_their_pager() {
+		// `gd` is `g diff` and `g` is `git`: bash expands an alias that an
+		// alias's value starts with, and the word after an alias whose value
+		// ends in a blank (`t`), but not an alias inside its own value (`git`).
+		// The hints come from what runs: `git diff` is kept from paging.
+		if !Path::new("/bin/bash").exists() {
+			return;
+		}
+		let integration = scratch("bash-chain");
+		install(&integration).expect("install");
+		let home = scratch("bash-chain-home");
+		fs::create_dir_all(&home).expect("create home");
+		let rc = concat!(
+			"TERN_LENSES=1\n",
+			"git() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n",
+			"alias g=git gd='g diff' t='time ' git='git --no-pager'\n",
+		);
+		fs::write(home.join(".bashrc"), rc).expect("write rc");
+		let input = "gd\nt gd\nexit\n";
+		let output = run_shell("/bin/bash", &[], &home, &home, &integration, input, "enabled");
+		for mark in [
+			"\x1b]133;C;cmdline=gd;cmdline_expanded=git\\ --no-pager\\ diff\x07",
+			"\x1b]133;C;cmdline=t\\ gd;cmdline_expanded=time\\ git\\ --no-pager\\ diff\x07",
+		] {
+			assert!(output.contains(mark), "bash did not report {mark:?}:\n{output:?}");
+		}
+		assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn git_keeps_its_pager_when_asked_for_one() {
+		// `git -p log` / `git --paginate diff` ask for the pager, so no
+		// `GIT_PAGER=cat` hint overrides it; `git log -p` (patches) still
+		// gets one.
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				continue;
 			}
-			let home = fresh_home("win-pwsh");
-			lifecycle("pwsh", &pwsh, &["-NoLogo"], &home, &POWERSHELL);
+			let name = &shell[5..];
+			let integration = scratch(&format!("{name}-paginate"));
+			install(&integration).expect("install");
+			let home = scratch(&format!("{name}-paginate-home"));
+			fs::create_dir_all(&home).expect("create home");
+			let script = "TERN_LENSES=1\ngit() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n";
+			fs::write(home.join(rc), script).expect("write rc");
+			let input = "git log\ngit -p log\ngit --paginate diff\ngit log -p\nexit\n";
+			let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
+			assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{shell}: {output:?}");
+			assert_eq!(output.matches("PAGER=[unset]").count(), 2, "{shell}: {output:?}");
 			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&integration);
 		}
+	}
 
-		#[test]
-		fn windows_powershell_line() {
-			let Some(powershell) = which("powershell.exe") else {
-				return;
-			};
-			if !verbatim("windows_powershell_line") {
-				return;
-			}
-			let home = fresh_home("win-powershell");
-			lifecycle("powershell", &powershell, &["-NoLogo"], &home, &POWERSHELL);
-			let _ = fs::remove_dir_all(&home);
+	#[test]
+	fn zsh_hints_a_bare_prefix_command_quietly() {
+		// `sudo -v` or `git -C` leave no words after the prefix and its
+		// options: working out their hints must not print a `shift` error.
+		if !Path::new("/bin/zsh").exists() {
+			return;
 		}
+		let integration = scratch("zsh-bare-prefix");
+		install(&integration).expect("install");
+		let home = scratch("zsh-bare-prefix-home");
+		fs::create_dir_all(&home).expect("create home");
+		let script = "TERN_LENSES=1\nsudo() { echo SUDO_RAN; }\ngit() { echo GIT_RAN; }\n";
+		fs::write(home.join(".zshrc"), script).expect("write .zshrc");
+		let input = "sudo -v\ngit -C\nexit\n";
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		assert!(!output.contains("shift count"), "{output:?}");
+		assert!(output.contains("SUDO_RAN") && output.contains("GIT_RAN"), "{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
 
-		#[test]
-		fn powershell_edit_mode_change_keeps_tern_keys() {
-			if !verbatim("powershell_edit_mode_change_keeps_tern_keys") {
-				return;
+	#[test]
+	fn git_diff_keeps_its_pager_for_an_external_diff_tool() {
+		// difftastic (`GIT_EXTERNAL_DIFF=difft`) prints what no lens reads, so
+		// `git diff` pages as it would anywhere else; `--no-ext-diff` and other
+		// subcommands still get the hint.
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				continue;
 			}
-			for (tag, exe, mode) in
-				[("pwsh", "pwsh.exe", "Emacs"), ("powershell", "powershell.exe", "Vi")]
-			{
-				let Some(program) = which(exe) else {
-					continue;
-				};
-				let home = fresh_home(&format!("win-{tag}-editmode"));
-				let mut term = spawn(&program, &["-NoLogo"], &home, &[]);
-				next_prompt(&mut term);
-				check_edit_mode_rebinds(tag, &mut term, mode);
-				drop(term);
-				let _ = fs::remove_dir_all(&home);
-			}
-		}
-
-		#[test]
-		fn nu_line() {
-			let Some(nu) = which("nu.exe") else {
-				return;
-			};
-			if !verbatim("nu_line") {
-				return;
-			}
-			let home = fresh_home("win-nu");
-			let config = home.join("config.nu");
-			fs::write(&config, "$env.config.show_banner = false\nalias myalias = echo FROM_ALIAS\n")
-				.unwrap();
-			let config = config.to_string_lossy().into_owned();
-			let lines = Lines {
-				path:  r#"print $"P=($env.PATH | str join ';') E=($env.TERN_PATH_PREPEND? | default UNSET)""#,
-				alias: None,
-				exit3: "^cmd /c exit 3",
-				long:  "'{}' | save -f received; ^cmd /c exit 42",
-				sep:   ';',
-			};
-			lifecycle("nu", &nu, &["--config", &config, "-i"], &home, &lines);
-			let _ = fs::remove_dir_all(&home);
-		}
-
-		/// Git for Windows' bash (MSYS2), behind the same console host.
-		#[test]
-		fn git_bash_line() {
-			let bash = Path::new(&std::env::var_os("ProgramFiles").unwrap_or_default())
-				.join(r"Git\bin\bash.exe");
-			if !bash.is_file() || !verbatim("git_bash_line") {
-				return;
-			}
-			let home = fresh_home("win-git-bash");
-			let lines = Lines {
-				path:  r#"echo "P=$(cygpath -w "${PATH%%:*}");x E=${TERN_PATH_PREPEND:-UNSET}""#,
-				alias: Some("alias myalias='echo FROM_ALIAS'"),
-				exit3: "sh -c 'exit 3'",
-				long:  "printf %s '{}' >received; sh -c 'exit 42'",
-				sep:   ';',
-			};
-			lifecycle("git-bash", &bash.to_string_lossy(), &[], &home, &lines);
-			let _ = fs::remove_dir_all(&home);
-		}
-
-		/// Runs `line` in a shell that keeps its own prompt and waits for
-		/// `want` on a row of its own: no report, no frame, no APC text.
-		fn runs_raw(tag: &str, term: &mut Terminal, line: &str, want: &str) {
-			let mut reports = 0;
-			assert!(
-				pump_until(term, Duration::from_secs(20), |term, events| {
-					reports += events
-						.drain(..)
-						.filter(|e| matches!(e, Event::BridgeReady(_)))
-						.count();
-					screen_text(term).trim_end().ends_with('>')
-						|| (0..term.screen().rows())
-							.any(|row| term.screen().prompt_mark(row) == Prompt::Start)
-				}),
-				"{tag}: no prompt:\n{}",
-				screen_text(term)
+			let name = &shell[5..];
+			let integration = scratch(&format!("{name}-ext-diff"));
+			install(&integration).expect("install");
+			let home = scratch(&format!("{name}-ext-diff-home"));
+			fs::create_dir_all(&home).expect("create home");
+			let script = concat!(
+				"TERN_LENSES=1\n",
+				"export GIT_EXTERNAL_DIFF=difft\n",
+				"git() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n",
 			);
-			term.write(line.as_bytes());
-			term.write(b"\r");
-			assert!(
-				pump_until(term, Duration::from_secs(10), |term, events| {
-					reports += events
-						.drain(..)
-						.filter(|e| matches!(e, Event::BridgeReady(_)))
-						.count();
-					screen_text(term).lines().any(|l| l.trim() == want)
-				}),
-				"{tag}: {line:?} did not run:\n{}",
-				screen_text(term)
-			);
-			let txt = screen_text(term);
-			assert_eq!(reports, 0, "{tag}: native prompt reports");
-			assert!(!term.screen().bridge_active(), "{tag}");
-			assert!(
-				!txt.contains("tbr;") && !txt.contains('\u{1e}'),
-				"{tag}: frame text shows:\n{txt}"
-			);
-		}
-
-		#[test]
-		fn cmd_stays_raw() {
-			let home = fresh_home("win-cmd");
-			let mut term = spawn("cmd.exe", &[], &home, &[]);
-			runs_raw("cmd", &mut term, "echo CMD_OK", "CMD_OK");
-			// Its directory arrives through its prompt (OSC 9;9).
-			let cwd = term.screen().cwd().map(Path::to_path_buf);
-			assert!(
-				cwd.as_deref()
-					.is_some_and(|cwd| cwd.ends_with(home.file_name().unwrap())),
-				"cmd: cwd {cwd:?}"
-			);
+			fs::write(home.join(rc), script).expect("write rc");
+			let input = "git diff\ngit diff --no-ext-diff\ngit log\nexit\n";
+			let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
+			assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{shell}: {output:?}");
+			assert_eq!(output.matches("PAGER=[unset]").count(), 1, "{shell}: {output:?}");
 			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&integration);
 		}
+	}
 
-		#[test]
-		fn xonsh_stays_raw() {
-			let Some(xonsh) = which("xonsh.exe") else {
-				return;
-			};
-			let home = fresh_home("win-xonsh");
-			let mut term = spawn(&xonsh, &[], &home, &[]);
-			runs_raw("xonsh", &mut term, "echo XONSH_OK", "XONSH_OK");
-			let _ = fs::remove_dir_all(&home);
+	#[test]
+	fn bash_reports_no_expansion_with_its_aliases_off() {
+		// With `expand_aliases` off, `gst` runs no alias even though one is
+		// defined, and the terminal must not be told it does.
+		if !Path::new("/bin/bash").exists() {
+			return;
 		}
+		let integration = scratch("bash-aliases-off");
+		install(&integration).expect("install");
+		let home = alias_home("bash-aliases-off-home", ".bashrc");
+		let mut rc = fs::read_to_string(home.join(".bashrc")).expect("read rc");
+		rc.push_str("shopt -u expand_aliases\n");
+		fs::write(home.join(".bashrc"), rc).expect("write rc");
+		let output =
+			run_shell("/bin/bash", &[], &home, &home, &integration, "gst\nexit\n", "enabled");
+		assert!(output.contains("\x1b]133;C;cmdline=gst\x07"), "{output:?}");
+		assert!(!output.contains("cmdline_expanded"), "{output:?}");
+		assert!(!output.contains("GST_RAN"), "the alias ran:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
 
-		/// Windows' own pseudoconsole: the shell keeps its own prompt, and
-		/// no report shows as text.
-		#[test]
-		fn system_conpty_keeps_the_shells_own_prompt() {
-			if conpty::passes_strings() {
-				return;
+	#[test]
+	fn fish_reports_its_prompts_and_commands() {
+		let Some(fish) = which_fish() else {
+			return;
+		};
+		let integration = scratch("fish-run");
+		install(&integration).expect("install");
+		let home = scratch("fish-run-home");
+		fs::create_dir_all(home.join(".config/fish")).expect("create");
+		fs::write(home.join(".config/fish/config.fish"), "echo MARKER_FROM_RC\n").expect("write");
+		let cwd = scratch("fish-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output =
+			run_shell(&fish, &[], &home, &cwd, &integration, "echo hi; false\nexit\n", "enabled");
+		assert_marks(
+			"fish",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline_url=echo%20hi%3B%20false\x07",
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn xonsh_reports_its_prompts_and_commands() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		let integration = scratch("xonsh-run");
+		install(&integration).expect("install");
+		let home = scratch("xonsh-run-home");
+		fs::create_dir_all(&home).expect("create home");
+		let rc = "print('MARKER_FROM_RC')\naliases['gst'] = 'echo GST_RAN'\n$PROMPT = 'OK> '\n";
+		fs::write(home.join(".xonshrc"), rc).expect("write .xonshrc");
+		let cwd = scratch("xonsh-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let lines = ["echo hi; false", "gst", "exit"];
+		let output = run_prompted(&xonsh, &["-l"], &home, &cwd, &integration, &lines);
+		let reported_cwd = osc7(&cwd);
+		for (mark, what) in [
+			("MARKER_FROM_RC", "read the user's .xonshrc"),
+			("\x1b]133;A\x07", "reported the start of the prompt"),
+			("OK>", "drew the user's prompt"),
+			("\x1b]133;B\x07", "reported the end of the prompt"),
+			("\x1b]133;C;cmdline_url=echo%20hi%3B%20false\x07", "reported the command line"),
+			("\x1b]133;D;1\x07", "reported a command that failed"),
+			("\x1b]133;C;cmdline='gst';cmdline_expanded='echo GST_RAN'\x07", "expanded an alias"),
+			("GST_RAN", "ran the user's alias"),
+			("\x1b[5 q", "used the bar cursor"),
+			(reported_cwd.as_str(), "reported its directory"),
+		] {
+			assert!(output.contains(mark), "xonsh never {what}:\n{output:?}");
+		}
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn nu_reports_its_prompts_and_commands() {
+		let Some(nu) = which("nu") else {
+			return;
+		};
+		let integration = scratch("nu-run");
+		install(&integration).expect("install");
+		let home = scratch("nu-run-home");
+		// nu reads `$XDG_CONFIG_HOME/nushell`, else the platform's directory.
+		for config in [".config/nushell", "Library/Application Support/nushell"] {
+			let config = home.join(config);
+			fs::create_dir_all(&config).expect("create");
+			fs::write(config.join("env.nu"), "").expect("write env.nu");
+			fs::write(
+				config.join("config.nu"),
+				concat!(
+					"$env.config.show_banner = false\n",
+					"print MARKER_FROM_RC\n",
+					"$env.PROMPT_COMMAND = {|| ",
+					"if $env.LAST_EXIT_CODE == 0 { 'OK' } else { 'FAILED' } }\n",
+					"$env.PROMPT_INDICATOR = '> '\n",
+				),
+			)
+			.expect("write config.nu");
+		}
+		let cwd = scratch("nu-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let lines = ["echo hi; ^false", "", "exit"];
+		let output = run_prompted_at(&nu, &["-l"], &home, &cwd, &integration, &lines, "\x1b[?2004h");
+		let reported_cwd = osc7(&cwd);
+		for (mark, what) in [
+			("MARKER_FROM_RC", "read the user's config.nu"),
+			("\x1b]133;A\x1b\\OK", "reported the start of the user's prompt"),
+			("> \x1b]133;B\x1b\\", "reported the end of the prompt, after its indicator"),
+			("\x1b]133;C;cmdline_url=echo%20hi%3B%20%5Efalse\x07", "reported the command line"),
+			("\x1b]133;D;1\x07", "reported a command that failed"),
+			("\x1b]133;A\x1b\\FAILED", "let the user's prompt see how the command ended"),
+			("\x1b]2;", "set the title"),
+			("\x1b[5 q", "used the bar cursor"),
+			(reported_cwd.as_str(), "reported its directory"),
+		] {
+			assert!(output.contains(mark), "nu never {what}:\n{output:?}");
+		}
+		// nu's own marks are off: its command mark has no command line.
+		assert!(!output.contains("\x1b]133;C\x1b\\"), "{output:?}");
+		// An empty line ran nothing, so nothing ended (and `exit` never does).
+		assert_eq!(output.matches("\x1b]133;D").count(), 1, "{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn powershell_reports_its_prompts_and_commands() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		let integration = scratch("pwsh-run");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-run-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			concat!(
+				"Write-Output MARKER_FROM_RC\n",
+				"function prompt { if ($?) { 'OK> ' } else { 'FAILED> ' } }\n",
+			),
+		)
+		.expect("write");
+		let cwd = scratch("pwsh-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let lines = ["echo hi; false", "", "exit"];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &cwd, &integration, &lines);
+		assert_marks(
+			"pwsh",
+			&output,
+			&cwd,
+			"MARKER_FROM_RC",
+			"\x1b]133;C;cmdline_url=echo%20hi%3B%20false\x07",
+		);
+		// PSReadLine draws no prompt again on a resize: the terminal reflows it.
+		assert!(output.contains("\x1b]133;A;redraw=0\x07"), "{output:?}");
+		// The user's prompt still sees how the command ended.
+		assert!(output.contains("FAILED> \x1b]133;B\x07"), "{output:?}");
+		// An empty line ran nothing, so nothing ended.
+		assert_eq!(output.matches("\x1b]133;D;").count(), 1, "{output:?}");
+		assert!(!output.contains("\x1b]133;D;0"), "the first prompt ended no command");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn powershell_keeps_a_strict_profile_and_its_own_marks() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		let integration = scratch("pwsh-strict");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-strict-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		// `z` stands for what profiles set up (zoxide's `z`, a prompt theme).
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			concat!(
+				"Set-StrictMode -Version Latest\n",
+				"$ErrorActionPreference = 'Stop'\n",
+				"function z { 'FROM_' + 'PROFILE' }\n",
+			),
+		)
+		.expect("write");
+		let cwd = scratch("pwsh-strict-cwd");
+		let sub = cwd.join("sub");
+		fs::create_dir_all(&sub).expect("create cwd");
+		let lines = ["z; cd sub", "exit"];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &cwd, &integration, &lines);
+		assert!(output.contains("FROM_PROFILE"), "the profile's function is gone:\n{output:?}");
+		assert!(output.contains(&osc7(&sub)), "the cd was not reported:\n{output:?}");
+		assert!(output.contains("\x1b]133;D;0\x07"), "the command did not end:\n{output:?}");
+		for error in ["InvalidOperation", "PropertyNotFound", "cannot be retrieved"] {
+			assert!(!output.contains(error), "strict mode broke the integration:\n{output:?}");
+		}
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn every_shell_reports_a_cd_before_the_command_after_it() {
+		// `cd dir && program` reaches no prompt until the program is done, so
+		// the directory has to be reported when the `cd` happens. The command
+		// prints `CD_DONE` without the typed line containing it.
+		let integration = scratch("cd-run");
+		install(&integration).expect("install");
+		let home = home("cd-run-home", ".bashrc");
+		let cwd = scratch("cd-run-cwd");
+		let sub = cwd.join("sub dir");
+		fs::create_dir_all(&sub).expect("create cwd");
+		let line = "cd 'sub dir' && printf 'CD_%s\\n' DONE\nexit\n";
+		let mut runs = Vec::new();
+		if Path::new("/bin/zsh").exists() {
+			runs.push(("zsh", run_shell("/bin/zsh", &[], &home, &cwd, &integration, line, "enabled")));
+		}
+		if Path::new("/bin/bash").exists() {
+			runs.push((
+				"bash",
+				run_shell("/bin/bash", &[], &home, &cwd, &integration, line, "enabled"),
+			));
+		}
+		if let Some(fish) = which_fish() {
+			fs::create_dir_all(home.join(".config/fish")).expect("create");
+			runs.push(("fish", run_shell(&fish, &[], &home, &cwd, &integration, line, "enabled")));
+		}
+		if let Some(pwsh) = which("pwsh") {
+			let lines = ["cd 'sub dir'; Write-Output ('CD_' + 'DONE')", "exit"];
+			let output = run_prompted(&pwsh, &["-NoLogo"], &home, &cwd, &integration, &lines);
+			runs.push(("pwsh", output));
+		}
+		if let Some(xonsh) = which("xonsh") {
+			let lines = ["cd 'sub dir' && printf 'CD_%s\\n' DONE", "exit"];
+			let output = run_prompted(&xonsh, &["-l"], &home, &cwd, &integration, &lines);
+			runs.push(("xonsh", output));
+		}
+		let expected = osc7(&sub);
+		for (shell, output) in runs {
+			let done = output
+				.find("CD_DONE")
+				.unwrap_or_else(|| panic!("{shell} ran nothing:\n{output:?}"));
+			let reported = output.find(&expected);
+			assert!(
+				reported.is_some_and(|at| at < done),
+				"{shell} did not report {expected:?} before the command ran:\n{output:?}"
+			);
+		}
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn the_scripts_honor_the_feature_flags() {
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				continue;
 			}
-			let Some(powershell) = which("powershell.exe") else {
-				return;
+			let integration = scratch("flags-run");
+			install(&integration).expect("install");
+			let home = home("flags-run-home", rc);
+			let cwd = scratch("flags-run-cwd");
+			fs::create_dir_all(&cwd).expect("create cwd");
+			let run = |flags: &str| {
+				run_shell(shell, &[], &home, &cwd, &integration, "echo hi\nexit\n", flags)
 			};
-			let home = fresh_home("win-system-conpty");
-			let mut term = spawn(&powershell, &["-NoLogo"], &home, &[]);
-			runs_raw("powershell", &mut term, "echo SYSTEM_OK", "SYSTEM_OK");
+
+			let all = run("enabled");
+			for sequence in ["\x1b]133;A\x07", "\x1b]133;C;", "\x1b]2;", "\x1b]7;", "\x1b[5 q"] {
+				assert!(all.contains(sequence), "{shell} left out {sequence:?}:\n{all:?}");
+			}
+			let nothing = run("enabled no-prompt-mark no-cwd no-title no-cursor");
+			for sequence in ["\x1b]133;", "\x1b]2;", "\x1b[5 q", "\x1b[2 q"] {
+				assert!(
+					!nothing.contains(sequence),
+					"{shell} wrote {sequence:?} with every feature off:\n{nothing:?}"
+				);
+			}
+			let no_marks = run("enabled no-prompt-mark");
+			assert!(!no_marks.contains("\x1b]133;"), "{shell}:\n{no_marks:?}");
+			assert!(no_marks.contains("\x1b[5 q"), "{shell} lost the cursor:\n{no_marks:?}");
+			let no_cursor = run("enabled no-cursor");
+			assert!(!no_cursor.contains("\x1b[5 q"), "{shell}:\n{no_cursor:?}");
+			assert!(!no_cursor.contains("\x1b[2 q"), "{shell}:\n{no_cursor:?}");
+			assert!(no_cursor.contains("\x1b]133;C;"), "{shell}:\n{no_cursor:?}");
+			let no_title = run("enabled no-title");
+			assert!(!no_title.contains("\x1b]2;"), "{shell}:\n{no_title:?}");
+			assert!(no_title.contains("\x1b]7;"), "{shell}:\n{no_title:?}");
+			let no_cwd = run("enabled no-cwd");
+			assert!(!no_cwd.contains("\x1b]7;"), "{shell}:\n{no_cwd:?}");
+			assert!(no_cwd.contains("\x1b]2;"), "{shell}:\n{no_cwd:?}");
+			let ssh = |flags: &str| {
+				run_shell(shell, &[], &home, &cwd, &integration, "type ssh\nexit\n", flags)
+			};
+			let wrapped = ssh("enabled");
+			assert!(wrapped.contains("function"), "{shell} left ssh alone:\n{wrapped:?}");
+			let plain = ssh("enabled no-ssh");
+			assert!(!plain.contains("function"), "{shell} wrapped ssh:\n{plain:?}");
+
 			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&cwd);
+			let _ = fs::remove_dir_all(&integration);
 		}
+	}
+
+	#[test]
+	fn a_bash_login_shell_is_integrated_through_env() {
+		// /bin/bash on macOS is 3.2, which never reads $ENV; only a newer bash
+		// can be integrated as a login shell.
+		let candidates = ["/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash"];
+		let Some(bash) = candidates
+			.iter()
+			.find(|path| Path::new(path).exists() && bash_is_new_enough(path))
+			.copied()
+		else {
+			return;
+		};
+		let integration = scratch("bash-login-run");
+		install(&integration).expect("install");
+		let home = home("bash-login-run-home", ".bashrc");
+		fs::write(home.join(".bash_profile"), "echo MARKER_FROM_PROFILE\n").expect("write");
+		let cwd = scratch("bash-login-run-cwd");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let output =
+			run_shell(bash, &["-l"], &home, &cwd, &integration, "echo hi; false\nexit\n", "enabled");
+		assert_marks(
+			bash,
+			&output,
+			&cwd,
+			"MARKER_FROM_PROFILE",
+			"\x1b]133;C;cmdline=echo\\ hi\\;\\ false\x07",
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// Whether `bash` is at least 4.4, the first version that reads `ENV` in
+	/// POSIX mode, which is the only hook a login shell has.
+	fn bash_is_new_enough(bash: &str) -> bool {
+		let Ok(output) = std::process::Command::new(bash).arg("--version").output() else {
+			return false;
+		};
+		let text = String::from_utf8_lossy(&output.stdout);
+		let Some(version) = text.split("version ").nth(1) else {
+			return false;
+		};
+		let mut digits = version.split(|c: char| !c.is_ascii_digit());
+		let (Some(major), Some(minor)) = (digits.next(), digits.next()) else {
+			return false;
+		};
+		let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else {
+			return false;
+		};
+		major > 4 || (major == 4 && minor >= 4)
+	}
+
+	/// Runs a plain `wsl.exe` spawn as WSL would after [`inject`]: [`WSL_START`]
+	/// through `/bin/sh -c` on a pseudoterminal, in `cwd`, with the variables
+	/// `WSLENV` hands over (a path here needs no translating) and the
+	/// distribution's name (`Tern-Test`). A stand-in `getent`, first on
+	/// `PATH`, names `shell` as the user's login shell. Types `input` and
+	/// returns everything written.
+	#[cfg(unix)]
+	fn run_in_wsl(shell: &str, home: &Path, cwd: &Path, integration: &Path, input: &str) -> String {
+		use std::os::unix::fs::PermissionsExt as _;
+
+		use crate::pty::spawn;
+
+		let name = shell.rsplit('/').next().unwrap_or(shell);
+		let bin = scratch(&format!("wsl-bin-{name}"));
+		fs::create_dir_all(&bin).expect("create bin");
+		let getent = bin.join("getent");
+		let entry = format!("#!/bin/sh\necho me:x:1:1::/home/me:{shell}\n");
+		fs::write(&getent, entry).expect("write getent");
+		fs::set_permissions(&getent, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+		let mut args = Vec::new();
+		let mut env = base_env(home);
+		env.set(FLAGS, "enabled");
+		assert!(inject("wsl.exe", &mut args, &mut env, integration), "wsl.exe is integrated");
+		assert_eq!(args[..2], ["--exec", "/bin/sh"]);
+		let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+		let mut linux: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+			("PATH".into(), path.into()),
+			("HOME".into(), home.as_os_str().to_owned()),
+			("TERM".into(), "xterm-256color".into()),
+			("WSL_DISTRO_NAME".into(), "Tern-Test".into()),
+		];
+		for key in [FLAGS, WSL_DIR] {
+			if let Some(value) = env.text(key) {
+				linux.push((key.into(), value.into()));
+			}
+		}
+		let command = crate::pty::Spawn {
+			program: "/bin/sh",
+			args: &args[2..],
+			cwd,
+			env: &linux,
+			cols: 120,
+			rows: 40,
+		};
+		let started = spawn::start(&command).expect("spawn /bin/sh");
+		let mut reader = started.master.try_clone().expect("reader");
+		let mut child = Shell(started.pid);
+		let mut writer = Eof(started.master);
+		writer.write_all(input.as_bytes()).expect("write input");
+		drop(writer);
+
+		let (send, receive) = flume::unbounded();
+		Builder::new("shell-test-read", Qos::User)
+			.spawn(move || {
+				let mut out = Vec::new();
+				let _ = reader.read_to_end(&mut out);
+				let _ = send.send(out);
+			})
+			.expect("start the reader");
+		let Ok(out) = receive.recv_timeout(Duration::from_secs(30)) else {
+			let _ = child.kill();
+			panic!("{shell} in WSL did not exit");
+		};
+		let _ = child.wait();
+		let _ = fs::remove_dir_all(&bin);
+		String::from_utf8_lossy(&out).into_owned()
+	}
+
+	/// The path to a fish, if one is installed.
+	fn which_fish() -> Option<String> {
+		for candidate in ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish"] {
+			if Path::new(candidate).exists() {
+				return Some(candidate.to_owned());
+			}
+		}
+		which("fish")
+	}
+
+	/// The path to `name` on `PATH`, if it is there.
+	fn which(name: &str) -> Option<String> {
+		let path = std::env::var_os("PATH")?;
+		stencil_os::path::which(name, &path, None).map(|p| p.display().to_string())
+	}
+
+	/// A stand-in for ssh, first on `PATH` for [`SshRig`]. `-G` answers for a
+	/// host `me@box:22` with the `requesttty` ssh makes of `-t`, `-tt` and
+	/// `-T`. Anything else is a connection, logged to `$FAKE_LOG` with the
+	/// TERM it got; one that is to be shared (`-M`) leaves its socket and runs
+	/// its command as the host's login shell would, in `$FAKE_HOME`, unless
+	/// `$FAKE_DOWN` has it fail the way an unreachable host does, or
+	/// `$FAKE_DROP` the way a connection lost before the command does.
+	#[cfg(unix)]
+	const FAKE_SSH: &str = r#"#!/bin/sh
+if [ "$1" = -G ]; then
+	tty=auto
+	for a in "$@"; do
+		case $a in
+			-t) if [ $tty = true ]; then tty=force; else tty=true; fi ;;
+			-tt) tty=force ;;
+			-T) tty=false ;;
+		esac
+	done
+	printf 'user me\nhostname box\nport 22\nrequesttty %s\nsessiontype default\n' "$tty"
+	exit 0
+fi
+printf 'TERM=%s %s\n' "$TERM" "$*" >> "$FAKE_LOG"
+[ -z "$FAKE_DOWN" ] || exit 255
+socket= previous= last=
+for a in "$@"; do
+	[ "$previous" = -S ] && socket=$a
+	previous=$a last=$a
+done
+case " $* " in
+	*" -M "*)
+		: > "$socket"
+		[ -z "$FAKE_DROP" ] || exit 255
+		HOME=$FAKE_HOME exec sh -c "$last"
+		;;
+esac
+"#;
+
+	/// What sessions get once the entry is not used: [`FAKE_SSH`] logs the
+	/// options ssh.sh adds before the user's.
+	#[cfg(unix)]
+	const SEND_ENV: &str = "-o SendEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION";
+
+	/// ssh.sh from installed scripts, run as the shells' `ssh` function runs
+	/// it, with [`FAKE_SSH`] for ssh and the compiled entry in TERMINFO.
+	#[cfg(unix)]
+	struct SshRig {
+		root:        PathBuf,
+		integration: PathBuf,
+		terminfo:    PathBuf,
+		/// The host's home directory.
+		host:        PathBuf,
+		log:         PathBuf,
+	}
+
+	#[cfg(unix)]
+	impl SshRig {
+		fn new(tag: &str) -> Self {
+			use std::os::unix::fs::PermissionsExt;
+
+			let root = scratch(tag);
+			let rig = Self {
+				integration: root.join("integration"),
+				terminfo: root.join("terminfo"),
+				host: root.join("host"),
+				log: root.join("log"),
+				root,
+			};
+			install(&rig.integration).expect("install");
+			crate::terminfo::install(&rig.terminfo).expect("terminfo");
+			fs::create_dir_all(&rig.host).expect("host");
+			let ssh = rig.root.join("bin/ssh");
+			write_atomic(&ssh, FAKE_SSH.as_bytes()).expect("fake ssh");
+			fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).expect("chmod");
+			rig
+		}
+
+		/// Runs `ssh args`, stdin not a terminal, `down` as [`FAKE_SSH`] has
+		/// it: the exit status, each connection made and what was printed.
+		fn run(&self, args: &[&str], down: bool) -> (Option<i32>, Vec<String>, String) {
+			let mut env = self.pane().to_vec();
+			if down {
+				env.push(("FAKE_DOWN", "1"));
+			}
+			self.run_in(&env, args)
+		}
+
+		/// TERM and TERMINFO as a pane has them.
+		fn pane(&self) -> [(&str, &str); 2] {
+			[("TERM", "xterm-kitty"), ("TERMINFO", self.terminfo.to_str().expect("UTF-8 path"))]
+		}
+
+		/// [`Self::run`] in the environment `env` instead of a pane's.
+		fn run_in(&self, env: &[(&str, &str)], args: &[&str]) -> (Option<i32>, Vec<String>, String) {
+			let _ = fs::remove_file(&self.log);
+			let path = format!(
+				"{}:{}",
+				self.root.join("bin").display(),
+				std::env::var("PATH").unwrap_or_default()
+			);
+			let mut command = std::process::Command::new("sh");
+			command
+				.arg(self.integration.join("ssh/ssh.sh"))
+				.args(args)
+				.env_clear()
+				.env("PATH", path)
+				.env("FAKE_LOG", &self.log)
+				.env("FAKE_HOME", &self.host)
+				.envs(env.iter().copied())
+				.stdin(std::process::Stdio::null());
+			let out = command.output().expect("run ssh.sh");
+			let calls = fs::read_to_string(&self.log).unwrap_or_default();
+			(
+				out.status.code(),
+				calls.lines().map(str::to_owned).collect(),
+				String::from_utf8_lossy(&out.stderr).into_owned(),
+			)
+		}
+
+		/// What ssh.sh recorded for the hosts.
+		fn hosts(&self) -> String {
+			fs::read_to_string(self.integration.join("ssh/hosts")).unwrap_or_default()
+		}
+	}
+
+	#[cfg(unix)]
+	impl Drop for SshRig {
+		fn drop(&mut self) {
+			let _ = fs::remove_dir_all(&self.root);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_copies_the_terminfo_entry_to_a_host_once() {
+		let rig = SshRig::new("ssh-copy");
+		let entry = rig.terminfo.join("x/xterm-kitty");
+		let compiled = fs::read(&entry).expect("entry");
+
+		// The entry goes over a connection of its own, with the options from
+		// either side of the destination and without the command; the session
+		// shares that connection and keeps TERM.
+		let (status, calls, _) = rig.run(&["-p", "2222", "box", "-tt", "--", "htop"], false);
+		assert_eq!(status, Some(0));
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(calls[0].contains(" -M -S /tmp/ssh-terminfo."), "{}", calls[0]);
+		assert!(calls[0].contains(" -p 2222 -tt -T -- box sh -c "), "{}", calls[0]);
+		assert!(!calls[0].contains("htop"), "{}", calls[0]);
+		assert!(
+			calls[1].starts_with("TERM=xterm-kitty -o ControlMaster=no -S /tmp/ssh-terminfo."),
+			"{}",
+			calls[1]
+		);
+		assert!(calls[1].ends_with(&format!("{SEND_ENV} -p 2222 box -tt -- htop")), "{}", calls[1]);
+		for name in ["x/xterm-kitty", "78/xterm-kitty"] {
+			let copied = fs::read(rig.host.join(".terminfo").join(name)).expect(name);
+			assert!(copied == compiled, "{name} differs from the entry");
+		}
+
+		// The host has it now.
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls, [format!("TERM=xterm-kitty {SEND_ENV} -tt box")]);
+
+		// A new entry, as a new version of the terminal brings, goes again.
+		fs::write(&entry, b"new entry").expect("change the entry");
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert_eq!(fs::read(rig.host.join(".terminfo/x/xterm-kitty")).expect("copied"), b"new entry");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_uses_xterm_256color_on_a_host_that_cannot_take_the_entry() {
+		let rig = SshRig::new("ssh-refuse");
+		// A file where the directory would go.
+		fs::write(rig.host.join(".terminfo"), "").expect("block ~/.terminfo");
+
+		let (status, calls, stderr) = rig.run(&["-tt", "box"], false);
+		assert_eq!(status, Some(0));
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(
+			calls[1].starts_with("TERM=xterm-256color -o ControlMaster=no -S /tmp/ssh-terminfo."),
+			"{}",
+			calls[1]
+		);
+		assert!(stderr.contains("TERM=xterm-256color"), "{stderr}");
+
+		// Not tried again.
+		let (_, calls, stderr) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls, [format!("TERM=xterm-256color {SEND_ENV} -tt box")]);
+		assert!(stderr.is_empty(), "{stderr}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_that_loses_the_connection_while_copying_tries_again_next_time() {
+		let rig = SshRig::new("ssh-drop");
+		let mut env = rig.pane().to_vec();
+		env.push(("FAKE_DROP", "1"));
+
+		// Nothing was learned about the host: this session goes without the
+		// entry, and no record keeps the next from trying.
+		let (_, calls, stderr) = rig.run_in(&env, &["-tt", "box"]);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(
+			calls[1].starts_with("TERM=xterm-256color -o ControlMaster=no -S /tmp/ssh-terminfo."),
+			"{}",
+			calls[1]
+		);
+		assert!(stderr.contains("TERM=xterm-256color"), "{stderr}");
+		assert_eq!(rig.hosts(), "");
+
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(calls[1].starts_with("TERM=xterm-kitty "), "{}", calls[1]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_without_the_terminfo_entry_here_uses_xterm_256color() {
+		let rig = SshRig::new("ssh-no-entry");
+		let empty = rig.root.join("empty");
+		fs::create_dir_all(&empty).expect("empty TERMINFO");
+		let empty = empty.to_str().expect("UTF-8 path");
+		let term = ("TERM", "xterm-kitty");
+
+		// TERMINFO lost on the way to ssh (`sudo`, `env -i`), or the entry
+		// gone from it: no host can be given it, so none is sent its name.
+		for env in [&[term][..], &[term, ("TERMINFO", empty)]] {
+			let (status, calls, stderr) = rig.run_in(env, &["-tt", "box"]);
+			assert_eq!(status, Some(0));
+			assert_eq!(calls, [format!("TERM=xterm-256color {SEND_ENV} -tt box")]);
+			assert!(stderr.contains("TERM=xterm-256color"), "{stderr}");
+		}
+		assert_eq!(rig.hosts(), "");
+
+		// A session without a pseudoterminal sends no TERM, and another
+		// terminal's is the user's to choose.
+		let (_, calls, stderr) = rig.run_in(&[term], &["box", "uptime"]);
+		assert_eq!(calls, ["TERM=xterm-kitty box uptime"]);
+		assert!(stderr.is_empty(), "{stderr}");
+		let (_, calls, stderr) = rig.run_in(&[("TERM", "vt100")], &["-tt", "box"]);
+		assert_eq!(calls, ["TERM=vt100 -tt box"]);
+		assert!(stderr.is_empty(), "{stderr}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_that_cannot_connect_stops_and_tries_again_next_time() {
+		let rig = SshRig::new("ssh-down");
+		// ssh said why already; a second connection would only say it again.
+		let (status, calls, _) = rig.run(&["-tt", "box"], true);
+		assert_eq!(status, Some(255));
+		assert_eq!(calls.len(), 1, "{calls:#?}");
+		assert_eq!(rig.hosts(), "");
+
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(calls[1].starts_with("TERM=xterm-kitty "), "{}", calls[1]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_without_a_pseudoterminal_runs_as_asked() {
+		let rig = SshRig::new("ssh-plain");
+		// TERM goes nowhere without one: a command, no terminal on stdin, -T,
+		// or no session at all.
+		for args in [&["box", "uptime"][..], &["box"], &["-T", "box"], &["-N", "box"]] {
+			let (_, calls, _) = rig.run(args, false);
+			assert_eq!(calls, [format!("TERM=xterm-kitty {}", args.join(" "))]);
+		}
+		assert_eq!(rig.hosts(), "");
 	}
 }

@@ -17,16 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Browser tabs**: the + in a browser block's toolbar opens a new tab, and the block gets a tab strip like Chrome's. Drag tabs to reorder them, middle-click or × to close, and use ⌘T, ⌘W and ⌃Tab (PCs Ctrl+T, Ctrl+W, Ctrl+Tab) while it has tabs. Links that open a new window open a tab beside their page, and each tab shows its site's icon
 - omp shows Persistent thinking as an infinity symbol. On phones, the effort menu offers the levels available for the current model.
+- Bun version prompt segment, shown in projects with a `bun.lock` or `bun.lockb` (Settings › Terminal › Prompt)
 
 ### Changed
 
-- **Native prompt**: Tern draws a Powerline header above your shell's own line editor, so autosuggestions, key bindings, Ctrl+R search (fzf, atuin) and Tab completion work as in any terminal. The header shrinks to `❯` when the next prompt appears, with no shell theme required
-- What you type while your shell starts or finishes a command waits and reaches the prompt once it is ready
-- The native prompt uses the segments and colors in `.p10k.zsh` when available. Choose your own segments in Settings › Terminal › Prompt
-- New prompts show the branch and change counts already visible in the sidebar without waiting for another Git check
-- Type `?` followed by a question for omp. The reply card glows under your prompt while it works, and Enter puts the command it proposes on your line
-- With Native prompt on, shells skip competing prompt renderers such as Powerlevel10k and Starship. Turn it off to use your shell’s own prompt
-- The native prompt in nushell needs nushell 0.111 or later; older versions keep their own prompt
 - Short confirmations take less space and no longer replace Undo buttons, warnings or errors
 - On phones, code runs finish in place. Peek appears only when the result is out of sight
 - Browser blocks have a roomier toolbar with larger buttons and a rounded address field, and the website data button shows a round avatar: a guest for Shared, a mask for Private, else the profile's first letter
@@ -41,10 +35,6 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - xonsh no longer writes its prompt and command marks into a file at `C:\dev\tty` when that folder exists, so blocks and command lenses work in xonsh
-
-### Removed
-
-- The Powerline style and shape presets. The native prompt now follows your Powerlevel10k configuration by default when you have one
 
 ## 0.9.53
 

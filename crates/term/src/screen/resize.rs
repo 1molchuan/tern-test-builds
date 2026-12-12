@@ -53,20 +53,12 @@ impl Screen {
 			for (abs, _) in &mut self.tsp.anchors {
 				*abs = abs.wrapping_add_signed(delta);
 			}
-			self.command_marks_shift(delta);
+			for (abs, _) in &mut *self.shell.bar_index {
+				*abs = abs.wrapping_add_signed(delta);
+			}
 			self.elide_shift(delta);
 			if let Some(row) = &mut self.shell.command_row {
 				*row = row.wrapping_add_signed(delta);
-			}
-			if let Some(row) = &mut self.shell.command_mark_row {
-				*row = row.wrapping_add_signed(delta);
-			}
-			if let Some(row) = &mut self.shell.bridge_header {
-				*row = row.wrapping_add_signed(delta);
-			}
-			if let Some(rows) = &mut self.shell.bridge_line_rows {
-				rows.low = rows.low.wrapping_add_signed(delta);
-				rows.end = rows.end.map(|end| end.wrapping_add_signed(delta));
 			}
 			self.selection = SelectionState::None;
 		}
@@ -94,7 +86,7 @@ impl Screen {
 			if let Some((abs, _)) = self.tsp.anchors.front() {
 				max_prefix = max_prefix.min(usize::try_from(abs.saturating_sub(oldest)).unwrap_or(0));
 			}
-			if let Some((abs, _)) = self.shell.command_marks.entries.front() {
+			if let Some((abs, _)) = self.shell.bar_index.front() {
 				max_prefix = max_prefix.min(usize::try_from(abs.saturating_sub(oldest)).unwrap_or(0));
 			}
 			if let Some(prefix) = self.scroll.history.split_cold_prefix(keep, max_prefix) {
@@ -213,7 +205,7 @@ impl Screen {
 				if let Some(mut line) = main_grid.pop_front() {
 					line.truncate(line.content_len());
 					let anchor = line.surface;
-					self.command_mark_line_pushed(self.scroll.pushed, &line);
+					self.bar_line_pushed(self.scroll.pushed, &line);
 					self.scroll.history.push_back(line);
 					self.scroll.pushed += 1;
 					if let Some(key) = anchor {
@@ -262,7 +254,7 @@ impl Screen {
 			};
 			let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
 			main_grid = out.grid_from(split);
-			let Rewrapped { history, surfaces, command_marks, .. } = out;
+			let Rewrapped { history, surfaces, bars, .. } = out;
 			// The rewrap changes how many lines the scrollback holds, not how
 			// many left it before: absolute numbers keep counting from there, so
 			// `pushed` never falls below the scrollback's length.
@@ -272,7 +264,7 @@ impl Screen {
 			}
 			self.scroll.history = history;
 			self.surface_history_rebuilt(surfaces);
-			self.command_marks_history_rebuilt(command_marks);
+			self.bar_history_rebuilt(bars);
 			self.elide_rebuilt(&track[3..]);
 			(main_len, grid_start, main_fitted)
 		};
@@ -395,16 +387,7 @@ impl Screen {
 				*row = line;
 			}
 		}
-		// A rewrap renumbers the rows: the native prompt's header is found
-		// again where the grid shows it, and the editor redraws its line.
-		if cols != old_cols {
-			self.shell.bridge_line_rows = None;
-			self.shell.bridge_header = self
-				.grid
-				.iter()
-				.rposition(|line| matches!(line.prompt_frame(), crate::cell::PromptFrame::Header(_)))
-				.map(|row| self.scroll.pushed + row as u64);
-		}
+		self.ahead_resized();
 	}
 
 	/// Takes the rows of the prompt the cursor is on out of the grid, blanking
@@ -438,9 +421,6 @@ impl Screen {
 	/// it on a resize: `None` when the shell does not redraw prompts, when
 	/// no prompt mark is found above the cursor, or when the search reaches
 	/// command output first.
-	///
-	/// A native prompt's editor redraws on a resize like any other, the
-	/// header's row included when the shell prints it.
 	pub(super) fn current_prompt(&self) -> Option<usize> {
 		if !self.prompt_settings().redraws_prompts {
 			return None;
@@ -479,19 +459,15 @@ impl Screen {
 	/// `paste_actions quote-urls-at-prompt` asks).
 	#[must_use]
 	pub fn at_prompt(&self) -> bool {
-		self.modes.show_cursor
-			&& !self.alt_screen()
-			&& (self.bridge_ready() || self.prompt_row().is_some())
+		self.modes.show_cursor && !self.alt_screen() && self.prompt_row().is_some()
 	}
 
 	/// Whether shell integration reported that the current prompt is fully
-	/// drawn (OSC 133;B or bridge ready). Unlike `at_prompt`, a partial prompt
-	/// is not ready for automatic command submission.
+	/// drawn (OSC 133;B). Unlike `at_prompt`, a partially drawn prompt is
+	/// not ready for automatic command submission.
 	#[must_use]
 	pub fn shell_prompt_ready(&self) -> bool {
-		self.shell.prompt_input.is_some()
-			&& !self.shell.command_running
-			&& (self.at_prompt() || (self.bridge_ready() && !self.alt_screen()))
+		self.shell.prompt_input.is_some() && self.at_prompt() && !self.shell.command_running
 	}
 
 	/// Whether the shell owes a redraw of its prompt: a resize kept the
@@ -517,11 +493,7 @@ impl Screen {
 		if self.alt_screen() || self.shell.command_running || col >= self.cols {
 			return None;
 		}
-		let row = if self.shell.bridge_prompt.is_some() {
-			self.bridge_header_row().map_or(0, |row| row + below)
-		} else {
-			self.prompt_row()? + below
-		} + self.scroll.offset;
+		let row = self.prompt_row()? + below + self.scroll.offset;
 		(row < self.rows).then_some((row as u16, col as u16))
 	}
 }

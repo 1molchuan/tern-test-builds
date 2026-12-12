@@ -128,7 +128,15 @@ pub(super) fn history_v3(bytes: &[u8]) -> Result<pb::History, Corrupt> {
 	if !r.done() {
 		return Err(Corrupt);
 	}
-	Ok(pb::History { cols, skip, pages, hot_lines, hot, landmarks: Vec::new() })
+	Ok(pb::History {
+		cols,
+		skip,
+		pages,
+		hot_lines,
+		hot,
+		landmarks: Vec::new(),
+		hot_statuses: Vec::new(),
+	})
 }
 
 /// Reads `rows` lines, each fitted to `cols` cells.
@@ -308,6 +316,7 @@ mod tests {
 			history.contains("line 390 styled link390 plain 漢字\ncleared main\n"),
 			"{history:?}"
 		);
+		assert_eq!(s.prompt_bars().len(), 1);
 	}
 
 	#[test]

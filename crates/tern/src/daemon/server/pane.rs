@@ -46,6 +46,8 @@ pub(super) struct Pane {
 	pub(super) args:        Vec<String>,
 	/// It stays after its program exits, until killed.
 	pub(super) keep_open:   bool,
+	/// The native prompt style its shell started with.
+	pub(super) prompt:      Option<PromptStyle>,
 	/// When its program last wrote (or started).
 	pub(super) wrote_at:    Instant,
 	/// The window key whose windows show it.
@@ -108,10 +110,6 @@ pub(super) struct Pane {
 	pub(super) state_dirty: bool,
 	/// Whether this pane has been sent to [`Store`] at least once.
 	pub(super) persisted:   bool,
-	/// The native prompt was turned off while its shell's editor did not
-	/// read keys: it leaves for its own prompt once it does
-	/// ([`Self::leave_bridge`]).
-	pub(super) leaving:     bool,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -126,40 +124,11 @@ pub(super) struct FollowedTmux {
 }
 
 impl Pane {
-	/// Has the shell leave the native prompt for its own
-	/// ([`stencil_term::Screen::bridge_leave_frame`]): now while its editor
-	/// reads keys, else once it does (a command runs, startup files load or
-	/// the next prompt is on its way), [`Self::leaving`] until then.
-	pub(super) fn leave_bridge(&mut self) {
-		let screen = self.term.screen();
-		self.leaving = !screen.bridge_ready();
-		if !self.leaving {
-			let frame = screen.bridge_leave_frame();
-			self.term.write(&frame);
-		}
-	}
-
-	/// A Return goes to the program: a shell running the native prompt
-	/// resolves the line it submits with the agents settings as saved now
-	/// ([`crate::settings::saved_command_options`]), changed since it
-	/// started or not.
-	pub(super) fn submitting(&mut self) {
-		if self.term.screen().bridge_active() {
-			self
-				.term
-				.screen_mut()
-				.set_command_options(crate::settings::saved_command_options());
-		}
-	}
-
 	/// Writes the keys a window typed to its program, holding them while
 	/// its shell is yet to run the line it is typed ([`Typed`]), at most
 	/// [`HOLD_TYPING`]: past that the line is given up and the keys held
 	/// go first.
 	pub(super) fn input(&mut self, bytes: &[u8]) {
-		if bytes.iter().any(|b| matches!(b, b'\r' | b'\n')) {
-			self.submitting();
-		}
 		if let Some(typed) = &mut self.typed {
 			if typed.since.elapsed() < HOLD_TYPING {
 				typed.held.extend_from_slice(bytes);

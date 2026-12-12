@@ -43,15 +43,16 @@
 //! * A TSP surface anchor row (`Line::surface`) stays one row of its own,
 //!   without text: it never joins the row above or below and is never dropped
 //!   as blank.
-//! * A command mark (`Line::command_mark`) goes with the first row of its
-//!   logical line.
+//! * A prompt bar (`Line::bar`, drawn above its row) goes with the first row of
+//!   its logical line, and a row carrying one is never dropped as blank.
 //! * [`content_end`] preserves the start line of blank output: a tracked point
 //!   at column 0 of a blank row that does not continue the row above keeps that
 //!   row (see the marker rule below), so a cursor waiting on a fresh line keeps
 //!   its place.
 
 use crate::{
-	cell::{Cell, CommandMark, Line, OutputTab, Prompt, Width},
+	cell::{Cell, Line, OutputTab, Prompt, Width},
+	prompt_bar::RowBar,
 	surface::SurfaceId,
 };
 
@@ -62,10 +63,10 @@ pub(crate) trait Output {
 	fn len(&self) -> usize;
 	/// Appends a finished row.
 	fn push(&mut self, line: Line);
-	/// Gives the written row `index` the command mark `mark` unless it has one:
-	/// a mark arriving on a continuation row goes to the first row of its
-	/// logical line, which may have been written already.
-	fn put_command_mark(&mut self, index: usize, mark: CommandMark);
+	/// Gives the written row `index` the prompt bar `bar` unless it has one: a
+	/// bar arriving on a continuation row goes to the first row of its logical
+	/// line, which may have been written already.
+	fn put_bar(&mut self, index: usize, bar: RowBar);
 }
 
 /// Rewraps source rows to `cols` columns as they are pushed, writing the
@@ -148,7 +149,7 @@ impl<'a, O: Output> Reflow<'a, O> {
 			rewrap.next_row(false);
 			rewrap.first = rewrap.out.len();
 		}
-		rewrap.put_command_mark(source.take_command_mark());
+		rewrap.put_bar(source.bar.take());
 		// Where this row's text starts: tracked points of rows that place
 		// nothing (blank lines) anchor here.
 		let anchor = (rewrap.out.len(), rewrap.row.cells().len());
@@ -171,9 +172,6 @@ impl<'a, O: Output> Reflow<'a, O> {
 		if newline {
 			// Filled cell by cell from here: room for a whole row at once.
 			rewrap.row = Line::from_cells(Vec::with_capacity(cols));
-			if matches!(source.prompt_frame(), crate::cell::PromptFrame::Input) {
-				rewrap.row.set_prompt_frame(crate::cell::PromptFrame::Input);
-			}
 		}
 		let mut src = 0;
 		while src < x_limit {
@@ -269,14 +267,12 @@ pub(crate) fn content_end<'l>(
 	end
 }
 
-/// Whether `line` holds content: text, a surface anchor or a native frame.
-/// A row of colored blanks is empty (only characters count, whatever the
-/// background).
+/// Whether `line` holds content: a cell with a character, a surface anchor
+/// or a prompt bar. A row of colored blanks is empty (only characters count,
+/// whatever the background).
 #[must_use]
 pub(crate) fn has_content(line: &Line) -> bool {
-	line.surface.is_some()
-		|| !matches!(line.prompt_frame(), crate::cell::PromptFrame::None)
-		|| line.cells().iter().any(|cell| !cell.is_blank())
+	line.surface.is_some() || line.bar.is_some() || line.cells().iter().any(|cell| !cell.is_blank())
 }
 
 /// The number of leading rows of `lines` that hold content ([`has_content`]):
@@ -364,8 +360,8 @@ struct Rewrap<'a, O: Output> {
 	surface:         Option<SurfaceId>,
 	/// Surface the next started row anchors.
 	pending_surface: Option<SurfaceId>,
-	/// Command mark of the row being filled.
-	command_mark:    Option<CommandMark>,
+	/// Prompt bar of the row being filled.
+	bar:             Option<RowBar>,
 	/// Index in `out` of the first row of the logical line being copied.
 	first:           usize,
 	/// The tracked points; rewritten by [`Rewrap::finish`].
@@ -388,7 +384,7 @@ impl<'a, O: Output> Rewrap<'a, O> {
 			pending: Prompt::None,
 			surface: None,
 			pending_surface: None,
-			command_mark: None,
+			bar: None,
 			first: 0,
 			track,
 			dest,
@@ -408,14 +404,14 @@ impl<'a, O: Output> Rewrap<'a, O> {
 		self.surface = self.pending_surface.take();
 	}
 
-	/// Puts a source row's command mark on the first row of its logical line,
+	/// Puts a source row's prompt bar on the first row of its logical line,
 	/// unless that row has one already.
-	fn put_command_mark(&mut self, mark: Option<CommandMark>) {
-		let Some(mark) = mark else { return };
+	fn put_bar(&mut self, bar: Option<RowBar>) {
+		let Some(bar) = bar else { return };
 		if self.first < self.out.len() {
-			self.out.put_command_mark(self.first, mark);
-		} else if self.command_mark.is_none() {
-			self.command_mark = Some(mark);
+			self.out.put_bar(self.first, bar);
+		} else if self.bar.is_none() {
+			self.bar = Some(bar);
 		}
 	}
 
@@ -433,7 +429,7 @@ impl<'a, O: Output> Rewrap<'a, O> {
 		line.wrapped = continued;
 		line.prompt = self.mark;
 		line.surface = self.surface;
-		line.set_command_mark(self.command_mark.take());
+		line.bar = self.bar.take();
 		line
 	}
 
@@ -501,10 +497,8 @@ mod tests {
 			Self::push(self, line);
 		}
 
-		fn put_command_mark(&mut self, index: usize, mark: CommandMark) {
-			if self[index].command_mark().is_none() {
-				self[index].set_command_mark(Some(mark));
-			}
+		fn put_bar(&mut self, index: usize, bar: RowBar) {
+			self[index].bar.get_or_insert(bar);
 		}
 	}
 

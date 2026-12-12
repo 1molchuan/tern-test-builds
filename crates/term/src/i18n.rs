@@ -14,9 +14,9 @@ mod tests {
 
 	#[test]
 	fn pseudo_locale_translates_text() {
-		let english = with_locale(Locale::EN, || crate::Corrupt.to_string());
-		let pseudo = with_locale(Locale::EN_XA, || crate::Corrupt.to_string());
-		assert_eq!(english, "corrupt screen snapshot");
+		let english = with_locale(Locale::EN, || crate::PromptShape::Rounded.title());
+		let pseudo = with_locale(Locale::EN_XA, || crate::PromptShape::Rounded.title());
+		assert_eq!(english, "Rounded");
 		assert_ne!(english, pseudo);
 	}
 }

@@ -42,18 +42,28 @@ use crate::{
 	Metrics, blocks, boxdraw, branch,
 	contrast::selection_tint,
 	images::Picture,
-	look::{Back, Inks, Look, cell_starts, char_cols, look},
+	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
 	powerline,
+	shape::{self, Plates},
 };
 
 /// Opacity of dim (SGR 2) text.
 const DIM: f32 = 0.58;
 /// Corner radius of search mark fills (px).
 const MARK_RADIUS: f32 = 2.0;
+/// How far a shaped bar's divider lines are off their background
+/// ([`shape::rule`]) unless `--tv-pb-rule` says.
+const RULE_MIX: f32 = 0.3;
+/// How much of its colors a past prompt's shaped bar's blocks keep over the
+/// grid's background unless `--tv-pb-past` says. Only the blocks fade: their
+/// text is clamped to [`PAST_CONTRAST`] on the faded block.
+const PAST_MIX: f32 = 0.25;
 /// The text on the find's current match (`--tv-hit`, a solid yellow).
 const HIT_INK: Rgb8 = Rgb8([29, 29, 31]);
+/// The least WCAG contrast a past bar's block text keeps on its faded block.
+const PAST_CONTRAST: f64 = 4.5;
 
-/// The cell rows a grid or a mini terminal shows, painted
+/// The cell rows a grid, a mini terminal or a prompt sample shows, painted
 /// as the element's [`Painted`] content and updated by its owner through
 /// the document ([`stencil_ui::Document::painted_mut`]).
 #[derive(Default)]
@@ -414,6 +424,9 @@ pub struct Row {
 	source:   Option<Source>,
 	/// The runs shaped at the current metrics (one per run).
 	shaped:   Option<Vec<Shaped>>,
+	/// A shaped prompt bar's block backgrounds, drawn under its runs in
+	/// place of their cells' backgrounds.
+	plates:   Plates,
 }
 
 /// Where a grid row's runs are read from: a per-row content stamp
@@ -432,9 +445,10 @@ impl Row {
 	/// when it already showed nothing.
 	pub fn clear(&mut self) -> bool {
 		self.source = None;
-		if self.runs.as_ref().is_some_and(Vec::is_empty) {
+		if self.runs.as_ref().is_some_and(Vec::is_empty) && self.plates.strips.is_empty() {
 			return false;
 		}
+		self.plates = Plates::default();
 		self.runs = Some(Vec::new());
 		self.shaped = None;
 		true
@@ -451,8 +465,29 @@ impl Row {
 		changed
 	}
 
+	/// A shaped prompt bar: `runs` (its text, in pens with their blocks'
+	/// backgrounds) over `plates`; false when both are unchanged.
+	pub fn set_shaped(&mut self, runs: Vec<Run>, plates: Plates) -> bool {
+		let moved = self.plates != plates;
+		self.plates = plates;
+		self.set_runs(runs) | moved
+	}
+
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
-	pub fn set(&mut self, mut runs: Vec<Run>) -> bool {
+	pub fn set(&mut self, runs: Vec<Run>) -> bool {
+		let moved = !self.plates.strips.is_empty();
+		self.plates = Plates::default();
+		self.set_runs(runs) | moved
+	}
+
+	/// The shaped prompt bar's plates it draws (none on other rows).
+	#[cfg(test)]
+	pub const fn plates(&self) -> &Plates {
+		&self.plates
+	}
+
+	/// [`Row::set`] keeping the plates.
+	fn set_runs(&mut self, mut runs: Vec<Run>) -> bool {
 		self.source = None;
 		for run in &mut runs {
 			if run.text.contains(PLACEHOLDER_CHAR) {
@@ -638,16 +673,42 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		}
 		looks.clear();
 		looks.extend(runs.iter().map(|run| look(run, palette, *bold_bright)));
+		let plates = &row.plates;
+		let var = |name: &str, or: f32| {
+			style
+				.var(name)
+				.and_then(|v| v.trim().parse::<f32>().ok())
+				.map_or(or, |v| v.clamp(0.0, 1.0))
+		};
+		let keep = if plates.past && !plates.strips.is_empty() {
+			var("--tv-pb-past", PAST_MIX)
+		} else {
+			1.0
+		};
+		if !plates.strips.is_empty() {
+			let mix = var("--tv-pb-rule", RULE_MIX);
+			let bg = inks.tone(Tone::Bg);
+			let color =
+				|c: stencil_term::Color| shape::mix(bg, inks.tone(Tone::of(c, false, palette)), keep);
+			let at = shape::Cells { x: ox, top, w: m.w, h: m.h, scale };
+			for strip in &plates.strips {
+				shape::draw(cx, plates.form, strip, at, mix, &color);
+			}
+		}
 		for (run, look) in runs.iter().zip(&*looks) {
 			let Some(back) = look.back else {
 				continue;
 			};
+			// A shaped bar's blocks are its runs' backgrounds.
+			if plates.strips.iter().any(|strip| strip.covers(run.col)) {
+				continue;
+			}
 			// Edges on device pixels: neighboring fills meet without a seam.
 			let (x0, x1) =
 				(snap(ox + f32::from(run.col) * m.w), snap(ox + f32::from(run.col + run.cols) * m.w));
 			// A selection fills line boxes contiguously, as macOS does: it
 			// reaches down to the next row's top across the few pixels a
-			// row's placement leaves (never across a gap between rows).
+			// row's placement leaves (never across a prompt bar's gap).
 			let bottom = match back {
 				Back::Selected => frame_tops
 					.get(r + 1)
@@ -710,7 +771,25 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			let left = ox + f32::from(run.col) * m.w;
 			let baseline = snap(top + line.baseline);
 			let mut fg = inks.tone(look.fg);
-			if look.attrs.contains(Attrs::DIM) {
+			// A past bar's block text: its full ink, clamped to read on the
+			// faded block (never faded toward the background itself).
+			let past_block = match look.back {
+				Some(Back::Tone(tone))
+					if keep < 1.0 && plates.strips.iter().any(|s| s.covers(run.col)) =>
+				{
+					Some(
+						shape::mix(inks.tone(Tone::Bg), inks.tone(tone), keep)
+							.to_rgba8()
+							.rgb(),
+					)
+				},
+				_ => None,
+			};
+			if let Some(block) = past_block {
+				let fixed = fg.to_rgba8().rgb().with_contrast(block, PAST_CONTRAST);
+				fg = Rgba::from(fixed);
+			}
+			if look.attrs.contains(Attrs::DIM) && past_block.is_none() {
 				fg = fg.fade(DIM);
 			}
 			// The find's current match is a solid yellow plate: its text

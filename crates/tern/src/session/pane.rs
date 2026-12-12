@@ -3,45 +3,6 @@
 
 use super::*;
 
-/// What a pane's shell last reported at its prompt over Tern's `tbr;`
-/// bridge.
-#[derive(Clone, Debug, Default)]
-pub struct Shell {
-	ready:   Option<stencil_term::BridgeReady>,
-	dialect: Option<stencil_term::ShellDialect>,
-}
-
-impl Shell {
-	/// Initial state of a pane before the first shell report.
-	pub(crate) const EMPTY: Self = Self { ready: None, dialect: None };
-
-	/// Takes a prompt report.
-	pub(crate) fn observe(&mut self, ready: stencil_term::BridgeReady) {
-		self.dialect = stencil_term::ShellDialect::parse_name(&ready.shell).or(self.dialect);
-		self.ready = Some(ready);
-	}
-
-	/// The latest prompt report.
-	pub(crate) const fn ready(&self) -> Option<&stencil_term::BridgeReady> {
-		self.ready.as_ref()
-	}
-
-	/// The shell's syntax, zsh until it reports one.
-	#[cfg(desktop)]
-	pub(crate) fn dialect(&self) -> stencil_term::ShellDialect {
-		self.dialect.unwrap_or(stencil_term::ShellDialect::Zsh)
-	}
-
-	/// The shell's own directory, falling back to the last pane directory.
-	#[cfg(desktop)]
-	pub(crate) fn cwd<'a>(&'a self, fallback: &'a Path) -> &'a Path {
-		self
-			.ready()
-			.filter(|r| !r.cwd.is_empty())
-			.map_or(fallback, |r| Path::new(&r.cwd))
-	}
-}
-
 /// A command the shell reported started (OSC 133;C).
 #[derive(Clone, Debug)]
 pub struct Running {
@@ -224,11 +185,6 @@ pub struct Pane {
 	/// What the tmux client running in it shows, as its daemon reports
 	/// ([`tmux`]); `None` while none runs there.
 	pub tmux:                 Option<tmux::Tmux>,
-	/// Active shell-bridge state when the pane's shell speaks Tern's `tbr;`
-	/// protocol.
-	pub bridge:               Shell,
-	/// Prompt segment values computed by `stencil_prompt::Engine` for this pane.
-	pub prompt_values:        Option<Arc<stencil_prompt::Values>>,
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
 	pub end_on_success:       bool,
@@ -243,10 +199,6 @@ pub struct Pane {
 	/// current screen. An attach, a direct replay or the background parser
 	/// can change that between polls: use [`Terminal::with_screen_summary`].
 	pub(super) surface_facts: Option<SurfaceFacts>,
-	/// This window sent the shell a Return its editor has not accepted a
-	/// line for yet: for how many more prompt reports
-	/// ([`Session::submitting`]; its accepted line is this window's then).
-	pub(super) submit:        u8,
 }
 
 /// Where a pane works: its directory, the host that reported it, and
@@ -414,17 +366,6 @@ pub(super) struct Echo {
 	pub(super) echoes:   bool,
 }
 
-impl Session {
-	/// Notes `bytes` this window sends pane `id`'s program
-	/// ([`Pane::submitting`]).
-	pub fn submitting(&mut self, id: u64, bytes: &[u8]) {
-		let settings = &self.settings;
-		for pane in self.panes.iter_mut().filter(|p| p.id == id) {
-			pane.submitting(bytes, settings);
-		}
-	}
-}
-
 impl Pane {
 	/// A block about to start in `cwd`, running `command` (`None`: the
 	/// shell).
@@ -468,56 +409,11 @@ impl Pane {
 			note: None,
 			plugin: None,
 			tmux: None,
-			bridge: Shell::EMPTY,
-			prompt_values: None,
 			end_on_success: false,
 			echo: RefCell::new(None),
 			place: RefCell::new(None),
 			surface_facts: None,
-			submit: 0,
 		}
-	}
-
-	/// Takes on what its shell last reported to the native prompt
-	/// (status, duration, jobs, dialect) from a screen this window did not
-	/// see it on: attached, restored or resynced. A shell that reported
-	/// nothing there leaves what the pane knew.
-	pub(super) fn seed_bridge(&mut self) {
-		if let Some(ready) = self
-			.term
-			.as_ref()
-			.and_then(|term| term.screen().last_bridge_report())
-		{
-			self.bridge.observe(ready.clone());
-		}
-	}
-
-	/// Notes `bytes` this window sends the pane's program: a Return in them
-	/// (outside a full-screen program) may submit a line to the shell's
-	/// editor, which then is this window's to answer ([`Self::submit`]),
-	/// not every window's showing the pane. Sent while the editor reads,
-	/// it counts until the next prompt report; typed ahead (a command runs,
-	/// the editor is not ready yet), until the report after that one.
-	fn submitting(&mut self, bytes: &[u8], settings: &Settings) {
-		if !bytes.iter().any(|b| matches!(b, b'\r' | b'\n')) {
-			return;
-		}
-		let Some(term) = &mut self.term else {
-			return;
-		};
-		// A shell this process runs resolves the line with the agents
-		// settings as they are now, changed since it started or not (a
-		// daemon's does the same with its own, `Pane::submitting`).
-		if !term.is_remote() && term.screen().bridge_active() {
-			term
-				.screen_mut()
-				.set_command_options(crate::settings::command_options(&settings.agents));
-		}
-		let screen = term.screen();
-		if screen.alt_screen() {
-			return;
-		}
-		self.submit = self.submit.max(if screen.bridge_ready() { 1 } else { 2 });
 	}
 
 	/// A browser block showing `tabs`, in `cwd` (the directory of the pane

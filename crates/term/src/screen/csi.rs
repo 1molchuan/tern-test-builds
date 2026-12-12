@@ -18,7 +18,7 @@ impl Screen {
 			0x07 => self.events.push(Event::Bell),
 			0x08 => self.cursor_back(1, true),
 			0x09 => self.control_tab(),
-			0x0a..=0x0c => self.written_linefeed(),
+			0x0a..=0x0c => self.linefeed(),
 			0x0d => {
 				self.cursor.col = 0;
 				self.cursor.wrap_pending = false;
@@ -39,7 +39,7 @@ impl Screen {
 			// NEL: CR + LF.
 			([], b'E') => {
 				self.cursor.col = 0;
-				self.written_linefeed();
+				self.linefeed();
 			},
 			// HTS.
 			([], b'H') => self.set_tab_stop(),
@@ -460,7 +460,10 @@ impl Screen {
 			return;
 		}
 		let mut n = self.rows;
-		while n > 0 && self.grid[n - 1].cells().iter().all(|cell| cell.is_blank()) {
+		while n > 0
+			&& self.grid[n - 1].bar.is_none()
+			&& self.grid[n - 1].cells().iter().all(|cell| cell.is_blank())
+		{
 			n -= 1;
 		}
 		while n > 0 {
@@ -550,7 +553,7 @@ impl Screen {
 			line.cells_mut().fill(Cell::text('E', Style::DEFAULT, 0));
 			line.wrapped = false;
 			line.prompt = Prompt::None;
-			line.set_command_mark(None);
+			line.bar = None;
 		}
 	}
 

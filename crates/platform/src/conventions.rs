@@ -74,16 +74,114 @@ pub fn binding(key: Key, held: Held, keymap: Keymap, text_input: TextInput) -> O
 	if text_input == TextInput::Off {
 		return None;
 	}
-	if let Some(command) = keymap.edit_command(key, held) {
-		return Some(Binding::Text(Some(command)));
+	match keymap {
+		Keymap::Apple => apple_binding(key, held),
+		Keymap::Pc => pc_binding(key, held),
 	}
-	let swallow = match keymap {
-		Keymap::Apple => (held.ctrl && !held.meta) || (held.shift && key == Key::Tab),
-		Keymap::Pc => {
-			held.ctrl && !held.alt && !held.meta && matches!(key, Key::PageUp | Key::PageDown)
-		},
+}
+
+/// macOS standard key bindings (`StandardKeyBinding.dict`) for a key the
+/// text system receives; `None` passes it on (typing, browser shortcuts).
+const fn apple_binding(key: Key, held: Held) -> Option<Binding> {
+	use EditCommand::*;
+	let extend = held.shift;
+	let command = match key {
+		Key::Backspace if held.meta => DeleteToLineStart,
+		Key::Backspace if held.alt => DeleteWordBackward,
+		Key::Backspace => DeleteBackward,
+		// ⌘⌦ is unbound in AppKit (`noop:`); the macOS host deletes to the
+		// line's end, as here.
+		Key::Delete if held.meta => DeleteToLineEnd,
+		Key::Delete if held.alt => DeleteWordForward,
+		Key::Delete => DeleteForward,
+		Key::Left if held.meta => MoveLineStart { extend },
+		Key::Left if held.alt => MoveWordLeft { extend },
+		Key::Left => MoveLeft { extend },
+		Key::Right if held.meta => MoveLineEnd { extend },
+		Key::Right if held.alt => MoveWordRight { extend },
+		Key::Right => MoveRight { extend },
+		Key::Up if held.meta => MoveDocStart { extend },
+		Key::Up if held.alt => MoveParagraphBackward { extend },
+		Key::Up => MoveUp { extend },
+		Key::Down if held.meta => MoveDocEnd { extend },
+		Key::Down if held.alt => MoveParagraphForward { extend },
+		Key::Down => MoveDown { extend },
+		// Unshifted Home/End scroll (`scrollToBeginningOfDocument:`); ⇧
+		// extends to the document's ends.
+		Key::Home if extend => MoveDocStart { extend },
+		Key::End if extend => MoveDocEnd { extend },
+		Key::Home => ScrollToStart,
+		Key::End => ScrollToEnd,
+		Key::PageUp => PageUp { extend },
+		Key::PageDown => PageDown { extend },
+		Key::Enter => InsertNewline,
+		Key::Tab if extend => return Some(Binding::Text(None)),
+		Key::Tab => InsertTab,
+		Key::Escape => Cancel,
+		_ if held.ctrl && !held.meta => return Some(Binding::Text(emacs_binding(key))),
+		_ => return None,
 	};
-	swallow.then_some(Binding::Text(None))
+	Some(Binding::Text(Some(command)))
+}
+
+/// The Emacs-style ⌃ bindings macOS text fields honor.
+const fn emacs_binding(key: Key) -> Option<EditCommand> {
+	use EditCommand::*;
+	let Key::Char(ch) = key else {
+		return None;
+	};
+	let extend = false;
+	Some(match ch.to_ascii_lowercase() {
+		'a' => MoveLineStart { extend },
+		'e' => MoveLineEnd { extend },
+		'b' => MoveLeft { extend },
+		'f' => MoveRight { extend },
+		'p' => MoveUp { extend },
+		'n' => MoveDown { extend },
+		'h' => DeleteBackward,
+		'd' => DeleteForward,
+		'k' => DeleteToLineEnd,
+		'y' => Yank,
+		_ => return None,
+	})
+}
+
+/// Windows/Linux text-field bindings for a key the text system receives;
+/// `None` passes it on (typing, shortcuts such as Alt+← back).
+const fn pc_binding(key: Key, held: Held) -> Option<Binding> {
+	use EditCommand::*;
+	let extend = held.shift;
+	if held.alt || held.meta {
+		return None;
+	}
+	let command = match key {
+		Key::Backspace if held.ctrl => DeleteWordBackward,
+		Key::Backspace => DeleteBackward,
+		Key::Delete if held.ctrl && extend => DeleteToLineEnd,
+		Key::Delete if held.ctrl => DeleteWordForward,
+		Key::Delete => DeleteForward,
+		Key::Left if held.ctrl => MoveWordLeft { extend },
+		Key::Left => MoveLeft { extend },
+		Key::Right if held.ctrl => MoveWordRight { extend },
+		Key::Right => MoveRight { extend },
+		Key::Up if held.ctrl => MoveLineStart { extend },
+		Key::Up => MoveUp { extend },
+		Key::Down if held.ctrl => MoveLineEnd { extend },
+		Key::Down => MoveDown { extend },
+		Key::Home if held.ctrl => MoveDocStart { extend },
+		Key::Home => MoveLineStart { extend },
+		Key::End if held.ctrl => MoveDocEnd { extend },
+		Key::End => MoveLineEnd { extend },
+		Key::PageUp | Key::PageDown if held.ctrl => return Some(Binding::Text(None)),
+		Key::PageUp => PageUp { extend },
+		Key::PageDown => PageDown { extend },
+		Key::Enter => InsertNewline,
+		Key::Tab if extend || held.ctrl => return None,
+		Key::Tab => InsertTab,
+		Key::Escape => Cancel,
+		_ => return None,
+	};
+	Some(Binding::Text(Some(command)))
 }
 
 /// `NSEvent.characters` of a named key: the control character of

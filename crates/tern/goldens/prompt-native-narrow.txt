@@ -1,0 +1,5 @@
+# Native prompt in a narrow pane: the clock goes, then the directory shortens by whole components.
+size 880 720
+ready
+feed "goldens/fixtures/prompt-native.txt"
+shot prompt-native-narrow

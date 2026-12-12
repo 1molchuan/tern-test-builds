@@ -5,7 +5,7 @@ use stencil_math::Vec2;
 use stencil_ui::{InputEvent, Key, Tag};
 
 use super::{
-	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_overlay_scroller, *,
+	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_dock_scroller, *,
 };
 
 #[test]
@@ -135,6 +135,151 @@ impl stencil_term::Link for Silent {
 }
 
 #[test]
+fn a_bar_stays_live_through_its_command_and_the_next_prompt_supersedes_it_in_one_draw() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut ui = Ui::<BarApp>::new();
+	ui.add_compiled(&SHEET);
+	ui.set_viewport(800.0, 600.0, 1.0);
+	let body = ui.body();
+	let mut grid = Grid::mount(&mut ui, body, 1);
+	ui.set_style(grid.root(), "width:800px;height:600px");
+	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	let inbox = stencil_term::Inbox::new();
+	let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
+	// A shell's prompt: the bar first, then the marks around two blank
+	// columns.
+	let prompt = |bar: &str| format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07");
+	let native =
+		|dir: &str| format!(r#"{{"v":1,"left":[{{"k":"dir","t":[{{"t":"{dir}","s":"anchor"}}]}}]}}"#);
+	// A transient p10k bar: styled, its prompt `❯ `.
+	let transient = r#"{"v":1,"ephemeral":true,"styled":{"left":["three"],"input":"❯ "}}"#;
+	// Each shown native bar's directory and whether it is drawn past.
+	let shown = |ui: &mut Ui<BarApp>, grid: &mut Grid, term: &mut Terminal| {
+		term.pump();
+		grid.draw(ui, term);
+		ui.update(0.0);
+		let mut bars: Vec<(String, bool)> = ui
+			.query_all(".tv-pb:not(.gone)")
+			.expect("selector")
+			.into_iter()
+			.map(|el| (ui.text_content(el), ui.has_class(el, "past")))
+			.collect();
+		bars.sort();
+		bars
+	};
+	let at = |dir: &str, past: bool| (dir.to_owned(), past);
+	inbox.push(prompt(&native("one")).as_bytes());
+	assert_eq!(shown(&mut ui, &mut grid, &mut term), [at("one", false)]);
+	// Enter: the command runs and prints under the bar, which looks the same.
+	inbox.push(b"ls\r\n\x1b]133;C\x07out\r\n");
+	assert_eq!(shown(&mut ui, &mut grid, &mut term), [at("one", false)]);
+	// The next prompt: the earlier bar turns past in the same draw.
+	inbox.push(b"\x1b]133;D;0\x07");
+	inbox.push(prompt(&native("two")).as_bytes());
+	assert_eq!(shown(&mut ui, &mut grid, &mut term), [at("one", true), at("two", false)]);
+	// A transient bar collapses when superseded: no gap, its prompt kept.
+	inbox.push(format!("pwd\r\n\x1b]133;C\x07/\r\n{}", prompt(transient)).as_bytes());
+	shown(&mut ui, &mut grid, &mut term);
+	let row = term.screen().cursor().expect("a cursor").0;
+	let gap = grid.view.layout.gap(i64::from(row));
+	inbox.push(format!("pwd\r\n\x1b]133;C\x07/\r\n{}", prompt(&native("four"))).as_bytes());
+	assert_eq!(shown(&mut ui, &mut grid, &mut term), [
+		at("four", false),
+		at("one", true),
+		at("two", true)
+	]);
+	assert!(gap > 0.0, "the live transient bar had a gap");
+	assert_eq!(grid.view.layout.gap(i64::from(row)), 0.0, "the collapsed one has none");
+	let cells = ui.painted::<Cells>(grid.drawn.rows_el).expect("the cells");
+	let runs = cells.frame.rows[usize::from(row)]
+		.runs
+		.as_deref()
+		.expect("drawn");
+	let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+	assert!(text.starts_with("❯ pwd"), "{text:?}");
+	drop(cells);
+	// Enter on the empty prompt: the draw after the shell's newline shows
+	// the next prompt's bar on the new row already, and the bar above it
+	// past; the real prompt then only refreshes it (no frame without a
+	// live bar, no shift).
+	term.write(b"\r");
+	inbox.push(b"\r\n");
+	assert_eq!(shown(&mut ui, &mut grid, &mut term), [
+		at("four", false),
+		at("four", true),
+		at("one", true),
+		at("two", true)
+	]);
+	let row = term.screen().cursor().expect("a cursor").0;
+	let gap = grid.view.layout.gap(i64::from(row));
+	assert!(gap > 0.0, "the predicted bar has its gap");
+	// The caret is where the next prompt's input starts already, not at
+	// the row's start where the shell's newline left the cursor.
+	let caret = |grid: &Grid| grid.cursor.caret.as_ref().and_then(|c| c.at);
+	assert_eq!(caret(&grid), Some((row, 2)));
+	inbox.push(prompt(&native("four")).as_bytes());
+	assert_eq!(shown(&mut ui, &mut grid, &mut term), [
+		at("four", false),
+		at("four", true),
+		at("one", true),
+		at("two", true)
+	]);
+	assert_eq!(term.screen().cursor().expect("a cursor").0, row);
+	assert_eq!(grid.view.layout.gap(i64::from(row)), gap, "nothing moved");
+	assert_eq!(caret(&grid), Some((row, 2)), "the caret didn't move");
+}
+
+#[test]
+fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut ui = Ui::<BarApp>::new();
+	ui.add_compiled(&SHEET);
+	ui.set_viewport(800.0, 600.0, 1.0);
+	let body = ui.body();
+	let mut grid = Grid::mount(&mut ui, body, 1);
+	ui.set_style(grid.root(), "width:800px;height:600px");
+	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	let inbox = stencil_term::Inbox::new();
+	let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
+	let bar = r#"{"v":1,"shaped":{"input":"❯ ","left":[{"bg":"236","text":"\u001b[38;5;31m ~/w "},{"bg":"236","text":" main "}],"right":[{"bg":"1","text":" ✘ "}]}}"#;
+	inbox.push(format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07").as_bytes());
+	term.pump();
+	grid.draw(&mut ui, &mut term);
+	ui.update(0.0);
+	assert!(
+		ui.query_all(".tv-pb:not(.gone)")
+			.expect("selector")
+			.is_empty(),
+		"no chips"
+	);
+	let cells = ui.painted::<Cells>(grid.drawn.rows_el).expect("the cells");
+	let row = cells
+		.frame
+		.rows
+		.iter()
+		.find(|row| !row.plates().strips.is_empty())
+		.expect("a row with the bar's blocks");
+	assert_eq!(row.plates().strips.len(), 2, "both sides");
+	let runs = row.runs.as_deref().expect("drawn");
+	let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+	assert!(text.contains("~/w") && text.contains("main") && text.contains('✘'), "{text:?}");
+	assert!(
+		!text.chars().any(|c| ('\u{e0a0}'..='\u{e0d7}').contains(&c)),
+		"no powerline glyphs: {text:?}"
+	);
+	let dir = runs
+		.iter()
+		.find(|r| r.text.contains('~'))
+		.expect("the directory");
+	let indexed = stencil_term::Color::Indexed;
+	assert_eq!((dir.pen.fg, dir.pen.bg), (indexed(31), indexed(236)));
+	// A payload without a shape of its own draws Rounded.
+	assert_eq!(row.plates().form, stencil_term::PromptShape::Rounded.form());
+}
+
+#[test]
 fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
@@ -148,7 +293,10 @@ fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
 	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 	let inbox = stencil_term::Inbox::new();
 	let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
-	let prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+	// Tern's native prompt: a bar above each prompt, so the view lays
+	// its rows out in segments around the bars' gaps.
+	let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
+	let prompt = format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07$ \x1b]133;B\x07");
 	for n in 0..3 {
 		inbox.push(format!("{prompt}cmd{n}\r\n\x1b]133;C\x07").as_bytes());
 		for i in 0..30 {
@@ -165,6 +313,7 @@ fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
 	};
 	frame(&mut ui, &mut grid, &mut term);
 	assert!(grid.view.pixels, "a smooth view");
+	assert!(grid.view.layout.segmented(), "laid out around the bars");
 	let top = |term: &Terminal| -> String {
 		term
 			.screen()
@@ -242,7 +391,8 @@ fn typing_into_a_field_in_the_content_keeps_the_view_where_it_is() {
 	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 	let inbox = stencil_term::Inbox::new();
 	let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
-	let prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+	let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
+	let prompt = format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07$ \x1b]133;B\x07");
 	for n in 0..3 {
 		inbox.push(format!("{prompt}cmd{n}\r\n\x1b]133;C\x07").as_bytes());
 		for i in 0..30 {
@@ -258,6 +408,7 @@ fn typing_into_a_field_in_the_content_keeps_the_view_where_it_is() {
 		grid.draw(ui, term);
 	};
 	frame(&mut ui, &mut grid, &mut term);
+	assert!(grid.view.layout.segmented(), "laid out around the bars");
 	assert!(grid.scroll_to_prompt(&mut ui, &mut term, -1));
 	frame(&mut ui, &mut grid, &mut term);
 	frame(&mut ui, &mut grid, &mut term);
@@ -349,96 +500,6 @@ fn the_composer_spellchecks_unless_autocorrect_is_off() {
 	assert!(ui.spellchecks(input), "back on at once");
 	grid.set_caret(&mut ui, None);
 	assert!(!ui.spellchecks(input), "off at the cells");
-}
-
-#[test]
-fn a_growing_overlay_uses_blank_rows_under_the_input_then_moves_it_up_even_after_clear() {
-	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	<stencil_kit::Kit as stencil_ui::Plugin>::register();
-	let mut ui = Ui::<BarApp>::new();
-	ui.add_compiled(&SHEET);
-	ui.set_viewport(800.0, 600.0, 1.0);
-	let body = ui.body();
-	let mut grid = Grid::mount(&mut ui, body, 1);
-	ui.set_style(grid.root(), "width:800px;height:600px");
-	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
-	assert!(
-		ui.add_sheet("inline.css", ".tv-prompt { position: absolute; }")
-			.is_empty()
-	);
-	let (prompt, content) = grid.mount_prompt(&mut ui, |ui, parent| {
-		let el = ui.create(Tag::Div);
-		let content = ui.create(Tag::Div);
-		ui.append(parent, el);
-		ui.append(el, content);
-		(el, (el, content))
-	});
-	// The header on row 20, the shell's prompt and input on row 21: two
-	// blank rows below it.
-	let mut screen = stencil_term::Screen::new(80, 24);
-	screen.feed(
-		b"\x1b[2J\x1b[21;1H\x1b_tbr;r;{\"v\":2,\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}\x1b\\\
-		\x1b[K\x1b]133;A;tern_header=1\x07\r\n\x1b[K   \x1b]133;B\x07ls",
-	);
-	let mut term = Terminal::remote(screen, Silent, &stencil_term::Inbox::new());
-	let mut place = |height| {
-		ui.set_style(content, format!("height:{height}px"));
-		ui.update(0.0);
-		grid.draw(&mut ui, &mut term);
-		assert!(grid.laid_out(&mut ui));
-		ui.rect(prompt)
-	};
-	let single = place(17.0);
-	let short = place(34.0);
-	assert_eq!(short.y, single.y, "two blank rows hold it");
-	let tall = place(113.0);
-	assert_eq!(tall.y + tall.h, single.y + 2.0 * 17.0, "the rows move up to show it whole");
-	assert_eq!(place(17.0).y, single.y);
-}
-
-/// While startup files load, the header the host previewed shows on the
-/// empty screen even though the host's element under the input row is
-/// hidden; the shell's first prompt replaces it.
-#[test]
-fn the_startup_header_shows_until_the_first_prompt() {
-	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	<stencil_kit::Kit as stencil_ui::Plugin>::register();
-	let mut ui = Ui::<BarApp>::new();
-	ui.add_compiled(&SHEET);
-	ui.set_viewport(800.0, 600.0, 1.0);
-	let body = ui.body();
-	let mut grid = Grid::mount(&mut ui, body, 1);
-	ui.set_style(grid.root(), "width:800px;height:600px");
-	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
-	grid.mount_prompt(&mut ui, |ui, parent| {
-		let el = ui.create(Tag::Div);
-		ui.set_attr(el, "hidden", "");
-		ui.append(parent, el);
-		(el, ())
-	});
-	let mut screen = stencil_term::Screen::new(80, 24);
-	screen.feed(b"\x1b_tbr;s;zsh\x1b\\");
-	let mut term = Terminal::remote(screen, Silent, &stencil_term::Inbox::new());
-	grid.preview_prompt(PromptBar {
-		left:  vec![stencil_term::PromptPart {
-			text: String::from(" ~/work "),
-			pen:  stencil_term::Pen::default(),
-		}],
-		right: Vec::new(),
-	});
-	let first_row = |ui: &mut Ui<BarApp>, grid: &mut Grid, term: &mut Terminal| {
-		ui.update(0.0);
-		grid.draw(ui, term);
-		let cells = ui.painted::<Cells>(grid.drawn.rows_el).expect("the cells");
-		let runs = cells.frame.rows[0].runs.as_deref().unwrap_or_default();
-		runs.iter().map(|r| r.text.as_str()).collect::<String>()
-	};
-	assert!(first_row(&mut ui, &mut grid, &mut term).contains("~/work"), "previewed");
-	term.screen_mut().feed(
-		b"\x1b_tbr;r;{\"v\":2,\"shell\":\"zsh\",\"cwd\":\"/\",\"status\":0}\x1b\\\
-		\x1b[K\x1b]133;A;tern_header=1\x07\r\n\x1b[K   \x1b]133;B\x07",
-	);
-	assert!(!first_row(&mut ui, &mut grid, &mut term).contains("~/work"), "the shell's own");
 }
 
 #[test]
@@ -607,10 +668,10 @@ fn dock_wheel_goes_to_a_scrollable_popover_only() {
 	let line = add(&mut ui, short, "i");
 	let outside = add(&mut ui, body, "i");
 	ui.update(0.0);
-	assert!(in_overlay_scroller(&ui, item));
-	assert!(!in_overlay_scroller(&ui, chip));
-	assert!(!in_overlay_scroller(&ui, line));
-	assert!(!in_overlay_scroller(&ui, outside));
+	assert!(in_dock_scroller(&ui, item));
+	assert!(!in_dock_scroller(&ui, chip));
+	assert!(!in_dock_scroller(&ui, line));
+	assert!(!in_dock_scroller(&ui, outside));
 }
 
 #[test]
@@ -703,7 +764,7 @@ impl TermHost for Holder {
 /// Typing a host holds waits in the grid, drawn at the cursor (⌫ erasing,
 /// Return starting the line over), with all typed after it, and reaches the
 /// program in typing order as the host lets each go: a Return after the
-/// text before it. Ctrl+C and Ctrl+D discard held typing and go at once.
+/// text before it. Ctrl+C discards held typing; Ctrl+D goes after it.
 #[test]
 fn held_typing_draws_at_the_cursor_and_reaches_the_program_in_order() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
@@ -761,18 +822,16 @@ fn held_typing_draws_at_the_cursor_and_reaches_the_program_in_order() {
 	assert!(!app.grid.holds());
 	assert_eq!(drawn(&mut app), "");
 	let ctrl = Modifiers { secondary: true, ..none };
-	// Ctrl+C discards held typing and still interrupts: a program that
-	// never gets ready can be stopped.
+	// Ctrl+C discards held typing, as at a prompt.
 	app.holds = Holds::All;
 	text(&mut app, "oops");
 	key(&mut app, Key::Char('c'), ctrl);
 	assert!(!app.grid.holds());
-	assert!(sent.lock().ends_with(b"and more\x03"), "only the interrupt went");
-	assert_eq!(drawn(&mut app), "");
-	// Ctrl+D too: it ends what the held line would have been.
+	assert!(sent.lock().ends_with(b"and more"), "nothing more went");
+	// Ctrl+D goes at once, after what was held.
 	text(&mut app, "x");
 	key(&mut app, Key::Char('d'), ctrl);
-	assert!(sent.lock().ends_with(b"and more\x03\x04"));
+	assert!(sent.lock().ends_with(b"x\x04"));
 	assert!(!app.grid.holds());
 }
 

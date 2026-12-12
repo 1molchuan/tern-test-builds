@@ -179,16 +179,6 @@ impl Screen {
 		}
 	}
 
-	/// A kept line by absolute number for in-place changes to its prompt.
-	pub(super) fn line_at_abs_mut(&mut self, abs: u64) -> Option<&mut Line> {
-		if let Some(row) = abs.checked_sub(self.scroll.pushed) {
-			return self.grid.get_mut(usize::try_from(row).ok()?);
-		}
-		let back = usize::try_from(self.scroll.pushed - abs).ok()?;
-		let index = self.scroll.history.len().checked_sub(back)?;
-		self.scroll.history.get_mut(index)
-	}
-
 	/// The line at range row `row`: grid rows count from the top of
 	/// the grid, `-1` is the newest history line.
 	pub(super) fn line_at_range(&self, row: i64) -> Option<&Line> {
@@ -225,7 +215,7 @@ impl Screen {
 	pub(super) fn push_history(&mut self, mut line: Line) {
 		line.truncate(line.content_len());
 		let anchor = line.surface;
-		self.command_mark_line_pushed(self.scroll.pushed, &line);
+		self.bar_line_pushed(self.scroll.pushed, &line);
 		self.scroll.history.push_back(line);
 		self.scroll.pushed += 1;
 		self.scroll.cleared = false;
@@ -266,7 +256,7 @@ impl Screen {
 			if let Some(key) = anchor {
 				self.surface_evicted(key);
 			}
-			self.command_marks_trim();
+			self.bar_index_trim();
 			self.elide_trim();
 		}
 		if self.scroll.offset > 0 {
@@ -324,7 +314,7 @@ impl Screen {
 			}
 			self.scroll.history.shrink_to_fit();
 		}
-		self.command_marks_trim();
+		self.bar_index_trim();
 	}
 
 	/// Clears the scrollback and the pager history (CSI 3 J), keeping the
@@ -334,7 +324,7 @@ impl Screen {
 		self.scroll.history.clear();
 		self.scroll.deferred_history = None;
 		self.surface_history_cleared();
-		self.command_marks_history_cleared();
+		self.bar_history_cleared();
 		self.shell.elided.clear();
 		self.scroll.pager = Vec::new();
 		self.scroll.offset = 0;

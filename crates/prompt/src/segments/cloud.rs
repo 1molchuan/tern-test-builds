@@ -16,9 +16,10 @@ use std::{
 };
 
 use serde_json::Value as Json;
+use stencil_term::prompt_bar::model::Generic;
 use yaml_rust::{Yaml, YamlLoader};
 
-use crate::{Cx, Family, Out, Segment, Watch, model::Generic};
+use crate::{Cx, Family, Out, Segment, Watch};
 
 /// The cloud segments, in the designer's order.
 pub(super) fn all() -> Vec<&'static dyn Segment> {

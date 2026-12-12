@@ -347,6 +347,7 @@ impl Daemon {
 				pixels: (saved.width, saved.height),
 				args: saved.args,
 				keep_open: saved.keep_open,
+				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
 				handles: HandleTracker { handle },
@@ -368,7 +369,6 @@ impl Daemon {
 				attention,
 				state_dirty: true,
 				persisted: true,
-				leaving: false,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

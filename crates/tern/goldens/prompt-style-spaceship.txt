@@ -1,0 +1,4 @@
+# Prompt style spaceship: spaceship-prompt's defaults; the bar and prompt Tern draws for the preset's sample (model::sample, dark background, the dark theme's colors), sent as an explicit payload, after a failed npm test.
+ready
+feed "goldens/fixtures/prompt-style-spaceship.txt"
+shot prompt-style-spaceship

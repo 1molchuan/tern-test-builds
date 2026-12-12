@@ -4,7 +4,7 @@
 # ring takes over from it once focus leaves; a turn ending in the focused pane only fades its glow.
 ready
 split right
-feed "goldens/fixtures/shell-prompt.txt"
+feed "goldens/fixtures/prompt-native.txt"
 focus left
 surface-play "goldens/fixtures/agent-turn.jsonl" paced
 key Meta+]

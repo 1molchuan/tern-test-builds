@@ -1612,9 +1612,9 @@ impl Screen {
 	}
 }
 
-/// Whether `line` holds nothing: no text or anchor.
+/// Whether `line` holds nothing: no text, anchor or prompt bar.
 fn holds_nothing(line: &Line) -> bool {
-	line.surface.is_none() && line.cells().iter().all(|c| c.is_blank())
+	line.surface.is_none() && line.bar.is_none() && line.cells().iter().all(|c| c.is_blank())
 }
 
 /// What [`Screen::anchor_inline`] replaced, so a lens block that aborts or

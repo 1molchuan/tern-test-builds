@@ -5,7 +5,7 @@
 //!
 //! A surface occupies one grid row, its anchor; the pane draws the block in
 //! that row's place. A gap is drawn *above* a row and adds its whole height
-//! without taking a grid row.
+//! without taking a grid row (a prompt's bar, [`stencil_term::PromptBar`]).
 //! Everything that converts between pixels and rows goes through [`Layout`]:
 //! content y of a row, the row under a content y, the scroll extent. Rows
 //! are kitty "range rows" (grid rows from the top of the live screen,
@@ -172,11 +172,14 @@ impl Layout {
 
 	/// The tail-locked scroll position for a `view` px viewport: the
 	/// content's end at the viewport's bottom, raised so row `pin` starts in
-	/// view with its gap, but never so far that `keep_bottom` (the bottom
-	/// of the caret or its editor, in content px) falls outside the view.
-	pub fn tail(&self, view: f64, pin: Option<i64>, keep_bottom: f64) -> f64 {
+	/// view with its gap, but never so far that row `keep` (the cursor's)
+	/// leaves the bottom.
+	pub fn tail(&self, view: f64, pin: Option<i64>, keep: Option<i64>) -> f64 {
 		let max = self.max_scroll(view);
-		pin.map_or(max, |row| self.top(row).max(keep_bottom - view).min(max))
+		let s = pin.map_or(max, |row| max.min(self.top(row)));
+		keep
+			.map_or(s, |row| s.max(self.y(row) + self.row_h - view))
+			.min(max)
 	}
 
 	/// Scroll position `s` with a grid row or a gap at the top moved to its
@@ -285,15 +288,15 @@ mod tests {
 	}
 
 	#[test]
-	fn the_tail_shows_the_pinned_row_unless_that_hides_the_cursor_row() {
+	fn the_tail_shows_the_live_bar_unless_that_hides_the_cursor_row() {
 		let l = layout();
-		// The end at the bottom: the gap above row 5 is in view.
-		assert_eq!(l.tail(100.0, Some(5), l.y(5) + l.row_h), 89.0);
-		// A short view: raised to the gap above row 5.
-		assert_eq!(l.tail(35.0, Some(5), l.y(5) + l.row_h), 149.0);
-		// The cursor two rows below the gap: its row stays at the bottom.
-		assert_eq!(l.tail(25.0, Some(5), l.y(6) + l.row_h), 154.0);
-		assert_eq!(l.tail(35.0, None, 0.0), l.max_scroll(35.0));
+		// The end at the bottom: the bar above row 5 is in view.
+		assert_eq!(l.tail(100.0, Some(5), Some(5)), 89.0);
+		// A short view: raised to the bar above row 5.
+		assert_eq!(l.tail(35.0, Some(5), Some(5)), 149.0);
+		// The cursor two rows below the bar: its row stays at the bottom.
+		assert_eq!(l.tail(25.0, Some(5), Some(6)), 154.0);
+		assert_eq!(l.tail(35.0, None, None), l.max_scroll(35.0));
 	}
 
 	#[test]

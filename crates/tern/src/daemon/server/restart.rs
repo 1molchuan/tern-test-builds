@@ -1193,6 +1193,7 @@ mod tests {
 			rows: 24,
 			exited: None,
 			keep_open: false,
+			prompt: None,
 			screen: Bytes::new(),
 			history: Bytes::new(),
 			plugin: None,

@@ -3,17 +3,14 @@
 use std::{
 	cell::{Cell as Slot, UnsafeCell},
 	fmt,
-	num::{NonZeroU8, NonZeroU32},
+	num::NonZeroU32,
 	ops::Range,
-	sync::{
-		Arc,
-		atomic::{AtomicU32, Ordering},
-	},
+	sync::atomic::{AtomicU32, Ordering},
 };
 
 use stencil_color::Rgb8;
 
-use crate::{surface::SurfaceId, width::simple_width};
+use crate::{prompt_bar::RowBar, surface::SurfaceId, width::simple_width};
 
 /// A foreground or background color as the program asked for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1110,16 +1107,6 @@ pub(crate) fn push_utf8(cells: &[Cell], len: usize, out: &mut Vec<u8>) {
 	}
 }
 
-/// Native prompt decoration, kept off the hot row alongside cluster data.
-/// The header shares its segments with the idle bridge until submission.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum PromptFrame {
-	#[default]
-	None,
-	Header(Arc<crate::PromptBar>),
-	Input,
-}
-
 /// The continuation text of a row's clusters ([`Line::extra`]) shares a
 /// buffer, so clusters cost no allocation each and the last grows in place.
 #[derive(Clone, Debug)]
@@ -1132,12 +1119,11 @@ struct Extras {
 	/// The column of the cell the newest text was given to
 	/// ([`Line::push_extra`]); `usize::MAX` when unknown.
 	owner: usize,
-	frame: PromptFrame,
 }
 
 impl Default for Extras {
 	fn default() -> Self {
-		Self { text: String::new(), spans: Vec::new(), owner: usize::MAX, frame: PromptFrame::None }
+		Self { text: String::new(), spans: Vec::new(), owner: usize::MAX }
 	}
 }
 
@@ -1190,76 +1176,6 @@ impl Extras {
 	}
 }
 
-/// Exit status and duration of a command run at a row (`OSC 133;C` / `OSC
-/// 133;D`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct CommandMark {
-	/// Exit status reported by `OSC 133;D`, or `None` while running.
-	pub status:      Option<i32>,
-	/// Wall-clock duration between `OSC 133;C` and `OSC 133;D` in milliseconds.
-	pub duration_ms: Option<u64>,
-}
-
-/// Compact 16-byte form of [`CommandMark`] stored on [`Line`]; `NonZeroU8`
-/// gives `Option<PackedCommandMark>` the same 16-byte size so `Line` stays
-/// 72 bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct PackedCommandMark {
-	duration_ms: u64,
-	status:      i32,
-	/// Bit 0 is always 1 (niche); bit 1 = has `status`, bit 2 = has
-	/// `duration_ms`.
-	flags:       NonZeroU8,
-}
-
-impl PackedCommandMark {
-	const HAS_DURATION: u8 = 1 << 2;
-	const HAS_STATUS: u8 = 1 << 1;
-	const PRESENT: u8 = 1;
-
-	const fn pack(mark: CommandMark) -> Self {
-		let mut bits = Self::PRESENT;
-		let status = match mark.status {
-			Some(s) => {
-				bits |= Self::HAS_STATUS;
-				s
-			},
-			None => 0,
-		};
-		let duration_ms = match mark.duration_ms {
-			Some(d) => {
-				bits |= Self::HAS_DURATION;
-				d
-			},
-			None => 0,
-		};
-		Self {
-			duration_ms,
-			status,
-			flags: match NonZeroU8::new(bits) {
-				Some(f) => f,
-				None => unreachable!(),
-			},
-		}
-	}
-
-	const fn unpack(self) -> CommandMark {
-		let bits = self.flags.get();
-		CommandMark {
-			status:      if bits & Self::HAS_STATUS != 0 {
-				Some(self.status)
-			} else {
-				None
-			},
-			duration_ms: if bits & Self::HAS_DURATION != 0 {
-				Some(self.duration_ms)
-			} else {
-				None
-			},
-		}
-	}
-}
-
 /// Shell-integration role of a row (OSC 133).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Prompt {
@@ -1294,7 +1210,7 @@ pub struct Line {
 	/// [`Line::truncate`] and kept only so the buffer is cheap to reuse.
 	/// Behind an `UnsafeCell` so a read through a shared borrow can blank
 	/// the stale cells first ([`Line::buffer`]).
-	cells:        UnsafeCell<Vec<Cell>>,
+	cells:       UnsafeCell<Vec<Cell>>,
 	/// Cells `stale.0..stale.1` outside the row's written window
 	/// ([`Line::window`]) read as [`Cell::BLANK`] but still hold what the row
 	/// had before [`Line::reset`] blanked it without rewriting them, so a row
@@ -1303,53 +1219,54 @@ pub struct Line {
 	/// writes grow the window over them instead, blanking only the stale
 	/// cells a window grown past a gap would take in ([`Line::settle`]).
 	/// Empty when every cell holds what it reads as.
-	stale:        Slot<(u16, u16)>,
+	stale:       Slot<(u16, u16)>,
 	/// How many of `cells` the row has; `u32::MAX` for all of them.
-	len:          u32,
+	len:         u32,
 	/// Every cell from this index on reads as [`Cell::BLANK`]: a bound the
 	/// writes that know what they write keep ([`Line::set`],
 	/// [`Line::write_ascii`]), and that any other mutable access gives up
 	/// ([`Line::cells_mut`]), so [`Line::content_len`] need not read a row's
 	/// blank end.
-	blank_from:   u32,
+	blank_from:  u32,
 	/// Per-row content stamp: 0 means dirty since last draw; stamped lazily
 	/// on read so unchanged rows skip `Screen::line_runs`.
-	stamp:        Slot<u32>,
+	stamp:       Slot<u32>,
 	/// Every cell before this index reads as [`Cell::BLANK`]: the lower bound
 	/// the same writes keep, 0 once any other mutable access gives it up, so
 	/// [`Line::reset`] need not rewrite a row's blank start (text a linefeed
 	/// left mid-row).
-	blank_to:     u16,
+	blank_to:    u16,
 	/// Continuation text of the row's clusters, indexed by [`Cell`]s (1-based).
 	/// Overwritten cells leave their entry behind; [`Line::set_extra`]
 	/// compacts once those outnumber the row's cells.
-	extras:       Option<Box<Extras>>,
+	extras:      Option<Box<Extras>>,
 	/// Whether the text continues on the next row (autowrap, not a newline).
-	pub wrapped:  bool,
+	pub wrapped: bool,
 	/// Shell-integration mark.
-	pub prompt:   Prompt,
+	pub prompt:  Prompt,
 	/// The TSP surface this row anchors: its block is drawn in the row's
 	/// place, and the row never joins, splits or holds text.
-	pub surface:  Option<SurfaceId>,
-	/// Command exit status and duration attached to this prompt/command row
-	/// (`OSC 133;C` / `OSC 133;D`), stored packed so [`Line`] stays 72 bytes.
-	command_mark: Option<PackedCommandMark>,
+	pub surface: Option<SurfaceId>,
+	/// The shell prompt bar drawn above the row ([`crate::prompt_bar`]): the
+	/// prompt's information line, laid out by the terminal in a block of its
+	/// own. The row keeps its text (the prompt's input line).
+	pub bar:     Option<RowBar>,
 }
 
 impl Clone for Line {
 	fn clone(&self) -> Self {
 		Self {
-			cells:        UnsafeCell::new(self.buffer().clone()),
-			stale:        Slot::default(),
-			len:          self.len,
-			blank_from:   self.blank_from,
-			stamp:        Slot::new(self.stamp.get()),
-			blank_to:     self.blank_to,
-			extras:       self.extras.clone(),
-			wrapped:      self.wrapped,
-			prompt:       self.prompt,
-			surface:      self.surface,
-			command_mark: self.command_mark,
+			cells:      UnsafeCell::new(self.buffer().clone()),
+			stale:      Slot::default(),
+			len:        self.len,
+			blank_from: self.blank_from,
+			stamp:      Slot::new(self.stamp.get()),
+			blank_to:   self.blank_to,
+			extras:     self.extras.clone(),
+			wrapped:    self.wrapped,
+			prompt:     self.prompt,
+			surface:    self.surface,
+			bar:        self.bar.clone(),
 		}
 	}
 }
@@ -1365,7 +1282,7 @@ impl fmt::Debug for Line {
 			.field("wrapped", &self.wrapped)
 			.field("prompt", &self.prompt)
 			.field("surface", &self.surface)
-			.field("command_mark", &self.command_mark)
+			.field("bar", &self.bar)
 			.finish()
 	}
 }
@@ -1376,9 +1293,8 @@ impl PartialEq for Line {
 	fn eq(&self, other: &Self) -> bool {
 		self.wrapped == other.wrapped
 			&& self.prompt == other.prompt
-			&& self.prompt_frame() == other.prompt_frame()
 			&& self.surface == other.surface
-			&& self.command_mark == other.command_mark
+			&& self.bar == other.bar
 			&& self.cells().len() == other.cells().len()
 			&& self.cells().iter().zip(other.cells()).all(|(a, b)| {
 				let (extra_a, extra_b) = (self.extra_of(*a), other.extra_of(*b));
@@ -1392,46 +1308,22 @@ impl Eq for Line {}
 impl Default for Line {
 	fn default() -> Self {
 		Self {
-			cells:        UnsafeCell::default(),
-			stale:        Slot::default(),
-			len:          u32::MAX,
-			blank_from:   0,
-			stamp:        Slot::new(0),
-			blank_to:     u16::MAX,
-			extras:       None,
-			wrapped:      false,
-			prompt:       Prompt::None,
-			surface:      None,
-			command_mark: None,
+			cells:      UnsafeCell::default(),
+			stale:      Slot::default(),
+			len:        u32::MAX,
+			blank_from: 0,
+			stamp:      Slot::new(0),
+			blank_to:   u16::MAX,
+			extras:     None,
+			wrapped:    false,
+			prompt:     Prompt::None,
+			surface:    None,
+			bar:        None,
 		}
 	}
 }
 
 impl Line {
-	/// Command mark attached to this row, if any.
-	pub(crate) const fn command_mark(&self) -> Option<CommandMark> {
-		match self.command_mark {
-			Some(packed) => Some(packed.unpack()),
-			None => None,
-		}
-	}
-
-	/// Sets or clears the command mark on this row.
-	pub(crate) const fn set_command_mark(&mut self, mark: Option<CommandMark>) {
-		self.command_mark = match mark {
-			Some(mark) => Some(PackedCommandMark::pack(mark)),
-			None => None,
-		};
-	}
-
-	/// Takes the command mark off this row, leaving `None`.
-	pub(crate) const fn take_command_mark(&mut self) -> Option<CommandMark> {
-		match self.command_mark.take() {
-			Some(packed) => Some(packed.unpack()),
-			None => None,
-		}
-	}
-
 	/// A blank row of `cols` cells with background `bg`.
 	pub(crate) fn blank(cols: usize, bg: Color) -> Self {
 		let cell = Cell::blank(bg);
@@ -1509,19 +1401,6 @@ impl Line {
 		if self.blank_from != u32::MAX {
 			self.set_blank_from(self.blank_from().max(col));
 		}
-	}
-
-	/// The native frame, if this is a bridge header or command row.
-	pub(crate) fn prompt_frame(&self) -> &PromptFrame {
-		self
-			.extras
-			.as_ref()
-			.map_or(&PromptFrame::None, |e| &e.frame)
-	}
-
-	pub(crate) fn set_prompt_frame(&mut self, frame: PromptFrame) {
-		self.invalidate();
-		self.extras.get_or_insert_default().frame = frame;
 	}
 
 	/// Per-row content stamp: stable while unchanged, fresh after any write.
@@ -2126,7 +2005,6 @@ impl Line {
 			text:  String::with_capacity(old.text.len()),
 			spans: Vec::with_capacity(old.spans.len()),
 			owner: usize::MAX,
-			frame: old.frame.clone(),
 		});
 		let mut moved = vec![0u16; old.spans.len()];
 		for cell in self.cells.get_mut() {
@@ -2221,7 +2099,6 @@ impl Line {
 		self.blank_to = u16::MAX;
 		if let Some(extras) = &mut self.extras {
 			extras.clear();
-			extras.frame = PromptFrame::None;
 		}
 	}
 
@@ -2231,7 +2108,7 @@ impl Line {
 		self.wrapped = false;
 		self.prompt = Prompt::None;
 		self.surface = None;
-		self.command_mark = None;
+		self.bar = None;
 	}
 
 	/// The cells up to the last one that is not a default blank (whatever its

@@ -224,6 +224,7 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 		rows:      24,
 		theme:     None,
 		keep_open: false,
+		prompt:    None,
 		plugin:    None,
 		limits:    None,
 	});
@@ -413,6 +414,7 @@ fn structure_edits_made_at_once_all_land() {
 		rows:      24,
 		theme:     None,
 		keep_open: false,
+		prompt:    None,
 		plugin:    None,
 		limits:    None,
 	});

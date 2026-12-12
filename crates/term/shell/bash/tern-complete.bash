@@ -249,8 +249,7 @@ __tern_cmp_recv() {
 			[[ -n $2 ]] && return 2
 			continue
 		fi
-		# APC, or OSC 877 where a ConPTY passes no APC strings on.
-		if ! IFS= builtin read -rsn1 -d '' -t 1 c </dev/tty || [[ $c != [_\]] ]]; then
+		if ! IFS= builtin read -rsn1 -d '' -t 1 c </dev/tty || [[ $c != _ ]]; then
 			__tern_cmp_typed+=$'\e'$c
 			[[ -n $2 ]] && return 2
 			continue
@@ -263,7 +262,6 @@ __tern_cmp_recv() {
 			fi
 			body+=$c
 		done
-		body=${body#877;}
 		# Anything else, or an answer to an earlier request, is dropped.
 		if [[ $body =~ ^cmp\;(ok|pick|none|find)\;$__tern_cmp_id(\;|$) ]]; then
 			REPLY=${body#cmp;}
@@ -339,13 +337,6 @@ __tern_complete() {
 	__tern_cmp_candidates
 	local -i n=${#__tern_cmp_words[@]} i
 	(( n > 1 )) || return 0
-	# bash 5 clears readline's row before a `bind -x` command runs: put the
-	# native prompt's input row back (its frame from B, then the line), so
-	# the list opens under what was typed.
-	if (( ${_ksi_line-0} )); then
-		local before=${READLINE_LINE:0:READLINE_POINT}
-		builtin printf '\r\e[K   \e]133;B\a%s\r\e[%dC' "$READLINE_LINE" $(( 3 + ${#before} )) >/dev/tty
-	fi
 
 	# The common prefix goes in first, when it extends the word as typed.
 	local lcp=${__tern_cmp_words[0]} w shown=''

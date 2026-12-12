@@ -882,20 +882,25 @@ fn a_reattach_opens_the_hosted_carly_again_after_what_was_seen() {
 	);
 }
 
-/// A mirror takes what the daemon's prompt engine sends and relays prompt
-/// layout updates to the daemon.
+/// A mirror takes what the daemon's prompt engine sends: a pane whose
+/// screen came takes it when the session applies the update, one whose
+/// screen is still on its way with that screen — but not what came
+/// before the screen, which carries it already. The config a window
+/// gives goes to the daemon and to the panes it starts.
 #[test]
-fn mirrors_take_the_daemons_prompt_values_and_relay_prompt_layout() {
-	use stencil_prompt::Values;
+fn mirrors_take_the_daemons_prompt_values_and_config_in_order_with_their_screens() {
+	use stencil_term::{Layout, PromptStyle, Values};
 
 	let sent = Arc::new(Mutex::new(Vec::new()));
 	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 	let client = Client::from_shared(Arc::clone(&shared));
-	let elements = vec![String::from("dir"), String::from("vcs")];
-	client.prompt_layout(elements.clone());
-	assert_eq!(sent.lock().last(), Some(&Request::PromptLayout(elements)));
+	let mut config = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
+	config.parts.layout = Some(Layout { left: vec![String::from("vcs")], right: vec![] });
+	client.prompt_config(config.clone());
+	assert_eq!(sent.lock().last(), Some(&Request::PromptConfig(config.clone())));
 	let values = |cwd: &str| Arc::new(Values { cwd: cwd.to_owned(), ..Values::default() });
 
+	// A pane this window starts takes the config at once.
 	let spawn = Spawn {
 		pane:      3,
 		cwd:       String::from("/"),
@@ -905,17 +910,28 @@ fn mirrors_take_the_daemons_prompt_values_and_relay_prompt_layout() {
 		rows:      4,
 		theme:     None,
 		keep_open: false,
+		prompt:    Some(PromptStyle::Lean),
 		plugin:    None,
 		limits:    None,
 	};
-	let _term = client.spawn(spawn, Config::default());
+	// While a preview shows, a new pane takes it; a commit ends it.
+	let rainbow = PromptConfig { style: PromptStyle::Rainbow, ..config.clone() };
+	client.prompt_preview(Some(rainbow.clone()));
+	assert_eq!(sent.lock().last(), Some(&Request::PromptPreview(Some(rainbow.clone()))));
+	let previewed = client.spawn(Spawn { pane: 9, ..spawn.clone() }, Config::default());
+	assert_eq!(*previewed.screen().prompt_config(), rainbow);
+	client.prompt_config(config.clone());
+	let mut term = client.spawn(spawn, Config::default());
+	assert_eq!(*term.screen().prompt_config(), config);
 	shared.apply(Reply::PromptValues { pane: 3, values: values("/a") });
 	assert_eq!(shared.session.lock().updates.last(), Some(&Update::Prompt { pane: 3 }));
-	assert_eq!(client.take_prompt(3), Some(values("/a")));
+	let news = client.take_prompt(3).expect("news");
+	assert_eq!(news.values, Some(values("/a")));
+	news.apply(term.screen_mut());
 	assert_eq!(client.take_prompt(3), None, "taken");
 
-	// Another pane: what came before its snapshot is cleared when the snapshot
-	// arrives.
+	// Another pane: what came before its screen is dropped, what came
+	// after reaches it with the screen.
 	shared.apply(Reply::PromptValues { pane: 4, values: values("/old") });
 	let screen = stencil_term::Screen::new(20, 4);
 	shared.apply(Reply::Snapshot {
@@ -926,10 +942,12 @@ fn mirrors_take_the_daemons_prompt_values_and_relay_prompt_layout() {
 		keep_open: false,
 		screen:    Bytes::from(screen.save()),
 	});
-	assert_eq!(client.take_prompt(4), None, "cleared on snapshot");
-	shared.apply(Reply::PromptValues { pane: 4, values: values("/new") });
-	let _term = client.take_terminal(4, Config::default()).expect("screen");
-	assert_eq!(client.take_prompt(4), Some(values("/new")));
+	assert_eq!(client.take_prompt(4), None, "the screen carries it");
+	let other = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
+	shared.apply(Reply::PromptConfig { pane: 4, config: other.clone() });
+	let term = client.take_terminal(4, Config::default()).expect("screen");
+	assert_eq!(*term.screen().prompt_config(), other);
+	assert_eq!(client.take_prompt(4), None, "taken with the screen");
 }
 
 /// The git requests sent, decoded.

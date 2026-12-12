@@ -288,6 +288,7 @@ impl Daemon {
 				pixels: (0, 0),
 				args: launch.args.clone(),
 				keep_open: spawn.keep_open,
+				prompt: None,
 				wrote_at: Instant::now(),
 				window,
 				handles: HandleTracker::new(),
@@ -308,7 +309,6 @@ impl Daemon {
 				attention: Attention::new(),
 				state_dirty: true,
 				persisted: false,
-				leaving: false,
 			});
 			self.sync_panes();
 			Ok(())

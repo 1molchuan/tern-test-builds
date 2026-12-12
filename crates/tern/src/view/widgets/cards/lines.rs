@@ -233,17 +233,14 @@ fn read(app: &Tern) -> Option<Kept> {
 	let mut marked = false;
 	let mut ticks: Vec<(u16, Tick)> = Vec::new();
 	let at_prompt = screen.at_shell_prompt();
-	let marks: Vec<_> = screen
-		.history_command_marks()
-		.chain(screen.grid_command_marks())
-		.collect();
-	let newest = marks.len().saturating_sub(1);
-	for (i, (row, mark)) in marks.into_iter().enumerate() {
+	let bars: Vec<_> = screen.history_bars().chain(screen.grid_bars()).collect();
+	let newest = bars.len().saturating_sub(1);
+	for (i, (row, bar)) in bars.into_iter().enumerate() {
 		marked = true;
-		let tick = match mark.status {
+		let tick = match bar.status() {
 			Some(0) => Tick::Ok,
 			Some(_) => Tick::Failed,
-			// The newest mark's command runs unless its prompt waits; an
+			// The newest bar's command runs unless its prompt waits; an
 			// older one without a status never ran one.
 			None if i == newest && !at_prompt => Tick::Running,
 			None => continue,
@@ -593,9 +590,9 @@ fn last_failed(app: &mut Tern) {
 		return;
 	};
 	let failed = screen
-		.history_command_marks()
-		.chain(screen.grid_command_marks())
-		.filter(|(_, mark)| mark.status.is_some_and(|s| s != 0))
+		.history_bars()
+		.chain(screen.grid_bars())
+		.filter(|(_, bar)| bar.status().is_some_and(|s| s != 0))
 		.map(|(row, _)| row)
 		.last();
 	if let Some(row) = failed {

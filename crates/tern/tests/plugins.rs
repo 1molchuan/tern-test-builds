@@ -195,6 +195,7 @@ fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
 		rows: 12,
 		theme: None,
 		keep_open: false,
+		prompt: None,
 		plugin: None,
 		limits: None,
 	}

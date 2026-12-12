@@ -108,7 +108,6 @@ pub mod link;
 pub mod managed;
 pub mod menus;
 pub mod monochrome;
-pub mod native_prompt;
 #[cfg(native)]
 pub mod navworld;
 pub mod needs;
@@ -371,7 +370,6 @@ const SHEETS: &[Sheet] = &[
 	sheet!("glimpse.css", "../../styles/glimpse.css"),
 	sheet!("draft.css", "../../styles/draft.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
-	sheet!("native-prompt.css", "../../styles/native-prompt.css"),
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("signin.css", "../../styles/signin.css"),
 	sheet!("update.css", "../../styles/update.css"),
@@ -676,10 +674,6 @@ pub struct Tern {
 	pub asks:           ask::Asks,
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
 	pub close_window:   bool,
-	/// Last observed `settings.native_prompt` value, so toggling it off writes
-	/// the leave frame (`Screen::bridge_leave_frame`) to live bridged panes
-	/// once.
-	native_prompt_seen: bool,
 	/// The window's questions and offers about this machine's daemon
 	/// ([`DaemonPrompts`]).
 	#[cfg(native)]
@@ -1016,7 +1010,6 @@ impl Tern {
 		let git = git::Git::default();
 		#[cfg(unix)]
 		let home = session.private_home();
-		let native_prompt_seen = session.settings.native_prompt;
 		let mut app = Self {
 			ui,
 			session,
@@ -1113,7 +1106,6 @@ impl Tern {
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
 			close_window: false,
-			native_prompt_seen,
 			#[cfg(native)]
 			daemon_ux: DaemonPrompts::default(),
 			#[cfg(native)]
@@ -1284,11 +1276,6 @@ impl Tern {
 	/// Syncs what waits on you, the summoned panes, the stage, the secure
 	/// keyboard entry and the window controls.
 	fn render_stage(&mut self) {
-		let native = self.session.settings.native_prompt;
-		if self.native_prompt_seen && !native {
-			native_prompt::exit_raw_bridges(self);
-		}
-		self.native_prompt_seen = native;
 		self.needs.model.sync(&self.session, self.ui.now);
 		summon::sync(self);
 		stage::sync(self);
@@ -1382,8 +1369,6 @@ impl Tern {
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 		stencil_termview::release_held(self, pane);
-		native_prompt::sending(self, pane);
-		self.session.submitting(pane, text.as_bytes());
 		composer::send_kept(self, pane);
 		// What a paste does to the composer is the program's to tell.
 		composer::sent(self, pane, stencil_surface::EditSent::Other);
@@ -1513,8 +1498,6 @@ impl Tern {
 		// traffic is source-gated above; her tool waits can depend on PTYs,
 		// browser scripts or files and must see every drain.
 		carly::poll_shared(self);
-		// In-pane ? Ask sessions stream frames on their own reader threads.
-		native_prompt::poll(self);
 		// Read git objects have landed before media resolves their handles.
 		surface_media::poll(self);
 		surface_read::poll(self);
@@ -1799,10 +1782,19 @@ impl TermHost for Tern {
 		menus::pane_menu(self, id, menu);
 	}
 
+	/// Tern's Python, Node and Go marks.
+	fn prompt_glyphs() -> stencil_termview::PromptGlyphs {
+		use stencil_tern_icons::Icon;
+		stencil_termview::PromptGlyphs {
+			python: Icon::AppPython.any(),
+			node:   Icon::AppNode.any(),
+			go:     Icon::AppGo.any(),
+		}
+	}
+
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {
 		transcript::takes(self, press)
 			|| composer::takes(self, press)
-			|| native_prompt::takes(self, press)
 			|| keys::kept(self, press)
 			|| keys::closes_popover(self, press)
 			|| surface::leaves_agent(self, press)
@@ -1817,10 +1809,9 @@ impl TermHost for Tern {
 			.is_some_and(|(term, views)| views.pages(&self.ui, term))
 	}
 
-	/// While its pane's agent starts ([`composer::holds`]) or its shell
-	/// prepares a native prompt ([`native_prompt::holds`]).
+	/// While its pane's agent starts ([`composer::holds`]).
 	fn grid_holds(&mut self, id: u64, input: stencil_termview::Sending<'_>) -> bool {
-		composer::holds(self, id, input) || native_prompt::holds(self, id)
+		composer::holds(self, id, input)
 	}
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
@@ -1829,16 +1820,6 @@ impl TermHost for Tern {
 	}
 
 	fn grid_sending(&mut self, id: u64, input: stencil_termview::Sending<'_>) {
-		native_prompt::sending(self, id);
-		match input {
-			stencil_termview::Sending::Key(stencil_term::Key::Enter, _) => {
-				self.session.submitting(id, b"\r");
-			},
-			stencil_termview::Sending::Text(text) | stencil_termview::Sending::Paste(text) => {
-				self.session.submitting(id, text.as_bytes());
-			},
-			stencil_termview::Sending::Key(..) => {},
-		}
 		summon::sending(self, id, input);
 		composer::send_kept(self, id);
 		composer::sending(self, id, input);

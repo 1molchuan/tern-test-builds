@@ -130,19 +130,16 @@ fn kept(cx: &Cx<'_>) -> Option<Kept> {
 	let lines = screen.history_len();
 	let rows = usize::from(screen.rows());
 	let at_prompt = screen.at_shell_prompt();
-	let marks: Vec<_> = screen
-		.history_command_marks()
-		.chain(screen.grid_command_marks())
-		.collect();
-	let newest = marks.len().saturating_sub(1);
-	let commands = marks
+	let bars: Vec<_> = screen.history_bars().chain(screen.grid_bars()).collect();
+	let newest = bars.len().saturating_sub(1);
+	let commands = bars
 		.iter()
 		.enumerate()
-		.filter_map(|(i, (row, mark))| {
-			let went = match mark.status {
+		.filter_map(|(i, (row, bar))| {
+			let went = match bar.status() {
 				Some(0) => Went::Ok,
 				Some(_) => Went::Failed,
-				// The newest mark's command runs unless its prompt waits; an
+				// The newest bar's command runs unless its prompt waits; an
 				// older one without a status never ran one.
 				None if i == newest && !at_prompt => Went::Running,
 				None => return None,
@@ -156,7 +153,7 @@ fn kept(cx: &Cx<'_>) -> Option<Kept> {
 		rows,
 		limit: cx.app.session.settings.scrollback_lines.max(rows),
 		offset: screen.display_offset(),
-		marked: !marks.is_empty(),
+		marked: !bars.is_empty(),
 		commands,
 	})
 }

@@ -11,15 +11,18 @@ impl Session {
 	}
 
 	/// Tells `client` the whole look (colors, surfaces, scrollback, lenses,
-	/// native prompts and the prompt segment layout), so a host's daemon
-	/// runs its panes as this window does from the moment it joins.
+	/// native prompts, the prompt config and any preview), so a host's
+	/// daemon draws its panes as this window does from the moment it joins.
 	pub(crate) fn tell_looks(&self, client: &crate::daemon::client::Client) {
 		client.theme(self.looks.theme);
 		client.surfaces(self.looks.surfaces);
 		client.scrollback(self.looks.scrollback);
 		client.lenses(self.settings.lenses_disabled.clone());
 		client.native_prompt(self.looks.native_prompt);
-		client.prompt_layout(self.looks.prompt_layout.elements());
+		client.prompt_config(self.looks.prompt.clone());
+		if self.looks.preview.is_some() {
+			client.prompt_preview(self.looks.preview.clone());
+		}
 	}
 
 	/// What the surface `hello` tells programs.

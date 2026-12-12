@@ -64,6 +64,7 @@ impl Screen {
 		if self.palette.is_dark() != dark {
 			self.notify_color_scheme();
 		}
+		self.prompt_bar_theme();
 		self.events.push(Event::ColorsChanged);
 	}
 

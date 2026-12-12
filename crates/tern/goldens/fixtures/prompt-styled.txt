@@ -1,0 +1,14 @@
+\e]2;zsh\a\e]133;A\a\e[38;5;76m❯\e[0m \e]133;B\agit status --short\e]133;C\a
+ \e[31mM\e[0m crates/termview/src/lib.rs
+ \e[31mM\e[0m crates/termview/styles/termview.css
+\e[31m??\e[0m crates/termview/src/prompt.rs
+\e]133;D;0\a\e]133;A\a\e[38;5;76m❯\e[0m \e]133;B\acd crates/termview && cargo test --quiet\e]133;C\a
+\e[1m\e[92m   Compiling\e[0m stencil-termview v0.1.0 (/Users/me/work/stencil/crates/termview)
+\e[1m\e[91merror[E0432]\e[0m\e[1m: unresolved import `stencil_term::Pen`\e[0m
+  \e[1m\e[94m-->\e[0m crates/termview/src/prompt.rs:15:16
+   \e[1m\e[94m|\e[0m
+\e[1m\e[94m15\e[0m \e[1m\e[94m|\e[0m     Attrs, Color, Pen, Run, Underline,
+   \e[1m\e[94m|\e[0m                   \e[1m\e[91m^^^\e[0m \e[1m\e[91mno `Pen` in the root\e[0m
+
+\e[1m\e[91merror\e[0m\e[1m: could not compile `stencil-termview` (lib) due to 1 previous error\e[0m
+\e]133;D;101\a\e_npp;p;{"v":1,"styled":{"prefix":"\u001b[38;5;240m\u256d\u2500","left":["\u001b[48;5;236m\u001b[38;5;255m \uf179 ","\u001b[48;5;236m\u001b[38;5;242m\ue0b1\u001b[38;5;31m \uf07c ~/work/stencil/crates/\u001b[1;38;5;39mtermview\u001b[22m ","\u001b[48;5;236m\u001b[38;5;242m\ue0b1\u001b[38;5;178m \uf126 \u001b[38;5;76mnative-prompt \u21e12 \u001b[38;5;178m+1 !2 \u001b[38;5;39m?1 \u001b[0m\u001b[38;5;236m\ue0b0\u001b[0m "],"gap":"\u001b[38;5;240m\u2500","right":[" \u001b[38;5;236m\ue0b2\u001b[48;5;236m\u001b[38;5;160m 101 \u2718 ","\u001b[48;5;236m\u001b[38;5;242m\ue0b3\u001b[38;5;248m took \u001b[38;5;101m2s \uf252 ","\u001b[48;5;236m\u001b[38;5;242m\ue0b3\u001b[38;5;248m at \u001b[38;5;66m10:42:31 \uf017 "],"suffix":"\u001b[0m\u001b[38;5;240m\u2500\u256e","end":"\u001b[38;5;240m\u2500\u256f","indent":1,"input":"\u001b[38;5;240m\u2570\u2500\u001b[38;5;196m\u276f\u001b[0m "}}\e\\e]133;A\a    \e]133;B\a\e[?25h

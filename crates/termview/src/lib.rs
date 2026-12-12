@@ -146,6 +146,17 @@
 //! over a slot in its block instead, in the pane's middle, and lets it
 //! glide back down once something is ([`Grid::set_slot`]).
 //!
+//! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
+//! height the layout inserts above the prompt's first row (no grid row, no
+//! text under the pointer), two with a blank row above when the bar is
+//! spaced and something is above it: a styled bar's cells are painted into
+//! the gap with the rows, a native bar is chips over it that shorten the
+//! directory and drop right-hand segments to fit (see `prompt.rs`). The
+//! prompt itself (the bar's prefix: the prompt character, a frame's corner)
+//! is painted over the blank columns the shell printed. A collapsed bar has
+//! no gap, only its prefix. While the prompt is up the view keeps the live
+//! bar in sight with its row.
+//!
 //! [`Grid::mirror`] paints the same cells into another element (a live
 //! thumbnail): it shares the grid's rows and their shaping, so a mirror
 //! costs one more paint of rows the grid already parsed and shaped, and is
@@ -176,6 +187,7 @@ pub mod pathlink;
 mod pointer;
 mod powerline;
 pub mod predict;
+mod prompt;
 mod rail;
 mod scrolling;
 mod segments;
@@ -199,7 +211,8 @@ use stencil_kit::{
 use stencil_math::{Size, Vec2};
 use stencil_term::{
 	CellSize, CellUrl, CursorShape, Key as TermKey, MarkerClick, Mods, MouseAction, MouseButton,
-	MouseEvent, PromptBar, SelectionMode, SurfaceId, Terminal,
+	MouseEvent, SelectionMode, SurfaceId, Terminal,
+	prompt_bar::{BarLook, BarState},
 };
 use stencil_ui::{
 	AccessibleText, Atom, CARET_BLINK_TIMEOUT_MS, Component, Document, Event, EventKind, HasUi,
@@ -217,6 +230,7 @@ pub use self::{
 	cell::row_height,
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
+	prompt::{PromptGlyphs, PromptSample},
 	rail::Scrub,
 	surfaces::Cover,
 	track::bar_down,
@@ -345,6 +359,13 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// The secondary button (or ⌃-click on macOS) on grid `id`: the host
 	/// opens its context menu for `menu`.
 	fn grid_menu(&mut self, id: u64, menu: GridMenu);
+
+	/// The glyphs prompt bars draw the language runtimes' segments with,
+	/// read when a grid or [`PromptSample`] mounts: an app with its own
+	/// logos supplies them (Tern: its Python, Node and Go marks).
+	fn prompt_glyphs() -> PromptGlyphs {
+		PromptGlyphs::default()
+	}
 
 	/// The mouse's Back side button on grid `id` where its program does not
 	/// take it (no mouse reporting, or a press on surface content): hosts
@@ -814,8 +835,6 @@ pub struct Grid {
 	body:      NodeId,
 	/// The terminal cursor and its blink.
 	cursor:    Cursor,
-	/// The host's element under the shell's input row (Tern's Ask).
-	prompt:    Option<PromptOverlay>,
 	/// The focused surface editor's caret.
 	editor:    Editor,
 	/// Keyboard and IME input.
@@ -842,16 +861,6 @@ pub struct Grid {
 	fingers:   Fingers,
 	/// The copy feedback.
 	flash:     Flash,
-}
-
-/// A host element in the grid's coordinate space, under the shell's input
-/// row, and the native header the grid paints before the shell's first
-/// prompt.
-struct PromptOverlay {
-	root:    NodeId,
-	height:  f32,
-	/// Paint only: a login profile still owns the terminal's real cursor.
-	preview: Option<Box<PromptBar>>,
 }
 
 /// The terminal cursor: its element, glide, lock and blink.
@@ -998,6 +1007,8 @@ struct Drawn {
 	hit:      Option<(i64, u16, u16)>,
 	/// The hit `.tv-hitpulse` last popped in for.
 	pulsed:   Option<(i64, u16, u16)>,
+	/// The native prompt bars over their rows.
+	bars:     prompt::Bars,
 	/// The shown kitty graphics frames on the GPU.
 	uploads:  images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
@@ -1009,38 +1020,39 @@ struct Drawn {
 struct Viewport {
 	/// The (offset, lines pushed into the scrollback) last drawn, to tell
 	/// scrolling from output ([`stencil_term::Screen::lines_pushed`]).
-	scrolled:    Option<(usize, u64)>,
+	scrolled:  Option<(usize, u64)>,
 	/// This frame uses pixel positions, including partial grid rows.
-	pixels:      bool,
+	pixels:    bool,
 	/// The content as last laid out.
-	layout:      Layout,
+	layout:    Layout,
 	/// What the layout was built from.
-	spans:       Spans,
-	/// The range row the tail never scrolls past the top of as last laid out:
-	/// a cleared screen's first row.
-	pin:         Option<i64>,
-	/// Bottom of the cursor or its expanded editor in content coordinates.
-	/// Keeping it in view takes precedence over the pinned row.
-	keep_bottom: f64,
+	spans:     Spans,
+	/// The range row the tail never scrolls past the top of (its gap
+	/// included) as last laid out: a cleared screen's first row, else the
+	/// row under the live prompt bar.
+	pin:       Option<i64>,
+	/// The cursor's range row as last laid out: the tail keeps it in view
+	/// before the pinned row.
+	cursor_at: i64,
 	/// The scroll position kept across draws.
-	pos:         Pos,
+	pos:       Pos,
 	/// Content y of the viewport's top as last drawn (px).
-	scroll:      f64,
+	scroll:    f64,
 	/// Height of the viewport the content ends in (above the dock, px).
-	view_h:      f64,
+	view_h:    f64,
 	/// The last [`Grid::draw`] laid the blocks out from sizes as last
 	/// flushed, with style and layout pending: [`Grid::laid_out`] asks for
 	/// a draw on the flushed layout.
-	stale:       bool,
+	stale:     bool,
 	/// Where the viewport's top is held inside the block it falls in, which
 	/// places the viewport from layout to layout: the reading position,
 	/// chosen by the user's scrolling ([`Grid::place`]) and maintained by
 	/// the UI engine across layouts.
-	spot:        Option<Hold>,
+	spot:      Option<Hold>,
 	/// The last layout cut the position it wanted short at the content's
 	/// ends (the held content below what is laid out): the hold stays for
 	/// when the content is tall enough again.
-	clamped:     bool,
+	clamped:   bool,
 }
 
 /// Scrolling under way: wheel travel, glides and the rubber band.
@@ -1237,14 +1249,32 @@ struct Hold {
 }
 
 /// What the layout is built from besides the rows: the surface blocks' spans
-/// ([`Grid::lay_out`]). The layout is built again only when one of its inputs
-/// changed.
+/// and the prompt bars' gaps ([`Grid::lay_out`]). The scrollback's gaps are
+/// derived again only when the screen's stamp of its bars, the first row or
+/// the row height changed, and the layout is built again only when one of
+/// its inputs did.
 #[derive(Default)]
 struct Spans {
 	/// The blocks' spans this draw measured.
-	next:   Vec<Span>,
+	next:      Vec<Span>,
 	/// The blocks' spans the layout was built from.
-	blocks: Vec<Span>,
+	blocks:    Vec<Span>,
+	/// What the scrollback's gaps are for: the screen's stamp of its bars,
+	/// the first row and the row height (`None`: no bars show).
+	history:   Option<((u64, u64), i64, f64)>,
+	/// The gap above each bar that has one, oldest first: the scrollback's
+	/// (`past` of them), then the grid's.
+	gaps:      Vec<Span>,
+	/// How many of `gaps` are the scrollback's.
+	past:      usize,
+	/// The range row of the scrollback's live bar.
+	live:      Option<i64>,
+	/// The grid's gaps as this draw found them, to compare with the kept.
+	grid:      Vec<Span>,
+	/// The range row of the grid's live bar.
+	grid_live: Option<i64>,
+	/// Some bar shows in the grid, collapsed or not.
+	grid_bar:  bool,
 }
 
 /// A landmark inside a surface block that the scrollbar's track shows as a
@@ -1488,6 +1518,7 @@ impl Grid {
 				on:wheel={move |app: &mut A, ev| wheel(app, id, ev)}>
 				<div ref=body class="tv-grid">
 					<div ref=rows class="tv-rows" aria-label={stencil_i18n::tr!("grid.label")}/>
+					<div ref=pbars class="tv-pbars" aria-hidden="true"/>
 					<div ref=blocks class="tv-blocks"/>
 					<div ref=flashes class="tv-flashes" aria-hidden="true"/>
 					<span ref=chip class="tv-copied" aria-hidden="true">
@@ -1578,11 +1609,14 @@ impl Grid {
 			root: r.root,
 			body: r.body,
 			cursor: Cursor { el: r.cursor, fx: r.fx, blinks: true, window: true, ..Cursor::default() },
-			prompt: None,
 			editor: Editor { fx_top: r.fx_top, ..Editor::default() },
 			typing: Typing { input: r.input, ..Typing::default() },
 			sizing: Sizing { font: 12, ..Sizing::default() },
-			drawn: Drawn { rows_el: r.rows, ..Drawn::default() },
+			drawn: Drawn {
+				rows_el: r.rows,
+				bars: prompt::Bars::new(r.pbars, A::prompt_glyphs()),
+				..Drawn::default()
+			},
 			view: Viewport::default(),
 			scrolling: Scrolling::default(),
 			surfaces: Surfaces {
@@ -1647,34 +1681,6 @@ impl Grid {
 	/// The `.tv` element.
 	pub const fn root(&self) -> NodeId {
 		self.root
-	}
-
-	/// Mounts a host element under the shell's input row, laid out with the
-	/// rows and kept in view as the input is. The host sets `hidden` on its
-	/// root while it has nothing to show.
-	pub fn mount_prompt<A: 'static, T>(
-		&mut self,
-		ui: &mut Ui<A>,
-		mount: impl FnOnce(&mut Ui<A>, NodeId) -> (NodeId, T),
-	) -> T {
-		let (root, overlay) = mount(ui, self.body);
-		ui.add_class(root, "tv-prompt");
-		self.prompt = Some(PromptOverlay { root, height: 0.0, preview: None });
-		overlay
-	}
-
-	/// Shows the native header before the shell finishes its startup files.
-	pub fn preview_prompt(&mut self, bar: PromptBar) {
-		if let Some(prompt) = &mut self.prompt {
-			prompt.preview = Some(Box::new(bar));
-		}
-	}
-
-	fn prompt_overlay<A: 'static>(&self, ui: &Ui<A>) -> Option<&PromptOverlay> {
-		self
-			.prompt
-			.as_ref()
-			.filter(|p| ui.attr(p.root, "hidden").is_none())
 	}
 
 	/// The hidden `<textarea>` taking the keys and text input (`.tv-input`).
