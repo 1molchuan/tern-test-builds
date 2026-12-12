@@ -52,6 +52,10 @@ pub struct Manifest {
 	/// Global style sheets, relative to the package.
 	#[serde(default)]
 	pub styles:         Vec<String>,
+	/// Syntax highlighting grammars, relative to the package: Sublime
+	/// syntax files, or folders whose `*.sublime-syntax` files load.
+	#[serde(default)]
+	pub syntaxes:       Vec<String>,
 	/// Block types (`tern.block.define` in the host entry).
 	#[serde(default)]
 	pub blocks:         Vec<BlockDecl>,
@@ -171,6 +175,8 @@ pub struct Package {
 	pub manifest:       Manifest,
 	/// Its `styles`, concatenated (≤ 256 KiB).
 	pub css:            String,
+	/// Its `syntaxes`, absolute paths inside [`Self::dir`] in manifest order.
+	pub syntaxes:       Vec<PathBuf>,
 	/// The translation catalog directory, relative to this package.
 	pub locales_dir:    Option<PathBuf>,
 	/// The default language tag for plugin messages.
@@ -364,8 +370,8 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	if !(1..=64).contains(&name_len) {
 		return Err(tr!("manifest.name_length").into_owned());
 	}
-	if m.host.is_none() && m.window.is_none() {
-		return Err(tr!("manifest.needs_entry").into_owned());
+	if m.host.is_none() && m.window.is_none() && m.syntaxes.is_empty() {
+		return Err(tr!("manifest.needs_entry_or_syntaxes").into_owned());
 	}
 	if let Some(host) = &m.host {
 		entry_path("host", host)?;
@@ -375,6 +381,9 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	}
 	for style in &m.styles {
 		relative("style", style)?;
+	}
+	for syntax in &m.syntaxes {
+		relative("syntax", syntax)?;
 	}
 	if let Some(locales) = &m.locales {
 		relative("locales", locales)?;
@@ -495,8 +504,8 @@ fn link(file: &Path) -> Result<PathBuf, String> {
 /// that keeps it from loading.
 ///
 /// # Errors
-/// When `plugin.toml` is missing, too large or invalid, an entry is
-/// missing, or a style cannot be read or the styles are too large.
+/// When `plugin.toml` is missing, too large or invalid, an entry or a
+/// syntax is missing, or a style cannot be read or the styles are too large.
 pub fn package(dir: &Path) -> Result<Package, String> {
 	let file = dir.join("plugin.toml");
 	let meta = fs::metadata(&file).map_err(|_| tr!("manifest.no_manifest").into_owned())?;
@@ -523,13 +532,25 @@ pub fn package(dir: &Path) -> Result<Package, String> {
 		}
 		css.push_str(&text);
 	}
+	let syntaxes = manifest
+		.syntaxes
+		.iter()
+		.map(|syntax| {
+			let path = dir.join(syntax);
+			if path.exists() {
+				Ok(path)
+			} else {
+				Err(tr!("manifest.missing_syntax", syntax = syntax.as_str()))
+			}
+		})
+		.collect::<Result<_, _>>()?;
 	let locales_dir =
 		disk::discover(dir, manifest.locales.as_deref().map(Path::new)).map(Path::to_owned);
 	let default_locale = manifest
 		.default_locale
 		.as_deref()
 		.map_or(Ok(Locale::EN), |tag| parse_locale("default_locale", tag))?;
-	Ok(Package { dir: dir.to_path_buf(), manifest, css, locales_dir, default_locale })
+	Ok(Package { dir: dir.to_path_buf(), manifest, css, syntaxes, locales_dir, default_locale })
 }
 
 #[cfg(test)]
@@ -677,6 +698,9 @@ description = "Une grappe"
 			"lenses need a host",
 		);
 		rejects(&format!("{base}locales = \"../locales\"\n"), "relative path");
+		rejects(&format!("{base}syntaxes = [\"../zed.sublime-syntax\"]\n"), "relative path");
+		rejects(&format!("{base}syntaxes = [\"/abs/zed.sublime-syntax\"]\n"), "relative path");
+		rejects(&format!("{base}syntaxes = [\"\"]\n"), "relative path");
 		rejects(&format!("{base}default_locale = \"!\"\n"), "valid language tag");
 		rejects(&format!("{base}[l10n.\"!\"]\nname = \"X\"\n"), "valid language tag");
 		rejects(&format!("{base}color = \"red\"\n"), "unknown field");
@@ -692,6 +716,43 @@ description = "Une grappe"
 		);
 		rejects(&format!("{base}[[lenses]]\nid = \"l\"\nmatch = []\n"), "at least one");
 		rejects(&format!("{base}# {}\n", "x".repeat(65 << 10)), "64 KiB");
+	}
+
+	#[test]
+	fn syntaxes() {
+		let tmp = tempfile::tempdir().unwrap();
+		let dir = tmp.path();
+		write_package(dir, "zed", "syntaxes = [\"syntaxes/zed.sublime-syntax\", \"./grammars\"]\n");
+		assert_eq!(
+			package(dir).expect_err("missing file"),
+			"missing syntax syntaxes/zed.sublime-syntax"
+		);
+		fs::create_dir(dir.join("syntaxes")).unwrap();
+		fs::write(dir.join("syntaxes/zed.sublime-syntax"), "").unwrap();
+		assert_eq!(package(dir).expect_err("missing folder"), "missing syntax ./grammars");
+		fs::create_dir(dir.join("grammars")).unwrap();
+		let loaded = package(dir).unwrap();
+		assert_eq!(
+			loaded.syntaxes,
+			[dir.join("syntaxes/zed.sublime-syntax"), dir.join("./grammars")],
+			"absolute, in manifest order",
+		);
+
+		// Grammars alone make a plugin, with no entry.
+		let only = parse(
+			"schema = 1\nid = \"x\"\nname = \"X\"\nversion = \"1\"\nsyntaxes = \
+			 [\"x.sublime-syntax\"]\n",
+		)
+		.expect("a grammar pack");
+		assert_eq!(only.syntaxes, ["x.sublime-syntax"]);
+	}
+
+	#[test]
+	fn sdk_syntax_example_loads() {
+		let example =
+			Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/plugins/examples/zed-syntax");
+		let loaded = package(&example).expect("the example is a valid package");
+		assert_eq!(loaded.syntaxes, [example.join("syntaxes/zed.sublime-syntax")]);
 	}
 
 	fn write_package(dir: &Path, id: &str, extra: &str) {

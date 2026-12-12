@@ -45,6 +45,10 @@ pub(super) struct App {
 	/// Times the host was asked for a clipboard image (it says it has one
 	/// and leaves the answer to the test).
 	pub pastes: usize,
+	/// Whether language menus offer "Add a language…".
+	pub adds:   bool,
+	/// Times the host was asked to add a language.
+	pub added:  usize,
 }
 
 impl HasUi for App {
@@ -107,6 +111,14 @@ impl EditorHost for App {
 
 	fn waker(&self) -> Wake {
 		Wake::Noop
+	}
+
+	fn adds_languages(&self) -> bool {
+		self.adds
+	}
+
+	fn add_language(&mut self, _id: u64) {
+		self.added += 1;
 	}
 }
 
@@ -231,6 +243,8 @@ pub(super) fn app(text: &str) -> App {
 		opened: Vec::new(),
 		picks: 0,
 		pastes: 0,
+		adds: false,
+		added: 0,
 	};
 	{
 		let App { ui, view, doc, .. } = &mut app;

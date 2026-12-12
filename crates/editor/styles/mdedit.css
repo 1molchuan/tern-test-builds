@@ -579,6 +579,10 @@
 		&.on {
 			font-weight: 600;
 		}
+		/* "Add a language…": an action, not a language. */
+		&.mde-langs-add {
+			color: var(--accent);
+		}
 		&.sel {
 			color: #fff;
 			background: var(--accent-fill);

@@ -25,6 +25,19 @@ impl EditorHost for Tern {
 		Some(EditorMut { ui, view, doc })
 	}
 
+	/// Grammars come from the syntax folder and plugins; a browser tab
+	/// has neither.
+	fn adds_languages(&self) -> bool {
+		cfg!(native)
+	}
+
+	/// Opens the Custom Syntax Highlighting guide in the browser.
+	fn add_language(&mut self, _id: u64) {
+		self
+			.system
+			.open_url(crate::view::commands::SYNTAXES_GUIDE_URL);
+	}
+
 	fn open_value_editor(
 		&mut self,
 		id: u64,

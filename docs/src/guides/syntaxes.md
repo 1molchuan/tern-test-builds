@@ -28,10 +28,13 @@ contexts:
       pop: true
 ```
 
-Save this as `<config>/syntaxes/zed.sublime-syntax` (Settings › Advanced ›
-Syntaxes folder shows the path; make the folder if it is missing), restart
-Tern, and `.zed` files, `zed` code blocks and diffs of `.zed` files are
-highlighted.
+Save this as `zed.sublime-syntax` in Tern's syntaxes folder, and `.zed`
+files, `zed` code blocks and diffs of `.zed` files are highlighted. **Open
+syntaxes folder** in the command palette opens the folder in Files, making it
+first if it is missing; Settings › Advanced › Syntaxes folder shows its path
+(`<config>/syntaxes`, or Tern › Syntaxes in the Files app on iPhone, iPad and
+Android). In a Markdown file, **Add a language…** at the end of a code
+block's language menu opens this guide.
 
 - A syntax lists the `file_extensions` it highlights; its `name` is what a
   code block's language names (`zed`, case-insensitive).
@@ -49,5 +52,38 @@ highlighted.
 - A file that does not load (invalid YAML, a regex that does not compile) is
   skipped and named in Tern's log (Settings › Advanced › Open logs); the
   others still load.
-- Tern reads the folder as it starts. With syntaxes in it the first
-  highlight waits about 0.2 s longer.
+- Changes apply as you save, without a restart: adding, editing or removing
+  a syntax re-highlights the open files, diffs and code blocks about half a
+  second after the folder settles. Saving a file whose grammars did not
+  change re-highlights nothing. With syntaxes in the folder the first
+  highlight after Tern starts waits about 0.2 s longer.
+
+## Shipping syntaxes in a plugin
+
+A [plugin](../concepts/packages.md) can carry grammars for whoever installs
+it. List them under `syntaxes` in its `plugin.toml`: each a path inside the
+package, either a `.sublime-syntax` file or a folder whose `*.sublime-syntax`
+files all load (in file-name order). A plugin that only ships grammars needs
+no Luau entry:
+
+```toml
+schema = 1
+id = "zed-syntax"
+name = "Zed Syntax"
+version = "0.1.0"
+syntaxes = ["syntaxes/zed.sublime-syntax"]
+```
+
+- The grammars load while the plugin is on: turning it off in Settings ›
+  Plugins takes them away, and turning it on brings them back.
+- Editing a plugin's grammar applies as you save, as edits to its other
+  files do (a plugin linked with `tern plugin link` too).
+- When grammars claim the same name or extension, the user's syntaxes folder
+  wins over every plugin, and among plugins the one whose id sorts last wins;
+  both win over the built-in syntaxes.
+- A path that leaves the package (`..`, an absolute path) or does not exist
+  is a problem with the plugin, as a missing style is
+  ([Manifest Reference](../reference/manifest.md#syntaxes)).
+
+The SDK's [`zed-syntax`](https://github.com/stencil-hq/tern-sdk/tree/main/plugins/examples/zed-syntax)
+example is such a plugin, with the grammar above.

@@ -1,9 +1,17 @@
 //! Syntax highlighting for code views.
 //!
 //! Syntect loads bat's curated grammars from `two-face`. Native adds the
-//! grammar overrides in `syntaxes/` and the user's syntax folder and runs
-//! Oniguruma on worker threads. The browser uses bat's fancy-regex pack
-//! and highlights in bounded animation-frame slices.
+//! grammar overrides in `syntaxes/` and user grammars ([`user_syntaxes`]:
+//! plugins' and the user's syntax folder) and runs Oniguruma on worker
+//! threads. The browser uses bat's fancy-regex pack and highlights in
+//! bounded animation-frame slices.
+//!
+//! The native grammar set is live: [`user_syntaxes`] swaps in a set rebuilt
+//! when the user grammars change and bumps [`generation`]. Highlighting
+//! started before a swap goes on with the set it started on (each parser
+//! state holds its set, which is freed once nothing holds it), so states of
+//! two sets never mix; [`refresh`] then moves this thread's live
+//! [`Tracker`]s and [`Fill`]s to the new set without dropping their spans.
 //!
 //! Scopes fold into nineteen [`Token`] categories, styled by `.tk-*` classes
 //! and the `--tk-*` palette in [`SHEET`].
@@ -23,12 +31,13 @@
 //!   lines gives exactly the spans of highlighting it at once.
 //! - syntect compiles each grammar regex lazily on first use, which costs
 //!   hundreds of milliseconds for the big grammars; native `warm` pays that on
-//!   a background thread at startup.
+//!   a background thread at startup, and again for each swapped-in set.
 //! - [`settle`] blocks until every job of this thread is done and
 //!   [`settle_trackers`] until every [`Tracker`]'s viewport is exact, so
 //!   offscreen captures show highlighted code; the [`Highlight`] plugin
 //!   registers both with [`stencil_ui::headless`].
 
+use std::sync::Arc;
 #[cfg(native)]
 use std::sync::Once;
 
@@ -50,6 +59,7 @@ mod web;
 #[cfg(wasm)]
 mod web_tracker;
 
+use self::syntax::Grammars;
 #[cfg(wasm)]
 pub use self::web_tracker::Tracker;
 pub use self::{
@@ -62,7 +72,8 @@ pub use self::{
 };
 #[cfg(native)]
 pub use self::{
-	syntax::{user_syntaxes, warm},
+	fill::refresh,
+	syntax::{generation, user_syntaxes, warm},
 	tracker::Tracker,
 };
 
@@ -100,11 +111,11 @@ pub enum Grammar {
 }
 
 impl Grammar {
-	/// The resolved grammar (`None`: the text stays plain).
-	fn resolve(&self) -> Option<Lang> {
+	/// The resolved grammar in `set` (`None`: the text stays plain).
+	fn resolve_in(&self, set: &Arc<Grammars>) -> Option<Lang> {
 		match self {
-			Self::Path(path) => language(path),
-			Self::Name(name) => lookup(name),
+			Self::Path(path) => syntax::language_in(set, path),
+			Self::Name(name) => syntax::lookup_in(set, name),
 		}
 	}
 }

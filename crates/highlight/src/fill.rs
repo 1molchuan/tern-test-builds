@@ -1,14 +1,18 @@
 //! Background highlighting for mounted code lines. [`Fill`] retains the
 //! visible spans across edits and remounts; [`fill`] is the one-shot form.
-//! [`settle`] lets offscreen captures wait for pending spans to land.
+//! [`settle`] lets offscreen captures wait for pending spans to land, and
+//! native [`refresh`] re-highlights live fills and trackers after a grammar
+//! set swap.
 
+#[cfg(native)]
+use std::rc::Weak;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
-#[cfg(native)]
-use super::job;
 use super::{Grammar, Job, Spans};
+#[cfg(native)]
+use super::{job, syntax::generation, tracker};
 
 /// Retained highlighting for a code block whose text or mounted rows change.
 /// Unchanged text keeps its colors while new spans are computed off-thread.
@@ -69,12 +73,66 @@ impl Fill {
 			s.grammar = Some(grammar.clone());
 		}
 		if s.job.is_none() && !s.finished && !s.lines.is_empty() {
-			let job = Job::start(grammar, stencil_thread::Wake::Noop);
-			job.push(0, Arc::clone(&s.lines));
-			s.job = Some(job);
-			s.next = 0;
-			s.epoch = s.epoch.wrapping_add(1);
-			schedule(ui, Rc::clone(&self.state), s.epoch);
+			start(ui, &self.state, &mut s, grammar);
+		}
+	}
+}
+
+/// Starts the job highlighting `s`'s lines with `grammar` (`state` is `s`'s
+/// cell), replacing any job running; their colors stay until new ones land.
+fn start<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>, s: &mut State, grammar: Grammar) {
+	#[cfg(native)]
+	{
+		s.generation = generation();
+		if !s.listed {
+			s.listed = true;
+			FILLS.with_borrow_mut(|fills| {
+				fills.retain(|f| f.strong_count() > 0);
+				fills.push(Rc::downgrade(state));
+			});
+		}
+	}
+	let job = Job::start(grammar, stencil_thread::Wake::Noop);
+	job.push(0, Arc::clone(&s.lines));
+	s.job = Some(job);
+	s.finished = false;
+	s.next = 0;
+	s.epoch = s.epoch.wrapping_add(1);
+	schedule(ui, Rc::clone(state), s.epoch);
+}
+
+#[cfg(native)]
+thread_local! {
+	/// The fills that started a job on this thread, for [`refresh`].
+	static FILLS: RefCell<Vec<Weak<RefCell<State>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Re-highlights this thread's live [`super::Tracker`]s and [`Fill`]s
+/// whose grammar resolved against an older grammar set.
+///
+/// A set is older than the current one when [`super::user_syntaxes`]
+/// swapped another in since: each re-resolves its [`Grammar`] against the
+/// current set and lexes again, keeping its current spans until the
+/// replacements land (no flash, as [`super::Tracker::set_grammar`] does).
+/// Ones already on the current set are untouched. Call on the UI thread
+/// after [`super::generation`] moved. Jobs a view runs directly ([`Job`])
+/// keep their spans until the view's next job.
+#[cfg(native)]
+pub fn refresh<A: HasUi>(ui: &mut Ui<A>) {
+	let _span = tracing::debug_span!("refresh_highlights").entered();
+	tracker::refresh();
+	let now = generation();
+	let fills: Vec<Rc<RefCell<State>>> = FILLS.with_borrow_mut(|fills| {
+		fills.retain(|f| f.strong_count() > 0);
+		fills.iter().filter_map(Weak::upgrade).collect()
+	});
+	for state in fills {
+		let mut s = state.borrow_mut();
+		if s.generation == now || s.lines.is_empty() {
+			continue;
+		}
+		if let Some(grammar) = s.grammar.clone() {
+			start(ui, &state, &mut s, grammar);
 		}
 	}
 }
@@ -125,14 +183,20 @@ pub const fn settle_trackers() -> bool {
 /// Current source, its cached colors and the job replacing them.
 #[derive(Default)]
 struct State {
-	grammar:  Option<Grammar>,
-	targets:  Vec<NodeId>,
-	lines:    Arc<[String]>,
-	spans:    Vec<Spans>,
-	job:      Option<Job>,
-	next:     usize,
-	epoch:    u64,
-	finished: bool,
+	grammar:    Option<Grammar>,
+	targets:    Vec<NodeId>,
+	lines:      Arc<[String]>,
+	spans:      Vec<Spans>,
+	job:        Option<Job>,
+	next:       usize,
+	epoch:      u64,
+	finished:   bool,
+	/// The grammar set [`generation`] when the last job started.
+	#[cfg(native)]
+	generation: u64,
+	/// Registered for [`refresh`].
+	#[cfg(native)]
+	listed:     bool,
 }
 
 /// Polls only the generation this callback was scheduled for.

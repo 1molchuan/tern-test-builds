@@ -91,13 +91,15 @@ pub(super) fn key<A: EditorHost>(
 
 /// A primary or secondary press on `target`, before the editor's: whether
 /// the chrome took it (a handle, a chip, an atom opening its source).
+/// `adds_languages`: the host's [`EditorHost::adds_languages`].
 pub(super) fn press<A: EditorHost>(
 	ed: &mut MarkdownEditor,
 	ui: &mut Ui<A>,
 	target: NodeId,
+	adds_languages: bool,
 ) -> bool {
 	link_card::press(ed, ui, target)
-		|| language::press(ed, ui, target)
+		|| language::press(ed, ui, target, adds_languages)
 		|| source::press(ed, ui, target)
 }
 

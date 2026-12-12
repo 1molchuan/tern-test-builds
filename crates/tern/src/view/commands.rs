@@ -33,6 +33,9 @@ const FONT_STEP: u16 = 1;
 /// Tern's documentation site (`docs/book.toml` publishes it there).
 pub const DOCS_URL: &str = "https://docs.stencil.so/tern/";
 
+/// The Custom Syntax Highlighting guide: how to give Tern a language.
+pub const SYNTAXES_GUIDE_URL: &str = "https://docs.stencil.so/tern/guides/syntaxes.html";
+
 /// Returns `$keywords` when provided, else an empty slice.
 macro_rules! or_empty_keywords {
 	($_id:expr) => {
@@ -1288,6 +1291,16 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.open_app_data"),
 		icon: Icon::Database,
 	}],
+	/// Open Tern's syntax folder ([`crate::syntaxes::folder`]) in Files,
+	/// made first when missing (native: a browser tab has none).
+	OpenSyntaxesFolder => [{
+		id: "open_syntaxes_folder",
+		label: "Open syntaxes folder",
+		localized: stencil_i18n::tr!("core.commands.open_syntaxes_folder"),
+		icon: Icon::FileCode,
+		keywords: &["syntax", "highlighting", "grammar", "language", "sublime"],
+		localized_keywords: "core.command_keywords.open_syntaxes_folder",
+	}],
 	/// Close the focused pane, or the window when no tab is open.
 	ClosePane => [{
 		id: "close_pane",
@@ -2255,6 +2268,7 @@ impl Command {
 			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
 			Self::SendSelectionToAgent => super::file::send::available(app),
 			Self::MacosPermissions => cfg!(target_os = "macos"),
+			Self::OpenSyntaxesFolder => cfg!(native),
 			Self::BrowseFolder => file.is_some_and(|b| !b.is_note()),
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
@@ -2968,6 +2982,12 @@ impl Command {
 				open_app_data(app);
 				return;
 			},
+			Self::OpenSyntaxesFolder => {
+				palette::close(app);
+				#[cfg(native)]
+				open_syntaxes_folder(app);
+				return;
+			},
 			Self::Quit => app.quit = true,
 			Self::Inbox => {
 				super::inbox::shortcut(app);
@@ -3620,6 +3640,31 @@ fn open_app_data(app: &mut Tern) {
 			&stencil_i18n::tr!("core.command_feedback.there_is_no_home_folder_to_keep_it_in"),
 		),
 	}
+}
+
+/// Open syntaxes folder: Tern's syntax folder in Files, made when missing
+/// (grammars dropped into it apply as they are saved).
+#[cfg(native)]
+fn open_syntaxes_folder(app: &mut Tern) {
+	let Some(dir) = crate::syntaxes::folder() else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Info,
+			&stencil_i18n::tr!("core.command_feedback.tern_keeps_no_syntaxes_here"),
+			&stencil_i18n::tr!("core.command_feedback.there_is_no_home_folder_to_keep_it_in"),
+		);
+		return;
+	};
+	if let Err(error) = std::fs::create_dir_all(&dir) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			&stencil_i18n::tr!("core.command_feedback.cannot_make_the_syntaxes_folder"),
+			&error.to_string(),
+		);
+		return;
+	}
+	super::files::open_dir(app, &super::file::FileRef::local(dir));
 }
 
 /// A browser tab keeps no files.

@@ -304,6 +304,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `reload_plugins` | Reload plugins | | | |
 | `open_logs` | Open logs and app state | | | |
 | `open_app_data` | Open app data folder | | | |
+| `open_syntaxes_folder` | Open syntaxes folder | | | Not in a browser tab; makes the folder when missing ([Custom Syntax Highlighting](../guides/syntaxes.md)) |
 | `quit` | Quit Tern | ⌘Q | Alt+F4 | Destructive |
 | `restart_tern` | Restart Tern | | | |
 | `fps` | Debug: Show FPS | | | |

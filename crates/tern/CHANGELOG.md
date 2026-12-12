@@ -16,6 +16,8 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Browser tabs**: the + in a browser block's toolbar opens a new tab, and the block gets a tab strip like Chrome's. Drag tabs to reorder them, middle-click or × to close, and use ⌘T, ⌘W and ⌃Tab (PCs Ctrl+T, Ctrl+W, Ctrl+Tab) while it has tabs. Links that open a new window open a tab beside their page, and each tab shows its site's icon
+- **Syntax highlighting from plugins**: plugins can ship `.sublime-syntax` grammars that highlight more languages (`syntaxes` in `plugin.toml`); a plugin that only adds grammars needs no code
+- Open syntaxes folder in the command palette, and Add a language… at the end of a Markdown code block's language menu, which opens the guide to custom syntax highlighting
 - omp shows Persistent thinking as an infinity symbol. On phones, the effort menu offers the levels available for the current model.
 - Bun version prompt segment, shown in projects with a `bun.lock` or `bun.lockb` (Settings › Terminal › Prompt)
 
@@ -23,6 +25,7 @@ versions (`src/changelog.rs`).
 
 - **Ripples**: Settings › Appearance › Ripples (Off, Subtle or Full) replaces Bell ripple. Files dropped onto a terminal now ripple it gently; Full ripples them as before and makes a bell ripple out of the cursor too. If you had Bell ripple on, it is Full
 - Short confirmations take less space and no longer replace Undo buttons, warnings or errors
+- Custom syntax highlighting applies as you save a grammar in the syntaxes folder, and open files and code blocks re-highlight, without restarting Tern
 - On phones, code runs finish in place. Peek appears only when the result is out of sight
 - Browser blocks have a roomier toolbar with larger buttons and a rounded address field, and the website data button shows a round avatar: a guest for Shared, a mask for Private, else the profile's first letter
 - In omp chats, a message that runs past one line wraps under the tag at the start of the composer (such as Spotlight or btw) instead of in a column beside it

@@ -717,6 +717,10 @@ pub struct Tern {
 	pub plugins:        crate::plugins::Window,
 	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
 	pub plugin_sheets:  plugins::Sheets,
+	/// This window among those the grammars' changes re-highlight
+	/// ([`crate::syntaxes`]).
+	#[cfg(native)]
+	pub syntaxes:       crate::syntaxes::Listener,
 	/// The fonts of `tern web serve`'s host a browser tab loads for the
 	/// characters its own lack ([`crate::web::fonts`]).
 	#[cfg(wasm)]
@@ -934,6 +938,8 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Icons], poll: favicons::poll },
 	#[cfg(native)]
 	Producer { wakes: &[], poll: crate::plugins::pending::poll },
+	#[cfg(native)]
+	Producer { wakes: &[Source::Syntaxes], poll: crate::syntaxes::poll },
 	#[cfg(desktop)]
 	Producer { wakes: &[Source::Workplane], poll: workplane::artifacts::poll },
 	Producer { wakes: &[Source::Carly], poll: carly::poll_news },
@@ -1131,6 +1137,8 @@ impl Tern {
 			#[cfg(wasm)]
 			plugins: crate::plugins::Window,
 			plugin_sheets: plugins::Sheets::default(),
+			#[cfg(native)]
+			syntaxes: crate::syntaxes::Listener::default(),
 			#[cfg(wasm)]
 			web_fonts: crate::web::fonts::Fonts::default(),
 			#[cfg(wasm)]

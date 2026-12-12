@@ -44,12 +44,12 @@ match = ["kubectl get *", "k get *"]
 The manifest is checked in two steps:
 
 1. **Text rules**, which need only the file: size, TOML syntax, schema, key
-   names and types, ids, name length, entry and style paths, and the
+   names and types, ids, name length, entry, style and syntax paths, and the
    `[[blocks]]`/`[[lenses]]` rules. `tern plugin install` and
    `tern plugin link` apply them before touching the plugins folder.
 2. **Package rules**, which need the package directory: the named entry files
-   exist, and the style sheets can be read and fit the size cap. The loader
-   applies them every time it scans the plugins folder.
+   and syntaxes exist, and the style sheets can be read and fit the size cap.
+   The loader applies them every time it scans the plugins folder.
 
 The first rule broken is the only one reported. A package that breaks a rule
 is a **problem**, listed with the message in `tern plugin list`, Preferences ›
@@ -72,9 +72,10 @@ ignored.
 | `version` | string | yes | | Free-form |
 | `description` | string | no | `""` | Free-form, one line |
 | `icon` | string | no | `"puzzle"` | A Tern icon name; unknown names become `puzzle` |
-| `host` | string | one of `host`, `window` | absent | Relative path inside the package, ending `.luau` or `.lua` |
-| `window` | string | one of `host`, `window` | absent | Relative path inside the package, ending `.luau` or `.lua` |
+| `host` | string | one of `host`, `window`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
+| `window` | string | one of `host`, `window`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
 | `styles` | array of strings | no | `[]` | Each a relative path inside the package; 256 KiB in total |
+| `syntaxes` | array of strings | one of `host`, `window`, `syntaxes` | `[]` | Each a relative path inside the package: a `.sublime-syntax` file or a folder of them |
 | `locales` | string | no | `"locales"` if that directory exists | Relative catalog directory inside the package |
 | `default_locale` | string | no | `"en"` | Valid language tag; fallback for plugin messages |
 | `l10n` | table | no | `{}` | Localized plugin and block metadata by language tag |
@@ -137,13 +138,14 @@ is ignored, so `icon.folder` is `folder`. An unknown or absent name becomes
 
 ### `host`, `window`
 
-The two entries. At least one must be present. Each is a path relative to
-the package directory, made only of normal components and `.` (no `..`, no
-root, no drive), ending in `.luau` or `.lua`.
+The two entries. At least one must be present, unless the plugin ships
+`syntaxes`. Each is a path relative to the package directory, made only of
+normal components and `.` (no `..`, no root, no drive), ending in `.luau` or
+`.lua`.
 
 | Manifest | Message |
 | --- | --- |
-| Neither key | `needs a host or window entry` |
+| Neither key, and no `syntaxes` | `needs a host or window entry, or syntaxes` |
 | `host = "../h.luau"`, `host = "/abs/h.luau"`, `host = ""` | `host "../h.luau" must be a relative path inside the plugin` |
 | `window = "w.js"` | `window "w.js" must be a .luau or .lua file` |
 | The file does not exist | `missing entry host.luau` |
@@ -168,6 +170,29 @@ whether or not it has one. See [Chrome and Styling](../guides/chrome.md).
 
 CSS parse errors are not manifest errors: the sheet installs and the window
 logs `plugin style sheet has errors`.
+
+### `syntaxes`
+
+Syntax highlighting grammars in the
+[Sublime syntax](https://www.sublimetext.com/docs/syntax.html) format, each
+a relative path inside the package (same rule as the entries, any
+extension): a `.sublime-syntax` file, or a folder whose `*.sublime-syntax`
+files load in file-name order. A plugin that ships grammars needs no entry.
+Tern highlights code, diffs and Markdown code blocks with them while the
+settings allow the plugin, and reloads them as they change. Plugins load in
+id order, each one's grammars in manifest order, and a later grammar wins a
+name or extension an earlier one or a built-in one has; the user's own
+syntaxes folder comes after every plugin. See
+[Custom Syntax Highlighting](../guides/syntaxes.md#shipping-syntaxes-in-a-plugin).
+
+| Manifest | Message |
+| --- | --- |
+| `syntaxes = ["../x.sublime-syntax"]` | `syntax "../x.sublime-syntax" must be a relative path inside the plugin` |
+| The file or folder does not exist | `missing syntax syntaxes/zed.sublime-syntax` |
+
+A grammar that does not load (invalid YAML, a regex that does not compile)
+is not a manifest error: it is skipped and named in Tern's log, and the
+plugin's other grammars still load.
 
 ### Localization
 

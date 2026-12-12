@@ -111,6 +111,9 @@ pub enum Source {
 	/// Icons loaded for browser blocks' tabs.
 	#[cfg(native)]
 	Icons,
+	/// The syntax grammars changed ([`crate::syntaxes`]).
+	#[cfg(native)]
+	Syntaxes,
 	/// Preferences jobs whose results are applied by the common tail.
 	#[cfg(desktop)]
 	Prefs,

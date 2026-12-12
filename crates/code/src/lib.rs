@@ -243,7 +243,7 @@ pub struct Facts {
 	/// Indentation.
 	pub indent:     Indent,
 	/// The grammar highlighting the text (`None`: plain text).
-	pub language:   Option<&'static str>,
+	pub language:   Option<String>,
 }
 
 /// How an inline view's caret leaves it ([`CodeHost::code_exit`]).
@@ -968,14 +968,14 @@ fn comments(grammar: &Grammar) -> (Option<&'static str>, Option<(&'static str, &
 	wasm,
 	expect(clippy::missing_const_for_fn, reason = "wasm32 has no grammars to look up")
 )]
-fn language_name(grammar: &Grammar) -> Option<&'static str> {
+fn language_name(grammar: &Grammar) -> Option<String> {
 	#[cfg(native)]
 	{
 		let lang = match grammar {
 			Grammar::Path(p) => stencil_highlight::language(p),
 			Grammar::Name(n) => stencil_highlight::lookup(n),
 		};
-		lang.map(|l| l.name())
+		lang.map(|l| l.name().to_owned())
 	}
 	#[cfg(wasm)]
 	{

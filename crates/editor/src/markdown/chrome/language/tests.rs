@@ -69,6 +69,33 @@ fn keys_move_without_wrapping_and_enter_chooses() {
 }
 
 #[test]
+fn add_a_language_shows_only_for_hosts_that_add_and_asks_the_host() {
+	let mut app = app(DOC);
+	let pos = code_pos(&mut app);
+	click_chip(&mut app, pos);
+	app.key(Key::End);
+	assert_eq!(
+		app.md().chrome.language.as_ref().expect("open").index,
+		LANGS.len() - 1,
+		"no row after the languages",
+	);
+	app.key(Key::Escape);
+
+	app.adds = true;
+	click_chip(&mut app, pos);
+	app.key(Key::End);
+	assert_eq!(
+		app.md().chrome.language.as_ref().expect("open").index,
+		LANGS.len(),
+		"\"Add a language…\" is the last row",
+	);
+	app.key(Key::Enter);
+	assert_eq!(app.added, 1, "choosing it asks the host");
+	assert!(app.md().chrome.language.is_none(), "and closes the menu");
+	assert_eq!(app.text(), DOC, "without editing the block");
+}
+
+#[test]
 fn escape_closes_without_editing() {
 	let mut app = app(DOC);
 	let pos = code_pos(&mut app);

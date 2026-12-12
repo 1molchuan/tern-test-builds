@@ -3,6 +3,10 @@
 //! one rewrites the block's info string (its first word; the rest of the
 //! info string stays).
 //!
+//! A host that can give the menu more languages
+//! ([`EditorHost::adds_languages`]) gets an "Add a language…" last row,
+//! which closes the menu and asks it ([`EditorHost::add_language`]).
+//!
 //! The menu is clipped glass placed inside the pane with its own scroller:
 //! ↑↓ move the highlight without wrapping, Home/End go to the ends, ⏎
 //! chooses, Esc (or input outside it and its chip's head, a scroll of the
@@ -65,6 +69,8 @@ pub(in crate::markdown) struct Menu {
 	layer: AttachedPopover,
 	/// The languages listed.
 	langs: Vec<String>,
+	/// "Add a language…" follows them.
+	add:   bool,
 	/// The highlighted row.
 	index: usize,
 	/// The position before the code block.
@@ -77,6 +83,7 @@ pub(super) fn press<A: EditorHost>(
 	ed: &mut MarkdownEditor,
 	ui: &mut Ui<A>,
 	target: NodeId,
+	adds: bool,
 ) -> bool {
 	if let Some(m) = &ed.chrome.language {
 		if inside(ui, target, m.pop) {
@@ -94,7 +101,7 @@ pub(super) fn press<A: EditorHost>(
 		return true;
 	}
 	let chip = ui.closest(target, ".code-head > span").unwrap_or(target);
-	open(ed, ui, pos, chip);
+	open(ed, ui, pos, chip, adds);
 	true
 }
 
@@ -127,14 +134,15 @@ pub(super) fn hover<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: 
 	}
 }
 
-/// Opens the menu of the code block at `pos` under `chip`. Input outside
-/// it and the block's head (whose press toggles it) closes it
-/// ([`Ui::light_dismiss`]).
+/// Opens the menu of the code block at `pos` under `chip`, ending with
+/// "Add a language…" when `add`. Input outside it and the block's head
+/// (whose press toggles it) closes it ([`Ui::light_dismiss`]).
 pub(in crate::markdown) fn open<A: EditorHost>(
 	ed: &mut MarkdownEditor,
 	ui: &mut Ui<A>,
 	pos: usize,
 	chip: NodeId,
+	add: bool,
 ) {
 	let Some(node) = ed.editor.state().doc.node_at(pos) else {
 		return;
@@ -155,7 +163,7 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 		.iter()
 		.position(|lang| lang.eq_ignore_ascii_case(&current))
 		.unwrap_or(0);
-	let rows = langs
+	let mut rows: Vec<ListboxRow> = langs
 		.iter()
 		.map(|lang| ListboxRow {
 			label: if lang.is_empty() {
@@ -167,10 +175,20 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 			..ListboxRow::default()
 		})
 		.collect();
+	let adder = langs.len();
+	if add {
+		rows.push(ListboxRow {
+			label: stencil_i18n::tr!("markdown_language.add_language").into_owned(),
+			..ListboxRow::default()
+		});
+	}
 	let list = Listbox::new(rows)
 		.class("mde-langs-list")
 		.row_class("mi")
-		.row_slot(move |ui, row, k| ui.toggle_class(row, "on", k == index))
+		.row_slot(move |ui, row, k| {
+			ui.toggle_class(row, "on", k == index);
+			ui.toggle_class(row, "mde-langs-add", k == adder);
+		})
 		.on_activate(move |app: &mut A, k, _activation| choose(app, id, *k))
 		.on_select(move |app: &mut A, k| {
 			let _ = with(app, id, |ed, _, _| {
@@ -190,7 +208,7 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 			let _ = with(app, id, |ed, ui, _| close(ed, ui));
 		})
 		.attach(ui, r.root);
-	ed.chrome.language = Some(Menu { pop: r.root, layer, langs, index, pos });
+	ed.chrome.language = Some(Menu { pop: r.root, layer, langs, add, index, pos });
 	ui.flush();
 	let under = ui.rect_now(chip);
 	put(ed, ui, r.root, under, Side::Below);
@@ -221,7 +239,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, list: ListboxHandle<A>, ev: &mut
 	}
 	let to = with(app, id, |ed, ui, _| {
 		let m = ed.chrome.language.as_ref()?;
-		let (i, last) = (m.index, m.langs.len().saturating_sub(1));
+		let (i, last) = (m.index, (m.langs.len() + usize::from(m.add)).saturating_sub(1));
 		match press.key {
 			Key::Up => Some(i.saturating_sub(1)),
 			Key::Down => Some((i + 1).min(last)),
@@ -243,19 +261,25 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, list: ListboxHandle<A>, ev: &mut
 	}
 }
 
-/// Sets the language of row `k` and closes the menu.
+/// Sets the language of row `k` and closes the menu; the row after the
+/// languages ("Add a language…") asks the host instead.
 fn choose<A: EditorHost>(app: &mut A, id: u64, k: usize) {
 	let mut out = Vec::new();
-	let _ = with(app, id, |ed, ui, doc| {
-		let Some(m) = &ed.chrome.language else {
-			return;
-		};
-		let (pos, lang) = (m.pos, m.langs.get(k).cloned().unwrap_or_default());
+	let adding = with(app, id, |ed, ui, doc| {
+		let m = ed.chrome.language.as_ref()?;
+		let (pos, lang, adding) = (m.pos, m.langs.get(k).cloned(), m.add && k == m.langs.len());
 		close(ed, ui);
-		run(ed, ui, doc, &mut out, move |cx: &mut Cx<'_>| set_language(cx, pos, &lang));
+		if let Some(lang) = lang {
+			run(ed, ui, doc, &mut out, move |cx: &mut Cx<'_>| set_language(cx, pos, &lang));
+		}
 		ed.focus(ui);
-	});
+		Some(adding)
+	})
+	.flatten();
 	report(app, id, out);
+	if adding == Some(true) {
+		app.add_language(id);
+	}
 }
 
 /// Sets the language (the info string's first word) of the code block at

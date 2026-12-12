@@ -1662,18 +1662,6 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		let _ = stencil_thread::Builder::new("font-families", stencil_thread::Qos::Interactive)
 			.spawn(stencil_ui::text::prefetch_families);
 	}
-	// Headless runs (shots, goldens) highlight with the built-in grammars
-	// only, whatever the machine has in its syntax folder.
-	#[cfg(native)]
-	if !headless {
-		crate::syntaxes::install();
-	}
-	// Grammar regexes compile off the UI thread while the window comes up,
-	// not on the first code block shown (omp's /copy picker).
-	#[cfg(native)]
-	if !headless {
-		stencil_highlight::warm();
-	}
 	// Before the first text layout, so the Font setting finds their families.
 	#[cfg(target_os = "ios")]
 	if !headless {
@@ -1688,6 +1676,18 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		Settings::load()
 	};
 	stencil_window::perf::launch_mark("settings");
+	// Headless runs (shots, goldens) highlight with the built-in grammars
+	// only, whatever the machine has in its syntax folder and plugins.
+	#[cfg(native)]
+	if !headless {
+		crate::syntaxes::install(&settings);
+	}
+	// Grammar regexes compile off the UI thread while the window comes up,
+	// not on the first code block shown (omp's /copy picker).
+	#[cfg(native)]
+	if !headless {
+		stencil_highlight::warm();
+	}
 	let (dir, asked) = launch
 		.named_dir()
 		.unwrap_or_else(|| launch_dir(headless, &settings));

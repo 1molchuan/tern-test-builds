@@ -1,13 +1,27 @@
 //! The syntect engine: grammars, scope-to-[`Token`] folding and the
 //! stateful [`HighlightStream`].
+//!
+//! The grammar set is live on native: [`user_syntaxes`] swaps in one rebuilt
+//! with other user grammars and bumps [`generation`]. What is made from a set
+//! holds it (an `Arc`): a [`Lang`], and every parser state ([`Parser`], inside
+//! a [`HighlightStream`], a tracker or a [`super::Checkpoint`]), which only
+//! ever lexes with the set it started on, since syntect states index their
+//! set's contexts. A set is freed once nothing holds it. The browser has one
+//! set, behind the same types.
 
-use std::{cell::RefCell, ops::Range, sync::LazyLock};
+use std::{
+	cell::RefCell,
+	ops::Range,
+	sync::{Arc, LazyLock},
+};
 #[cfg(native)]
 use std::{
-	path::{Path, PathBuf},
-	sync::OnceLock,
+	path::PathBuf,
+	sync::atomic::{AtomicU64, Ordering},
 };
 
+#[cfg(native)]
+use parking_lot::{Mutex, RwLock};
 use stencil_hash::HashMap;
 #[cfg(native)]
 use stencil_thread::Qos;
@@ -23,66 +37,254 @@ use super::{
 	token::{Spans, Token},
 };
 
-/// A resolved grammar.
-#[derive(Clone, Copy)]
-pub struct Lang(&'static SyntaxReference);
+/// A grammar set and the swap that made it current.
+pub struct Grammars {
+	/// The grammars.
+	set:        SyntaxSet,
+	/// The [`generation`] it was swapped in at (0: the set at launch).
+	#[cfg(native)]
+	generation: u64,
+}
+
+impl Grammars {
+	/// The [`generation`] it was swapped in at.
+	#[cfg(native)]
+	pub(super) const fn generation(&self) -> u64 {
+		self.generation
+	}
+}
+
+/// A resolved grammar: one grammar of one set. The same grammar of a set
+/// swapped in later is another `Lang` (they compare unequal).
+#[derive(Clone)]
+pub struct Lang {
+	/// The set it belongs to (kept alive by it).
+	set:   Arc<Grammars>,
+	/// Its index in the set's grammars.
+	index: usize,
+}
 
 impl Lang {
+	/// The grammar `syntax` of `set` (a reference into its grammars).
+	fn of(set: &Arc<Grammars>, syntax: &SyntaxReference) -> Self {
+		let syntaxes = set.set.syntaxes();
+		let index = (std::ptr::from_ref(syntax).addr() - syntaxes.as_ptr().addr())
+			/ size_of::<SyntaxReference>();
+		debug_assert!(std::ptr::eq(&syntaxes[index], syntax), "a grammar of the set");
+		Self { set: Arc::clone(set), index }
+	}
+
+	/// Its syntect grammar.
+	fn syntax(&self) -> &SyntaxReference {
+		&self.set.set.syntaxes()[self.index]
+	}
+
 	/// The grammar's name (`Rust`, `TypeScriptReact`, …).
-	pub fn name(self) -> &'static str {
-		&self.0.name
+	pub fn name(&self) -> &str {
+		&self.syntax().name
 	}
 
 	/// A fresh parser state for this grammar (the start of a text).
-	pub(super) fn fresh(self) -> (ParseState, ScopeStack) {
-		(ParseState::new(self.0), ScopeStack::new())
+	pub(super) fn fresh(&self) -> Parser {
+		Parser {
+			set:   Arc::clone(&self.set),
+			parse: ParseState::new(self.syntax()),
+			stack: ScopeStack::new(),
+		}
+	}
+
+	/// The [`generation`] of its set.
+	#[cfg(native)]
+	pub(super) fn generation(&self) -> u64 {
+		self.set.generation
 	}
 }
 
 impl std::fmt::Debug for Lang {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_tuple("Lang").field(&self.0.name).finish()
+		f.debug_tuple("Lang").field(&self.syntax().name).finish()
 	}
 }
 
 impl PartialEq for Lang {
 	fn eq(&self, other: &Self) -> bool {
-		std::ptr::eq(self.0, other.0)
+		Arc::ptr_eq(&self.set, &other.set) && self.index == other.index
 	}
 }
 
 impl Eq for Lang {}
 
-/// The folder of the user's own grammars ([`user_syntaxes`]).
-#[cfg(native)]
-static USER_DIR: OnceLock<PathBuf> = OnceLock::new();
+/// Parser state over a text: syntect's parse state and scope stack, and the
+/// set whose contexts the state indexes (the only set it lexes with).
+#[derive(Clone)]
+pub struct Parser {
+	/// The set it lexes with.
+	set:   Arc<Grammars>,
+	/// syntect's parser state.
+	parse: ParseState,
+	/// The scopes open at this point.
+	stack: ScopeStack,
+}
 
-/// Adds the `*.sublime-syntax` grammars in `dir` to the grammar set.
-///
-/// They cover the languages the built-in grammars do not know and win a
-/// lookup by name or extension they share with a built-in one (name a
-/// grammar `Rust` or list `rs` and it highlights Rust).
-///
-/// Must run before the first highlight (the set is built once, on first use,
-/// and reads the folder then): a later call, or a second one, is ignored with
-/// a warning. A missing folder adds nothing; a grammar that does not load is
-/// skipped with a warning, the rest still load. Grammars use syntect's
-/// [Sublime syntax](https://www.sublimetext.com/docs/syntax.html) format;
-/// their scopes fold into [`Token`]s as the built-in ones' do.
-#[cfg(native)]
-pub fn user_syntaxes(dir: PathBuf) {
-	if LazyLock::get(&SYNTAX_SET).is_some() {
-		tracing::warn!(dir = %dir.display(), "grammars already loaded: user grammars ignored");
-	} else if let Err(dir) = USER_DIR.set(dir) {
-		tracing::warn!(dir = %dir.display(), "user grammar folder already set: ignored");
+impl Parser {
+	/// Parses `line` (with its line break), advancing the state, and hands
+	/// `emit` each categorized run (see [`scan_line`]); whether it parsed.
+	pub(super) fn scan(
+		&mut self,
+		line: &str,
+		emit: Option<&mut dyn FnMut(Token, Range<usize>)>,
+	) -> bool {
+		scan_line(line, &self.set.set, &mut self.parse, &mut self.stack, emit)
+	}
+
+	/// Parses `line` (with its line break), advancing the state, and returns
+	/// its spans and whether it parsed.
+	fn highlight(&mut self, line: &str) -> (Spans, bool) {
+		let mut spans: Spans = Vec::new();
+		let parsed = self.scan(line, Some(&mut |token, range| push_merged(&mut spans, token, range)));
+		(spans, parsed)
+	}
+
+	/// The set it lexes with.
+	pub(super) const fn grammars(&self) -> &Arc<Grammars> {
+		&self.set
+	}
+
+	/// The scopes open at this point.
+	#[cfg(all(test, native))]
+	pub(super) const fn stack(&self) -> &ScopeStack {
+		&self.stack
 	}
 }
 
-/// The grammars: bat's set (`two-face`) plus the vendored `syntaxes/`,
-/// precompiled by `build.rs` (each grammar's contexts decompress on its
-/// first use), plus the user's ([`user_syntaxes`]).
+/// Equal states of the same set: lexing on from either gives the same spans.
+impl PartialEq for Parser {
+	fn eq(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.set, &other.set) && self.parse == other.parse && self.stack == other.stack
+	}
+}
+
+impl Eq for Parser {}
+
+/// Where the user grammars come from, and what the current set holds of
+/// them.
 #[cfg(native)]
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
+struct Sources {
+	/// The sources the first use loads (recorded until then).
+	pending: Vec<PathBuf>,
+	/// Once loaded: the grammar files the current set was built from, in
+	/// load order, each with a hash of its contents (`None`: unreadable).
+	loaded:  Option<Vec<(PathBuf, Option<u64>)>>,
+}
+
+/// The user grammar sources; locked through every load, so loads serialize.
+#[cfg(native)]
+static SOURCES: Mutex<Sources> = Mutex::new(Sources { pending: Vec::new(), loaded: None });
+
+/// Swaps [`user_syntaxes`] made.
+#[cfg(native)]
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The current grammars: built on first use from bat's set (`two-face`) plus
+/// the vendored `syntaxes/`, precompiled by `build.rs` (each grammar's
+/// contexts decompress on its first use), plus the user's
+/// ([`user_syntaxes`]); replaced by every swap.
+#[cfg(native)]
+static CURRENT: LazyLock<RwLock<Arc<Grammars>>> = LazyLock::new(|| {
+	let mut sources = SOURCES.lock();
+	let files = read_grammar_files(&std::mem::take(&mut sources.pending));
+	let set = build(&files);
+	sources.loaded = Some(fingerprint(&files));
+	RwLock::new(Arc::new(Grammars { set, generation: 0 }))
+});
+
+// Regexes in the dump are compiled lazily. Use the pack prevalidated by
+// two-face for fancy-regex: deserializing the Oniguruma dump would succeed
+// but unsupported patterns would panic when a line first reached them.
+#[cfg(wasm)]
+static CURRENT: LazyLock<Arc<Grammars>> =
+	LazyLock::new(|| Arc::new(Grammars { set: two_face::syntax::extra_newlines() }));
+
+/// The current grammars.
+pub fn current() -> Arc<Grammars> {
+	#[cfg(native)]
+	{
+		Arc::clone(&CURRENT.read())
+	}
+	#[cfg(wasm)]
+	{
+		Arc::clone(&CURRENT)
+	}
+}
+
+/// How many times [`user_syntaxes`] swapped the grammar set in (0 at
+/// launch). Any thread.
+#[cfg(native)]
+pub fn generation() -> u64 {
+	GENERATION.load(Ordering::Acquire)
+}
+
+/// Sets where the grammars beyond the built-in ones come from;
+/// whether that swapped a new grammar set in.
+///
+/// Sources are `.sublime-syntax` files and folders of them (a folder's
+/// `*.sublime-syntax` files load in file name order), lowest priority
+/// first: a later grammar wins a name or extension an earlier one or a
+/// built-in one has (name a grammar `Rust` or list `rs` and it highlights
+/// Rust).
+///
+/// Before the grammar set is first used it only records `sources` (the
+/// first use loads them) and returns `false`. After, it reads them and,
+/// when the grammars differ from the loaded ones (any file's contents, the
+/// files, their order), builds the built-in ones plus them, swaps the new
+/// set in, bumps [`generation`], warms the new set's common grammars on the
+/// user pool (as [`warm`] does) and returns `true`; the same grammars return
+/// `false` and rebuild nothing. Highlighting started before a swap goes on
+/// with the set it started on; [`super::refresh`] moves the live views to
+/// the new one.
+///
+/// Blocks for the read and build (about 0.1–0.5 s): never call it on a UI
+/// thread once highlighting started. Concurrent calls serialize. A missing
+/// source adds nothing; a grammar that does not load is skipped with a
+/// warning naming the file, the rest still load. Grammars use syntect's
+/// [Sublime syntax](https://www.sublimetext.com/docs/syntax.html) format;
+/// their scopes fold into [`Token`]s as the built-in ones' do.
+#[cfg(native)]
+pub fn user_syntaxes(sources: Vec<PathBuf>) -> bool {
+	let mut state = SOURCES.lock();
+	let Some(loaded) = &state.loaded else {
+		state.pending = sources;
+		return false;
+	};
+	let files = read_grammar_files(&sources);
+	let fingerprint = fingerprint(&files);
+	if *loaded == fingerprint {
+		return false;
+	}
+	let set = build(&files);
+	let (grammars, old) = {
+		let mut current = CURRENT.write();
+		let generation = current.generation + 1;
+		let grammars = Arc::new(Grammars { set, generation });
+		let old = std::mem::replace(&mut *current, Arc::clone(&grammars));
+		GENERATION.store(generation, Ordering::Release);
+		(grammars, old)
+	};
+	state.loaded = Some(fingerprint);
+	drop(state);
+	tracing::info!(generation = grammars.generation, "grammar set swapped in");
+	// Freed here when nothing else holds it, outside the locks.
+	drop(old);
+	warm_grammars(&grammars);
+	true
+}
+
+/// The built-in grammars plus those of `files`, in order: a later one wins a
+/// name or extension an earlier one or a built-in one has. A file that does
+/// not parse (a regex that does not compile included) is skipped with a
+/// warning.
+#[cfg(native)]
+fn build(files: &[(PathBuf, Option<String>)]) -> SyntaxSet {
 	let _span = tracing::debug_span!("load_syntaxes").entered();
 	let started = std::time::Instant::now();
 	let set: SyntaxSet = syntect::dumps::from_uncompressed_data(include_bytes!(concat!(
@@ -90,9 +292,26 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
 		"/syntaxes.packdump"
 	)))
 	.expect("the grammar dump build.rs wrote");
-	let set = match USER_DIR.get() {
-		Some(dir) => with_user_grammars(set, dir),
-		None => set,
+	let defs: Vec<SyntaxDefinition> = files
+		.iter()
+		.filter_map(|(path, src)| {
+			let src = src.as_deref()?;
+			let stem = path.file_stem().and_then(|s| s.to_str());
+			SyntaxDefinition::load_from_str(src, true, stem)
+				.inspect_err(|error| {
+					tracing::warn!(file = %path.display(), %error, "user grammar skipped");
+				})
+				.ok()
+		})
+		.collect();
+	let set = if defs.is_empty() {
+		set
+	} else {
+		let mut builder = set.into_builder();
+		for def in defs {
+			builder.add(def);
+		}
+		builder.build()
 	};
 	tracing::info!(
 		grammars = set.syntaxes().len(),
@@ -100,64 +319,51 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
 		"grammar set loaded"
 	);
 	set
-});
-
-/// `set` with the grammars of `dir` linked in after its own, so they win
-/// every lookup they share with one; `set` itself when `dir` has none.
-#[cfg(native)]
-fn with_user_grammars(set: SyntaxSet, dir: &Path) -> SyntaxSet {
-	let defs = read_user_grammars(dir);
-	if defs.is_empty() {
-		return set;
-	}
-	let mut builder = set.into_builder();
-	for def in defs {
-		builder.add(def);
-	}
-	builder.build()
 }
 
-/// The grammars in `dir`'s `*.sublime-syntax` files, in file name order. A
-/// file that does not read or parse (a regex that does not compile
-/// included) is skipped with a warning.
+/// The grammar files of `sources` in load order, with their contents
+/// (`None`: unreadable, with a warning): a file as is, a folder's
+/// `*.sublime-syntax` files in file name order. A missing source adds
+/// nothing.
 #[cfg(native)]
-fn read_user_grammars(dir: &Path) -> Vec<SyntaxDefinition> {
-	let Ok(entries) = std::fs::read_dir(dir) else {
-		return Vec::new();
-	};
-	let mut files: Vec<PathBuf> = entries
-		.flatten()
-		.map(|entry| entry.path())
-		.filter(|path| path.extension().is_some_and(|ext| ext == "sublime-syntax"))
-		.collect();
-	files.sort();
+fn read_grammar_files(sources: &[PathBuf]) -> Vec<(PathBuf, Option<String>)> {
+	let mut files = Vec::new();
+	for source in sources {
+		match std::fs::read_dir(source) {
+			Ok(entries) => {
+				let mut found: Vec<PathBuf> = entries
+					.flatten()
+					.map(|entry| entry.path())
+					.filter(|path| path.extension().is_some_and(|ext| ext == "sublime-syntax"))
+					.collect();
+				found.sort();
+				files.extend(found);
+			},
+			Err(_) if source.is_file() => files.push(source.clone()),
+			Err(_) => {},
+		}
+	}
 	files
 		.into_iter()
-		.filter_map(|path| {
-			let loaded = std::fs::read_to_string(&path)
-				.map_err(|e| e.to_string())
-				.and_then(|src| {
-					let stem = path.file_stem().and_then(|s| s.to_str());
-					SyntaxDefinition::load_from_str(&src, true, stem).map_err(|e| e.to_string())
-				});
-			loaded
-				.inspect_err(|error| {
-					tracing::warn!(file = %path.display(), %error, "user grammar skipped");
-				})
-				.ok()
+		.filter_map(|path| match std::fs::read_to_string(&path) {
+			Ok(src) => Some((path, Some(src))),
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+			Err(error) => {
+				tracing::warn!(file = %path.display(), %error, "user grammar unreadable");
+				Some((path, None))
+			},
 		})
 		.collect()
 }
 
-// Regexes in the dump are compiled lazily. Use the pack prevalidated by
-// two-face for fancy-regex: deserializing the Oniguruma dump would succeed
-// but unsupported patterns would panic when a line first reached them.
-#[cfg(wasm)]
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
-
-/// The grammars.
-pub fn syntax_set() -> &'static SyntaxSet {
-	&SYNTAX_SET
+/// What tells `files` apart from other grammar files: their paths, order
+/// and contents.
+#[cfg(native)]
+fn fingerprint(files: &[(PathBuf, Option<String>)]) -> Vec<(PathBuf, Option<u64>)> {
+	files
+		.iter()
+		.map(|(path, src)| (path.clone(), src.as_deref().map(stencil_hash::hash)))
+		.collect()
 }
 
 /// Language aliases: (names and extensions, syntax name), checked before the
@@ -273,9 +479,14 @@ fn find_syntax<'a>(ss: &'a SyntaxSet, lang: &str) -> Option<&'a SyntaxReference>
 }
 
 /// The grammar of a language name, token or extension (`rust`, `tsx`,
-/// `Makefile`).
+/// `Makefile`), in the current set.
 pub fn lookup(lang: &str) -> Option<Lang> {
-	find_syntax(syntax_set(), lang).map(Lang)
+	lookup_in(&current(), lang)
+}
+
+/// [`lookup`] in `set`.
+pub fn lookup_in(set: &Arc<Grammars>, lang: &str) -> Option<Lang> {
+	find_syntax(&set.set, lang).map(|syntax| Lang::of(set, syntax))
 }
 
 /// The grammar for a file path.
@@ -287,8 +498,13 @@ pub fn lookup(lang: &str) -> Option<Lang> {
 /// grammar lists it (`requirements.txt`, `nginx.conf`, `go.mod`), then the
 /// longest compound extension a grammar lists (`blade.php` before `php` in
 /// `view.blade.php`), else the extension (for a dotfile, its name after the
-/// dot).
+/// dot). Resolved in the current set.
 pub fn language(path: &str) -> Option<Lang> {
+	language_in(&current(), path)
+}
+
+/// [`language`] in `set`.
+pub fn language_in(set: &Arc<Grammars>, path: &str) -> Option<Lang> {
 	let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
 	let lower = base.to_ascii_lowercase();
 	let ext = lower.rsplit_once('.').map(|(_, ext)| ext);
@@ -304,18 +520,17 @@ pub fn language(path: &str) -> Option<Lang> {
 		_ => None,
 	};
 	if let Some(lang) = special {
-		return lookup(lang);
+		return lookup_in(set, lang);
 	}
-	let ss = syntax_set();
 	let compound = base
 		.match_indices('.')
 		.map(|(at, _)| &base[at + 1..])
 		.filter(|suffix| suffix.contains('.'));
 	std::iter::once(base)
 		.chain(compound)
-		.find_map(|name| ss.find_syntax_by_extension(name))
-		.map(Lang)
-		.or_else(|| ext.and_then(lookup))
+		.find_map(|name| set.set.find_syntax_by_extension(name))
+		.map(|syntax| Lang::of(set, syntax))
+		.or_else(|| ext.and_then(|ext| lookup_in(set, ext)))
 }
 
 /// Scopes each category starts with, checked in order: the first category
@@ -460,16 +675,23 @@ fn stack_token(stack: &ScopeStack) -> Option<Token> {
 /// a text in chunks of whole lines gives the same spans as highlighting it in
 /// one push. Only the final chunk may lack a trailing newline. Without a
 /// grammar every line comes back plain. A clone goes on from the same state.
+/// It lexes with the grammar set of its [`Lang`] to the end, even when a
+/// newer set was swapped in since ([`user_syntaxes`]).
 #[derive(Clone)]
 pub struct HighlightStream {
-	/// Parser and scope state; `None` passes through.
-	state: Option<(ParseState, ScopeStack)>,
+	/// Parser state; `None` passes through.
+	state: Option<Parser>,
 }
 
 impl HighlightStream {
 	/// A stream of `lang` source (plain without one).
 	pub fn new(lang: Option<Lang>) -> Self {
-		Self { state: lang.map(Lang::fresh) }
+		Self { state: lang.as_ref().map(Lang::fresh) }
+	}
+
+	/// The set it lexes with (`None`: plain).
+	pub(super) fn grammars(&self) -> Option<&Arc<Grammars>> {
+		self.state.as_ref().map(Parser::grammars)
 	}
 
 	/// Whether a grammar highlights this stream.
@@ -487,21 +709,20 @@ impl HighlightStream {
 		self
 			.state
 			.as_mut()
-			.is_some_and(|(parse, stack)| scan_line(line, syntax_set(), parse, stack, emit))
+			.is_some_and(|parser| parser.scan(line, emit))
 	}
 
 	/// Highlights the next chunk: the spans of each of its lines (ranges
 	/// within the line, excluding its line break).
 	pub fn push(&mut self, chunk: &str) -> Vec<Spans> {
 		let lines = LinesWithEndings::from(chunk);
-		let Some((parse, stack)) = &mut self.state else {
+		let Some(parser) = &mut self.state else {
 			return lines.map(|_| Vec::new()).collect();
 		};
-		let ss = syntax_set();
 		let mut failed = 0_usize;
 		let out: Vec<Spans> = lines
 			.map(|line| {
-				let (spans, parsed) = highlight_line(line, ss, parse, stack);
+				let (spans, parsed) = parser.highlight(line);
 				failed += usize::from(!parsed);
 				spans
 			})
@@ -513,30 +734,12 @@ impl HighlightStream {
 	}
 }
 
-/// Parses `line` (with its line break), advancing `parse` and `stack`, and
-/// returns its spans and whether it parsed.
-fn highlight_line(
-	line: &str,
-	ss: &SyntaxSet,
-	parse: &mut ParseState,
-	stack: &mut ScopeStack,
-) -> (Spans, bool) {
-	let mut spans: Spans = Vec::new();
-	let parsed = scan_line(
-		line,
-		ss,
-		parse,
-		stack,
-		Some(&mut |token, range| push_merged(&mut spans, token, range)),
-	);
-	(spans, parsed)
-}
-
-/// Parses `line` (with its line break), advancing `parse` and `stack`, and
-/// hands `emit` each categorized run in order (within the line's body,
-/// unmerged); without `emit` it only advances the state. A parse error
-/// leaves the line plain and returns `false`.
-pub fn scan_line(
+/// Parses `line` (with its line break) with `ss`, the set `parse` started
+/// on, advancing `parse` and `stack`, and hands `emit` each categorized run
+/// in order (within the line's body, unmerged); without `emit` it only
+/// advances the state. A parse error leaves the line plain and returns
+/// `false`.
+fn scan_line(
 	line: &str,
 	ss: &SyntaxSet,
 	parse: &mut ParseState,
@@ -628,8 +831,8 @@ function f(this: void, x?: number, cb: (e: Error) => void = () => {}): asserts x
 }
 
 /// Representative sources [`warm`] parses: entering the common contexts of
-/// the big grammars compiles their regexes, which then live in the shared
-/// syntax set for every later parse on any thread.
+/// the big grammars compiles their regexes, which then live in their grammar
+/// set for every later parse on any thread.
 #[cfg(native)]
 const WARM_SNIPPETS: &[(&str, &str)] = &[
 	("ts", warm_typescript!()),
@@ -715,31 +918,39 @@ const x = 1;
 /// languages.
 ///
 /// Jobs run in the user pool (one per warm snippet); this returns at once.
-/// The first highlight waits on the grammars this builds.
+/// The first highlight waits on the grammars this builds. Each set
+/// [`user_syntaxes`] swaps in is warmed the same way.
 #[cfg(native)]
 pub fn warm() {
-	let pool = stencil_thread::pool(Qos::User);
-	pool.spawn(move || {
+	stencil_thread::pool(Qos::User).spawn(|| {
 		let _span = tracing::debug_span!("warm_highlighter").entered();
-		let ss = syntax_set();
 		LazyLock::force(&SCOPE_MATCHERS);
-		for &(lang, code) in WARM_SNIPPETS {
-			pool.spawn(move || {
-				let _span = tracing::debug_span!("warm_grammar", lang).entered();
-				let Some(syntax) = find_syntax(ss, lang) else {
-					tracing::debug!(lang, "no grammar to warm");
-					return;
-				};
-				let mut parse = ParseState::new(syntax);
-				for line in LinesWithEndings::from(code) {
-					if let Err(e) = parse.parse_line(line, ss) {
-						tracing::debug!(lang, error = %e, "warm snippet failed to parse");
-						break;
-					}
-				}
-			});
-		}
+		warm_grammars(&current());
 	});
+}
+
+/// Parses each warm snippet with `grammars`, one user pool job each.
+#[cfg(native)]
+fn warm_grammars(grammars: &Arc<Grammars>) {
+	let pool = stencil_thread::pool(Qos::User);
+	for &(lang, code) in WARM_SNIPPETS {
+		let grammars = Arc::clone(grammars);
+		pool.spawn(move || {
+			let _span = tracing::debug_span!("warm_grammar", lang).entered();
+			let ss = &grammars.set;
+			let Some(syntax) = find_syntax(ss, lang) else {
+				tracing::debug!(lang, "no grammar to warm");
+				return;
+			};
+			let mut parse = ParseState::new(syntax);
+			for line in LinesWithEndings::from(code) {
+				if let Err(e) = parse.parse_line(line, ss) {
+					tracing::debug!(lang, error = %e, "warm snippet failed to parse");
+					break;
+				}
+			}
+		});
+	}
 }
 
 #[cfg(all(test, native))]
@@ -773,7 +984,7 @@ mod tests {
 	fn stream_chunks_match_whole_text() {
 		let code = "def f():\n\tx = \"\"\"doc\n\tstring\"\"\"\n\treturn x\n";
 		let python = lookup("python");
-		let whole = HighlightStream::new(python).push(code);
+		let whole = HighlightStream::new(python.clone()).push(code);
 		let mut stream = HighlightStream::new(python);
 		let chunked: Vec<Spans> = ["def f():\n", "\tx = \"\"\"doc\n\tstring\"\"\"\n", "\treturn x\n"]
 			.into_iter()
@@ -812,7 +1023,8 @@ mod tests {
 	/// any error.
 	#[test]
 	fn every_alias_resolves_to_its_target() {
-		let ss = syntax_set();
+		let set = current();
+		let ss = &set.set;
 		let wrong: Vec<_> = LANG_ALIASES
 			.iter()
 			.flat_map(|(aliases, target)| aliases.iter().map(move |alias| (*alias, *target)))
@@ -820,7 +1032,7 @@ mod tests {
 				let want = ss
 					.find_syntax_by_name(target)
 					.or_else(|| ss.find_syntax_by_token(target))
-					.map(Lang);
+					.map(|syntax| Lang::of(&set, syntax));
 				let found = lookup(alias);
 				(want.is_none() || found != want).then_some((alias, target, found))
 			})
@@ -852,9 +1064,9 @@ mod tests {
 			("blade", "@if($a) {{ $b }} @endif\n@php $c = 1; @endphp\n{{-- note --}}\n"),
 		] {
 			let lang_ref = lookup(lang).unwrap_or_else(|| panic!("{lang}"));
-			let (mut parse, _) = lang_ref.fresh();
+			let Parser { set, mut parse, .. } = lang_ref.fresh();
 			for line in LinesWithEndings::from(code) {
-				assert!(parse.parse_line(line, syntax_set()).is_ok(), "{lang}: {line:?}");
+				assert!(parse.parse_line(line, &set.set).is_ok(), "{lang}: {line:?}");
 			}
 		}
 	}
@@ -928,14 +1140,7 @@ mod tests {
 			 main:\n    - match: 'x'\n      push: nowhere\n",
 		);
 		write("notes.txt", "not a grammar");
-		let set = with_user_grammars(
-			syntect::dumps::from_uncompressed_data(include_bytes!(concat!(
-				env!("OUT_DIR"),
-				"/syntaxes.packdump"
-			)))
-			.expect("the dump"),
-			dir.path(),
-		);
+		let set = build(&read_grammar_files(&[dir.path().to_path_buf()]));
 		let find = |token: &str| set.find_syntax_by_token(token).map(|s| s.name.as_str());
 		assert_eq!(find("zed"), Some("Zed"));
 		assert_eq!(find("ini"), Some("INI"));
@@ -960,7 +1165,111 @@ mod tests {
 
 	#[test]
 	fn missing_user_folder_adds_nothing() {
-		assert!(read_user_grammars(Path::new("/nonexistent/stencil/syntaxes")).is_empty());
+		assert!(read_grammar_files(&[PathBuf::from("/nonexistent/stencil/syntaxes")]).is_empty());
+	}
+
+	/// A grammar `name` for files `*.ext` scoping the word `widget` as
+	/// `scope`.
+	fn widget_grammar(name: &str, ext: &str, scope: &str) -> String {
+		format!(
+			"%YAML 1.2\n---\nname: {name}\nfile_extensions: [{ext}]\nscope: \
+			 source.{ext}\ncontexts:\n  main:\n    - match: '\\bwidget\\b'\n      scope: {scope}\n"
+		)
+	}
+
+	/// Sources are files and folders, later ones winning: a file listed
+	/// after a folder overrides the folder's grammar of the same extension.
+	#[test]
+	fn later_sources_win() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let folder = dir.path().join("grammars");
+		std::fs::create_dir(&folder).expect("a folder");
+		std::fs::write(folder.join("a.sublime-syntax"), widget_grammar("A", "wid", "comment.a"))
+			.expect("a grammar");
+		let file = dir.path().join("b.sublime-syntax");
+		std::fs::write(&file, widget_grammar("B", "wid", "keyword.b")).expect("a grammar");
+		let missing = dir.path().join("missing");
+		let set = build(&read_grammar_files(&[folder.clone(), file.clone(), missing.clone()]));
+		assert_eq!(set.find_syntax_by_token("wid").map(|s| s.name.as_str()), Some("B"));
+		let set = build(&read_grammar_files(&[file, folder, missing]));
+		assert_eq!(set.find_syntax_by_token("wid").map(|s| s.name.as_str()), Some("A"));
+	}
+
+	/// After the set was first used, a swap brings in a grammar added since:
+	/// it resolves by name and by path, from a new generation.
+	#[test]
+	fn a_swap_resolves_a_grammar_added_after_first_use() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		assert!(!user_syntaxes(vec![dir.path().to_path_buf()]), "recorded before first use");
+		let rust = lookup("rust").expect("rust");
+		assert_eq!(lookup("zedswap"), None);
+		assert_eq!(generation(), 0);
+		std::fs::write(
+			dir.path().join("zed.sublime-syntax"),
+			widget_grammar("ZedSwap", "zedswap", "keyword.control.zed"),
+		)
+		.expect("a grammar");
+		assert!(user_syntaxes(vec![dir.path().to_path_buf()]));
+		assert_eq!(generation(), 1);
+		let lang = lookup("zedswap").expect("the added grammar");
+		assert_eq!(lang.name(), "ZedSwap");
+		assert_eq!(lang.generation(), 1);
+		assert_eq!(language("src/a.zedswap"), Some(lang));
+		// The same grammar of the old set and of the new one differ.
+		assert_ne!(lookup("rust"), Some(rust));
+	}
+
+	/// Unchanged grammars rebuild nothing; a changed file, a removed one or
+	/// another order swap.
+	#[test]
+	fn unchanged_sources_keep_the_set() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let a = dir.path().join("a.sublime-syntax");
+		let b = dir.path().join("b.sublime-syntax");
+		std::fs::write(&a, widget_grammar("KeepA", "keepa", "keyword.a")).expect("a grammar");
+		std::fs::write(&b, widget_grammar("KeepB", "keepb", "keyword.b")).expect("a grammar");
+		assert!(lookup("rust").is_some());
+		assert!(user_syntaxes(vec![dir.path().to_path_buf()]));
+		let rust = lookup("rust").expect("rust");
+		assert!(!user_syntaxes(vec![dir.path().to_path_buf()]));
+		assert!(!user_syntaxes(vec![a.clone(), b.clone()]), "the same files in the same order");
+		assert_eq!(generation(), 1);
+		assert_eq!(lookup("rust"), Some(rust), "the set stayed");
+		assert!(user_syntaxes(vec![b.clone(), a.clone()]), "another order");
+		std::fs::write(&a, widget_grammar("KeepA", "keepa", "comment.a")).expect("a grammar");
+		assert!(user_syntaxes(vec![b.clone(), a.clone()]), "changed contents");
+		std::fs::remove_file(&a).expect("removed");
+		assert!(user_syntaxes(vec![b, a]), "a removed file");
+		assert_eq!(generation(), 4);
+		assert_eq!(lookup("keepa"), None);
+	}
+
+	/// A stream started before a swap lexes on with its own set: the same
+	/// spans as a stream that never saw a swap, though the grammar changed.
+	#[test]
+	fn a_stream_keeps_its_set_across_a_swap() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let file = dir.path().join("zed.sublime-syntax");
+		std::fs::write(&file, widget_grammar("ZedKeep", "zedkeep", "keyword.control.zed"))
+			.expect("a grammar");
+		assert!(!user_syntaxes(vec![file.clone()]));
+		let lang = lookup("zedkeep").expect("the grammar");
+		let mut before = HighlightStream::new(Some(lang.clone()));
+		let mut rust = HighlightStream::new(lookup("rust"));
+		assert_eq!(before.push("widget\n"), [vec![(Token::Keyword, 0..6)]]);
+		let mut want = rust.clone();
+		let want = want.push("let s = \"x\";\n");
+		std::fs::write(&file, widget_grammar("ZedKeep", "zedkeep", "comment.line.zed"))
+			.expect("a grammar");
+		assert!(user_syntaxes(vec![file]));
+		assert_eq!(before.push("a widget\n"), [vec![(Token::Keyword, 2..8)]]);
+		assert_eq!(rust.push("let s = \"x\";\n"), want);
+		let after = lookup("zedkeep").expect("the grammar");
+		assert_ne!(after, lang, "a grammar of the new set");
+		assert_eq!(HighlightStream::new(Some(after)).push("widget\n"), [vec![(
+			Token::Comment,
+			0..6
+		)]]);
 	}
 
 	#[test]
@@ -1009,41 +1318,41 @@ mod tests {
 
 	#[test]
 	fn language_by_path() {
-		let name = |path: &str| language(path).map(Lang::name);
-		assert_eq!(name("src/main.rs"), Some("Rust"));
-		assert_eq!(name("a/b.ts"), Some("TypeScript"));
-		assert_eq!(name("App.TSX"), Some("TypeScriptReact"));
-		assert_eq!(name("x.mjs"), Some("JavaScript (Babel)"));
-		assert_eq!(name("sub/Makefile"), Some("Makefile"));
-		assert_eq!(name("page.astro"), Some("Astro"));
+		let name = |path: &str| language(path).map(|lang| lang.name().to_owned());
+		assert_eq!(name("src/main.rs").as_deref(), Some("Rust"));
+		assert_eq!(name("a/b.ts").as_deref(), Some("TypeScript"));
+		assert_eq!(name("App.TSX").as_deref(), Some("TypeScriptReact"));
+		assert_eq!(name("x.mjs").as_deref(), Some("JavaScript (Babel)"));
+		assert_eq!(name("sub/Makefile").as_deref(), Some("Makefile"));
+		assert_eq!(name("page.astro").as_deref(), Some("Astro"));
 		// A compound extension a grammar lists beats the last one.
-		assert_eq!(name("resources/views/x.blade.php"), Some("Blade"));
-		assert_eq!(name("x.php"), Some("PHP"));
-		assert_eq!(name("flake.nix"), Some("Nix"));
-		assert_eq!(name("shaders/blur.wgsl"), Some("WGSL"));
-		assert_eq!(name("Common.hlsli"), Some("HLSL"));
-		assert_eq!(name("post.fx"), Some("HLSL"));
-		assert_eq!(name("Shaders.metal"), Some("Metal"));
-		assert_eq!(name("kernels/scan.cu"), Some("CUDA"));
-		assert_eq!(name("include/reduce.CUH"), Some("CUDA"));
-		assert_eq!(name("build/scale.ptx"), Some("PTX"));
-		assert_eq!(name("plugins/init.luau"), Some("Lua"));
-		assert_eq!(name("src/app.gleam"), Some("Gleam"));
-		assert_eq!(name("opt/a.ll"), Some("LLVM IR"));
-		assert_eq!(name("arch/arm64/kernel/head.S"), Some("ARM64 Assembly"));
-		assert_eq!(name("runtime/asm_amd64.s"), Some("x86 Assembly"));
-		assert_eq!(name("start.s"), Some(assembly(Isa::HOST)));
-		assert_eq!(name("win/arm64/thunk.asm"), Some("ARM64 Assembly"));
-		assert_eq!(name("boot.asm"), Some("x86 Assembly"));
-		assert_eq!(name("src/main.zig"), Some("Zig"));
-		assert_eq!(name("App.vue"), Some("Vue Component"));
+		assert_eq!(name("resources/views/x.blade.php").as_deref(), Some("Blade"));
+		assert_eq!(name("x.php").as_deref(), Some("PHP"));
+		assert_eq!(name("flake.nix").as_deref(), Some("Nix"));
+		assert_eq!(name("shaders/blur.wgsl").as_deref(), Some("WGSL"));
+		assert_eq!(name("Common.hlsli").as_deref(), Some("HLSL"));
+		assert_eq!(name("post.fx").as_deref(), Some("HLSL"));
+		assert_eq!(name("Shaders.metal").as_deref(), Some("Metal"));
+		assert_eq!(name("kernels/scan.cu").as_deref(), Some("CUDA"));
+		assert_eq!(name("include/reduce.CUH").as_deref(), Some("CUDA"));
+		assert_eq!(name("build/scale.ptx").as_deref(), Some("PTX"));
+		assert_eq!(name("plugins/init.luau").as_deref(), Some("Lua"));
+		assert_eq!(name("src/app.gleam").as_deref(), Some("Gleam"));
+		assert_eq!(name("opt/a.ll").as_deref(), Some("LLVM IR"));
+		assert_eq!(name("arch/arm64/kernel/head.S").as_deref(), Some("ARM64 Assembly"));
+		assert_eq!(name("runtime/asm_amd64.s").as_deref(), Some("x86 Assembly"));
+		assert_eq!(name("start.s").as_deref(), Some(assembly(Isa::HOST)));
+		assert_eq!(name("win/arm64/thunk.asm").as_deref(), Some("ARM64 Assembly"));
+		assert_eq!(name("boot.asm").as_deref(), Some("x86 Assembly"));
+		assert_eq!(name("src/main.zig").as_deref(), Some("Zig"));
+		assert_eq!(name("App.vue").as_deref(), Some("Vue Component"));
 		// An alias beats a grammar claiming the extension (GLSL's `.fs`).
-		assert_eq!(name("Program.fs"), Some("F#"));
+		assert_eq!(name("Program.fs").as_deref(), Some("F#"));
 		// A whole file name a grammar lists beats its extension.
-		assert_eq!(name("app/requirements.txt"), Some("Requirements.txt"));
-		assert_eq!(name("notes.txt"), Some("Plain Text"));
-		assert_eq!(name("README"), None);
-		assert_eq!(name("data.unknownext"), None);
+		assert_eq!(name("app/requirements.txt").as_deref(), Some("Requirements.txt"));
+		assert_eq!(name("notes.txt").as_deref(), Some("Plain Text"));
+		assert_eq!(name("README").as_deref(), None);
+		assert_eq!(name("data.unknownext").as_deref(), None);
 	}
 
 	#[test]
@@ -1583,11 +1892,9 @@ mod tests {
 	/// The scopes over the first byte of `needle` on line `line` of `code`
 	/// parsed as `lang`, outermost first.
 	fn scopes_at(lang: &str, code: &str, line: usize, needle: &str) -> Vec<String> {
-		let (mut parse, mut stack) = lookup(lang).expect("a grammar").fresh();
+		let Parser { set, mut parse, mut stack } = lookup(lang).expect("a grammar").fresh();
 		for (n, text) in LinesWithEndings::from(code).enumerate() {
-			let ops = parse
-				.parse_line(text, syntax_set())
-				.expect("the line parses");
+			let ops = parse.parse_line(text, &set.set).expect("the line parses");
 			let at = if n == line {
 				text
 					.find(needle)

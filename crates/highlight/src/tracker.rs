@@ -45,6 +45,11 @@
 //! - **Captures.** Every tracker is registered on the thread that started it,
 //!   so [`settle`] can block until each one's viewport lines are exact
 //!   (offscreen captures, which then tick the views to pull them).
+//! - **Grammar sets.** Every state holds the grammar set it started on and
+//!   lexes with it alone. [`refresh`] re-resolves the trackers whose grammar
+//!   resolved against an older set as [`Tracker::set_grammar`] does (spans stay
+//!   until their replacements arrive); the UI half drops its start states at
+//!   the next [`Tracker::sync`].
 
 use std::{
 	cell::RefCell,
@@ -59,20 +64,20 @@ use std::{
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use stencil_thread::{Builder, Qos};
-use syntect::parsing::{ParseState, ScopeStack};
 
 use super::{
 	Grammar, Lang,
-	syntax::{push_merged, scan_line, syntax_set},
+	syntax::{self, Parser, generation, push_merged},
 	token::{Exact, Lines, Run, Token},
 };
 
 /// Parser state at the start of a line.
 #[derive(Clone, PartialEq, Eq)]
-struct State(ParseState, ScopeStack);
+struct State(Parser);
 
 #[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
-// SAFETY: `ParseState` is `!Send`/`!Sync` only through the Oniguruma
+// SAFETY: a `Parser` is `!Send`/`!Sync` only through its syntect
+// `ParseState`, and that only through the Oniguruma
 // `Region` of a backreferencing context's captures: a plain heap block the
 // value owns exclusively (cloning copies it, dropping frees it), with no
 // thread affinity and no interior mutability. Moving a state to another
@@ -84,30 +89,37 @@ unsafe impl Sync for State {}
 
 impl State {
 	/// The state at the start of a `lang` text.
-	fn fresh(lang: Lang) -> Self {
-		let (parse, stack) = lang.fresh();
-		Self(parse, stack)
+	fn fresh(lang: &Lang) -> Self {
+		Self(lang.fresh())
 	}
 }
 
-/// One span: a token over a byte range of its line.
 /// A grammar's resolution on the worker.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Resolved {
 	/// Not resolved yet.
 	Pending,
-	/// No grammar: the text stays plain.
-	Plain,
+	/// No grammar in the set of this [`generation`]: the text stays plain.
+	Plain(u64),
 	/// This grammar.
 	Lang(Lang),
 }
 
 impl Resolved {
 	/// The grammar, if resolved to one.
-	const fn lang(self) -> Option<Lang> {
+	fn lang(&self) -> Option<Lang> {
 		match self {
-			Self::Lang(lang) => Some(lang),
-			Self::Pending | Self::Plain => None,
+			Self::Lang(lang) => Some(lang.clone()),
+			Self::Pending | Self::Plain(_) => None,
+		}
+	}
+
+	/// The [`generation`] of the set it resolved against (`None`: pending).
+	fn generation(&self) -> Option<u64> {
+		match self {
+			Self::Pending => None,
+			Self::Plain(generation) => Some(*generation),
+			Self::Lang(lang) => Some(lang.generation()),
 		}
 	}
 }
@@ -165,6 +177,8 @@ pub struct Tracker {
 	len:         usize,
 	/// The resolved grammar, once the worker resolved it.
 	lang:        Option<Lang>,
+	/// [`Inner::grammars`] when `lang` and `starts` were last reset.
+	grammars:    u64,
 	/// The published batches last pulled (buffers reused).
 	spare:       Out,
 	/// Line buffer for [`Self::lex_now`].
@@ -235,7 +249,7 @@ struct Inner {
 	grammar:  Grammar,
 	/// Its resolution.
 	lang:     Resolved,
-	/// Bumped by [`Tracker::set_grammar`].
+	/// Bumped by [`Tracker::set_grammar`] and [`refresh`].
 	grammars: u64,
 	/// The current text.
 	text:     Arc<dyn Lines>,
@@ -305,7 +319,7 @@ impl Inner {
 		}
 		match self.lang {
 			Resolved::Pending => false,
-			Resolved::Plain => true,
+			Resolved::Plain(_) => true,
 			Resolved::Lang(_) => {
 				!self.serving
 					&& self.exact.is_none()
@@ -373,7 +387,7 @@ impl Inner {
 	/// the frontier's when it is closer, else the nearest exact checkpoint's,
 	/// else a fresh one at line 0. A checkpoint at `known` itself may be
 	/// stale (a deletion shifts the state after it there), so it is skipped.
-	fn start_for(&self, line: usize, lang: Lang) -> (usize, State) {
+	fn start_for(&self, line: usize, lang: &Lang) -> (usize, State) {
 		let known = self.known;
 		let ck = self
 			.ckpts
@@ -387,6 +401,24 @@ impl Inner {
 			(_, Some((at, state))) => (*at, (**state).clone()),
 			_ => (0, State::fresh(lang)),
 		}
+	}
+
+	/// Resolves the grammar again and forgets everything lexed: the worker
+	/// lexes from the top; published spans stay with the UI until their
+	/// replacements arrive.
+	fn regrammar(&mut self) {
+		self.grammars += 1;
+		self.lang = Resolved::Pending;
+		self.edits += 1;
+		self.known = 0;
+		self.front = None;
+		self.reach = 0;
+		self.ckpts.clear();
+		self.dirty.clear();
+		self.exact = None;
+		self.spec = None;
+		self.out.clear();
+		self.pre = None;
 	}
 
 	/// Maps the bookkeeping through an edit: lines `at..at + removed`
@@ -515,6 +547,28 @@ pub fn settle() -> bool {
 	pending
 }
 
+/// Re-resolves the grammar of every live tracker started on this thread
+/// whose grammar resolved against a set older than the current one (see
+/// [`super::refresh`]); pending ones resolve against the current set anyway.
+pub fn refresh() {
+	let now = generation();
+	let trackers: Vec<Arc<Shared>> = TRACKERS.with_borrow_mut(|trackers| {
+		trackers.retain(|t| t.strong_count() > 0);
+		trackers.iter().filter_map(Weak::upgrade).collect()
+	});
+	for shared in trackers {
+		{
+			let mut g = shared.inner.lock();
+			if g.lang.generation().is_none_or(|at| at == now) {
+				continue;
+			}
+			g.regrammar();
+		}
+		shared.pre_epoch.fetch_add(1, Ordering::AcqRel);
+		shared.poke();
+	}
+}
+
 impl Tracker {
 	/// Starts highlighting `text` with `grammar` (resolved on the worker;
 	/// without one nothing gets spans). `wake` runs after each published
@@ -580,6 +634,7 @@ impl Tracker {
 			starts: Ring::default(),
 			len,
 			lang: None,
+			grammars: 0,
 			spare: Out::default(),
 			buf: String::new(),
 			cols: None,
@@ -718,12 +773,19 @@ impl Tracker {
 		if self.paused {
 			return None;
 		}
-		{
+		let (grammars, lang) = {
 			let mut g = self.shared.inner.lock();
 			std::mem::swap(&mut g.out, &mut self.spare);
-			if g.lang != Resolved::Pending {
-				self.lang = g.lang.lang();
-			}
+			(g.grammars, (g.lang != Resolved::Pending).then(|| g.lang.lang()))
+		};
+		if grammars != self.grammars {
+			// Regrammared by `refresh`: the start states are of the old
+			// grammar (everything published since is of the new one).
+			self.grammars = grammars;
+			self.regrammar();
+		}
+		if let Some(lang) = lang {
+			self.lang = lang;
 		}
 		let out = &mut self.spare;
 		for (done, asked) in
@@ -809,11 +871,8 @@ impl Tracker {
 		self.buf.push('\n');
 		slot.runs.clear();
 		let runs = &mut slot.runs;
-		scan_line(
+		state.0.scan(
 			&self.buf,
-			syntax_set(),
-			&mut state.0,
-			&mut state.1,
 			Some(&mut |token, range: Range<usize>| {
 				if range.start < shown {
 					push_merged(runs, token, narrow(range.start..range.end.min(shown)));
@@ -837,7 +896,7 @@ impl Tracker {
 	/// Lines known exactly, of the text's lines.
 	pub fn progress(&self) -> (usize, usize) {
 		let g = self.shared.inner.lock();
-		if g.lang == Resolved::Plain {
+		if matches!(g.lang, Resolved::Plain(_)) {
 			return (self.len, self.len);
 		}
 		(g.known.min(self.len), self.len)
@@ -852,21 +911,17 @@ impl Tracker {
 				return;
 			}
 			g.grammar = grammar;
-			g.grammars += 1;
-			g.lang = Resolved::Pending;
-			g.edits += 1;
-			g.known = 0;
-			g.front = None;
-			g.reach = 0;
-			g.ckpts.clear();
-			g.dirty.clear();
-			g.exact = None;
-			g.spec = None;
-			g.out.clear();
-			g.pre = None;
+			g.regrammar();
+			self.grammars = g.grammars;
 		}
 		self.shared.pre_epoch.fetch_add(1, Ordering::AcqRel);
 		self.shared.poke();
+		self.regrammar();
+	}
+
+	/// The UI half of a grammar change: forgets the resolved grammar, its
+	/// start states and the pending requests (spans stay).
+	fn regrammar(&mut self) {
 		self.lang = None;
 		let rows = self.starts.range();
 		self.starts.realign(0..0, &mut reset_start);
@@ -1170,20 +1225,23 @@ impl Worker {
 				if g.stop {
 					return;
 				}
-				match g.lang {
+				match &g.lang {
 					Resolved::Pending => {
 						let grammar = g.grammar.clone();
 						let version = g.grammars;
 						drop(g);
 						let span = tracing::debug_span!("resolve_grammar").entered();
-						let lang = grammar.resolve();
+						let set = syntax::current();
+						let lang = grammar.resolve_in(&set);
 						if lang.is_none() {
 							tracing::debug!(?grammar, "no grammar, the tracker stays plain");
 						}
 						drop(span);
 						g = shared.inner.lock();
-						if g.grammars == version {
-							g.lang = lang.map_or(Resolved::Plain, Resolved::Lang);
+						// A set swapped in since resolves again: a `refresh`
+						// that ran meanwhile saw this tracker pending.
+						if g.grammars == version && set.generation() == generation() {
+							g.lang = lang.map_or(Resolved::Plain(set.generation()), Resolved::Lang);
 							shared.progress.notify_all();
 						}
 					},
@@ -1191,7 +1249,7 @@ impl Worker {
 						if !g.paused
 							&& (g.exact.is_some() || g.spec.is_some() || g.known < g.text.len()) =>
 					{
-						break lang;
+						break lang.clone();
 					},
 					_ => {
 						g.busy = false;
@@ -1245,7 +1303,7 @@ impl Worker {
 		} else {
 			None
 		};
-		scan_line(&self.buf, syntax_set(), &mut state.0, &mut state.1, emit);
+		state.0.scan(&self.buf, emit);
 		if let Some((exact, _)) = publish {
 			let from = self.runs.len();
 			self.runs.extend_from_slice(&self.line);
@@ -1299,7 +1357,7 @@ impl Worker {
 		let len = view.text.len();
 		let text = TaskText { lines: &*view.text, epoch: &shared.epoch, generation: epoch };
 		let known = g.known;
-		let (mut line, mut state) = g.start_for(known, lang);
+		let (mut line, mut state) = g.start_for(known, &lang);
 		let mut last_ck = g.ckpt_before(line).map_or_default(|i| g.ckpts[i].0);
 		// A (possibly stale) checkpoint at the frontier itself is compared
 		// too: the pass may start from the frontier's own state.
@@ -1430,7 +1488,7 @@ impl Worker {
 		let view = View::of(&g);
 		let lines = lines.start..lines.end.min(g.known).min(view.text.len());
 		let text = TaskText { lines: &*view.text, epoch: &shared.epoch, generation: epoch };
-		let (from, mut state) = g.start_for(lines.start, lang);
+		let (from, mut state) = g.start_for(lines.start, &lang);
 		drop(g);
 		for line in from..lines.end {
 			if text.line(line, &mut self.buf).is_none() {
@@ -1473,7 +1531,7 @@ impl Worker {
 		let text = TaskText { lines: &*view.text, epoch: &shared.epoch, generation: epoch };
 		let from = safe_start(&text, lines.start, &mut self.buf);
 		let done = from.is_some_and(|from| {
-			let mut state = State::fresh(lang);
+			let mut state = State::fresh(&lang);
 			for line in from..lines.end {
 				if text.line(line, &mut self.buf).is_none() {
 					return false;
@@ -1536,7 +1594,7 @@ fn pre_lex(shared: &Shared, id: u64, epoch: u64, text: &dyn Lines, target: usize
 	let Some(from) = safe_start(&text, target, &mut worker.buf) else {
 		return;
 	};
-	let mut state = State::fresh(lang);
+	let mut state = State::fresh(&lang);
 	let mut found: Vec<(usize, Arc<State>)> = Vec::new();
 	let mut line = from;
 	loop {
@@ -1769,6 +1827,55 @@ mod tests {
 		Tracker::start(Grammar::Name(String::from("rust")), Arc::new(Text(lines)), || {})
 	}
 
+	/// An app for [`super::super::refresh`].
+	struct App {
+		ui: stencil_ui::Ui<Self>,
+	}
+
+	impl stencil_ui::HasUi for App {
+		fn ui(&mut self) -> &mut stencil_ui::Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	/// After a grammar set swap, `refresh` re-highlights a tracker on the old
+	/// set with the new grammar; the old spans stay until then.
+	#[test]
+	fn refresh_moves_a_tracker_to_the_swapped_in_set() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let file = dir.path().join("zed.sublime-syntax");
+		let grammar = |scope: &str| {
+			format!(
+				"%YAML 1.2\n---\nname: ZedLive\nfile_extensions: [zedlive]\nscope: \
+				 source.zedlive\ncontexts:\n  main:\n    - match: '\\bwidget\\b'\n      scope: \
+				 {scope}\n"
+			)
+		};
+		let tokens = |t: &Tracker| -> Vec<Token> {
+			t.spans(0)
+				.expect("spans")
+				.0
+				.iter()
+				.map(|(token, _)| *token)
+				.collect()
+		};
+		std::fs::write(&file, grammar("keyword.control.zedlive")).expect("a grammar");
+		assert!(!crate::user_syntaxes(vec![file.clone()]));
+		let lines = vec![String::from("a widget")];
+		let mut t =
+			Tracker::start(Grammar::Name(String::from("zedlive")), Arc::new(Text(lines)), || {});
+		settle(&mut t, 0..1);
+		assert_eq!(tokens(&t), [Token::Keyword]);
+		std::fs::write(&file, grammar("comment.line.zedlive")).expect("a grammar");
+		assert!(crate::user_syntaxes(vec![file]));
+		assert_eq!(tokens(&t), [Token::Keyword], "spans stay until a refresh");
+		let mut app = App { ui: stencil_ui::Ui::new() };
+		crate::refresh(&mut app.ui);
+		settle(&mut t, 0..1);
+		assert_eq!(tokens(&t), [Token::Comment]);
+		assert_eq!(t.lang.as_ref().map(Lang::generation), Some(1));
+	}
+
 	/// Every checkpoint holds the from-scratch state at its line: the same
 	/// scope stack, and the same spans for the lines it starts. (Parse
 	/// states holding regex captures never compare equal: Oniguruma regions
@@ -1776,7 +1883,7 @@ mod tests {
 	fn assert_checkpoints(t: &Tracker, lines: &[String]) {
 		let lang = super::super::lookup("rust").expect("rust");
 		let g = t.shared.inner.lock();
-		let mut state = State::fresh(lang);
+		let mut state = State::fresh(&lang);
 		let mut next = 0;
 		let mut buf = String::new();
 		for (i, line) in lines.iter().enumerate() {
@@ -1794,18 +1901,12 @@ mod tests {
 						buf.clear();
 						buf.push_str(line);
 						buf.push('\n');
-						scan_line(
-							&buf,
-							syntax_set(),
-							&mut from.0,
-							&mut from.1,
-							Some(&mut |t, r| runs.push((t, r))),
-						);
+						from.0.scan(&buf, Some(&mut |t, r| runs.push((t, r))));
 					}
 					runs
 				};
 				assert!(
-					ck.1 == state.1 && spans(ck) == spans(&state),
+					ck.0.stack() == state.0.stack() && spans(ck) == spans(&state),
 					"checkpoint at line {i} of {} is stale",
 					lines.len()
 				);
@@ -1813,7 +1914,7 @@ mod tests {
 			buf.clear();
 			buf.push_str(line);
 			buf.push('\n');
-			scan_line(&buf, syntax_set(), &mut state.0, &mut state.1, None);
+			state.0.scan(&buf, None);
 		}
 	}
 

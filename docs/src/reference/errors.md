@@ -74,14 +74,15 @@ directory and loads nothing. Fixes are in the
 | `missing schema`, `unsupported schema <n>`, `schema must be an integer` | `schema` is absent, not `1`, or not an integer |
 | `invalid id "<id>" (lowercase letters, digits and -, 1-32 long)` | |
 | `name must be 1-64 characters` | |
-| `needs a host or window entry` | Neither `host` nor `window` |
-| `<host\|window\|style> "<path>" must be a relative path inside the plugin` | An absolute path, `..`, or an empty path |
+| `needs a host or window entry, or syntaxes` | Neither `host` nor `window`, and no `syntaxes` |
+| `<host\|window\|style\|syntax> "<path>" must be a relative path inside the plugin` | An absolute path, `..`, or an empty path |
 | `<host\|window> "<path>" must be a .luau or .lua file` | |
 | `blocks need a host entry`, `lenses need a host entry` | `[[blocks]]` or `[[lenses]]` without `host` |
 | `invalid block id "<id>"`, `duplicate block id "<id>"` | |
 | `invalid lens id "<id>"`, `duplicate lens id "<id>"`, `lens "<id>" needs at least one match pattern` | |
 | ``unknown field `<key>`, expected one of …``, ``missing field `<key>` ``, `invalid type: …` | TOML keys and types (the parser's text) |
 | `missing entry <path>` | The `host` or `window` file does not exist |
+| `missing syntax <path>` | A `syntaxes` file or folder does not exist |
 | `cannot read style <path>: <io error>`, `styles are larger than 256 KiB` | |
 | `duplicate id <id>` | An entry earlier in name order already has this id; remove or rename one |
 | `too many plugins` | More than 64 valid packages; those past the 64th by id are left out |

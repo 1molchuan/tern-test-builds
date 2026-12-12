@@ -1221,6 +1221,8 @@ impl Doc for Tern {
 		super::carly::set_wake(self, woken.tagged(Source::Carly));
 		super::windows::attach(self, woken.tagged(Source::Windows));
 		crate::plugins::set_wake(self, woken.tagged(Source::Plugins));
+		#[cfg(native)]
+		self.syntaxes.listen(woken.tagged(Source::Syntaxes));
 		#[cfg(wasm)]
 		crate::web::fonts::set_wake(self, woken.tagged(Source::WebFonts));
 		#[cfg(wasm)]

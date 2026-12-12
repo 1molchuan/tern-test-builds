@@ -386,11 +386,14 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		return false;
 	}
 	let touch = app.ui().direct(ev.pointer);
+	let adds_languages = app.adds_languages();
 	let mut out = Vec::new();
 	let took = with(app, id, |ed, ui, doc| {
 		// Kit's buttons (figures' Copy and Open) and the chrome take their
 		// own presses.
-		if ui.closest(target, "button,input,textarea").is_some() || chrome::press(ed, ui, target) {
+		if ui.closest(target, "button,input,textarea").is_some()
+			|| chrome::press(ed, ui, target, adds_languages)
+		{
 			return false;
 		}
 		if button == PointerButton::Primary

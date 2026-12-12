@@ -57,8 +57,9 @@ match = ["kubectl get *", "k get *"]
 | `name` | Display name: palette group, toasts, Preferences. |
 | `version` | Free-form; shown by `tern plugin list` and Preferences. |
 | `description`, `icon` | Optional; an unknown or absent icon becomes `puzzle`. |
-| `host`, `window` | The two entries; at least one is required. Each is a relative `.luau` or `.lua` path. |
+| `host`, `window` | The two entries; at least one is required unless the plugin ships `syntaxes`. Each is a relative `.luau` or `.lua` path. |
 | `styles` | CSS files concatenated into one global sheet, at most 256 KiB in total. |
+| `syntaxes` | Sublime syntax grammars (files, or folders of them) Tern highlights with while the plugin is on. See [Custom Syntax Highlighting](../guides/syntaxes.md#shipping-syntaxes-in-a-plugin). |
 | `[[blocks]]` | Block types; each needs `tern.block.define` in the host entry. |
 | `[[lenses]]` | Command lenses and the globs that claim commands; each needs `tern.lens.define` in the host entry. |
 
@@ -201,8 +202,9 @@ error and loads nothing. A valid package has a **status**.
 | --- | --- |
 | `no plugin.toml` | A directory without a manifest. |
 | `plugin.toml is larger than 64 KiB` | The manifest is too large. |
-| A manifest rule, such as `unsupported schema 2`, `invalid id "X"`, `needs a host or window entry`, `blocks need a host entry` | The manifest breaks a schema-1 rule ([Manifest Reference](../reference/manifest.md)). |
+| A manifest rule, such as `unsupported schema 2`, `invalid id "X"`, `needs a host or window entry, or syntaxes`, `blocks need a host entry` | The manifest breaks a schema-1 rule ([Manifest Reference](../reference/manifest.md)). |
 | `missing entry host.luau` | A named entry file does not exist. |
+| `missing syntax syntaxes/zed.sublime-syntax` | A grammar the manifest lists does not exist. |
 | `cannot read style k8s.css: …`, `styles are larger than 256 KiB` | A style sheet is unreadable, or the total is too large. |
 | `link target … is not an absolute path`, `link target … is not a directory` | A `.path` file names something unusable. |
 | `duplicate id k8s` | An earlier entry in name order already has this id. |

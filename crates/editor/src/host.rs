@@ -85,6 +85,17 @@ pub trait EditorHost: CodeHost {
 	/// [`EditorHost::VIEWS_DIAGRAMS`].
 	fn view_diagram(&mut self, _id: u64, _source: &str) {}
 
+	/// Whether Markdown code blocks' language menus end with an "Add a
+	/// language…" row, which runs [`EditorHost::add_language`].
+	fn adds_languages(&self) -> bool {
+		false
+	}
+
+	/// "Add a language…" was chosen in a code block's language menu of `id`:
+	/// the host shows how to give it a language the menu lacks. Only asked of
+	/// hosts whose [`EditorHost::adds_languages`] is true.
+	fn add_language(&mut self, _id: u64) {}
+
 	/// Shows image view `id`'s picture large, as a double-click or smart
 	/// magnify on it asks (Tern opens an inline media slot's picture in its
 	/// lightbox); false when the host has nowhere larger to show it, and the

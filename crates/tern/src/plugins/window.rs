@@ -1472,6 +1472,7 @@ fn start(
 	for package in &installed.packages {
 		start_package(app, &mut window, package, &paths, &switches, &vm_wake, &mut toasts);
 	}
+	crate::syntaxes::plugins(crate::syntaxes::enabled(&installed, &switches));
 	if window.registry.failed != prior {
 		app.session.out.toast_all(toasts);
 	}
@@ -1592,6 +1593,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 			let vm_wake = stencil_thread::Wake::Later(window.host.wake.clone());
 			start_package(app, &mut window, package, &paths, &switches, &vm_wake, &mut toasts);
 		}
+		crate::syntaxes::plugins(crate::syntaxes::enabled(&installed, &switches));
 	}
 	window.registry.entries.sort_by(|a, b| a.id.cmp(&b.id));
 	window

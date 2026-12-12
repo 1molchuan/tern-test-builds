@@ -37,7 +37,7 @@ use parking_lot::Mutex;
 use stencil_thread::Qos;
 use stencil_thread::Wake;
 
-use super::{Grammar, HighlightStream, Lang, Spans};
+use super::{Grammar, HighlightStream, Lang, Spans, syntax::current};
 
 /// Lines highlighted per batch.
 #[cfg(native)]
@@ -363,23 +363,27 @@ impl Shared {
 		let mut engine = self.engine.lock();
 		let Engine { grammar, parsers, seed, saving, turn } = &mut *engine;
 		let (lang, parsers) = if let Some((lang, parsers)) = parsers {
-			(*lang, parsers)
+			(&*lang, parsers)
 		} else {
-			let Some(lang) = grammar.resolve() else {
+			// A seed lexes on with the set it was saved with: the job resolves
+			// its grammar there too, so its states never mix sets.
+			let set = seed
+				.as_ref()
+				.and_then(HighlightStream::grammars)
+				.map_or_else(current, Arc::clone);
+			let Some(lang) = grammar.resolve_in(&set) else {
 				tracing::debug!(?grammar, "no grammar, the job leaves its lines plain");
 				return exit(&mut self.state.lock());
 			};
 			let mut seed = seed.take();
-			let (_, parsers) = parsers.insert((
-				lang,
-				std::array::from_fn(|i| {
-					(i == 0)
-						.then(|| seed.take())
-						.flatten()
-						.unwrap_or_else(|| HighlightStream::new(Some(lang)))
-				}),
-			));
-			(lang, parsers)
+			let streams = std::array::from_fn(|i| {
+				(i == 0)
+					.then(|| seed.take())
+					.flatten()
+					.unwrap_or_else(|| HighlightStream::new(Some(lang.clone())))
+			});
+			let (lang, parsers) = parsers.insert((lang, streams));
+			(&*lang, parsers)
 		};
 		let (stream, start, parts, save_end) = {
 			let mut state = self.state.lock();
@@ -426,7 +430,7 @@ impl Shared {
 		};
 		for part in parts {
 			match part {
-				Part::Reset => *lex.parser = HighlightStream::new(Some(lang)),
+				Part::Reset => *lex.parser = HighlightStream::new(Some(lang.clone())),
 				Part::Source(source, rows, range) => {
 					for row in &rows[range] {
 						lex.row(&source[row.clone()]);
@@ -627,7 +631,10 @@ impl Job {
 	/// [`Checkpoint`]s on its streams ([`Checkpoints::pull`]). With `from`
 	/// (saved by an earlier job with the same grammar) stream 0 goes on from
 	/// there: its first line pushed is line [`Checkpoint::line`], lexed from
-	/// the state saved before it.
+	/// the state saved before it. The job then highlights with the grammar
+	/// set `from` was saved with, even when a newer one was swapped in since
+	/// (a resume never mixes states of two sets); a job without `from` takes
+	/// the current set.
 	pub fn resumable(grammar: Grammar, wake: Wake, from: Option<&Checkpoint>) -> Self {
 		Self::new(grammar, wake, from, true)
 	}

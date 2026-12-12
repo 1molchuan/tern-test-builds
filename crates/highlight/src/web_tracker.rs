@@ -39,7 +39,7 @@ struct State {
 	queued:  bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Resolution {
 	Unloaded,
 	Plain,
@@ -47,9 +47,9 @@ enum Resolution {
 }
 
 impl Resolution {
-	const fn grammar(self) -> Option<Lang> {
+	fn grammar(&self) -> Option<Lang> {
 		match self {
-			Self::Grammar(lang) => Some(lang),
+			Self::Grammar(lang) => Some(lang.clone()),
 			Self::Unloaded | Self::Plain => None,
 		}
 	}
@@ -333,12 +333,12 @@ impl State {
 
 	fn step(&mut self) {
 		if matches!(self.lang, Resolution::Unloaded) {
-			let Some(lang) = self.grammar.resolve() else {
+			let Some(lang) = self.grammar.resolve_in(&super::syntax::current()) else {
 				self.lang = Resolution::Plain;
 				return;
 			};
+			self.front = Cursor::fresh(Some(lang.clone()), 0);
 			self.lang = Resolution::Grammar(lang);
-			self.front = Cursor::fresh(Some(lang), 0);
 			self.plan((!self.window.is_empty()).then_some(self.window.start));
 		}
 		let (cursor, rows, exact) = if let Some(replay) = &mut self.replay {
