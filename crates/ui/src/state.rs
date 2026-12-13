@@ -14,7 +14,7 @@
 
 use std::{
 	any::{Any, TypeId},
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	rc::{Rc, Weak},
 };
 
@@ -57,7 +57,8 @@ struct Context<T>(T);
 struct ContextWatch {
 	kind:    TypeId,
 	resolve: fn(&Document, NodeId) -> Option<NodeId>,
-	source:  Option<NodeId>,
+	// Cache the result while resolving the watch against the same document.
+	source:  Cell<Option<NodeId>>,
 	/// `None`: a component's dependency, scheduling its render.
 	run:     Option<ContextEffect>,
 	reader:  Option<TypeId>,
@@ -450,7 +451,7 @@ impl Document {
 			.push(ContextWatch {
 				kind: TypeId::of::<T>(),
 				resolve: Self::context_source::<T>,
-				source,
+				source: Cell::new(source),
 				run: Some(run.clone()),
 				reader: None,
 			});
@@ -476,7 +477,7 @@ impl Document {
 			.push(ContextWatch {
 				kind,
 				resolve: Self::context_source::<T>,
-				source,
+				source: Cell::new(source),
 				run: None,
 				reader,
 			});
@@ -487,24 +488,48 @@ impl Document {
 			return;
 		}
 		let mut pending = SmallVec::<[(NodeId, Option<ContextEffect>, Option<TypeId>); 4]>::new();
-		let mut stack = smallvec::smallvec![root];
-		let stack: &mut SmallVec<[NodeId; 16]> = &mut stack;
-		while let Some(node) = stack.pop() {
-			let n = self.states.watches.get(&node).map_or(0, Vec::len);
-			for i in 0..n {
-				let watch = &self.states.watches[&node][i];
+		let mut effects = 0;
+		let mut collect = |node, watches: &[ContextWatch]| {
+			// A move changes every context, but only under the moved root.
+			if kind.is_none() && !self.inclusive_ancestors(node).any(|p| p == root) {
+				return;
+			}
+			for watch in watches {
 				if kind.is_some_and(|k| k != watch.kind) {
 					continue;
 				}
 				let source = (watch.resolve)(self, node);
-				if source == watch.source && (kind.is_none() || source != Some(root)) {
+				if kind.is_some() {
+					// Resolving this type tests both ancestry and shadowing.
+					// All subscriptions of the same type here see the same source.
+					if source != Some(root) {
+						return;
+					}
+				} else if source == watch.source.get() {
 					continue;
 				}
-				let watch = &mut self.states.watches.get_mut(&node).unwrap()[i];
-				watch.source = source;
+				watch.source.set(source);
+				effects += usize::from(watch.run.is_some());
 				pending.push((node, watch.run.clone(), watch.reader));
 			}
-			stack.extend_from_slice(self.children(node));
+		};
+		if self.children(root).is_empty() {
+			// Most insertions are new leaves: just one lookup, regardless of
+			// how many other nodes read context.
+			if let Some(watches) = self.states.watches.get(&root) {
+				collect(root, watches);
+			}
+		} else {
+			// Providers and moved branches can cover thousands of unwatched
+			// nodes. Never walk those subtrees to find their subscribers.
+			for (&node, watches) in &self.states.watches {
+				collect(node, watches);
+			}
+		}
+		// Synchronous effects run parent first and in registration order on
+		// the same node. Component renders have their own ordered scheduler.
+		if effects > 1 {
+			pending.sort_by(|a, b| self.compare_tree_order(a.0, b.0));
 		}
 		for (node, run, reader) in pending {
 			if !self.contains(node) {
@@ -601,6 +626,34 @@ mod tests {
 	/// A component's state.
 	#[derive(Debug, PartialEq)]
 	struct Count(u32);
+
+	#[test]
+	fn context_watchers_follow_a_moved_subtree_and_respect_nearer_providers() {
+		let mut doc = Document::new();
+		let [left, right, group, label, inner, nested] =
+			std::array::from_fn(|_| doc.create(Tag::Div));
+		doc.append(doc.body(), left);
+		doc.append(doc.body(), right);
+		doc.append(left, group);
+		doc.append(group, label);
+		doc.append(group, inner);
+		doc.append(inner, nested);
+		doc.provide(left, "left");
+		doc.provide(right, "right");
+		for node in [label, nested] {
+			doc.watch_context::<&str>(node, |d, n| {
+				let value = *d.context::<&str>(n).expect("a provider");
+				d.set_text(n, value);
+			});
+		}
+		assert_eq!(doc.text_content(group), "leftleft");
+		doc.provide(inner, "inner");
+		doc.append(right, group);
+		assert_eq!(doc.text_content(group), "rightinner");
+		doc.provide(left, "old");
+		doc.provide(right, "new");
+		assert_eq!(doc.text_content(group), "newinner");
+	}
 
 	#[test]
 	fn state_is_typed_per_node_and_mutable() {
