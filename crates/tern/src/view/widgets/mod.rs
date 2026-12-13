@@ -37,6 +37,7 @@ mod script;
 mod skins;
 mod tree;
 
+use smallvec::SmallVec;
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_math::Vec2;
@@ -57,7 +58,8 @@ pub use self::{
 };
 use super::{Tern, keymap, menus, services::Capability};
 use crate::{
-	plugins::PaneInput,
+	plugins::{PaneInput, WidgetDecl},
+	session::hosts::HostId,
 	widgets::{Builtin, Kind, Look, Placed, StyleDef},
 };
 
@@ -70,6 +72,12 @@ pub struct Widgets {
 	row:       NodeId,
 	/// `.wg-empty`, what an empty bar says in the editor.
 	empty:     NodeId,
+	/// The settings last reconciled into the row.
+	placed:    Vec<Placed>,
+	/// Shared inputs of the faces last drawn.
+	drawn:     Option<Drawn>,
+	/// Window plugin declarations, stable between registrations.
+	decls:     Option<(u64, Vec<WidgetDecl>)>,
 	/// The pane widgets' facts last shown.
 	facts:     Option<pane::Facts>,
 	/// What feeds the meters, usage and clock.
@@ -346,13 +354,25 @@ pub fn sync(app: &mut Tern) {
 		done(app);
 		return;
 	}
-	reconcile(app);
-	cards::sync(app);
 	let editing = editing(app);
-	let away = app.session.settings.widgets_hidden;
-	let shows =
-		bar && ((!away && (!app.session.settings.widgets.is_empty() || external(app))) || editing);
 	let menu = hidden(app);
+	let shows = editing || menu == Some(false);
+	let was_shown = app.widgets.drawn.is_some();
+	let list = &app.session.settings.widgets;
+	// Defer mounting a hidden bar, but retire slots removed from an
+	// existing bar even while it is away. Restyling keeps the same slots.
+	if (shows || !app.widgets.placed.is_empty()) && list != &app.widgets.placed {
+		if !list
+			.iter()
+			.map(|w| &w.id)
+			.eq(app.widgets.placed.iter().map(|w| &w.id))
+		{
+			reconcile(app);
+		}
+		app.widgets.placed.clone_from(&app.session.settings.widgets);
+		app.widgets.drawn = None;
+	}
+	cards::sync(app);
 	if app.widgets.menu != menu {
 		app.widgets.menu = menu;
 		app.bar.set_bar(super::window::menu_bar(app));
@@ -370,10 +390,80 @@ pub fn sync(app: &mut Tern) {
 	for each in Look::ALL {
 		app.ui.toggle_class(html, each.class(), each == look);
 	}
-	// First: the meters drop another host's history before they draw.
-	feeds::sync(app);
+	// A hidden bar needs to stop the feeds once, not on every output frame.
+	if shows || was_shown {
+		feeds::sync(app);
+	}
 	if shows {
 		draw_all(app, editing);
+	} else {
+		app.widgets.drawn = None;
+	}
+}
+
+/// Inputs that let us reuse a whole skin, before constructing its tree.
+/// Other skins (including plugins) still compare the resulting face.
+struct Drawn {
+	locale:  u64,
+	preview: Option<(NodeId, &'static str)>,
+	meters:  Option<(HostId, bool, u64, Option<Atom>)>,
+	clock:   Option<(jiff::civil::Date, i8, i8)>,
+	status:  bool,
+	lines:   Option<Lines>,
+}
+
+/// The scrollback skin reads every prompt bar, including the grid's, and
+/// marks the viewport even when scrolling didn't change the screen version.
+#[derive(PartialEq, Eq)]
+struct Lines {
+	history: (u64, u64),
+	grid:    SmallVec<[(i64, Option<i32>); 4]>,
+	lines:   usize,
+	rows:    u16,
+	limit:   usize,
+	offset:  usize,
+	prompt:  bool,
+}
+
+impl Lines {
+	fn read(app: &Tern) -> Option<Self> {
+		let pane = app.session.focused()?;
+		let screen = pane.term.as_ref()?.screen();
+		if screen.alt_screen()
+			|| screen.history_len() == 0
+			|| app.stage.registered::<stencil_editor::FileHandle>(pane.id).is_some()
+		{
+			return None;
+		}
+		Some(Self {
+			history: screen.history_bars_stamp(),
+			grid:    screen.grid_bars().map(|(row, bar)| (row, bar.status())).collect(),
+			lines:   screen.history_len(),
+			rows:    screen.rows(),
+			limit:   app.session.settings.scrollback_lines,
+			offset:  screen.display_offset(),
+			prompt:  screen.at_shell_prompt(),
+		})
+	}
+}
+
+impl Drawn {
+	fn reusable(&self, before: &Self, placed: &Placed, cx: &Cx<'_>) -> bool {
+		match placed.kind() {
+			Some(Kind::Builtin(Builtin::Spacer)) => true,
+			Some(Kind::Builtin(Builtin::Status)) => !self.status && !before.status,
+			Some(Kind::Builtin(Builtin::Clock)) => before.clock == self.clock,
+			Some(Kind::Builtin(Builtin::Git)) => cx
+				.app
+				.widgets
+				.facts
+				.as_ref()
+				.zip(cx.facts)
+				.is_some_and(|(a, b)| a.git == b.git),
+			Some(Kind::Builtin(Builtin::Lines)) => self.lines.is_some() && before.lines == self.lines,
+			Some(Kind::Builtin(b)) if b.metered() => before.meters == self.meters,
+			_ => false,
+		}
 	}
 }
 
@@ -390,56 +480,94 @@ fn draw_all(app: &mut Tern, editing: bool) {
 				))
 			)
 		});
-	let plugged = editing
-		|| list.iter().any(|placed| {
-			matches!(placed.kind(), Some(Kind::Plugin { .. } | Kind::Builtin(Builtin::Status)))
-		});
-	let facts = paned.then(|| pane::facts(app, app.widgets.facts.as_ref()));
+	let plugged = editing || list.iter().any(|w| matches!(w.kind(), Some(Kind::Plugin { .. })));
+	let status = app.plugins.formatters().status && crate::widgets::holds(list, Builtin::Status);
+	// Host halves publish live widget lists independently of their plugin
+	// catalogs. Only a window-only list has a registration revision.
+	let version = (plugged && app.session.hosts().iter().all(|h| h.plugins.widgets.is_empty()))
+		.then(|| app.plugins.version());
 	let decls = if plugged {
-		crate::plugins::widgets(app)
+		app.widgets
+			.decls
+			.take()
+			.filter(|(v, _)| Some(*v) == version)
+			.map_or_else(|| crate::plugins::widgets(app), |(_, decls)| decls)
 	} else {
 		Vec::new()
 	};
-	let pane = plugged
-		.then(|| {
-			app.session
-				.focused()
-				.map(|p| PaneInput::of(&app.session, p))
-		})
-		.flatten();
+	let facts = paned.then(|| pane::facts(app, app.widgets.facts.as_ref()));
+	let pane = if plugged || status {
+		app.session.focused().map(|p| PaneInput::of(&app.session, p))
+	} else {
+		None
+	};
 	let now = stencil_time::clock::now();
+	let feeds = &app.widgets.feeds;
+	let drawn = Drawn {
+		locale: stencil_i18n::revision(),
+		preview: app.widgets.preview,
+		meters: feeds.latest().map(|sample| {
+			(feeds.host(), feeds.fixed(), sample.seq, feeds::remote(app).map(Atom::new))
+		}),
+		clock: crate::widgets::holds(list, Builtin::Clock).then(|| {
+			let zone = if stencil_time::clock::pinned().is_some() {
+				jiff::tz::TimeZone::UTC
+			} else {
+				jiff::tz::TimeZone::system()
+			};
+			let at = now.to_zoned(zone);
+			(at.date(), at.hour(), at.minute())
+		}),
+		status,
+		lines: if crate::widgets::holds(list, Builtin::Lines) {
+			Lines::read(app)
+		} else {
+			None
+		},
+	};
 	let mut card = cards::take(app);
-	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane: pane.clone(), now };
+	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane, now };
+	let previous = app
+		.widgets
+		.drawn
+		.as_ref()
+		.filter(|d| d.locale == drawn.locale);
 	let mut after = false;
-	let faces: Vec<_> = slots(app)
-		.map(|root| {
-			let at = index_of(app, root).expect("mounted widget");
-			let base = &app.session.settings.widgets[at];
-			let preview = app
-				.widgets
-				.preview
-				.filter(|(key, _)| *key == root)
-				.map(|(_, word)| Placed { id: base.id.clone(), style: Some(word.to_owned()) });
-			let placed = preview.as_ref().unwrap_or(base);
-			let face = face::named(app, face::face(&cx, placed), placed);
-			let space = matches!(face, Face::Spacer);
-			let visible = editing || !face.blank();
-			let next = visible && after && !space;
-			if visible {
-				after = !space;
-			}
+	let mut patches = Vec::new();
+	for root in slots(app) {
+		let at = index_of(app, root).expect("mounted widget");
+		let base = &app.session.settings.widgets[at];
+		let old = app.ui.component_state::<Face>(root).and_then(Option::as_ref);
+		let preview = drawn.preview.filter(|(key, _)| *key == root);
+		let same_style = previous.filter(|d| d.preview.filter(|(k, _)| *k == root) == preview);
+		let reuse = same_style.is_some_and(|d| drawn.reusable(d, base, &cx));
+		let preview = preview
+			.filter(|_| !reuse)
+			.map(|(_, word)| Placed { id: base.id.clone(), style: Some(word.to_owned()) });
+		let placed = preview.as_ref().unwrap_or(base);
+		let face = (!reuse).then(|| face::named(app, face::face(&cx, placed), placed));
+		let shown = face.as_ref().or(old).expect("drawn widget");
+		let space = matches!(shown, Face::Spacer);
+		let visible = editing || !shown.blank();
+		let next = visible && after && !space;
+		if visible {
+			after = !space;
+		}
+		let patch = same_style.is_none() || (!reuse && old != Some(shown));
+		if patch || editing || next != app.ui.has_class(root, "next") {
 			let label = editing.then(|| name(app, placed));
-			(root, at, preview, face, next, label)
-		})
-		.collect();
+			patches.push((root, at, preview, face.filter(|_| patch), next, label));
+		}
+	}
 	let read = card.as_mut().is_some_and(|c| c.read(&cx));
+	let pane = cx.pane;
 	let ui = &mut app.ui;
-	for (root, at, preview, face, next, name) in faces {
-		let placed = preview
-			.as_ref()
-			.unwrap_or(&app.session.settings.widgets[at]);
+	for (root, at, preview, face, next, name) in patches {
 		ui.toggle_class(root, "next", next);
-		ui.patch_component::<Face>(root, (placed, Some(face)));
+		if let Some(face) = face {
+			let placed = preview.as_ref().unwrap_or(&app.session.settings.widgets[at]);
+			ui.patch_component::<Face>(root, (placed, Some(face)));
+		}
 		if let Some(name) = name {
 			edit::mark(ui, root, at, app.session.settings.widgets.len(), &name);
 		}
@@ -449,7 +577,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	if editing {
 		edit::sync(app, &Seen { facts: facts.as_ref(), decls: &decls, pane, now });
 	}
+	app.widgets.drawn = Some(drawn);
 	app.widgets.facts = facts;
+	app.widgets.decls = version.map(|v| (v, decls));
 }
 
 /// Previews style `word` on widget `key` (its menu's item for it has the
@@ -477,7 +607,7 @@ struct Seen<'a> {
 	/// The pane widgets' facts.
 	facts: Option<&'a pane::Facts>,
 	/// The plugins' widgets.
-	decls: &'a [crate::plugins::WidgetDecl],
+	decls: &'a [WidgetDecl],
 	/// The focused pane as plugins see it.
 	pane:  Option<PaneInput>,
 	/// The time.

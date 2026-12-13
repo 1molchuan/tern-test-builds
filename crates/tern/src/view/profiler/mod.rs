@@ -45,8 +45,9 @@ mod input;
 mod phone;
 pub mod world;
 
-use std::{borrow::Cow, cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, path::PathBuf, rc::Rc};
 
+use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_kit::{
 	Breadcrumbs, BreadcrumbsAction, FieldAction, FieldHandle, Kbds, SearchField, Segmented,
@@ -70,7 +71,7 @@ use crate::{
 	files::wire,
 	profiling::{self as profile, Function, Label, Profile, Shape, Tree},
 	session::{
-		Pane,
+		Pane, Session,
 		file::{FileRef, Open, Where},
 		hosts,
 		profiler::{ProfileBlock, Take},
@@ -199,8 +200,9 @@ fn now_ms() -> u64 {
 /// has no machine of its own: its host's daemon records).
 #[cfg(native)]
 mod live {
-	use std::{collections::HashMap, path::PathBuf, time::Duration};
+	use std::{path::PathBuf, time::Duration};
 
+	use stencil_hash::HashMap;
 	use stencil_thread::Wake;
 
 	use crate::profiling::{Error, Phase, Profile, Recording};
@@ -377,10 +379,24 @@ enum ProfilerAction {
 	PhoneMore(NodeId),
 }
 
+/// Inputs behind the pane's formatted labels. Building a new tree and
+/// filtering or sorting its functions all advance the row epoch.
+#[derive(Default, PartialEq, Eq)]
+struct Labels {
+	locale:   u64,
+	epoch:    u64,
+	duration: u64,
+	focus:    u32,
+	selected: Option<u32>,
+	picked:   Option<u32>,
+	thread:   Option<u32>,
+}
+
 /// Inputs patched into [`ProfilerPane`].
 #[derive(Default)]
 struct PaneProps {
 	id:          u64,
+	labels:      Labels,
 	zoom:        f32,
 	process:     String,
 	pid:         u32,
@@ -902,6 +918,23 @@ pub struct ProfilerView {
 }
 
 impl ProfilerView {
+	/// A different take has its own frame, thread and function indices.
+	fn clear_profile(&mut self) {
+		self.profile = None;
+		self.source = None;
+		self.error = None;
+		self.tree = None;
+		self.shape = None;
+		self.thread = None;
+		self.picked = None;
+		self.cursor = None;
+		self.matched = 0;
+		self.epoch += 1;
+		self.functions = Rc::default();
+		self.rows = Rc::default();
+		self.flame.borrow_mut().clear();
+	}
+
 	fn bindings<'a>(&self, ui: &'a Document) -> &'a Bindings {
 		ui.component_state::<ProfilerPane>(self.root)
 			.expect("mounted profile pane")
@@ -1173,15 +1206,7 @@ pub fn again(app: &mut Tern, id: u64) {
 		.stage
 		.registered_mut::<crate::view::profiler::ProfilerView>(id)
 	{
-		view.profile = None;
-		view.source = None;
-		view.error = None;
-		view.tree = None;
-		view.shape = None;
-		view.thread = None;
-		view.picked = None;
-		view.cursor = None;
-		view.flame.borrow_mut().clear();
+		view.clear_profile();
 	}
 	app.render();
 }
@@ -1275,11 +1300,7 @@ pub fn poll(app: &mut Tern) {
 /// anything came.
 fn poll_hosted(app: &mut Tern) -> bool {
 	let mut changed = false;
-	let ids: Vec<u64> = app.profiles.hosted.keys().copied().collect();
-	for id in ids {
-		let Some(hosted) = app.profiles.hosted.get_mut(&id) else {
-			continue;
-		};
+	for (&id, hosted) in &mut app.profiles.hosted {
 		let news = hosted.session.take_news();
 		let key = hosted.key;
 		if news.is_empty() {
@@ -1299,10 +1320,7 @@ fn poll_hosted(app: &mut Tern) -> bool {
 			match reply {
 				ProfileReply::Started { path } => app.session.set_profile_path(id, PathBuf::from(path)),
 				ProfileReply::Progress(progress) => {
-					let now = app.ui.now;
-					if let Some(hosted) = app.profiles.hosted.get_mut(&id) {
-						hosted.progress = Some((progress, now));
-					}
+					hosted.progress = Some((progress, app.ui.now));
 				},
 				ProfileReply::Done(Ok(Recorded { path, ms })) => {
 					app.session.set_profile_path(id, PathBuf::from(path));
@@ -1312,11 +1330,7 @@ fn poll_hosted(app: &mut Tern) -> bool {
 					let take = Take::Failed { title: failure.title, detail: failure.detail };
 					app.session.set_profile_take(id, take);
 				},
-				ProfileReply::Unknown => {
-					if let Some(hosted) = app.profiles.hosted.get_mut(&id) {
-						hosted.unknown = true;
-					}
-				},
+				ProfileReply::Unknown => hosted.unknown = true,
 				ProfileReply::Refused(why) => {
 					let take = Take::Failed {
 						title:  tr!("widgets.profiler.couldn_t_profile").into_owned(),
@@ -1481,60 +1495,53 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 /// window's recordings and what was read.
 pub(in crate::view) fn sync_provider(app: &mut Tern) {
 	let owner = app.stage.root();
-	if app
-		.stage
-		.registered_views::<ProfilerView>()
-		.next()
-		.is_none()
-	{
-		if let Some(timer) = app.profiles.timer.take() {
-			app.ui.cancel_timer_for(owner, timer);
+	let zoom = super::zoom::factor(app);
+	let Tern { ui, stage, profiles, session, .. } = app;
+	let mut views = stage.registered_views_mut::<ProfilerView>().peekable();
+	if views.peek().is_none() {
+		if let Some(timer) = profiles.timer.take() {
+			ui.cancel_timer_for(owner, timer);
 		}
 		return;
 	}
 	let _span = tracing::trace_span!("profiler_sync").entered();
-	let zoom = super::zoom::factor(app);
-	let ids: Vec<u64> = app
-		.stage
-		.registered_views::<crate::view::profiler::ProfilerView>()
-		.map(|v| v.id)
-		.collect();
 	let mut ticking = false;
-	for id in ids {
-		let Some(block) = app.session.pane(id).and_then(Pane::profile).cloned() else {
+	// Only starting a file read needs the whole window. Borrow mounted
+	// views and blocks directly; queue just the reads that need starting.
+	let mut reads = Vec::new();
+	for view in views {
+		let id = view.id;
+		let Some(block) = session.pane(id).and_then(Pane::profile) else {
 			continue;
 		};
 		if let Take::Recording { since, hosted: true, .. } = block.take {
-			follow(app, id, since);
+			follow(session, profiles, id, since);
 		}
-		let show = show_of(app, id, &block);
-		// A file to read that no one reads yet, once its host's hub is
-		// reached (until then the tick looks again).
-		if show == Show::Reading
-			&& matches!(block.take, Take::Recorded { .. })
-			&& app
-				.profiles
-				.reads
-				.get(&id)
-				.is_none_or(|r| r.path != block.path)
+		let recorded = matches!(block.take, Take::Recorded { .. });
+		let stale = |path: &PathBuf| !recorded || *path != block.path;
+		if view.source.as_ref().is_some_and(stale)
+			|| view.error.as_ref().is_some_and(|(path, _)| stale(path))
 		{
-			let file = FileRef { host: hosts::host_of(id), path: block.path.clone() };
-			match super::file::read_profile(app, id, &file) {
-				Some(ticket) => {
-					let read = Read { ticket, path: file.path, parser: profile::Parser::new() };
-					app.profiles.reads.insert(id, read);
-				},
-				None => ticking = true,
-			}
+			view.clear_profile();
 		}
-		let ticking_now = matches!(show, Show::Sampling | Show::Elsewhere);
-		ticking |= ticking_now;
-		let Tern { ui, stage, profiles, .. } = app;
-		let Some(view) = stage.registered_mut::<crate::view::profiler::ProfilerView>(id) else {
-			continue;
-		};
-		view.show = show;
-		sync_view(ui, view, &block, profiles, zoom);
+		if profiles.reads.get(&id).is_some_and(|r| stale(&r.path)) {
+			profiles.reads.remove(&id);
+		}
+		view.show = show_of(session, profiles, view, block, ui.now);
+		if recorded && view.show == Show::Reading && !profiles.reads.contains_key(&id) {
+			reads.push((id, FileRef { host: hosts::host_of(id), path: block.path.clone() }));
+		}
+		ticking |= matches!(view.show, Show::Sampling | Show::Elsewhere);
+		sync_view(ui, view, block, profiles, zoom);
+	}
+	for (id, file) in reads {
+		match super::file::read_profile(app, id, &file) {
+			Some(ticket) => {
+				let read = Read { ticket, path: file.path, parser: profile::Parser::new() };
+				app.profiles.reads.insert(id, read);
+			},
+			None => ticking = true,
+		}
 	}
 	if ticking {
 		app.profiles.timer.get_or_insert_with(|| {
@@ -1565,9 +1572,8 @@ pub(crate) fn reattach(app: &mut Tern, host: hosts::HostId, client: &Client) {
 /// session watching it ([`reattach`] carries it over when the window
 /// redials). Out of reach, what was heard stays; a host running
 /// an older Tern is followed no more ([`show_of`] says so).
-fn follow(app: &mut Tern, id: u64, since: u64) {
+fn follow(session: &Session, profiles: &mut Profiles, id: u64, since: u64) {
 	let host = hosts::host_of(id);
-	let Tern { session, profiles, .. } = app;
 	let Some(client) = session.screen_client(host) else {
 		return;
 	};
@@ -1587,39 +1593,37 @@ fn follow(app: &mut Tern, id: u64, since: u64) {
 	}
 }
 
-/// What block `id`'s view should show.
-fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
+/// What `view` should show of its block and the current recording.
+fn show_of(
+	session: &Session,
+	profiles: &Profiles,
+	view: &ProfilerView,
+	block: &ProfileBlock,
+	#[cfg_attr(wasm, allow(unused_variables, reason = "only local recordings use the UI clock"))]
+	now: f64,
+) -> Show {
 	match &block.take {
 		Take::Failed { title, detail } => Show::Failed(title.clone(), detail.clone()),
-		Take::Recording { hosted: true, .. } => hosted_show(app, id),
+		Take::Recording { hosted: true, .. } => hosted_show(session, profiles, view.id),
 		Take::Recording { since, secs, .. } => {
 			#[cfg(native)]
-			match app.profiles.live.state(id, app.ui.now) {
+			match profiles.live.state(view.id, now) {
 				Some(live::Local::Sampling { .. }) => return Show::Sampling,
 				Some(live::Local::Reading) => return Show::Reading,
 				None => {},
 			}
-			let now = now_ms();
-			let end = since + u64::from(*secs) * 1000 + STALE_MS;
-			if now > end {
+			let end = since.saturating_add(u64::from(*secs) * 1000 + STALE_MS);
+			if now_ms() > end {
 				Show::Interrupted(None)
 			} else {
 				Show::Elsewhere
 			}
 		},
 		Take::Recorded { .. } => {
-			let Some(view) = app
-				.stage
-				.registered::<crate::view::profiler::ProfilerView>(id)
-			else {
-				return Show::Blank;
-			};
-			if let Some((path, err)) = &view.error
-				&& *path == block.path
-			{
+			if let Some((_, err)) = &view.error {
 				return Show::Failed(err.title().to_owned(), err.detail().to_owned());
 			}
-			if view.profile.is_some() && view.source.as_deref() == Some(block.path.as_path()) {
+			if view.profile.is_some() {
 				Show::Ready
 			} else {
 				Show::Reading
@@ -1632,22 +1636,18 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 /// sampling (Stop and Cancel in every window) until the host says it reads,
 /// interrupted when the host doesn't know it, the too-old state when the
 /// host's Tern can't record.
-fn hosted_show(app: &Tern, id: u64) -> Show {
+fn hosted_show(session: &Session, profiles: &Profiles, id: u64) -> Show {
 	let host = hosts::host_of(id);
 	let name = || {
-		app.session
+		session
 			.host(host)
 			.map_or_else(|| tr!("widgets.profiler.the_host").into_owned(), |h| h.name.clone())
 	};
-	if app
-		.session
-		.screen_client(host)
-		.is_some_and(|c| !c.runs_profiles())
-	{
+	if session.screen_client(host).is_some_and(|c| !c.runs_profiles()) {
 		let old = super::hosts::too_old(&name(), &tr!("widgets.profiler.profile_its_processes_here"));
 		return Show::Failed(old.title, old.detail);
 	}
-	match app.profiles.hosted.get(&id) {
+	match profiles.hosted.get(&id) {
 		Some(hosted) if hosted.unknown => Show::Interrupted(Some(name())),
 		Some(Hosted { progress: Some((Progress::Reading, _)), .. }) => Show::Reading,
 		_ => Show::Sampling,
@@ -1688,10 +1688,42 @@ fn sync_view(
 		let flame = view.flame.borrow();
 		(flame.focus, flame.selected)
 	};
+	let labels = Labels {
+		locale: stencil_i18n::revision(),
+		epoch: view.epoch,
+		duration: match block.take {
+			Take::Recorded { ms } => ms,
+			_ => 0,
+		},
+		focus,
+		selected,
+		picked: view.picked,
+		thread: view.thread,
+	};
+	let old = &ui
+		.component_state::<ProfilerPane>(view.root)
+		.expect("mounted profile pane")
+		.props;
+	let searching = !view.query.is_empty();
+	if old.labels == labels
+		&& old.show == view.show
+		&& old.zoom == zoom
+		&& old.process == block.process
+		&& old.pid == block.pid
+		&& old.inverted == block.inverted
+		&& old.show_idle == block.show_idle
+		&& old.side_open == view.side_open
+		&& old.sort == view.sort
+		&& old.searching == searching
+		&& old.dial == dial
+	{
+		return;
+	}
 	let (crumbs, crumb_nodes, hint) = crumbs(view, focus);
 	let (facts, facts_title, count) = facts_of(view, block);
 	let props = PaneProps {
 		id: view.id,
+		labels,
 		zoom,
 		process: block.process.clone(),
 		pid: block.pid,
@@ -1703,7 +1735,7 @@ fn sync_view(
 		facts,
 		facts_title,
 		thread_name: view.root_name(),
-		searching: !view.query.is_empty(),
+		searching,
 		count,
 		crumbs,
 		crumb_nodes,

@@ -166,6 +166,9 @@ impl Face {
 	}
 }
 
+/// Blank and branch tooltips are translated by the renderer, not the skin.
+struct FaceLocale(u64);
+
 /// The displayed face is also the command/drag payload and, for custom
 /// skins, the renderer input used to update an existing SVG/HTML tree.
 impl RetainedComponent for Face {
@@ -195,14 +198,22 @@ impl RetainedComponent for Face {
 		(placed, face): Self::Props<'_>,
 	) {
 		doc.patch_attr(root, "data-style", super::style_of(placed));
-		if let Some(face) = face {
-			paint(doc, root, state.as_ref(), &face);
-			*state = Some(face);
+		let Some(face) = face else { return };
+		if state.as_ref() == Some(&face)
+			&& (!matches!(face, Face::Blank(_) | Face::Git(_))
+				|| doc.state::<FaceLocale>(root).is_some_and(|l| l.0 == stencil_i18n::revision()))
+		{
+			return;
 		}
+		paint(doc, root, state.as_ref(), &face);
+		*state = Some(face);
 	}
 }
 
 fn paint(doc: &mut Document, root: NodeId, previous: Option<&Face>, face: &Face) {
+	if matches!(face, Face::Blank(_) | Face::Git(_)) {
+		doc.set_state(root, FaceLocale(stencil_i18n::revision()));
+	}
 	if let Some(Face::Tree(old)) = previous
 		&& !matches!(face, Face::Tree(_))
 	{
@@ -285,7 +296,9 @@ fn paint(doc: &mut Document, root: NodeId, previous: Option<&Face>, face: &Face)
 				Some(Face::Tree(old)) => Some(old.els.as_slice()),
 				_ => None,
 			};
-			super::tree::sync(doc, root, old, &tree.els);
+			if old != Some(tree.els.as_slice()) {
+				super::tree::sync(doc, root, old, &tree.els);
+			}
 			root_into(
 				doc,
 				root,
