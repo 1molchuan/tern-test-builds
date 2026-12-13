@@ -3,9 +3,11 @@
 //! (`stencil-files`) and full file preview stack (`stencil-editor`).
 //!
 //! Each [`ExplorerBlock`] keeps its current directory, navigation history
-//! (`back`/`forward`), view mode (`List`, `Grid`, `Columns`, `Gallery`),
-//! sort/group settings, sidebar/inspector layout, grid tile size, and pinned
-//! favorites so tabs survive restarts and sync across windows.
+//! (`back`/`forward`), view mode (`Grid`, `List`, `Columns`, `Gallery`),
+//! sort/group settings, inspector width, grid tile size and Gallery strip
+//! rows so tabs survive restarts and sync across windows. Browsing never
+//! moves the pane's working directory: it stays where the block opened, the
+//! folder its Home button returns to.
 
 use std::path::PathBuf;
 
@@ -15,8 +17,6 @@ use super::{Body, Pane, Session, file::Where, hosts};
 
 /// Fallback title when a path has no leaf component.
 pub const TITLE: &str = "Files";
-/// Default sidebar width in CSS px.
-pub const DEFAULT_SIDEBAR_WIDTH: u16 = 188;
 /// Default right preview/inspector width in CSS px.
 pub const DEFAULT_PREVIEW_WIDTH: u16 = 340;
 /// Default grid tile size in CSS px.
@@ -25,6 +25,8 @@ pub const DEFAULT_GRID_SIZE: u16 = 108;
 pub const MIN_GRID_SIZE: u16 = 76;
 /// Maximum grid tile size in CSS px.
 pub const MAX_GRID_SIZE: u16 = 184;
+/// Most rows the Gallery strip grows to.
+pub const MAX_STRIP_ROWS: u8 = 8;
 /// Maximum navigation history depth kept per direction.
 const MAX_HISTORY: usize = 64;
 
@@ -32,11 +34,11 @@ const MAX_HISTORY: usize = 64;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewMode {
-	/// Sortable multi-column details table (Name, Modified, Size, Kind, Git).
-	#[default]
-	List,
 	/// Thumbnail / icon grid with adjustable tile size.
+	#[default]
 	Grid,
+	/// Sortable multi-column details table (Name, Modified, Size, Kind, Git).
+	List,
 	/// Finder-style Miller columns (folder hierarchy + rightmost preview).
 	Columns,
 	/// Full preview stage above a horizontal filmstrip of entries.
@@ -45,13 +47,13 @@ pub enum ViewMode {
 
 impl ViewMode {
 	/// Every view mode in toolbar order.
-	pub const ALL: [Self; 4] = [Self::List, Self::Grid, Self::Columns, Self::Gallery];
+	pub const ALL: [Self; 4] = [Self::Grid, Self::List, Self::Columns, Self::Gallery];
 
 	/// Short label for tooltips, menus and accessibility.
 	pub const fn label(self) -> &'static str {
 		match self {
-			Self::List => "List",
 			Self::Grid => "Grid",
+			Self::List => "List",
 			Self::Columns => "Columns",
 			Self::Gallery => "Gallery",
 		}
@@ -60,8 +62,8 @@ impl ViewMode {
 	/// Slug for DOM classes/attributes and world commands.
 	pub const fn code(self) -> &'static str {
 		match self {
-			Self::List => "list",
 			Self::Grid => "grid",
+			Self::List => "list",
 			Self::Columns => "columns",
 			Self::Gallery => "gallery",
 		}
@@ -141,16 +143,16 @@ fn default_true() -> bool {
 	true
 }
 
-fn default_sidebar_width() -> u16 {
-	DEFAULT_SIDEBAR_WIDTH
-}
-
 fn default_preview_width() -> u16 {
 	DEFAULT_PREVIEW_WIDTH
 }
 
 fn default_grid_size() -> u16 {
 	DEFAULT_GRID_SIZE
+}
+
+fn default_strip_rows() -> u8 {
+	1
 }
 
 /// Persistent state of a Files (Explorer) block.
@@ -185,14 +187,8 @@ pub struct ExplorerBlock {
 	/// Show git-ignored entries (dimmed when shown).
 	#[serde(default = "default_true")]
 	pub show_ignored:  bool,
-	/// Whether the Places sidebar is open.
-	#[serde(default = "default_true")]
-	pub sidebar_open:  bool,
-	/// Sidebar width in CSS px.
-	#[serde(default = "default_sidebar_width")]
-	pub sidebar_width: u16,
 	/// Whether the right Preview / Inspector pane is open (List & Grid modes).
-	#[serde(default = "default_true")]
+	#[serde(default)]
 	pub preview_open:  bool,
 	/// Preview / Inspector width in CSS px.
 	#[serde(default = "default_preview_width")]
@@ -200,9 +196,10 @@ pub struct ExplorerBlock {
 	/// Grid view tile width in CSS px.
 	#[serde(default = "default_grid_size")]
 	pub grid_size:     u16,
-	/// User-pinned favorite folders in the Places sidebar.
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub pinned:        Vec<PathBuf>,
+	/// Rows of the Gallery strip under the preview (1 to [`MAX_STRIP_ROWS`]):
+	/// one is a filmstrip, more wrap the entries into rows.
+	#[serde(default = "default_strip_rows")]
+	pub strip_rows:    u8,
 }
 
 impl ExplorerBlock {
@@ -212,19 +209,17 @@ impl ExplorerBlock {
 			dir,
 			back: Vec::new(),
 			forward: Vec::new(),
-			mode: ViewMode::List,
+			mode: ViewMode::Grid,
 			sort: SortKey::Name,
 			descending: false,
 			group: GroupBy::None,
 			folders_first: true,
 			show_hidden: false,
 			show_ignored: true,
-			sidebar_open: true,
-			sidebar_width: DEFAULT_SIDEBAR_WIDTH,
-			preview_open: true,
+			preview_open: false,
 			preview_width: DEFAULT_PREVIEW_WIDTH,
 			grid_size: DEFAULT_GRID_SIZE,
-			pinned: Vec::new(),
+			strip_rows: default_strip_rows(),
 		}
 	}
 
@@ -308,23 +303,12 @@ impl ExplorerBlock {
 			self.descending = key.default_descending();
 		}
 	}
-
-	/// Pins or unpins `path` in the sidebar favorites.
-	pub fn toggle_pin(&mut self, path: PathBuf) -> bool {
-		if let Some(pos) = self.pinned.iter().position(|p| p == &path) {
-			self.pinned.remove(pos);
-			false
-		} else {
-			self.pinned.push(path);
-			true
-		}
-	}
 }
 
 impl Pane {
-	/// A Files (Explorer) block browsing `block.dir`.
-	pub(super) fn explorer_block(id: u64, block: ExplorerBlock) -> Self {
-		let cwd = block.dir.clone();
+	/// A Files (Explorer) block browsing `block.dir`, working in `cwd`: the
+	/// folder it opened in, which browsing leaves alone.
+	pub(super) fn explorer_block(id: u64, cwd: PathBuf, block: ExplorerBlock) -> Self {
 		Self { body: Body::Explorer(Box::new(block)), ..Self::new(id, cwd, None) }
 	}
 
@@ -367,8 +351,7 @@ impl Session {
 		let focus = self.focus_id();
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %dir.display(), "explorer block opened");
-		let block = ExplorerBlock::new(dir);
-		self.push_pane(Pane::explorer_block(id, block));
+		self.push_pane(Pane::explorer_block(id, dir.clone(), ExplorerBlock::new(dir)));
 		self.put(focus, id, how);
 		id
 	}
@@ -383,35 +366,26 @@ impl Session {
 		self.new_explorer(host, dir, how)
 	}
 
-	/// Navigates Explorer block `id` to `dir`, syncing the pane's working
-	/// directory so crumbs, status bar, and splits opened beside it follow.
+	/// Navigates Explorer block `id` to `dir`; the pane's working directory
+	/// stays where the block opened.
 	pub fn navigate_explorer(&mut self, id: u64, dir: PathBuf) -> bool {
-		let Some(pane) = self.pane_mut(id) else {
+		let Some(block) = self.pane_mut(id).and_then(Pane::explorer_mut) else {
 			return false;
 		};
-		let Some(block) = pane.explorer_mut() else {
-			return false;
-		};
-		if !block.navigate(dir.clone()) {
+		if !block.navigate(dir) {
 			return false;
 		}
-		pane.dir.path = dir;
 		self.touch();
 		true
 	}
 
-	/// Mutates Explorer block `id` via `f`, keeping `pane.dir.path` in sync
-	/// with `block.dir` and marking the session changed.
+	/// Mutates Explorer block `id` via `f` and marks the session changed.
 	pub fn update_explorer<R>(
 		&mut self,
 		id: u64,
 		f: impl FnOnce(&mut ExplorerBlock) -> R,
 	) -> Option<R> {
-		let pane = self.pane_mut(id)?;
-		let block = pane.explorer_mut()?;
-		let out = f(block);
-		let dir = block.dir.clone();
-		pane.dir.path = dir;
+		let out = f(self.pane_mut(id)?.explorer_mut()?);
 		self.touch();
 		Some(out)
 	}

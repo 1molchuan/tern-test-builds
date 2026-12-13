@@ -1,6 +1,6 @@
 //! Pure data model helpers for the Files (Explorer) block: entry records,
 //! Finder-style kind classification, sorting, grouping, human formatting,
-//! breadcrumbs, and Places sidebar discovery.
+//! and breadcrumbs.
 
 use std::{
 	cmp::Ordering,
@@ -20,7 +20,7 @@ use stencil_tern_icons::Icon;
 
 use crate::session::{
 	explorer::{GroupBy, SortKey},
-	hosts::{self, HostId},
+	hosts::HostId,
 };
 
 /// One entry in a directory listing shown by the Files block.
@@ -417,148 +417,6 @@ pub fn breadcrumbs(dir: &Path, home: Option<&Path>) -> Vec<Crumb> {
 	out
 }
 
-/// One destination in the Places sidebar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlaceItem {
-	/// Display label.
-	pub label:  String,
-	/// Target directory path.
-	pub path:   PathBuf,
-	/// Host for this destination.
-	pub host:   HostId,
-	/// Sidebar icon.
-	pub icon:   Icon,
-	/// Whether this is a user-pinned favorite (removable).
-	pub pinned: bool,
-}
-
-/// Standard Favorites for the local machine (Home, Desktop, Documents,
-/// Downloads, plus any user-pinned paths).
-pub fn standard_favorites(host: HostId, pinned: &[PathBuf]) -> Vec<PlaceItem> {
-	let mut items = Vec::new();
-	if hosts::on_this_machine(host) {
-		let home = crate::session::home_dir();
-		items.push(PlaceItem {
-			label: String::from("Home"),
-			path: home.clone(),
-			host,
-			icon: Icon::Home,
-			pinned: false,
-		});
-		for (name, icon) in
-			[("Desktop", Icon::Monitor), ("Documents", Icon::Doc), ("Downloads", Icon::Download)]
-		{
-			let p = home.join(name);
-			if p.is_dir() {
-				items.push(PlaceItem { label: String::from(name), path: p, host, icon, pinned: false });
-			}
-		}
-	} else {
-		items.push(PlaceItem {
-			label: String::from("Home"),
-			path: PathBuf::from("~"),
-			host,
-			icon: Icon::Home,
-			pinned: false,
-		});
-		items.push(PlaceItem {
-			label: String::from("Root"),
-			path: PathBuf::from("/"),
-			host,
-			icon: Icon::Server,
-			pinned: false,
-		});
-	}
-	for p in pinned {
-		let label = p
-			.file_name()
-			.and_then(|n| n.to_str())
-			.filter(|s| !s.is_empty())
-			.map_or_else(|| p.display().to_string(), str::to_owned);
-		items.push(PlaceItem { label, path: p.clone(), host, icon: Icon::Pin, pinned: true });
-	}
-	items
-}
-
-/// Discovers mounted volumes / drives on the local machine.
-pub fn local_volumes(host: HostId) -> Vec<PlaceItem> {
-	if !hosts::on_this_machine(host) {
-		return Vec::new();
-	}
-	#[cfg(desktop)]
-	let mut out = Vec::new();
-	#[cfg(not(desktop))]
-	let out = Vec::new();
-	#[cfg(target_os = "macos")]
-	{
-		out.push(PlaceItem {
-			label: String::from("Macintosh HD"),
-			path: PathBuf::from("/"),
-			host,
-			icon: Icon::Laptop,
-			pinned: false,
-		});
-		if let Ok(entries) = std::fs::read_dir("/Volumes") {
-			let mut vols: Vec<(String, PathBuf)> = entries
-				.flatten()
-				.filter_map(|e| {
-					let path = e.path();
-					let name = e.file_name().to_string_lossy().into_owned();
-					if name.starts_with('.') {
-						return None;
-					}
-					// Skip the symlink to `/` itself.
-					if std::fs::canonicalize(&path).ok().as_deref() == Some(Path::new("/")) {
-						return None;
-					}
-					path.is_dir().then_some((name, path))
-				})
-				.collect();
-			vols.sort_by(|a, b| a.0.cmp(&b.0));
-			for (label, path) in vols {
-				out.push(PlaceItem { label, path, host, icon: Icon::Server, pinned: false });
-			}
-		}
-	}
-	#[cfg(target_os = "linux")]
-	{
-		out.push(PlaceItem {
-			label: String::from("Filesystem"),
-			path: PathBuf::from("/"),
-			host,
-			icon: Icon::Laptop,
-			pinned: false,
-		});
-		for base in ["/mnt", "/media"] {
-			if let Ok(entries) = std::fs::read_dir(base) {
-				for e in entries.flatten() {
-					let path = e.path();
-					if path.is_dir() {
-						let label = e.file_name().to_string_lossy().into_owned();
-						out.push(PlaceItem { label, path, host, icon: Icon::Server, pinned: false });
-					}
-				}
-			}
-		}
-	}
-	#[cfg(target_os = "windows")]
-	{
-		for letter in b'A'..=b'Z' {
-			let root = PathBuf::from(format!("{}:\\", letter as char));
-			if root.exists() {
-				out.push(PlaceItem {
-					label: format!("Drive ({}:)", letter as char),
-					path: root,
-					host,
-					icon: Icon::Laptop,
-					pinned: false,
-				});
-			}
-		}
-	}
-	out
-}
-
 /// Computes the ancestor base root for Miller Columns mode: uses `repo` if
 /// `dir` lies inside it, else `home` if inside it, else the filesystem root.
 pub fn columns_base<'a>(dir: &'a Path, repo: Option<&'a Path>, home: Option<&'a Path>) -> &'a Path {
@@ -571,6 +429,7 @@ pub fn columns_base<'a>(dir: &'a Path, repo: Option<&'a Path>, home: Option<&'a 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::session::hosts;
 
 	#[test]
 	fn kind_uses_raw_names_but_does_not_type_directories_or_special_files_by_suffix() {

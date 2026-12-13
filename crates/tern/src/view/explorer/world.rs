@@ -1,5 +1,5 @@
 //! Headless world commands for Files (Explorer) blocks (`view::world`):
-//! open a Files block, switch view modes (`list`, `grid`, `columns`,
+//! open a Files block, switch view modes (`grid`, `list`, `columns`,
 //! `gallery`), select an entry, toggle Quick Look, and wait for
 //! listings/thumbnails/previews to settle.
 
@@ -25,7 +25,7 @@ pub enum Script {
 	/// Opens a Files block at `path`.
 	#[op("explorer open {path}")]
 	OpenAt(String),
-	/// Switches the focused Files block's view mode (`list`, `grid`, `columns`,
+	/// Switches the focused Files block's view mode (`grid`, `list`, `columns`,
 	/// `gallery`).
 	#[op("explorer mode {mode}")]
 	Mode(String),
@@ -35,9 +35,6 @@ pub enum Script {
 	/// Toggles the Space full-pane Quick Look overlay.
 	#[op("explorer quicklook")]
 	QuickLook,
-	/// Toggles the Places sidebar.
-	#[op("explorer sidebar")]
-	Sidebar,
 	/// Toggles the right Preview / Inspector pane.
 	#[op("explorer preview")]
 	Preview,
@@ -108,15 +105,6 @@ pub fn run(app: &mut Tern, cmd: Script) -> Result<Settle<Tern>, CommandError> {
 				return Err(CommandError::Failed(String::from("no focused Files block")));
 			};
 			super::toggle_quicklook(app, id);
-			Ok(Settle::After(SETTLED_MS))
-		},
-		Script::Sidebar => {
-			let Some(id) = focused_explorer(app) else {
-				return Err(CommandError::Failed(String::from("no focused Files block")));
-			};
-			app.session
-				.update_explorer(id, |b| b.sidebar_open = !b.sidebar_open);
-			app.render();
 			Ok(Settle::After(SETTLED_MS))
 		},
 		Script::Preview => {

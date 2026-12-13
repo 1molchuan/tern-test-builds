@@ -160,8 +160,8 @@ pub fn on_key(app: &mut Tern, pane_id: u64, key: Key, mods: Modifiers) {
 	// Primary-modifier (⌘ / ⌃) shortcuts
 	if primary {
 		match key {
-			Key::Char('1') => set_mode(app, pane_id, ViewMode::List),
-			Key::Char('2') => set_mode(app, pane_id, ViewMode::Grid),
+			Key::Char('1') => set_mode(app, pane_id, ViewMode::Grid),
+			Key::Char('2') => set_mode(app, pane_id, ViewMode::List),
 			Key::Char('3') => set_mode(app, pane_id, ViewMode::Columns),
 			Key::Char('4') => set_mode(app, pane_id, ViewMode::Gallery),
 			Key::Char('f') | Key::Char('F') => super::focus_filter(app, pane_id),
@@ -198,12 +198,6 @@ pub fn on_key(app: &mut Tern, pane_id: u64, key: Key, mods: Modifiers) {
 				});
 				app.render();
 			},
-			Key::Char('s') | Key::Char('S') if alt => {
-				app.session.update_explorer(pane_id, |b| {
-					b.sidebar_open = !b.sidebar_open;
-				});
-				app.render();
-			},
 			Key::Backspace | Key::Delete => ops::trash_selected(app, pane_id),
 			_ => return,
 		}
@@ -215,12 +209,14 @@ pub fn on_key(app: &mut Tern, pane_id: u64, key: Key, mods: Modifiers) {
 		.session
 		.pane(pane_id)
 		.and_then(|p| p.explorer())
-		.map_or(ViewMode::List, |b| b.mode);
+		.map_or(ViewMode::Grid, |b| b.mode);
+	let tiled = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+		.is_some_and(|v| v.stage.tiled());
 
 	match key {
-		Key::Down | Key::Up if mode == ViewMode::Grid => {
-			grid_step(app, pane_id, key == Key::Down, shift);
-		},
+		Key::Down | Key::Up if tiled => grid_step(app, pane_id, key == Key::Down, shift),
 		Key::Down => move_selection(app, pane_id, 1, shift),
 		Key::Up => move_selection(app, pane_id, -1, shift),
 		Key::Right => match mode {
@@ -391,8 +387,9 @@ fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 	}
 }
 
-/// Moves the cursor one Grid row down (or up) as the tiles show, keeping its
-/// column; nothing past the first and last rows.
+/// Moves the cursor one row of tiles down (or up) as the Grid or the wrapped
+/// Gallery strip shows them, keeping its column; nothing past the first and
+/// last rows.
 fn grid_step(app: &mut Tern, pane_id: u64, down: bool, extend: bool) {
 	let Some(view) = app
 		.stage

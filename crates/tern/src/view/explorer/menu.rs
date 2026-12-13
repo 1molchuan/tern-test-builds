@@ -1,7 +1,5 @@
 //! Context menus and toolbar dropdown menus for the Files (Explorer) block.
 
-use std::path::PathBuf;
-
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Document, NodeId};
@@ -24,11 +22,6 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 	let multi = selected.len() > 1;
 	let path = entry.path.clone();
 	let is_dir = entry.is_dir();
-	let is_pinned = app
-		.session
-		.pane(pane_id)
-		.and_then(|p| p.explorer())
-		.is_some_and(|b| b.pinned.contains(&path));
 	let can_paste = app
 		.explorer
 		.clipboard
@@ -72,23 +65,6 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 						});
 					}),
 			);
-			let p_pin = path.clone();
-			let pin_label = if is_pinned {
-				"Unpin from Sidebar"
-			} else {
-				"Pin to Sidebar"
-			};
-			items.push(MenuItem::new(pin_label).lead(Icon::Pin).on_click(
-				move |doc: &mut Document| {
-					let p_pin = p_pin.clone();
-					crate::view::defer(doc, move |app| {
-						app.session.update_explorer(pane_id, |b| {
-							b.toggle_pin(p_pin);
-						});
-						app.render();
-					});
-				},
-			));
 		} else {
 			items.push(MenuItem::new("Open").lead(Icon::Open).keys("⏎").on_click(
 				move |doc: &mut Document| {
@@ -452,58 +428,4 @@ pub fn show_sort_menu(app: &mut Tern, pane_id: u64, button: NodeId) {
 	}
 
 	menus::toggle_below(app, button, items);
-}
-
-/// Shows a sidebar destination context menu.
-pub fn show_place_menu(
-	app: &mut Tern,
-	pane_id: u64,
-	host: crate::session::hosts::HostId,
-	path: PathBuf,
-	pinned: bool,
-	x: f32,
-	y: f32,
-) {
-	let mut items: Vec<MenuItem> = Vec::new();
-	let p_open = path.clone();
-	items.push(
-		MenuItem::new("Open in New Files Block")
-			.lead(Icon::Split)
-			.on_click(move |doc: &mut Document| {
-				let p_open = p_open.clone();
-				crate::view::defer(doc, move |app| {
-					app.session.new_explorer(host, p_open, Where::Beside);
-					app.render();
-				});
-			}),
-	);
-	let p_term = path.clone();
-	items.push(
-		MenuItem::new("Open Terminal Here")
-			.lead(Icon::Terminal)
-			.on_click(move |doc: &mut Document| {
-				let p_term = p_term.clone();
-				crate::view::defer(doc, move |app| {
-					ops::open_terminal_here(app, pane_id, p_term);
-				});
-			}),
-	);
-	if pinned {
-		items.push(MenuItem::separator());
-		let p_unpin = path.clone();
-		items.push(
-			MenuItem::new("Unpin from Favorites")
-				.lead(Icon::X)
-				.on_click(move |doc: &mut Document| {
-					let p_unpin = p_unpin.clone();
-					crate::view::defer(doc, move |app| {
-						app.session.update_explorer(pane_id, |b| {
-							b.toggle_pin(p_unpin);
-						});
-						app.render();
-					});
-				}),
-		);
-	}
-	menus::open_at(app, x, y, items);
 }

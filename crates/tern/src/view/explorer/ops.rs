@@ -29,6 +29,14 @@ pub fn navigate(app: &mut Tern, pane_id: u64, dir: PathBuf) {
 	app.render();
 }
 
+/// Navigates to the pane's working directory, where the block opened (Home).
+pub fn go_home(app: &mut Tern, pane_id: u64) {
+	let Some(home) = app.session.pane(pane_id).map(|p| p.dir.path.clone()) else {
+		return;
+	};
+	navigate(app, pane_id, home);
+}
+
 /// Steps Back in history.
 pub fn go_back(app: &mut Tern, pane_id: u64) {
 	if app

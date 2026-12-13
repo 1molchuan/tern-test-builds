@@ -1,6 +1,6 @@
 //! Rendering and retained components for every surface of the Files (Explorer)
-//! block: toolbar and breadcrumbs, the Places sidebar, the stage host, Preview
-//! & Inspector, Quick Look and the status bar.
+//! block: toolbar and breadcrumbs, the stage host, Preview & Inspector, Quick
+//! Look and the status bar.
 
 use std::path::{Path, PathBuf};
 
@@ -16,25 +16,25 @@ use super::{
 		StagePane, StageProps,
 	},
 	model::{
-		EntryItem, PlaceItem, breadcrumbs, format_mode, format_mtime, format_size, git_badge,
-		group_entries, local_volumes, sort_entries, standard_favorites,
+		EntryItem, breadcrumbs, format_mode, format_mtime, format_size, git_badge, group_entries,
+		sort_entries,
 	},
 	ops,
 };
 use crate::{
 	session::{
 		explorer::{ExplorerBlock, GroupBy, MAX_GRID_SIZE, MIN_GRID_SIZE, ViewMode},
-		file::{FileRef, Where},
-		hosts::{self, HostId},
+		file::FileRef,
+		hosts,
 	},
 	view::Tern,
 };
 
-/// Typed actions emitted by the Explorer pane's toolbar, sidebar, grips and
-/// footer controls up to the pane root.
+/// Typed actions emitted by the Explorer pane's toolbar, grips and footer
+/// controls up to the pane root.
 #[derive(Clone)]
 pub(super) enum PaneAct {
-	ToggleSidebar,
+	GoHome,
 	GoBack,
 	GoForward,
 	GoUp,
@@ -42,7 +42,6 @@ pub(super) enum PaneAct {
 	CommitPath(String),
 	CancelPathEdit,
 	BlurPathEdit,
-	TogglePin,
 	SetFilter(String),
 	ToggleRecursive,
 	ClearFilter,
@@ -52,10 +51,8 @@ pub(super) enum PaneAct {
 	NewFolder,
 	TogglePreview,
 	Navigate(PathBuf),
-	PlaceMenu { host: HostId, path: PathBuf, pinned: bool, x: f32, y: f32 },
-	OpenRemote(HostId),
-	GripStart { left: bool, x: f32 },
-	GripMove { x: f32 },
+	GripStart { grip: Grip, x: f32, y: f32 },
+	GripMove { x: f32, y: f32 },
 	GripEnd,
 	Undo,
 	Redo,
@@ -86,8 +83,6 @@ pub(super) enum DetailAct {
 	Cut,
 	Duplicate,
 	Trash,
-	/// Toggle the current folder's pin.
-	TogglePin,
 	/// Open a terminal at the current item (a file's folder for a file).
 	Terminal,
 	/// Open a terminal at the current folder.
@@ -107,12 +102,6 @@ struct CrumbData {
 	label: String,
 	path:  PathBuf,
 	tip:   String,
-}
-
-#[derive(Clone)]
-struct SidebarSection {
-	title: &'static str,
-	rows:  Vec<PlaceItem>,
 }
 
 #[derive(Clone, Default)]
@@ -144,7 +133,6 @@ enum InspMetaData {
 		git_tone: Option<(&'static str, &'static str)>,
 		path:     String,
 		is_dir:   bool,
-		pinned:   bool,
 		local:    bool,
 	},
 	Folder {
@@ -164,11 +152,11 @@ struct QlHeadData {
 #[derive(Clone, Default)]
 pub(super) struct ExplorerProps {
 	// Toolbar & breadcrumbs
-	sidebar_open:     bool,
+	home:             String,
+	at_home:          bool,
 	can_back:         bool,
 	can_forward:      bool,
 	can_up:           bool,
-	pinned:           bool,
 	mode:             ViewMode,
 	show_hidden:      bool,
 	preview_open:     bool,
@@ -179,12 +167,6 @@ pub(super) struct ExplorerProps {
 	remote_name:      Option<String>,
 	crumbs:           Vec<CrumbData>,
 	branch:           Option<String>,
-
-	// Sidebar
-	sidebar_width: u16,
-	current_dir:   PathBuf,
-	sections:      Vec<SidebarSection>,
-	remote_hosts:  Vec<(HostId, String)>,
 
 	// Inspector & Quick Look
 	insp_open:     bool,
@@ -238,6 +220,56 @@ pub(super) fn is_input(doc: &Document, node: NodeId) -> bool {
 		|| doc.has_class(node, "ex-ren")
 }
 
+/// Which divider a drag resizes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Grip {
+	/// The inspector's leading edge: its width.
+	Inspector,
+	/// The Gallery strip's top edge: its rows.
+	Strip,
+}
+
+/// A divider the pointer drags to resize the inspector or the Gallery strip.
+pub(super) struct Divider;
+
+impl RetainedComponent for Divider {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Grip;
+	type State = Grip;
+
+	fn mount(doc: &mut Document, parent: NodeId, grip: Grip) -> (NodeId, Grip) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, grip)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Grip, grip: Grip) {
+		*state = grip;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, grip: &mut Grip) {
+		let grip = *grip;
+		ui!(patch doc, root =>
+			<div class="ex-grip" class:row={grip == Grip::Strip}
+				on:pointerdown={move |doc, ev| {
+					if ev.button == PointerButton::Primary {
+						ev.prevent();
+						ev.stop();
+						doc.set_pointer_capture(ev.current);
+						doc.emit(ev.current, PaneAct::GripStart { grip, x: ev.x, y: ev.y });
+					}
+				}}
+				on:pointermove={|doc, ev| {
+					doc.emit(ev.current, PaneAct::GripMove { x: ev.x, y: ev.y });
+				}}
+				on:pointerup={|doc, ev| {
+					doc.release_pointer_capture();
+					doc.emit(ev.current, PaneAct::GripEnd);
+				}}/>
+		);
+	}
+}
+
 const EXPLORER: stencil_ui::Sheet = stencil_ui::sheet!(
 	"explorer.css",
 	"../../../styles/explorer.css",
@@ -280,7 +312,6 @@ impl RetainedComponent for ExplorerPane {
 	fn render(doc: &mut Document, root: NodeId, p: &mut ExplorerProps) {
 		let root_cls =
 			format!("ex-root mode-{}{}", p.mode.code(), if p.ql_open { " ql-open" } else { "" },);
-		let side_style = format!("width:{}px", p.sidebar_width);
 		let insp_style = format!("width:{}px", p.preview_width);
 		let smaller_grid = p.grid_size.saturating_sub(16).max(MIN_GRID_SIZE);
 		let larger_grid = p.grid_size.saturating_add(16).min(MAX_GRID_SIZE);
@@ -289,9 +320,9 @@ impl RetainedComponent for ExplorerPane {
 			<div class={root_cls} tabindex="-1" role="region" aria-label="Files">
 				<div class="ex-bar">
 					<div class="ex-nav-grp">
-						<button class="icon-btn sm ex-tbtn" class:on={p.sidebar_open} type="button"
-							title="Toggle sidebar (⌥⌘S)" aria-label="Toggle sidebar"
-							on:click={PaneAct::ToggleSidebar}><i:sidebar/></button>
+						<button class="icon-btn sm ex-tbtn" class:dis={p.at_home} type="button"
+							title={format!("Home: {}", p.home)} aria-label="Home"
+							on:click={PaneAct::GoHome}><i:home/></button>
 						<button class="icon-btn sm ex-tbtn" class:dis={!p.can_back} type="button"
 							title="Back (⌘[)" aria-label="Back"
 							on:click={PaneAct::GoBack}><i:back/></button>
@@ -357,12 +388,6 @@ impl RetainedComponent for ExplorerPane {
 								}
 							}}
 							on:blur={|doc, ev| doc.emit(ev.current, PaneAct::BlurPathEdit)}/>
-						<button class="icon-btn sm ex-pin-btn" class:on={p.pinned} type="button"
-							title="Pin current folder to sidebar" aria-label="Pin folder"
-							on:click={|doc, ev| {
-								ev.stop();
-								doc.emit(ev.current, PaneAct::TogglePin);
-							}}><i:pin/></button>
 					</div>
 
 					<div class="ex-search-box">
@@ -384,12 +409,12 @@ impl RetainedComponent for ExplorerPane {
 					</div>
 
 					<div class="ex-seg" role="group" aria-label="View mode">
-						<button class="ex-seg-btn" class:on={p.mode == ViewMode::List} type="button"
-							title="List view (⌘1)" aria-label="List view"
-							on:click={PaneAct::SetMode(ViewMode::List)}><i:list/></button>
 						<button class="ex-seg-btn" class:on={p.mode == ViewMode::Grid} type="button"
-							title="Grid view (⌘2)" aria-label="Grid view"
+							title="Grid view (⌘1)" aria-label="Grid view"
 							on:click={PaneAct::SetMode(ViewMode::Grid)}><i:grid/></button>
+						<button class="ex-seg-btn" class:on={p.mode == ViewMode::List} type="button"
+							title="List view (⌘2)" aria-label="List view"
+							on:click={PaneAct::SetMode(ViewMode::List)}><i:list/></button>
 						<button class="ex-seg-btn" class:on={p.mode == ViewMode::Columns} type="button"
 							title="Columns view (⌘3)" aria-label="Columns view"
 							on:click={PaneAct::SetMode(ViewMode::Columns)}><i:columns/></button>
@@ -415,100 +440,11 @@ impl RetainedComponent for ExplorerPane {
 				</div>
 
 				<div class="ex-main">
-					<aside class="ex-side" class:off={!p.sidebar_open} style={side_style} aria-label="Places">
-						<div class="ex-side-scroll">
-							for (sec_idx, sec) in p.sections.iter().enumerate(), key = sec.title {
-								<div class="ex-side-sec">
-									<div class="ex-side-head">{sec.title}</div>
-									<div class="ex-side-items">
-										for (row_idx, place) in sec.rows.iter().enumerate(), key = place.path.clone() {
-											<button class="ex-side-row" class:on={place.path == p.current_dir}
-												type="button" title={place.path.display().to_string()}
-												on:click={move |doc, ev| {
-													let path = doc
-														.inclusive_ancestors(ev.current)
-														.find_map(|n| doc.component_state::<ExplorerPane>(n))
-														.and_then(|s| s.sections.get(sec_idx))
-														.and_then(|s| s.rows.get(row_idx))
-														.map(|r| r.path.clone());
-													if let Some(path) = path {
-														doc.emit(ev.current, PaneAct::Navigate(path));
-													}
-												}}
-												on:pointerdown={move |doc, ev| {
-													if ev.button == PointerButton::Secondary {
-														ev.stop();
-														let menu = doc
-															.inclusive_ancestors(ev.current)
-															.find_map(|n| doc.component_state::<ExplorerPane>(n))
-															.and_then(|s| s.sections.get(sec_idx))
-															.and_then(|s| s.rows.get(row_idx))
-															.map(|r| PaneAct::PlaceMenu {
-																host: r.host,
-																path: r.path.clone(),
-																pinned: r.pinned,
-																x: ev.x,
-																y: ev.y,
-															});
-														if let Some(menu) = menu {
-															doc.emit(ev.current, menu);
-														}
-													}
-												}}>
-												<span class="ex-side-ico" aria-hidden="true"><i:{place.icon}/></span>
-												<span class="ex-side-lbl">{place.label.clone()}</span>
-											</button>
-										}
-										if sec.title == "Locations" {
-											for (rh_id, rh_name) in p.remote_hosts.iter(), key = *rh_id {
-												<button class="ex-side-row" type="button"
-													title={format!("Open remote host {rh_name}")}
-													on:click={PaneAct::OpenRemote(*rh_id)}>
-													<span class="ex-side-ico" aria-hidden="true"><i:server/></span>
-													<span class="ex-side-lbl">{rh_name.clone()}</span>
-												</button>
-											}
-										}
-									</div>
-								</div>
-							}
-						</div>
-					</aside>
-					<div class="ex-grip" class:off={!p.sidebar_open}
-						on:pointerdown={|doc, ev| {
-							if ev.button == PointerButton::Primary {
-								ev.prevent();
-								ev.stop();
-								doc.set_pointer_capture(ev.current);
-								doc.emit(ev.current, PaneAct::GripStart { left: true, x: ev.x });
-							}
-						}}
-						on:pointermove={|doc, ev| {
-							doc.emit(ev.current, PaneAct::GripMove { x: ev.x });
-						}}
-						on:pointerup={|doc, ev| {
-							doc.release_pointer_capture();
-							doc.emit(ev.current, PaneAct::GripEnd);
-						}}/>
-
 					<StagePane props={p.stage.clone()}/>
 
-					<div class="ex-grip" class:off={!p.insp_open}
-						on:pointerdown={|doc, ev| {
-							if ev.button == PointerButton::Primary {
-								ev.prevent();
-								ev.stop();
-								doc.set_pointer_capture(ev.current);
-								doc.emit(ev.current, PaneAct::GripStart { left: false, x: ev.x });
-							}
-						}}
-						on:pointermove={|doc, ev| {
-							doc.emit(ev.current, PaneAct::GripMove { x: ev.x });
-						}}
-						on:pointerup={|doc, ev| {
-							doc.release_pointer_capture();
-							doc.emit(ev.current, PaneAct::GripEnd);
-						}}/>
+					if p.insp_open {
+						<Divider props={Grip::Inspector}/>
+					}
 					<aside class="ex-insp" class:off={!p.insp_open} style={insp_style} aria-label="Preview and Inspector">
 						<div class="ex-insp-head">
 							match &p.insp_head {
@@ -544,13 +480,17 @@ impl RetainedComponent for ExplorerPane {
 										<div class="ex-k">"Total Size"</div><div class="ex-v tab">{size.clone()}</div>
 									</div>
 									<div class="ex-insp-acts">
-										<button class="btn sm" type="button" on:click={DetailAct::Copy}>"Copy"</button>
-										<button class="btn sm" type="button" on:click={DetailAct::Cut}>"Cut"</button>
-										<button class="btn sm" type="button" on:click={DetailAct::Duplicate}>"Duplicate"</button>
-										<button class="btn sm bad" type="button" on:click={DetailAct::Trash}>"Trash"</button>
+										<button class="icon-btn sm" type="button" title="Copy (⌘C)" aria-label="Copy"
+											on:click={DetailAct::Copy}><i:copy/></button>
+										<button class="icon-btn sm" type="button" title="Cut (⌘X)" aria-label="Cut"
+											on:click={DetailAct::Cut}><i:scissors/></button>
+										<button class="icon-btn sm" type="button" title="Duplicate (⌘D)" aria-label="Duplicate"
+											on:click={DetailAct::Duplicate}><i:stack/></button>
+										<button class="icon-btn sm bad" type="button" title="Move to Trash (⌘⌫)" aria-label="Move to Trash"
+											on:click={DetailAct::Trash}><i:trash/></button>
 									</div>
 								},
-								InspMetaData::Item { kind, size, modified, perms, git_tone, path, is_dir, pinned, local } => {
+								InspMetaData::Item { kind, size, modified, perms, git_tone, path, is_dir, local } => {
 									<div class="ex-kv">
 										<div class="ex-k">"Kind"</div><div class="ex-v">{*kind}</div>
 										<div class="ex-k">"Size"</div><div class="ex-v tab">{size.clone()}</div>
@@ -565,15 +505,18 @@ impl RetainedComponent for ExplorerPane {
 										<div class="ex-k">"Path"</div><div class="ex-v ex-v-path" title={path.clone()}>{path.clone()}</div>
 									</div>
 									<div class="ex-insp-acts">
-										if *is_dir {
-											<button class="btn sm" type="button" on:click={DetailAct::TogglePin}>{if *pinned { "Unpin" } else { "Pin" }}</button>
-										} else {
-											<button class="btn sm" type="button" on:click={DetailAct::Open { beside: true, alt: false }}>"Open Beside"</button>
+										if !*is_dir {
+											<button class="icon-btn sm" type="button" title="Open Beside" aria-label="Open Beside"
+												on:click={DetailAct::Open { beside: true, alt: false }}><i:split/></button>
 										}
-										<button class="btn sm" type="button" on:click={DetailAct::Terminal}>"Terminal"</button>
-										<button class="btn sm" type="button" on:click={DetailAct::CopyPath}>"Copy Path"</button>
+										<button class="icon-btn sm" type="button" title="Open Terminal Here" aria-label="Open Terminal Here"
+											on:click={DetailAct::Terminal}><i:terminal/></button>
+										<button class="icon-btn sm" type="button" title="Copy Path" aria-label="Copy Path"
+											on:click={DetailAct::CopyPath}><i:link/></button>
 										if *local {
-											<button class="btn sm" type="button" on:click={DetailAct::Reveal}>"Reveal"</button>
+											<button class="icon-btn sm" type="button" title={stencil_platform::reveal_label()}
+												aria-label={stencil_platform::reveal_label()}
+												on:click={DetailAct::Reveal}><i:folder-go/></button>
 										}
 									</div>
 								},
@@ -584,10 +527,13 @@ impl RetainedComponent for ExplorerPane {
 										<div class="ex-k">"Location"</div><div class="ex-v ex-v-path" title={location.clone()}>{location.clone()}</div>
 									</div>
 									<div class="ex-insp-acts">
-										<button class="btn sm" type="button" on:click={DetailAct::NewFolder}>"New Folder"</button>
-										<button class="btn sm" type="button" on:click={DetailAct::TerminalHere}>"Terminal Here"</button>
+										<button class="icon-btn sm" type="button" title="New Folder (⇧⌘N)" aria-label="New Folder"
+											on:click={DetailAct::NewFolder}><i:folder-plus/></button>
+										<button class="icon-btn sm" type="button" title="Open Terminal Here" aria-label="Open Terminal Here"
+											on:click={DetailAct::TerminalHere}><i:terminal/></button>
 										if *has_repo {
-											<button class="btn sm" type="button" on:click={DetailAct::OpenGit}>"Git"</button>
+											<button class="icon-btn sm" type="button" title="Open Git Block" aria-label="Open Git Block"
+												on:click={DetailAct::OpenGit}><i:branch/></button>
 										}
 									</div>
 								},
@@ -684,7 +630,7 @@ fn fit_width(app: &mut Tern, pane_id: u64, width: f32) {
 }
 
 /// Registers the pane's receivers for typed actions emitted from toolbar,
-/// sidebar, grips, detail chrome, stage items and inline rename.
+/// grips, detail chrome, stage items and inline rename.
 pub(super) fn mount_actions(ui: &mut Document, root: NodeId, pane_id: u64) {
 	ui.on_action::<DetailAct>(root, move |doc, act| {
 		let act = *act;
@@ -710,11 +656,7 @@ pub(super) fn mount_actions(ui: &mut Document, root: NodeId, pane_id: u64) {
 
 fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 	match act {
-		PaneAct::ToggleSidebar => {
-			app.session
-				.update_explorer(pane_id, |b| b.sidebar_open = !b.sidebar_open);
-			app.render();
-		},
+		PaneAct::GoHome => ops::go_home(app, pane_id),
 		PaneAct::GoBack => ops::go_back(app, pane_id),
 		PaneAct::GoForward => ops::go_forward(app, pane_id),
 		PaneAct::GoUp => ops::go_up(app, pane_id),
@@ -735,13 +677,6 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 				app.render();
 			}
 		},
-		PaneAct::TogglePin => {
-			app.session.update_explorer(pane_id, |b| {
-				let dir = b.dir.clone();
-				b.toggle_pin(dir);
-			});
-			app.render();
-		},
 		PaneAct::SetFilter(q) => super::set_filter(app, pane_id, q.clone()),
 		PaneAct::ToggleRecursive => super::toggle_recursive(app, pane_id),
 		PaneAct::ClearFilter => super::clear_filter(app, pane_id),
@@ -759,31 +694,19 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 			app.render();
 		},
 		PaneAct::Navigate(path) => ops::navigate(app, pane_id, path.clone()),
-		PaneAct::PlaceMenu { host, path, pinned, x, y } => {
-			super::menu::show_place_menu(app, pane_id, *host, path.clone(), *pinned, *x, *y);
-		},
-		PaneAct::OpenRemote(host_id) => {
-			app.session
-				.new_explorer(*host_id, PathBuf::from("~"), Where::Beside);
-			app.render();
-		},
-		PaneAct::GripStart { left, x } => {
-			let start_w = app.session.pane(pane_id).and_then(|p| p.explorer()).map_or(
-				if *left { 188 } else { 340 },
-				|b| {
-					if *left {
-						b.sidebar_width
-					} else {
-						b.preview_width
-					}
-				},
-			);
+		PaneAct::GripStart { grip, x, y } => {
+			let Some(block) = app.session.pane(pane_id).and_then(|p| p.explorer()) else {
+				return;
+			};
+			let drag = match grip {
+				Grip::Inspector => GripDrag::Inspector { x: *x, width: block.preview_width },
+				Grip::Strip => GripDrag::Strip { y: *y, rows: block.strip_rows },
+			};
 			if let Some(view) = app.stage.registered_mut::<ExplorerView>(pane_id) {
-				view.dragging_grip =
-					Some(GripDrag { left_side: *left, start_x: *x, start_width: start_w });
+				view.dragging_grip = Some(drag);
 			}
 		},
-		PaneAct::GripMove { x } => {
+		PaneAct::GripMove { x, y } => {
 			let Some(drag) = app
 				.stage
 				.registered::<ExplorerView>(pane_id)
@@ -792,24 +715,24 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 				return;
 			};
 			let zoom = crate::view::zoom::factor(app).max(0.5);
-			let dx = (*x - drag.start_x) / zoom;
-			let raw = if drag.left_side {
-				f32::from(drag.start_width) + dx
-			} else {
-				f32::from(drag.start_width) - dx
-			};
-			let clamped = if drag.left_side {
-				raw.clamp(140.0, 320.0).round() as u16
-			} else {
-				raw.clamp(220.0, 560.0).round() as u16
-			};
-			app.session.update_explorer(pane_id, |b| {
-				if drag.left_side {
-					b.sidebar_width = clamped;
-				} else {
-					b.preview_width = clamped;
-				}
-			});
+			match drag {
+				GripDrag::Inspector { x: from, width } => {
+					let width = (f32::from(width) - (*x - from) / zoom).clamp(220.0, 560.0).round() as u16;
+					app.session.update_explorer(pane_id, |b| b.preview_width = width);
+				},
+				GripDrag::Strip { y: from, rows } => {
+					let rows = items::strip_rows_at(items::strip_height(rows) + (from - *y) / zoom);
+					let unchanged = app
+						.session
+						.pane(pane_id)
+						.and_then(|p| p.explorer())
+						.is_none_or(|b| b.strip_rows == rows);
+					if unchanged {
+						return;
+					}
+					app.session.update_explorer(pane_id, |b| b.strip_rows = rows);
+				},
+			}
 			app.render();
 		},
 		PaneAct::GripEnd => {
@@ -947,13 +870,6 @@ fn detail_action(app: &mut Tern, pane_id: u64, act: DetailAct) {
 		DetailAct::Cut => ops::cut_selected(app, pane_id),
 		DetailAct::Duplicate => ops::duplicate_selected(app, pane_id),
 		DetailAct::Trash => ops::trash_selected(app, pane_id),
-		DetailAct::TogglePin => {
-			if let Some(entry) = primary {
-				let pin = entry.path;
-				app.session.update_explorer(pane_id, |b| b.toggle_pin(pin));
-				app.render();
-			}
-		},
 		DetailAct::Terminal => match primary {
 			Some(entry) if entry.is_dir() => ops::open_terminal_here(app, pane_id, entry.path),
 			_ => {
@@ -1045,32 +961,14 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		})
 		.collect();
 
-	// Workspace: the repository, then the folders of this host's other panes.
+	// Home: the pane's working directory, where the block opened.
+	let (cwd, at_home) = app.session.pane(pane_id).map_or_else(Default::default, |p| {
+		(p.dir.path.display().to_string(), p.dir.path == block.dir)
+	});
 	let repo = app
 		.stage
 		.registered::<ExplorerView>(pane_id)
 		.and_then(|v| v.backend.repo.as_deref().map(Path::to_path_buf));
-	let mut workspace: Vec<PathBuf> = repo.iter().cloned().collect();
-	for p in &app.session.panes {
-		if workspace.len() >= 6 {
-			break;
-		}
-		let d = p.dir.path.as_path();
-		if hosts::host_of(p.id) == host
-			&& p.id != pane_id
-			&& !d.is_empty()
-			&& !workspace.contains(&d.to_path_buf())
-		{
-			workspace.push(d.to_path_buf());
-		}
-	}
-	let remote_hosts: Vec<(HostId, String)> = app
-		.session
-		.hosts()
-		.iter()
-		.filter(|h| !h.is_local() && h.id != host)
-		.map(|h| (h.id, h.name.clone()))
-		.collect();
 
 	let (show, cleared) = {
 		let Tern { ui, stage, .. } = app;
@@ -1100,42 +998,6 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 				view.visible.len()
 			}
 		});
-
-		let mut sections = Vec::new();
-		if block.sidebar_open {
-			let favorites = standard_favorites(host, &block.pinned);
-			if !favorites.is_empty() {
-				sections.push(SidebarSection { title: "Favorites", rows: favorites });
-			}
-			let ws: Vec<PlaceItem> = workspace
-				.iter()
-				.map(|p| PlaceItem {
-					label: p
-						.file_name()
-						.and_then(|n| n.to_str())
-						.filter(|s| !s.is_empty())
-						.map_or_else(|| p.display().to_string(), str::to_owned),
-					path: p.clone(),
-					host,
-					icon: if repo.as_deref() == Some(p.as_path()) {
-						Icon::Branch
-					} else {
-						Icon::Folder
-					},
-					pinned: false,
-				})
-				.collect();
-			if !ws.is_empty() {
-				sections.push(SidebarSection { title: "Workspace", rows: ws });
-			}
-			let volumes = view
-				.volumes
-				.get_or_insert_with(|| local_volumes(host))
-				.clone();
-			if !volumes.is_empty() || !remote_hosts.is_empty() {
-				sections.push(SidebarSection { title: "Locations", rows: volumes });
-			}
-		}
 
 		let primary = view.primary_selected().cloned();
 		let (n_sel, sel_bytes) = view
@@ -1231,11 +1093,11 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			view.preview.attach_to(ui, root);
 		}
 		let props = ExplorerProps {
-			sidebar_open: block.sidebar_open,
+			home: cwd,
+			at_home,
 			can_back: block.can_back(),
 			can_forward: block.can_forward(),
 			can_up: block.can_up(),
-			pinned: block.pinned.contains(&block.dir),
 			mode: block.mode,
 			show_hidden: block.show_hidden,
 			preview_open: block.preview_open,
@@ -1246,14 +1108,6 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			remote_name,
 			crumbs,
 			branch,
-			sidebar_width: block.sidebar_width,
-			current_dir: block.dir.clone(),
-			sections,
-			remote_hosts: if block.sidebar_open {
-				remote_hosts
-			} else {
-				Vec::new()
-			},
 			insp_open: insp,
 			preview_width: block.preview_width,
 			ql_open: ql,
@@ -1352,7 +1206,6 @@ fn build_inspector(
 				git_tone,
 				path: entry.path.display().to_string(),
 				is_dir: entry.is_dir(),
-				pinned: entry.is_dir() && cx.block.pinned.contains(&entry.path),
 				local: hosts::on_this_machine(cx.host),
 			},
 		);

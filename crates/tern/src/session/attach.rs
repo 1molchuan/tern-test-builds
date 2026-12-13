@@ -729,7 +729,7 @@ impl SavedPane {
 		} else if let Some(disasm) = &self.disasm {
 			Pane::disasm_block(id, cwd, disasm.clone())
 		} else if let Some(explorer) = &self.explorer {
-			Pane::explorer_block(id, explorer.clone())
+			Pane::explorer_block(id, cwd, explorer.clone())
 		} else if let Some(canvas) = &self.canvas {
 			Pane::canvas_block(id, cwd, canvas.clone())
 		} else if self.carly {

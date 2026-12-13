@@ -1,7 +1,8 @@
 //! Files (Explorer/Finder) block view (`Body::Explorer`):
-//! combines macOS Finder and Windows Explorer workflows (List/Details, Grid
-//! with GPU-decoded thumbnails, Miller Columns, Gallery, Places sidebar,
-//! interactive breadcrumbs + editable path bar, live Preview & Inspector,
+//! combines macOS Finder and Windows Explorer workflows (Grid with
+//! GPU-decoded thumbnails, List/Details, Miller Columns, Gallery with a
+//! resizable strip, Home to the pane's working directory, interactive
+//! breadcrumbs + editable path bar, live Preview & Inspector,
 //! Space full-pane Quick Look, multi-select, batch file ops & undo, recursive
 //! search, git status badges) with Tern's full `stencil-editor` preview stack.
 
@@ -28,7 +29,7 @@ use stencil_ui::{Document, EventKind, NodeId};
 
 use self::{
 	backend::ExplorerBackend,
-	model::{EntryItem, PlaceItem},
+	model::EntryItem,
 	preview::EmbeddedPreview,
 	thumbs::ThumbCache,
 };
@@ -56,12 +57,13 @@ pub struct ExplorerManager {
 	pub(crate) clipboard: Option<ExplorerClipboard>,
 }
 
-/// Active sidebar / inspector divider drag state.
+/// A divider drag in progress, from where the pointer went down.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct GripDrag {
-	pub(super) left_side:   bool,
-	pub(super) start_x:     f32,
-	pub(super) start_width: u16,
+pub(super) enum GripDrag {
+	/// The inspector's edge, from `x` with the inspector `width` px wide.
+	Inspector { x: f32, width: u16 },
+	/// The Gallery strip's edge, from `y` with the strip `rows` tall.
+	Strip { y: f32, rows: u8 },
 }
 
 /// Mounted Files (Explorer) block view inside a stage pane.
@@ -104,8 +106,6 @@ pub struct ExplorerView {
 	pub(crate) type_ahead_at: f64,
 	/// Active resize grip drag.
 	dragging_grip: Option<GripDrag>,
-	/// Cached local volumes (read once to avoid waking sleeping mounts).
-	pub(super) volumes: Option<Vec<PlaceItem>>,
 	/// Load state and error of the listing `visible` came from.
 	pub(super) load: Load,
 	pub(super) error: Option<String>,
@@ -204,7 +204,6 @@ fn mount(
 		type_ahead: String::new(),
 		type_ahead_at: 0.0,
 		dragging_grip: None,
-		volumes: None,
 		load: Load::Unloaded,
 		error: None,
 		stage: items::Stage::default(),
@@ -228,7 +227,8 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 	mount:   |mut cx| {
 		cx.chrome(Icon::Folder, "explorer");
 		let waker: stencil_thread::Wake = cx.prepared();
-		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, cx.pane.dir.path.clone(), waker))
+		let dir = cx.pane.explorer().map_or(&cx.pane.dir.path, |b| &b.dir).clone();
+		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, dir, waker))
 	},
 	sync:    Some(sync),
 	detach:  None,

@@ -1,5 +1,6 @@
 //! The Files block's stage: List rows, Grid tile rows, Miller column rows and
-//! the Gallery filmstrip, drawn declaratively through retained `<VirtualList>`
+//! the Gallery strip (a filmstrip, or rows of items once dragged taller),
+//! drawn declaratively through retained `<VirtualList>`
 //! components so a folder of any size mounts only what shows while keeping row
 //! identity, focus, scroll offsets and hover intact.
 
@@ -19,11 +20,11 @@ use super::{
 	ExplorerView,
 	model::{EntryItem, format_mtime, format_size, git_badge, group_entries, sort_entries},
 	thumbs::ThumbSlot,
-	views::{self, DetailAct, PaneAct},
+	views::{self, DetailAct, Divider, Grip, PaneAct},
 };
 use crate::{
 	session::{
-		explorer::{ExplorerBlock, SortKey, ViewMode},
+		explorer::{ExplorerBlock, MAX_STRIP_ROWS, SortKey, ViewMode},
 		hosts::HostId,
 	},
 	view::Tern,
@@ -41,6 +42,13 @@ const GRID_PAD: f32 = 24.0;
 /// `.ex-strip-item`).
 const COLUMN_ROW: f32 = 27.0;
 const STRIP_ITEM: f32 = 86.0;
+/// Pitch of a wrapped strip's rows (`.ex-strip-row`), and what the strip
+/// adds around them (`.ex-gal-strip` padding).
+const STRIP_ROW: f32 = 82.0;
+const STRIP_FRAME: f32 = 10.0;
+/// The strip's side padding and the gap between a wrapped row's items.
+const STRIP_PAD: f32 = 24.0;
+const STRIP_GAP: f32 = 8.0;
 
 /// What the stage builders read.
 pub(super) struct Cx<'a> {
@@ -100,17 +108,18 @@ pub(super) enum Card {
 	Empty(&'static str, &'static str),
 }
 
-/// Bookkeeping kept on [`ExplorerView`] for Grid keyboard stepping and
-/// stage layout.
+/// Bookkeeping kept on [`ExplorerView`] for row-of-tiles keyboard stepping
+/// and stage layout.
 #[derive(Default)]
 pub(super) struct Stage {
-	/// Layout lines of the current List or Grid view.
+	/// Layout lines of the current List, Grid or wrapped Gallery strip.
 	lines:            Vec<LineSpan>,
-	/// The List or Grid item showing each index into `visible`.
+	/// The line showing each index into `visible`.
 	line_of:          Vec<usize>,
 	/// The stage's width in the sheet's px, as last laid out.
 	pub(super) width: f32,
-	/// Grid: tiles per row the content was laid out with.
+	/// Tiles per row of the Grid or the wrapped Gallery strip as laid out; 0
+	/// when entries don't lay out in rows of tiles.
 	pub(super) cols:  usize,
 }
 
@@ -142,14 +151,43 @@ impl Stage {
 		Some(next + (cursor - at).min(len - 1))
 	}
 
-	/// Records the stage's laid-out `width` (the sheet's px); whether the Grid
-	/// now fits a different number of tiles per row.
+	/// Whether entries lay out in rows of tiles (the Grid, the wrapped Gallery
+	/// strip), which Up and Down step through.
+	pub(super) const fn tiled(&self) -> bool {
+		self.cols != 0
+	}
+
+	/// Records the stage's laid-out `width` (the sheet's px); whether its rows
+	/// of tiles now fit a different number per row.
 	pub(super) fn set_width(&mut self, block: &ExplorerBlock, width: f32) -> bool {
 		self.width = width;
-		block.mode == ViewMode::Grid
-			&& !self.lines.is_empty()
-			&& grid_cols(width, block.grid_size) != self.cols
+		self.tiled()
+			&& tile_cols(block.mode, block.grid_size, block.strip_rows, width) != Some(self.cols)
 	}
+}
+
+/// Tiles per row a stage `width` (the sheet's px) wide fits in `mode`: the
+/// Grid's at least `grid_size` px wide, or the Gallery strip's once it wraps
+/// (`strip_rows` > 1); `None` when entries don't lay out in rows of tiles.
+fn tile_cols(mode: ViewMode, grid_size: u16, strip_rows: u8, width: f32) -> Option<usize> {
+	match mode {
+		ViewMode::Grid => Some(grid_cols(width, grid_size)),
+		ViewMode::Gallery if strip_rows > 1 => {
+			Some(((width - STRIP_PAD + STRIP_GAP) / STRIP_ITEM).floor().max(1.0) as usize)
+		},
+		ViewMode::Gallery | ViewMode::List | ViewMode::Columns => None,
+	}
+}
+
+/// Height of a Gallery strip `rows` tall, in the sheet's px.
+pub(super) fn strip_height(rows: u8) -> f32 {
+	STRIP_FRAME + STRIP_ROW * f32::from(rows)
+}
+
+/// The whole rows a Gallery strip dragged to `height` (the sheet's px)
+/// shows, from one to [`MAX_STRIP_ROWS`].
+pub(super) fn strip_rows_at(height: f32) -> u8 {
+	((height - STRIP_FRAME) / STRIP_ROW).round().clamp(1.0, f32::from(MAX_STRIP_ROWS)) as u8
 }
 
 /// Grid tiles per row in a stage `width` (the sheet's px) wide, for tiles
@@ -283,8 +321,11 @@ pub(super) struct StripItemData {
 
 #[derive(Clone, Default)]
 pub(super) struct StageData {
-	pub(super) lines: Vec<LineEntry>,
-	pub(super) strip: Vec<StripItemData>,
+	pub(super) lines:      Vec<LineEntry>,
+	pub(super) strip:      Vec<StripItemData>,
+	/// The wrapped strip's rows (key, stamp), each `StageProps::cols` items
+	/// of `strip`; empty while the strip is a filmstrip.
+	pub(super) strip_rows: Vec<(u64, u64)>,
 }
 
 #[derive(Clone)]
@@ -325,11 +366,21 @@ pub(super) struct StageProps {
 	pub(super) show_col_preview: bool,
 	pub(super) gal_head:         Option<GalHeadProps>,
 	pub(super) gal_folder:       Option<GalFolderProps>,
+	pub(super) strip_rows:       u8,
 	pub(super) pin_at:           Option<usize>,
 	pub(super) reveal_at:        Option<usize>,
 }
 
 impl StageProps {
+	/// Tiles per row a stage `width` (the sheet's px) wide fits, `None` when
+	/// what it shows doesn't lay out in rows of tiles.
+	fn tile_cols(&self, width: f32) -> Option<usize> {
+		if self.rec || self.card.is_some() {
+			return None;
+		}
+		tile_cols(self.mode, self.grid_size, self.strip_rows, width)
+	}
+
 	pub(super) fn preview_mode(&self) -> Option<ViewMode> {
 		if self.rec || self.card.is_some() {
 			return None;
@@ -359,6 +410,7 @@ impl Default for StageProps {
 			show_col_preview: false,
 			gal_head:         None,
 			gal_folder:       None,
+			strip_rows:       1,
 			pin_at:           None,
 			reveal_at:        None,
 		}
@@ -378,12 +430,12 @@ pub(super) fn build_stage_props(
 	let block = cx.block;
 	let rec = view.recursive_search && !view.filter.is_empty();
 	let grid = block.mode == ViewMode::Grid && !rec;
-	let cols = if card.is_none() && grid {
-		grid_cols(view.stage.width, block.grid_size)
+	let cols = if card.is_none() && !rec {
+		tile_cols(block.mode, block.grid_size, block.strip_rows, view.stage.width).unwrap_or(0)
 	} else {
 		0
 	};
-	if grid && view.stage.cols != 0 && view.stage.cols != cols {
+	if cols != 0 && view.stage.cols != 0 && view.stage.cols != cols {
 		view.scroll_cursor_into_view = true;
 	}
 	view.stage.cols = cols;
@@ -606,6 +658,18 @@ pub(super) fn build_stage_props(
 					StripItemData { key, stamp, idx, entry: entry.clone(), cut, sel, cur }
 				})
 				.collect();
+			if cols != 0 {
+				line_of = (0..data.strip.len()).map(|idx| idx / cols).collect();
+				for (row, items) in data.strip.chunks(cols).enumerate() {
+					spans.push(LineSpan::Tiles { at: row * cols, len: items.len() });
+					let key = stencil_hash::hash(("strip", items[0].key, items.len()));
+					let mut hasher = stencil_hash::hasher();
+					for item in items {
+						item.stamp.hash(&mut hasher);
+					}
+					data.strip_rows.push((key, hasher.finish()));
+				}
+			}
 		}
 	}
 
@@ -614,7 +678,7 @@ pub(super) fn build_stage_props(
 
 	// Pin and scroll tracking for List / Grid / Gallery / active Miller column.
 	let item_pos = |idx: usize| -> Option<usize> {
-		if rec || block.mode == ViewMode::List || grid {
+		if rec || block.mode == ViewMode::List || cols != 0 {
 			view.stage.line_of.get(idx).copied()
 		} else {
 			Some(idx)
@@ -656,6 +720,7 @@ pub(super) fn build_stage_props(
 		show_col_preview,
 		gal_head,
 		gal_folder,
+		strip_rows: block.strip_rows,
 		pin_at: renamed,
 		reveal_at,
 	}
@@ -806,6 +871,58 @@ impl RetainedComponent for TileCard {
 	}
 }
 
+/// One Gallery strip item, in a filmstrip cell or a wrapped row.
+struct StripCard;
+
+impl RetainedComponent for StripCard {
+	type Action = std::convert::Infallible;
+	type Props<'a> = StripItemData;
+	type State = StripItemData;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: StripItemData) -> (NodeId, StripItemData) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut StripItemData, props: StripItemData) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut StripItemData) {
+		let entry = &state.entry;
+		ui!(patch doc, root =>
+			<div class="ex-strip-item" class:cut={state.cut} class:sel={state.sel} class:cur={state.cur}
+				role="option" aria-selected={if state.sel { "true" } else { "false" }}
+				title={entry.name.clone()}
+				on:pointerdown={|doc, ev| {
+					ev.stop();
+					if let Some(st) = doc.component_state::<StripCard>(ev.current) {
+						doc.emit(ev.current, StageAct::ItemDown {
+							idx: st.idx,
+							entry: st.entry.clone(),
+							button: ev.button,
+							clicks: ev.clicks,
+							primary: ev.mods.primary,
+							shift: ev.mods.shift,
+							alt: ev.mods.alt,
+							x: ev.x,
+							y: ev.y,
+						});
+					}
+				}}>
+				<div class="ex-strip-art">
+					<span class="ex-strip-ico" aria-hidden="true"><i:{entry.icon}/></span>
+					if entry.is_thumbnailable() {
+						<ThumbSlot props={(entry, true)}/>
+					}
+				</div>
+				<div class="ex-strip-lbl">{entry.name.clone()}</div>
+			</div>
+		);
+	}
+}
+
 /// One Miller column (`<div class="ex-col">`) containing a virtualized listbox.
 struct ColumnPane;
 
@@ -909,10 +1026,8 @@ impl RetainedComponent for StagePane {
 		doc.append(parent, root);
 		doc.observe_size(root, |doc, node, size| {
 			let should_emit = doc.component_state::<StagePane>(node).is_some_and(|st| {
-				st.mode == ViewMode::Grid
-					&& !st.rec
-					&& st.card.is_none()
-					&& grid_cols(size.w / st.zoom.max(0.5), st.grid_size) != st.cols
+				st.tile_cols(size.w / st.zoom.max(0.5))
+					.is_some_and(|cols| cols != st.cols)
 			});
 			if should_emit {
 				doc.emit(node, PaneAct::FitWidth(size.w));
@@ -931,12 +1046,11 @@ impl RetainedComponent for StagePane {
 	}
 
 	fn patch(doc: &mut Document, root: NodeId, state: &mut StageProps, props: StageProps) {
-		let entering_grid = props.mode == ViewMode::Grid
-			&& (state.mode != ViewMode::Grid
-				|| state.rec != props.rec
-				|| state.card.is_some() != props.card.is_some());
+		// Entering rows of tiles: measure the width they wrap at again.
+		let tiled = |p: &StageProps| p.tile_cols(0.0).is_some();
+		let entering = tiled(&props) && (!tiled(state) || state.mode != props.mode);
 		*state = props;
-		if entering_grid {
+		if entering {
 			doc.renotify_size(root);
 		}
 	}
@@ -948,6 +1062,9 @@ impl RetainedComponent for StagePane {
 		let list_est = Rc::clone(&props.data);
 		let strip_data = Rc::clone(&props.data);
 		let strip_rows = Rc::clone(&props.data);
+		let wrapped = !props.data.strip_rows.is_empty();
+		let cols = props.cols;
+		let strip_style = format!("height:{}px", strip_height(props.strip_rows));
 		let grid_style = format!("--ex-cols:{};--ex-art-h:{}px", props.cols, art_h(props.grid_size));
 		let mut list = None;
 
@@ -1149,46 +1266,31 @@ impl RetainedComponent for StagePane {
 									<div class="ex-gal-view" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden"/>
 								}
 							</div>
-							<div class="ex-gal-strip">
-								<VirtualList ref={&mut list} class="ex-strip-items" role="listbox"
-									selection={ItemSelection::Widget}
-									rows={strip_rows.strip.iter().map(|s| (s.key, s.stamp))}
-									estimate={move |_, _| STRIP_ITEM * zoom}>
-									|index, _key| <div class="ex-strip-item"
-										class:cut={strip_data.strip[index].cut}
-										class:sel={strip_data.strip[index].sel}
-										class:cur={strip_data.strip[index].cur}
-										role="option"
-										aria-selected={if strip_data.strip[index].sel { "true" } else { "false" }}
-										title={strip_data.strip[index].entry.name.clone()}
-										on:pointerdown={move |doc, ev| {
-											ev.stop();
-											let Some(st) = doc.inclusive_ancestors(ev.current).find_map(|n| doc.component_state::<StagePane>(n)) else {
-												return;
-											};
-											if let Some(s) = st.data.strip.get(index) {
-												doc.emit(ev.current, StageAct::ItemDown {
-													idx: s.idx,
-													entry: s.entry.clone(),
-													button: ev.button,
-													clicks: ev.clicks,
-													primary: ev.mods.primary,
-													shift: ev.mods.shift,
-													alt: ev.mods.alt,
-													x: ev.x,
-													y: ev.y,
-												});
-											}
-										}}>
-										<div class="ex-strip-art">
-											<span class="ex-strip-ico" aria-hidden="true"><i:{strip_data.strip[index].entry.icon}/></span>
-											if strip_data.strip[index].entry.is_thumbnailable() {
-												<ThumbSlot props={(&strip_data.strip[index].entry, true)}/>
+							<Divider props={Grip::Strip}/>
+							<div class="ex-gal-strip" class:wrap={wrapped} style={strip_style}>
+								if wrapped {
+									<VirtualList ref={&mut list} class="ex-strip-rows" role="listbox"
+										aria-multiselectable="true"
+										selection={ItemSelection::Widget}
+										rows={strip_rows.strip_rows.iter().copied()}
+										estimate={move |_, _| STRIP_ROW * zoom}>
+										|index, _key| <div class="ex-strip-row">
+											for item in strip_data.strip[index * cols..].iter().take(cols), key = item.key {
+												<StripCard props={item.clone()}/>
 											}
 										</div>
-										<div class="ex-strip-lbl">{strip_data.strip[index].entry.name.clone()}</div>
-									</div>
-								</VirtualList>
+									</VirtualList>
+								} else {
+									<VirtualList ref={&mut list} class="ex-strip-items" role="listbox"
+										aria-multiselectable="true"
+										selection={ItemSelection::Widget}
+										rows={strip_rows.strip.iter().map(|s| (s.key, s.stamp))}
+										estimate={move |_, _| STRIP_ITEM * zoom}>
+										|index, _key| <div class="ex-strip-cell">
+											<StripCard props={strip_data.strip[index].clone()}/>
+										</div>
+									</VirtualList>
+								}
 							</div>
 						</div>,
 					}
