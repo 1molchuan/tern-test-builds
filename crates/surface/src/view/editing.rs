@@ -482,9 +482,9 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 				return None;
 			}
 			let image = doc.children(card).find(|n| n.kind() == Kind::Image);
-			let wave = doc.children(card).find(|n| {
-				n.kind() == Kind::Meter && Props(n.props()).str("style") == Some("wave")
-			});
+			let wave = doc
+				.children(card)
+				.find(|n| n.kind() == Kind::Meter && Props(n.props()).str("style") == Some("wave"));
 			let kind = match props.str("kind") {
 				Some("image") => AttachmentKind::Image,
 				Some("video") => AttachmentKind::Video,
@@ -506,7 +506,8 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 							clippy::cast_sign_loss,
 							reason = "clamped 0..=255 waveform peak"
 						)]
-						f.is_finite().then_some((f.clamp(0.0, 1.0) * 255.0).round() as u8)
+						f.is_finite()
+							.then_some((f.clamp(0.0, 1.0) * 255.0).round() as u8)
 					})
 					.collect()
 			});

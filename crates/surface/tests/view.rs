@@ -4819,7 +4819,15 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 	assert_eq!(
 		draft.attachments,
 		vec![
-			attachment("img #1", AttachmentKind::Image, Some("b1"), Vec::new(), None, Some("800x600"), None),
+			attachment(
+				"img #1",
+				AttachmentKind::Image,
+				Some("b1"),
+				Vec::new(),
+				None,
+				Some("800x600"),
+				None
+			),
 			attachment(
 				"txt #1",
 				AttachmentKind::Text,
@@ -4830,7 +4838,15 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 				Some("one\ntwo\nthree\nfour\nfive"),
 			),
 			attachment("vid #1", AttachmentKind::Image, Some("b3"), Vec::new(), None, None, None),
-			attachment("txt #2", AttachmentKind::Text, None, Vec::new(), Some("hello"), Some("5 chars"), None),
+			attachment(
+				"txt #2",
+				AttachmentKind::Text,
+				None,
+				Vec::new(),
+				Some("hello"),
+				Some("5 chars"),
+				None
+			),
 			attachment(
 				"🎵 #1",
 				AttachmentKind::Audio,

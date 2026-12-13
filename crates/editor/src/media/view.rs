@@ -811,7 +811,9 @@ mod tests {
 		assert!(matches!(Media::of(Kind::Video, &bytes, Some(path)), Media::Video(p) if p == path));
 		assert!(matches!(Media::of(Kind::Audio, &bytes, None), Media::NoPreview(Kind::Audio)));
 		assert!(matches!(Media::of(Kind::Video, &bytes, None), Media::NoPreview(Kind::Video)));
-		assert!(matches!(Media::of(Kind::External, &bytes, Some(path)), Media::External(p) if p == path));
+		assert!(
+			matches!(Media::of(Kind::External, &bytes, Some(path)), Media::External(p) if p == path)
+		);
 		assert!(matches!(Media::on_disk(Kind::Audio, path), Media::Audio(_)));
 		assert!(matches!(Media::on_disk(Kind::Video, path), Media::Video(_)));
 		assert!(matches!(Media::on_disk(Kind::External, path), Media::External(_)));

@@ -356,7 +356,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.append(el, total);
 		st.total = Some(total);
 	}
-	let prev_parts = (!rebuild).then(|| st.drawn.as_ref().map(|d| d.parts.clone())).flatten();
+	let prev_parts = (!rebuild)
+		.then(|| st.drawn.as_ref().map(|d| d.parts.clone()))
+		.flatten();
 	let peaks_changed = rebuild || st.drawn.as_ref().is_none_or(|d| d.peaks != next.peaks);
 	if prev_parts.as_ref() != Some(&next.parts) || peaks_changed {
 		match next.style {
@@ -646,10 +648,10 @@ fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
 	}
 }
 
-/// Default waveform silhouette used when an audio attachment carries no decoded peaks yet.
-const FALLBACK_PEAKS: [f32; 16] = [
-	0.18, 0.34, 0.56, 0.42, 0.78, 0.94, 0.62, 0.38, 0.72, 0.88, 0.54, 0.32, 0.64, 0.48, 0.28, 0.16,
-];
+/// Default waveform silhouette used when an audio attachment carries no decoded
+/// peaks yet.
+const FALLBACK_PEAKS: [f32; 16] =
+	[0.18, 0.34, 0.56, 0.42, 0.78, 0.94, 0.62, 0.38, 0.72, 0.88, 0.54, 0.32, 0.64, 0.48, 0.28, 0.16];
 
 /// A `wave` meter's bars ([`Style::Wave`]), painted in `currentColor`: a
 /// row of round bars mirrored about the middle whose heights swing with the
@@ -670,7 +672,8 @@ pub struct Wave {
 	from:  f32,
 	/// When `level` arrived, ms.
 	since: f64,
-	/// Static normalized 0–1 peaks (when non-empty, paints a still audio waveform instead of swinging).
+	/// Static normalized 0–1 peaks (when non-empty, paints a still audio
+	/// waveform instead of swinging).
 	peaks: Vec<f32>,
 }
 
@@ -732,7 +735,8 @@ impl Wave {
 		self.level = level;
 	}
 
-	/// Replaces the static waveform peaks (empty restores the live swinging wave).
+	/// Replaces the static waveform peaks (empty restores the live swinging
+	/// wave).
 	fn set_peaks(&mut self, peaks: Vec<f32>) {
 		self.peaks = peaks;
 	}
@@ -751,7 +755,8 @@ impl Wave {
 }
 
 /// Resamples `peaks` onto bar `i` of `bars`: max-pooling when shrinking (so
-/// transients survive into compact chips) and linear interpolation when expanding.
+/// transients survive into compact chips) and linear interpolation when
+/// expanding.
 fn sample_peak(peaks: &[f32], i: usize, bars: usize) -> f32 {
 	if peaks.is_empty() || bars == 0 {
 		return 0.0;
@@ -761,7 +766,9 @@ fn sample_peak(peaks: &[f32], i: usize, bars: usize) -> f32 {
 	}
 	if bars < peaks.len() {
 		let start = i * peaks.len() / bars;
-		let end = ((i + 1) * peaks.len() / bars).max(start + 1).min(peaks.len());
+		let end = ((i + 1) * peaks.len() / bars)
+			.max(start + 1)
+			.min(peaks.len());
 		return peaks[start..end].iter().copied().fold(0.0_f32, f32::max);
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a few hundred bars")]
@@ -888,7 +895,9 @@ mod tests {
 		assert!((sample_peak(&peaks, 0, 2) - 0.9).abs() < 1e-6);
 		assert!((sample_peak(&peaks, 1, 2) - 0.2).abs() < 1e-6);
 		assert!((sample_peak(&[0.0, 1.0], 1, 3) - 0.5).abs() < 1e-6);
-		assert_eq!(wave_peaks(&[json!(1.5), json!(-0.2), json!(0.4), json!("bad")]), vec![1.0, 0.0, 0.4]);
+		assert_eq!(wave_peaks(&[json!(1.5), json!(-0.2), json!(0.4), json!("bad")]), vec![
+			1.0, 0.0, 0.4
+		]);
 	}
 
 	#[test]
