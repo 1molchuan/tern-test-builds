@@ -12,10 +12,10 @@
 //! were interrupted before writing (holding at most the turn's usage footer,
 //! [`footer`]), the
 //! replies holding only what the turn's reads showed (omp's `omp.reads`
-//! gallery: its pictures show in small boxes right under the head,
-//! [`Shots`]), and
-//! thought-only replies right after a thought-only reply (the chain
-//! [`crate::thoughts`] draws as one thought). A toast shows over the view,
+//! gallery), and thought-only replies right after a thought-only reply (the
+//! chain [`crate::thoughts`] draws as one thought). Pictures from tool
+//! results and read galleries show together under the head ([`Shots`]).
+//! A toast shows over the view,
 //! not in it (omp's status lines, such as a service tier change): the fold
 //! passes over it, neither ending a run nor folding it, so it draws its notice
 //! (a folded block mounts as a stub that draws nothing). An event is a step too
@@ -386,7 +386,7 @@ impl Head {
 	}
 }
 
-/// The pictures a run's reads showed (omp's `omp.reads` gallery), in boxes
+/// The pictures a run's tools showed, in boxes
 /// shaped like them right under its head: `div.sf-deco.sf-work-shots >
 /// div.sf-work-shot×n`, each a thumbnail ([`media::thumb`]) a click zooms and
 /// a rest previews larger (the hover card) as its `image` node would.
@@ -397,7 +397,7 @@ struct Shots {
 	boxes: Vec<NodeId>,
 }
 
-/// A picture of a run's reads: its `image` node, blob and name.
+/// A tool result's picture: its `image` node, blob and name.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Shot {
 	id:   String,
@@ -411,28 +411,38 @@ impl Shot {
 		format!("{}#fold", self.id)
 	}
 
-	/// The pictures reply `node` shows for the turn's reads, when it holds
-	/// only those and thoughts ([`carried`]); empty for anything else.
+	/// Pictures from a tool body or a read gallery carried by the run, never an answer.
 	pub(crate) fn of(doc: &Document, node: &Node) -> Vec<Self> {
-		if !reads_only(doc, node) {
-			return Vec::new();
-		}
-		let mut out = Vec::new();
-		for gallery in doc.children(node).filter(|k| gallery(k)) {
-			for row in doc.children(gallery) {
-				for image in doc.children(row).filter(|n| n.kind() == Kind::Image) {
-					let p = Props(image.props());
-					if let Some(blob) = p.str("blob").filter(|b| !b.is_empty()) {
-						out.push(Self {
-							id:   image.id().to_owned(),
-							blob: blob.to_owned(),
-							name: p.str("alt").unwrap_or_default().to_owned(),
-						});
-					}
-				}
+		let mut shots = Vec::new();
+		if node.kind() == Kind::Tool || part::omp_tool(node).is_some() {
+			Self::collect(doc, node, &mut shots);
+		} else if reads_only(doc, node) {
+			for child in doc.children(node).filter(|n| gallery(n)) {
+				Self::collect(doc, child, &mut shots);
 			}
 		}
-		out
+		shots
+	}
+
+	/// Collects pictures in display order, even when the fold never mounts the tool body.
+	fn collect(doc: &Document, node: &Node, shots: &mut Vec<Self>) {
+		let p = Props(node.props());
+		if p.flag("hidden") {
+			return;
+		}
+		if node.kind() == Kind::Image {
+			if let Some(blob) = p.str("blob").filter(|b| !b.is_empty()) {
+				shots.push(Self {
+					id:   node.id().to_owned(),
+					blob: blob.to_owned(),
+					name: p.str("alt").unwrap_or_default().to_owned(),
+				});
+			}
+			return;
+		}
+		for child in doc.children(node) {
+			Self::collect(doc, child, shots);
+		}
 	}
 }
 
@@ -466,8 +476,7 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 		cx.st.chrome.hover.forget(b);
 		cx.ui.remove(b);
 	}
-	// The zoomed picture steps through all of them, though several replies
-	// hold them.
+	// Zoom steps through the whole run, across tools and read galleries.
 	let gallery: Rc<[String]> = shots.iter().map(|s| s.id.clone()).collect();
 	let mut drawn = Vec::with_capacity(shots.len());
 	for shot in &shots {
@@ -647,7 +656,7 @@ struct Run {
 	steps:  Vec<Step>,
 	/// What its head reads.
 	header: Header,
-	/// The pictures its reads showed.
+	/// The pictures its tools showed.
 	shots:  Vec<Shot>,
 	/// Scanner state immediately after its closing block, if any.
 	resume: Option<Resume>,

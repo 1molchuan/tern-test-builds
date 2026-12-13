@@ -163,7 +163,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-/* the pictures the run's reads showed: boxes in a grid over its head, each zooming on a click */
+/* the run's tool pictures: a grid under its head, each zooming on a click */
 .sf-main .sf-work-shots {
 	display: flex;
 	flex-wrap: wrap;

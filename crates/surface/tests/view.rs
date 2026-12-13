@@ -14187,40 +14187,42 @@ fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_i
 	]);
 }
 
-/// A picture zoomed from the boxes under a run's head steps through all of
-/// them (←/→ in the host's lightbox), though each reply holds its own.
+/// The lightbox steps through tool results and read galleries in transcript order.
 #[test]
-fn a_runs_pictures_zoom_as_one_gallery_across_replies() {
+fn a_runs_pictures_zoom_as_one_gallery_across_tools_and_replies() {
 	let mut pane = Pane::new();
 	pane.work = true;
-	let pngs = [image_png(160, 100), image_png(300, 100), image_png(100, 300)];
+	let pngs = [image_png(160, 100), image_png(300, 100), image_png(100, 300), image_png(80, 80)];
 	for (_, wire) in &pngs {
 		pane.screen.feed(wire);
 	}
-	let reads = |id: &str, images: &[usize]| {
-		let images: Vec<Value> = images
-			.iter()
-			.map(|&i| json!({"id": format!("i{i}"), "k": "image", "p": {"role": "omp.reads.image", "blob": pngs[i].0, "alt": format!("t{i}.png")}}))
-			.collect();
+	let image = |i: usize| {
+		json!({"id": format!("i{i}"), "k": "image", "p": {"blob": pngs[i].0, "alt": format!("t{i}.png")}})
+	};
+	let reads = |id: &str, i: usize| {
 		json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": [
 			{"id": format!("{id}.r"), "k": "col", "p": {"role": "omp.reads"}, "c": [
-				{"id": format!("{id}.r.i"), "k": "row", "p": {"role": "omp.reads.images"}, "c": images},
+				{"id": format!("{id}.r.i"), "k": "row", "p": {"role": "omp.reads.images"}, "c": [image(i)]},
 			]},
 		]})
 	};
+	let mut shell = bash("t0", "Shoot it", "done");
+	shell["c"] = json!([image(0)]);
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
-		bash("t0", "Shoot it", "done"),
-		reads("g0", &[0]),
-		bash("t1", "Shoot again", "done"),
-		reads("g1", &[1, 2]),
+		shell,
+		reads("g0", 1),
+		json!({"id": "t1", "k": "tool", "p": {"name": "eval", "status": "done"}, "c": [
+			{"id": "out", "k": "col", "c": [image(2)]},
+		]}),
+		reads("g1", 3),
 		bash("t2", "Compare", "done"),
 		answer("a"),
 	]);
 	let shots = with_class(&pane, "sf-work-shots");
 	assert_eq!(shots.len(), 1, "one strip for the run");
 	let boxes = pane.app.ui.children(shots[0]).to_vec();
-	assert_eq!(boxes.len(), 3);
+	assert_eq!(boxes.len(), 4);
 	pane.app.ui.flush();
 	for (at, &b) in boxes.iter().enumerate() {
 		pane.click(b);
@@ -14234,7 +14236,8 @@ fn a_runs_pictures_zoom_as_one_gallery_across_replies() {
 				_ => None,
 			})
 			.collect();
-		assert_eq!(zooms, [(vec!["t0.png".into(), "t1.png".into(), "t2.png".into()], at)]);
+		let names: Vec<_> = (0..4).map(|i| format!("t{i}.png")).collect();
+		assert_eq!(zooms, [(names, at)]);
 	}
 }
 
