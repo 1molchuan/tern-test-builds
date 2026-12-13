@@ -1007,8 +1007,37 @@ fn address(action: &Action) -> usize {
 	std::ptr::from_ref(action).addr()
 }
 
+/// What [`KeyContext`] was last published from: the document's generation
+/// (any DOM, focus, style or edit change bumps it), the session revision and
+/// the keymap in effect.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Published {
+	generation: u64,
+	session:    u64,
+	keymap:     usize,
+}
+
+/// [`publish`] once per change, for the window's turns and ticks: a frame or
+/// pointer move that changed nothing it reads keeps the context it has.
+pub(super) fn refresh(app: &mut Tern) {
+	let root = app.ui.root();
+	let now = Published {
+		generation: app.ui.generation(),
+		session:    app.session.version,
+		keymap:     Rc::as_ptr(&keymap::current()).addr(),
+	};
+	if app.ui.state::<Published>(root) == Some(&now) {
+		return;
+	}
+	let _span = tracing::trace_span!("keys_publish").entered();
+	publish(app);
+	// After publishing, which may have bumped the generation itself.
+	let after = Published { generation: app.ui.generation(), ..now };
+	app.ui.set_state(root, after);
+}
+
 /// Publishes the app's [`KeyContext`] on its document: at the end of every
-/// turn, and before app code dispatches input itself.
+/// turn ([`refresh`]), and before app code dispatches input itself.
 pub(super) fn publish(app: &mut Tern) {
 	let keymap = keymap::current();
 	let here = Here::new(app);

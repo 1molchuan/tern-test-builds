@@ -688,7 +688,8 @@ pub fn mount(ui: &mut Document, parent: NodeId, id: u64, state: &mut GraphState)
 	});
 	ui.on(canvas, EventKind::PointerMove, move |doc, ev| {
 		let (x, y) = (ev.x, ev.y);
-		crate::view::defer(doc, move |app| canvas_pointer_move_at(app, id, x, y));
+		// Pans and highlights the canvas itself.
+		crate::view::defer_tracked(doc, move |app| canvas_pointer_move_at(app, id, x, y));
 	});
 	ui.on(canvas, EventKind::PointerUp, move |doc, ev| {
 		let (x, y) = (ev.x, ev.y);

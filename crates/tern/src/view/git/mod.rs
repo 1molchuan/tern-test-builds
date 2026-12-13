@@ -468,7 +468,9 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	refdrag::install(app);
 	app.ui.on_action::<GitTimer>(owner, |doc, act| {
 		let act = *act;
-		crate::view::defer(doc, move |app| match act {
+		// Periodic: a poll's results arrive by the Git service, and a fetch
+		// check renders itself.
+		crate::view::defer_tracked(doc, move |app| match act {
 			GitTimer::Poll => {
 				if app.session.window_focused {
 					refresh_shown(app);

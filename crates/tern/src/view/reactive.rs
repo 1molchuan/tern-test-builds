@@ -210,7 +210,10 @@ impl Tern {
 		}
 		// Owner invalidations and changed contexts can arrive via a worker,
 		// timer, action or ordinary document frame without a Tern::render.
-		self.ui.render_components();
+		{
+			let _span = tracing::trace_span!("render_components").entered();
+			self.ui.render_components();
+		}
 		if host.stale.get() {
 			// Covers a pending screens request too.
 			render(self, Change::Full);
@@ -391,6 +394,7 @@ fn run(app: &mut Tern, request: Option<Change>) {
 }
 
 pub(super) fn issue(app: &mut Tern, change: Change) {
+	let _span = tracing::trace_span!("issue_contexts").entered();
 	let root = app.ui.root();
 	let local = change == Change::Full
 		&& app.ui.context::<SessionVersion>(root) == Some(&SessionVersion(app.session.version));
@@ -407,7 +411,10 @@ pub(super) fn issue(app: &mut Tern, change: Change) {
 /// Run only the effects ready at this barrier, outside all document borrows.
 /// A stage mount can contribute new block effects while this is running.
 pub(super) fn through(app: &mut Tern, phase: Phase) {
-	app.ui.render_components();
+	{
+		let _span = tracing::trace_span!("render_components").entered();
+		app.ui.render_components();
+	}
 	let host = app.effects.clone();
 	loop {
 		let mut views = host.views.borrow_mut();

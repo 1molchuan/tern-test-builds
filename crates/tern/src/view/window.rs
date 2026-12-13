@@ -1381,7 +1381,7 @@ impl Doc for Tern {
 		self.stage.reclaim_terms(&mut self.session);
 		self.drain_deferred();
 		// Frames without a host turn (headless sessions) publish here.
-		super::keys::publish(self);
+		super::keys::refresh(self);
 		self.stage.begin_tick();
 		if self.replica_feel.take() {
 			super::touch::haptic(self, super::touch::Haptic::Light);
@@ -1701,7 +1701,7 @@ impl Tern {
 		self.drain_deferred();
 		// What the next input's handlers claim for the keymap, as the app
 		// now stands.
-		super::keys::publish(self);
+		super::keys::refresh(self);
 		{
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			if std::mem::take(&mut self.close_window) {

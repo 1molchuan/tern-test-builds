@@ -73,6 +73,10 @@ pub struct State {
 	/// The window key whose tasks this window fires, with its lease.
 	#[cfg(native)]
 	lease:   Option<(String, Lease)>,
+	/// When another process last held the lease: asked again only after
+	/// [`RECHECK`], not on every render.
+	#[cfg(native)]
+	refused: Option<(String, Instant)>,
 }
 
 /// Whether Carly runs on her host, which keeps the schedule.
@@ -107,6 +111,16 @@ fn file_lease(app: &mut Tern) -> bool {
 		return true;
 	}
 	app.carly.tasks.lease = None;
+	let now = Instant::now();
+	if app
+		.carly
+		.tasks
+		.refused
+		.as_ref()
+		.is_some_and(|(held, at)| held == key && now.duration_since(*at) < RECHECK)
+	{
+		return false;
+	}
 	let Some(cache) = stencil_sys::user::Env::current().cache_dir("Tern") else {
 		return true;
 	};
@@ -115,9 +129,13 @@ fn file_lease(app: &mut Tern) -> bool {
 	match Lease::take(&path) {
 		Ok(Some(lease)) => {
 			app.carly.tasks.lease = Some((key.to_owned(), lease));
+			app.carly.tasks.refused = None;
 			true
 		},
-		Ok(None) => false,
+		Ok(None) => {
+			app.carly.tasks.refused = Some((key.to_owned(), now));
+			false
+		},
 		Err(error) => {
 			tracing::warn!(%error, "taking the Carly tasks lease");
 			true

@@ -27,7 +27,10 @@ pub fn attach(app: &mut Tern) {
 	let path = app.tree.path_node(&app.ui);
 	let doc = &mut app.ui;
 	doc.set_state(root, TypeAheadEmpty(true));
-	doc.on(body, EventKind::Scroll, |doc, _| crate::view::defer(doc, super::rows::scrolled));
+	// The rows fill themselves; hovering only arms a prefetch.
+	doc.on(body, EventKind::Scroll, |doc, _| {
+		crate::view::defer_tracked(doc, super::rows::scrolled);
+	});
 	doc.on(body, EventKind::PointerDown, move |doc, ev| {
 		let row = items.and_then(|it| doc.item_index(it, ev.target));
 		let button = ev.button;
@@ -81,7 +84,7 @@ pub fn attach(app: &mut Tern) {
 	});
 	doc.on(body, EventKind::PointerMove, move |doc, ev| {
 		let row = items.and_then(|it| doc.item_index(it, ev.target));
-		crate::view::defer(doc, move |app| hover(app, row));
+		crate::view::defer_tracked(doc, move |app| hover(app, row));
 	});
 	super::flyout::attach(app);
 	let doc = &mut app.ui;

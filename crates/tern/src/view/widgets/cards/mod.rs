@@ -324,7 +324,8 @@ pub fn attach(doc: &mut Document, bar: NodeId) {
 /// A pointer move over the bar or the card.
 fn moved(doc: &mut Document, ev: &mut Event) {
 	let touch = ev.pointer.kind == PointerType::Touch;
-	crate::view::defer(doc, move |app| {
+	// Only notes the move: the settle it schedules shows the change.
+	crate::view::defer_tracked(doc, move |app| {
 		app.widgets.cards.touch = touch;
 		follow(app);
 	});

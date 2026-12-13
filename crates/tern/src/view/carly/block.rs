@@ -449,7 +449,8 @@ fn mount(ui: &mut Document, body: NodeId, id: u64) -> CarlyView {
 	let editor = pane.editor.expect("block composer");
 	super::bind_composer(ui, editor, Some(id));
 	ui.on(log, EventKind::Scroll, move |doc, _| {
-		crate::view::defer(doc, move |app| {
+		// Only notes whether the log follows its end.
+		crate::view::defer_tracked(doc, move |app| {
 			if let Some(view) = app.stage.registered_mut::<CarlyView>(id)
 				&& view.root == root
 			{

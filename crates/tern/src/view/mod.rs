@@ -1098,25 +1098,28 @@ impl Tern {
 
 	fn present(&mut self, change: Change) {
 		let full = change == Change::Full;
-		if full {
-			self.stage.reclaim_terms(&mut self.session);
-		}
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		clawdi::changed(self);
-		if full {
-			automation::forget_gone(self);
-			// Closing the session shown powers off the window. A quick
-			// terminal keeps its sessions and refills the emptied one.
-			if !self.is_quick() {
-				self.session.close_empty_spaces();
+		{
+			let _span = tracing::trace_span!("present_head").entered();
+			if full {
+				self.stage.reclaim_terms(&mut self.session);
 			}
-		}
-		if power_off::hold(self) {
-			return;
-		}
-		self.wakes.screens_stale = false;
-		if full && !self.render_host_and_theme() {
-			return;
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			clawdi::changed(self);
+			if full {
+				automation::forget_gone(self);
+				// Closing the session shown powers off the window. A quick
+				// terminal keeps its sessions and refills the emptied one.
+				if !self.is_quick() {
+					self.session.close_empty_spaces();
+				}
+			}
+			if power_off::hold(self) {
+				return;
+			}
+			self.wakes.screens_stale = false;
+			if full && !self.render_host_and_theme() {
+				return;
+			}
 		}
 
 		reactive::issue(self, change);
@@ -1133,6 +1136,7 @@ impl Tern {
 		if full {
 			file::send::note_focus(self);
 			reactive::through(self, Phase::Effects);
+			let _span = tracing::trace_span!("host_effects").entered();
 			self.commit_host_effects();
 		}
 		reactive::through(self, Phase::Dialogs);
@@ -1147,6 +1151,7 @@ impl Tern {
 	/// select, syncs the plugin CSS and applies the phone shell. Returns false
 	/// if the locale hook already performed the render.
 	fn render_host_and_theme(&mut self) -> bool {
+		let _span = tracing::trace_span!("host_and_theme").entered();
 		if self.language != self.session.settings.language {
 			self.apply_language();
 		}
