@@ -425,13 +425,12 @@ impl App {
 		config: Option<Vec<acp::SessionConfigOption>>,
 	) {
 		ui.raw(&osc::session(&self.launch.agent.id, &id.0));
+		// A load already reset the transcript before its replay. A new
+		// session or a resume keeps the scrollback, not its agent routes.
+		let replayed = self.session.opening.as_ref() == Some(&id)
+			&& self.agent.caps().is_some_and(|c| c.load_session);
 		self.session.opening = None;
-		if self
-			.session
-			.observer
-			.as_ref()
-			.is_some_and(|(parent, _)| *parent != id)
-		{
+		if !replayed && self.session.id.as_ref().is_some_and(|old| *old != id) {
 			self.session.observer = None;
 			self.screen.child = None;
 			self.transcript.forget_observed();

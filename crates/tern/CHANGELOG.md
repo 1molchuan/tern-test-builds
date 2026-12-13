@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- In Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
+- In Claude Code, Codex and Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
 
 ### Changed
 

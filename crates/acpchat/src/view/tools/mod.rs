@@ -47,7 +47,7 @@ use super::{Action, Context};
 use crate::{
 	model::{Attachment, Tool, ToolStatus},
 	msg::Msg,
-	transcript::Transcript,
+	transcript::{Folds, Transcript},
 };
 
 /// What renderers read besides their call: the view context (it derefs to
@@ -58,6 +58,8 @@ pub struct Cx<'a> {
 	pub view:       &'a Context<'a>,
 	/// The transcript the call is in.
 	pub transcript: &'a Transcript,
+	/// The active view's folds, separate for native subagent transcripts.
+	pub folds:      &'a Folds,
 }
 
 impl<'a> Deref for Cx<'a> {
@@ -81,7 +83,7 @@ impl<'a> Cx<'a> {
 
 	/// The user's fold of node `key`, if they toggled it.
 	pub fn fold(&self, key: &str) -> Option<bool> {
-		self.transcript.fold(key)
+		self.folds.get(key)
 	}
 }
 

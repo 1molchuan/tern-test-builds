@@ -1,6 +1,6 @@
 //! The subagent roster (← omp's Agent Hub picker): the open session's
-//! subagents with their task, status, tool count and run time. Enter reveals
-//! the subagent's card in the transcript; `x` stops a running subagent whose
+//! subagents with their task, status, tool count and run time. Enter opens
+//! the subagent's transcript; `x` stops a running subagent whose
 //! agent can cancel it.
 
 use serde_json::{Value, json};
@@ -63,10 +63,10 @@ impl Roster {
 		self.rows.iter().find(|r| r.id == id)
 	}
 
-	/// Reveals row `id`.
-	fn reveal(&self, id: Option<&str>) -> Step {
+	/// Open the child highlighted by the picker.
+	fn view_child(&self, id: Option<&str>) -> Step {
 		match id.filter(|id| self.rows.iter().any(|r| r.id == *id)) {
-			Some(id) => Step::Finish(Effect::Reveal(id.to_owned())),
+			Some(id) => Step::Finish(Effect::ViewChild(id.to_owned())),
 			None => Step::Stay,
 		}
 	}
@@ -193,7 +193,7 @@ impl Overlay for Roster {
 			return Step::Close;
 		}
 		if key.is("enter") {
-			return self.reveal(self.selected.as_deref());
+			return self.view_child(self.selected.as_deref());
 		}
 		if key.is("x") {
 			return self.stop();
@@ -211,8 +211,8 @@ impl Overlay for Roster {
 				self.selected = Some(item);
 				Step::Stay
 			},
-			Action::Activate(item) => self.reveal(Some(&item)),
-			Action::Act(act) if act == "open" => self.reveal(self.selected.as_deref()),
+			Action::Activate(item) => self.view_child(Some(&item)),
+			Action::Act(act) if act == "open" => self.view_child(self.selected.as_deref()),
 			Action::Act(act) if act == "close" => Step::Close,
 			Action::Act(act) if act == "stop" => self.stop(),
 			_ => Step::Stay,
@@ -301,8 +301,8 @@ mod tests {
 		roster.feed(Feed::Agents(vec![row("c"), row("a")]));
 		assert_eq!(roster.selected.as_deref(), Some("c"));
 		match roster.key_press(&Key::named("enter")) {
-			Step::Finish(Effect::Reveal(id)) => assert_eq!(id, "c"),
-			_ => panic!("Enter reveals the selected subagent"),
+			Step::Finish(Effect::ViewChild(id)) => assert_eq!(id, "c"),
+			_ => panic!("Enter opens the selected subagent"),
 		}
 	}
 }

@@ -17,6 +17,7 @@ use super::{
 use crate::{
 	model::{Tool, ToolStatus},
 	msg::Msg,
+	transcript::Log,
 	view::{compact, duration},
 };
 
@@ -108,6 +109,8 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 				)
 				.into(),
 		);
+	}
+	if observed.is_some_and(|a| matches!(a.log, Log::Local(_))) {
 		if !tool.said.is_empty() {
 			body.push(output(&tool.said, false));
 		}

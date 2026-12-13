@@ -1,4 +1,4 @@
-//! Antigravity's child transcripts on the host's agent tray. A card opens
+//! Child transcripts on the host's agent tray. A card opens
 //! the full conversation directly; the ACP session stays on the parent.
 
 use serde_json::Value;
@@ -85,10 +85,10 @@ fn card(agent: Observed<'_>, now: u64) -> Node<Msg> {
 	}
 	let activity = agent.activity().trim().lines().next().unwrap_or_default();
 	let activity = &activity[..activity.floor_char_boundary(240)];
-	let doing = if tool.note == Some("disconnected") {
-		stencil_i18n::tr!("transcript.disconnected")
-	} else {
-		activity.into()
+	let doing = match tool.note {
+		Some("disconnected") => stencil_i18n::tr!("transcript.disconnected"),
+		Some("needs input") => stencil_i18n::tr!("transcript.needs_input"),
+		_ => activity.into(),
 	};
 	let mut card = ui::col()
 		.key(tool.id.as_str())
@@ -110,7 +110,7 @@ fn card(agent: Observed<'_>, now: u64) -> Node<Msg> {
 	if let Some(model) = tool
 		.raw_input
 		.as_ref()
-		.and_then(|i| i.get("Model"))
+		.and_then(|i| i.get("Model").or_else(|| i.get("model")))
 		.and_then(Value::as_str)
 	{
 		card = card.child(
@@ -135,6 +135,19 @@ pub(super) fn header(agent: Observed<'_>) -> Node<Msg> {
 		.gap("xs")
 		.align("center")
 		.child(ui::icon("eye").key("eye"))
+		.child(
+			ui::row()
+				.key("task")
+				.align("center")
+				.gap("xs")
+				.on_click(Msg::Dock(Action::Task(agent.tool.id.clone())))
+				.child(
+					ui::text(stencil_i18n::tr!("view_tools_agents.task").into_owned())
+						.key("label")
+						.wrap("none"),
+				)
+				.child(ui::icon("chevron-right").key("arrow").tone("muted")),
+		)
 		.child(
 			ui::text(agent.name)
 				.key("agent")

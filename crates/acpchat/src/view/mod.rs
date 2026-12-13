@@ -37,7 +37,7 @@ use tern_sdk::ui::{self, Node, Span};
 use crate::{
 	model::{Attachment, CardAction, Entry},
 	msg::Msg,
-	transcript::{Cost, Item, Observed, Transcript},
+	transcript::{ChildPart, Cost, Item, Log, Observed, Transcript},
 };
 
 /// What a transcript node asks of the app.
@@ -88,6 +88,8 @@ pub struct Main {
 	built:      Vec<(u64, u64)>,
 	/// A child's assignment is context, not an editable prompt.
 	assignment: Option<Node<Msg>>,
+	/// The launch turn and child-local folds that built the native view.
+	native:     Option<(u64, u64)>,
 	/// Each entry's blocks, in transcript order.
 	blocks:     Vec<Vec<Node<Msg>>>,
 	/// The `main` root over `blocks`, rebuilt only when one of them changes.
@@ -109,15 +111,59 @@ impl Main {
 
 	/// The observed child's conversation starts with its read-only assignment.
 	pub(crate) fn child(child: Observed<'_>) -> Self {
-		let assignment = (!child.prompt.is_empty()).then(|| {
-			ui::card()
-				.key("assignment")
-				.role("omp.user")
-				.tone("user")
-				.child(ui::md(child.prompt).key("body"))
-				.into()
-		});
+		let assignment = (matches!(child.log, Log::Local(_)) && !child.prompt.is_empty())
+			.then(|| assignment("assignment", child.prompt));
 		Self { assignment, ..Self::default() }
+	}
+
+	/// Native ACP tools stay in their enclosing turn. Resolve them in
+	/// chronological order here without cloning their payloads into a second
+	/// log.
+	pub fn child_nodes(&mut self, agent: Observed<'_>, cx: &Context<'_>) -> Node<Msg> {
+		let stream = match agent.log {
+			Log::Local(log) => return self.nodes(log, cx),
+			Log::Native(stream) => stream,
+		};
+		let stamp = (agent.rev, stream.rev);
+		if self.native == Some(stamp)
+			&& let Some(root) = &self.root
+		{
+			return root.clone();
+		}
+		let tools = tools::Cx { view: cx, transcript: agent.parent, folds: &stream.folds };
+		let mut nodes = Vec::new();
+		if !agent.prompt.is_empty() {
+			nodes.push(assignment("assignment", agent.prompt));
+		}
+		for (i, part) in agent.parts().enumerate() {
+			nodes.push(match part {
+				ChildPart::Prompt(text) => assignment(&format!("prompt:{i}"), text),
+				ChildPart::Call(call) => tools::node(call, &tools),
+				ChildPart::Reply(text) | ChildPart::Thought(text) => {
+					let mut md = ui::md(text).key("text");
+					if matches!(part, ChildPart::Thought(_)) {
+						md = md.role("omp.think").tone("muted");
+					}
+					ui::col()
+						.key(format!("reply:{i}"))
+						.role("omp.assistant")
+						.child(md)
+						.into()
+				},
+			});
+		}
+		if nodes.is_empty() {
+			nodes.push(
+				ui::md(stencil_i18n::tr!("overlays_roster.no_output_yet").into_owned())
+					.key("waiting")
+					.tone("muted")
+					.into(),
+			);
+		}
+		let root = Node::from(nodes);
+		self.native = Some(stamp);
+		self.root = Some(root.clone());
+		root
 	}
 
 	/// The `main` root: a `col` of every entry's blocks, keyed from `e<id>`.
@@ -203,6 +249,16 @@ impl Main {
 			},
 		}
 	}
+}
+
+/// An assignment is a message to the child, never a rewind point of the parent.
+fn assignment(key: &str, text: &str) -> Node<Msg> {
+	ui::card()
+		.key(key)
+		.role("omp.user")
+		.tone("user")
+		.child(ui::md(text).key("body"))
+		.into()
 }
 
 /// The blocks of `item`, entry `index`, keyed from `e<id>`.

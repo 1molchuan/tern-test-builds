@@ -83,8 +83,8 @@ pub enum Effect {
 	DeleteSession(acp::SessionId),
 	/// Sign out of the agent (`logout`).
 	Logout,
-	/// Scroll to subagent call `id`'s card in the transcript.
-	Reveal(String),
+	/// Switch to the read-only transcript of this launch.
+	ViewChild(String),
 	/// Answer agent request `id` (Cursor sheets) with `result`.
 	Respond {
 		/// The request id.

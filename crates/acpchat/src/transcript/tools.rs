@@ -46,7 +46,16 @@ impl Transcript {
 				turn.nested.push(tool);
 				let slot = Slot::Nested(turn.nested.len() - 1);
 				self.tools.insert(id.clone(), Loc { entry, slot });
-				self.with_tool(&parent, |p| p.children.push(id));
+				let index = self.with_tool(&parent, |p| {
+					let index = p.children.len();
+					p.children.push(id);
+					index
+				});
+				if let Some(index) = index
+					&& let Some(stream) = self.stream_mut(&parent)
+				{
+					stream.call(index);
+				}
 				return;
 			}
 		}
@@ -118,7 +127,10 @@ impl Transcript {
 		// Once a launch resolves, only the child can settle its card. The
 		// adapter can repeat the launch status while patching the result.
 		let observed = update.fields.status.is_some()
-			&& self.agents.iter().any(|a| a.log.is_some() && a.call == id);
+			&& self
+				.agents
+				.iter()
+				.any(|a| matches!(a.log, Log::Local(_)) && a.call == id);
 		let threads = self.with_tool(&id, |tool| {
 			let f = update.fields;
 			let content_changed = f.content.is_some();

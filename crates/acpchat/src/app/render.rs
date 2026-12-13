@@ -88,7 +88,7 @@ impl App {
 			rewind,
 		};
 		let main = match (child, &mut self.screen.child) {
-			(Some(child), Some((_, cache))) => cache.nodes(child.log, &cx),
+			(Some(child), Some((_, cache))) => cache.child_nodes(child, &cx),
 			_ => self.screen.main.nodes(&self.transcript, &cx),
 		};
 		let age = self.prompts.turn.as_mut().map(|turn| {

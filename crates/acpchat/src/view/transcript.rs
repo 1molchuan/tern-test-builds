@@ -227,7 +227,7 @@ fn turn(
 	cx: &Context<'_>,
 ) -> Vec<Node<Msg>> {
 	let live = turn.status == TurnStatus::Live;
-	let tcx = tools::Cx { view: cx, transcript };
+	let tcx = tools::Cx { view: cx, transcript, folds: &transcript.folds };
 	let mut out = Layout {
 		turn:   key,
 		blocks: Vec::with_capacity(turn.blocks.len() + 2),

@@ -1,10 +1,106 @@
 //! Subagent rows and fold lookups: tracking spawned agents and revealing their
 //! cards.
 
+use std::ops::Range;
+
 use super::*;
 use crate::agy;
 
-/// A task with its own local transcript, borrowed by the tray and child view.
+/// Local logs have their own tools. Native sessions share their tools and
+/// message payloads with the parent card and only index the event order.
+#[derive(Debug)]
+pub enum Log {
+	/// Antigravity's separately recorded conversation.
+	Local(Box<Transcript>),
+	/// ACP updates in the parent transcript.
+	Native(Stream),
+}
+
+impl Log {
+	/// Fold a call only in this child's view.
+	pub fn toggle(&mut self, key: &str, collapsed: bool) {
+		match self {
+			Self::Local(t) => t.toggle(key, collapsed),
+			Self::Native(s) => {
+				s.folds.overrides.insert(key.to_owned(), collapsed);
+				s.rev += 1;
+			},
+		}
+	}
+
+	/// Expand all calls in this conversation or restore their default folds.
+	pub fn expand_all(&mut self) {
+		match self {
+			Self::Local(t) => {
+				t.expand_all();
+			},
+			Self::Native(s) => {
+				s.folds.expand_all();
+				s.rev += 1;
+			},
+		}
+	}
+}
+
+/// The native view's references into its parent card, plus local fold choices.
+#[derive(Debug, Default)]
+pub struct Stream {
+	parts:     Vec<Part>,
+	/// Fold choices independent of the enclosing task card.
+	pub folds: Folds,
+	/// Fold changes invalidate the child without rebuilding the parent.
+	pub rev:   u64,
+}
+
+#[derive(Debug)]
+enum Part {
+	Call(usize),
+	Said(Range<usize>),
+	Thought(Range<usize>),
+	Relay((String, String)),
+}
+
+impl Stream {
+	pub(super) fn call(&mut self, index: usize) {
+		self.parts.push(Part::Call(index));
+	}
+
+	pub(super) fn chunk(&mut self, range: Range<usize>, thought: bool) {
+		match (self.parts.last_mut(), thought) {
+			(Some(Part::Thought(last)), true) | (Some(Part::Said(last)), false)
+				if last.end == range.start =>
+			{
+				last.end = range.end;
+			},
+			(_, true) => self.parts.push(Part::Thought(range)),
+			(_, false) => self.parts.push(Part::Said(range)),
+		}
+	}
+
+	pub(super) fn relay(&mut self, key: (String, String)) {
+		if !self
+			.parts
+			.iter()
+			.any(|p| matches!(p, Part::Relay(k) if k == &key))
+		{
+			self.parts.push(Part::Relay(key));
+		}
+	}
+}
+
+/// A visible part of a native child session, in arrival order.
+pub enum ChildPart<'a> {
+	/// A message sent to the child.
+	Prompt(&'a str),
+	/// A visible assistant reply or handback.
+	Reply(&'a str),
+	/// A public ACP thought summary.
+	Thought(&'a str),
+	/// A call, including any nested subagent task.
+	Call(&'a Tool),
+}
+
+/// A task with its own transcript, borrowed by the tray and child view.
 #[derive(Clone, Copy)]
 pub struct Observed<'a> {
 	/// Unique label used by the tray and the phone's agent switcher.
@@ -14,19 +110,62 @@ pub struct Observed<'a> {
 	/// The child's assignment.
 	pub prompt: &'a str,
 	/// Its visible conversation, never submitted to the parent.
-	pub log:    &'a Transcript,
+	pub log:    &'a Log,
+	/// Where the native view looks up calls and messages.
+	pub parent: &'a Transcript,
+	/// The revision of the turn containing the launch and all nested calls.
+	pub rev:    u64,
 }
 
-impl Observed<'_> {
+impl<'a> Observed<'a> {
 	/// Number of tools launched, including calls still running.
 	pub fn tools(&self) -> usize {
-		self.log.tools.len()
+		match self.log {
+			Log::Local(log) => log.tools.len(),
+			Log::Native(_) => self.tool.children.len(),
+		}
+	}
+
+	/// Resolve the native event index against the current payloads. Patches to
+	/// an earlier tool or message replace it in place.
+	pub fn parts(self) -> impl DoubleEndedIterator<Item = ChildPart<'a>> {
+		let parts = match self.log {
+			Log::Native(stream) => stream.parts.as_slice(),
+			Log::Local(_) => &[],
+		};
+		parts.iter().filter_map(move |part| {
+			Some(match part {
+				Part::Call(i) => ChildPart::Call(self.parent.tool(&self.tool.children[*i])?),
+				Part::Said(range) => ChildPart::Reply(self.tool.said.get(range.clone())?),
+				Part::Thought(range) => ChildPart::Thought(self.tool.thought.get(range.clone())?),
+				Part::Relay(key) => {
+					let relay = self.parent.relays.get(key)?;
+					if relay.text.is_empty() {
+						return None;
+					}
+					if relay.to_child {
+						ChildPart::Prompt(&relay.text)
+					} else {
+						ChildPart::Reply(&relay.text)
+					}
+				},
+			})
+		})
 	}
 
 	/// Latest activity, keeping reports in order with the calls that preceded
 	/// them.
 	pub fn activity(&self) -> &str {
-		for item in self.log.items.iter().rev() {
+		let Log::Local(log) = self.log else {
+			return match self.parts().next_back() {
+				Some(ChildPart::Call(tool)) => tool.title.as_str(),
+				Some(ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought(text)) => {
+					text
+				},
+				None => self.prompt,
+			};
+		};
+		for item in log.items.iter().rev() {
 			match &item.entry {
 				Entry::Notice { text, .. } => return text,
 				Entry::Turn(turn) => {
@@ -51,7 +190,51 @@ impl Observed<'_> {
 	}
 }
 
+impl Agent {
+	fn label(&self) -> &str {
+		self.alias.as_deref().unwrap_or(&self.name)
+	}
+}
+
 impl Transcript {
+	/// `focus:<label>` and the tray's `ref` use the same name. The launch
+	/// id stays the selection key across title changes and re-spawns.
+	pub(super) fn alias(&self, name: &str, call: &str) -> Option<String> {
+		let base = match name.trim() {
+			"" => call,
+			label => label,
+		};
+		let clean;
+		let base = if base.contains('>') {
+			clean = base.replace('>', ".");
+			clean.as_str()
+		} else {
+			base
+		};
+		let taken = |s: &str| {
+			matches!(s, "Main" | "done")
+				|| self.agents.iter().any(|a| a.call != call && a.label() == s)
+		};
+		if !taken(base) {
+			return (base != name).then(|| base.to_owned());
+		}
+		let mut n = 2;
+		loop {
+			let label = format!("{base} ({n})");
+			if !taken(&label) {
+				return Some(label);
+			}
+			n += 1;
+		}
+	}
+
+	pub(super) fn stream_mut(&mut self, call: &str) -> Option<&mut Stream> {
+		match &mut self.agents.iter_mut().find(|a| a.call == call)?.log {
+			Log::Native(s) => Some(s),
+			Log::Local(_) => None,
+		}
+	}
+
 	/// A subagent spawned or settled. `owner`: `None` = the open session,
 	/// `Some(child id)` = a subagent's session.
 	///
@@ -92,7 +275,8 @@ impl Transcript {
 				self.place(tool, parent.clone(), now);
 				self.threads.insert(id.clone(), call.clone());
 				self.agents.push(Agent {
-					log: None,
+					log: Log::Native(Stream::default()),
+					alias: self.alias(&name, &call),
 					id,
 					call,
 					owner: parent,
@@ -127,7 +311,27 @@ impl Transcript {
 					tool.note = note;
 					tool.took = Some(now.saturating_sub(tool.started));
 				});
+				self.end_child_calls(&call, status, now);
 			},
+		}
+	}
+
+	/// The adapter may omit a command's last patch when its session stops.
+	/// Nested agents have lifetimes of their own, independent of this turn.
+	pub(super) fn end_child_calls(&mut self, call: &str, status: ToolStatus, now: u64) {
+		let Some(loc) = self.tools.get(call) else {
+			return;
+		};
+		let Entry::Turn(turn) = &mut self.items[loc.entry].entry else {
+			return;
+		};
+		for tool in &mut turn.nested {
+			if tool.parent.as_deref() == Some(call)
+				&& !tool.status.settled()
+				&& !self.agents.iter().any(|a| a.call == tool.id)
+			{
+				finish_call(tool, status, now);
+			}
 		}
 	}
 
@@ -155,29 +359,21 @@ impl Transcript {
 			return self
 				.agents
 				.iter()
-				.find(|a| a.log.is_some() && a.id == recipient)
+				.find(|a| matches!(a.log, Log::Local(_)) && a.id == recipient)
 				.map(|a| a.call.clone());
 		}
 		if given != "invoke_subagent" || self.agents.iter().any(|a| a.call == id) {
 			return None;
 		}
 
-		// `focus:<name>` and the tray's `ref` use the same display name.
-		let role = input("Role")
+		let name = input("Role")
 			.or_else(|| input("TypeName"))
-			.map(str::trim)
-			.filter(|name| !name.is_empty())
 			.unwrap_or(id)
-			.replace('>', ".");
-		let mut name = role.clone();
-		let mut n = 1;
-		while matches!(name.as_str(), "done" | "Main") || self.agents.iter().any(|a| a.name == name) {
-			n += 1;
-			name = format!("{role} ({n})");
-		}
+			.to_owned();
 		let task = input("Prompt").unwrap_or_default().to_owned();
 		self.agents.push(Agent {
-			log: Some(Box::default()),
+			log: Log::Local(Box::default()),
+			alias: self.alias(&name, id),
 			id: String::new(),
 			call: id.to_owned(),
 			owner: None,
@@ -205,7 +401,9 @@ impl Transcript {
 		let Some(agent) = self.agents.iter_mut().find(|a| a.call == update.call) else {
 			return;
 		};
-		let Some(log) = &mut agent.log else { return };
+		let Log::Local(log) = &mut agent.log else {
+			return;
+		};
 		if !agent.id.is_empty() && agent.id != update.session {
 			return;
 		}
@@ -248,29 +446,46 @@ impl Transcript {
 	/// The tasks that can open a dedicated transcript.
 	pub(crate) fn observed(&self) -> impl Iterator<Item = Observed<'_>> {
 		self.agents.iter().filter_map(|a| {
+			let tool = self.tool(&a.call)?;
+			let prompt = match &a.log {
+				Log::Local(_) => a.task.as_str(),
+				Log::Native(_) if a.prompted => "",
+				Log::Native(_) => tool
+					.raw_input
+					.as_ref()
+					.and_then(|i| i.get("prompt"))
+					.and_then(Value::as_str)
+					.unwrap_or(&a.task),
+			};
 			Some(Observed {
-				name:   &a.name,
-				tool:   self.tool(&a.call)?,
-				prompt: &a.task,
-				log:    a.log.as_deref()?,
+				name: a.label(),
+				tool,
+				prompt,
+				log: &a.log,
+				parent: self,
+				rev: self.items[self.tools[&a.call].entry].rev,
 			})
 		})
 	}
 
 	/// Fold state belongs to the displayed conversation, not its parent.
-	pub(crate) fn observed_mut(&mut self, call: &str) -> Option<&mut Self> {
-		self
-			.agents
-			.iter_mut()
-			.find(|a| a.call == call)?
-			.log
-			.as_deref_mut()
+	pub(crate) fn observed_mut(&mut self, call: &str) -> Option<&mut Log> {
+		Some(&mut self.agents.iter_mut().find(|a| a.call == call)?.log)
 	}
 
 	/// Stop observing when switching to a different session without a replay.
 	pub(crate) fn forget_observed(&mut self) {
 		self.agent_gone(now_ms());
-		self.agents.retain(|a| a.log.is_none());
+		// The old entries remain in scrollback without their Open actions.
+		for agent in &self.agents {
+			if let Some(loc) = self.tools.get(&agent.call) {
+				self.items[loc.entry].rev += 1;
+			}
+		}
+		self.agents.clear();
+		self.threads.clear();
+		self.relays.clear();
+		self.unplaced.clear();
 	}
 
 	/// The subagents of the open session (roster), depth-first: each one
@@ -300,22 +515,20 @@ impl Transcript {
 	/// The roster row of `agent`.
 	pub(super) fn subagent_row(&self, agent: &Agent) -> SubagentRow {
 		let tool = self.tool(&agent.call);
-		let tools = agent.log.as_ref().map_or_else(
-			|| {
-				tool.map_or_default(|tool| {
-					tool
-						.children
-						.iter()
-						.filter(|child| !self.agents.iter().any(|a| &a.call == *child))
-						.count()
-				})
-			},
-			|log| log.tools.len(),
-		);
+		let tools = match &agent.log {
+			Log::Local(log) => log.tools.len(),
+			Log::Native(_) => tool.map_or_default(|tool| {
+				tool
+					.children
+					.iter()
+					.filter(|child| !self.agents.iter().any(|a| &a.call == *child))
+					.count()
+			}),
+		};
 		let status = tool.map_or(ToolStatus::Pending, |tool| tool.status);
 		SubagentRow {
 			id: agent.call.clone(),
-			name: agent.name.clone(),
+			name: agent.label().to_owned(),
 			task: agent.task.clone(),
 			status,
 			started: tool.map_or_default(|tool| tool.started),
@@ -323,7 +536,7 @@ impl Transcript {
 			tools,
 			depth: agent.depth,
 			output: match &agent.log {
-				Some(log) if !status.settled() => log.last_assistant_text().unwrap_or_default(),
+				Log::Local(log) if !status.settled() => log.last_assistant_text().unwrap_or_default(),
 				_ => tool.map_or_default(|tool| tool.said.clone()),
 			},
 			session: agent.id.clone(),

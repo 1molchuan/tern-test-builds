@@ -110,7 +110,7 @@ use crate::model::{
 mod plans;
 mod relays;
 mod subagents;
-pub use subagents::Observed;
+pub use subagents::{ChildPart, Log, Observed};
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -232,8 +232,10 @@ pub struct SubagentRow {
 /// A native subagent's synthetic call or an observed Antigravity launch.
 #[derive(Debug)]
 struct Agent {
-	/// Antigravity records the child's work separately from the launch.
-	log:         Option<Box<Transcript>>,
+	/// The child's transcript, in presentation order.
+	log:         Log,
+	/// Disambiguates missing, reserved or repeated names in the switcher.
+	alias:       Option<String>,
 	/// Its session id: the thread its updates arrive on.
 	id:          String,
 	/// Its card's call id (the session id, `<id>#<n>` for a re-spawn).
@@ -360,6 +362,31 @@ pub enum End {
 	Preempted(Option<Value>),
 }
 
+/// Per-conversation fold choices. A child view and the inline parent card
+/// can show the same call without changing each other's folds.
+#[derive(Debug, Default)]
+pub struct Folds {
+	overrides: HashMap<String, bool>,
+	expanded:  bool,
+}
+
+impl Folds {
+	/// The user's override, or the state set by Expand all.
+	pub fn get(&self, key: &str) -> Option<bool> {
+		self
+			.overrides
+			.get(key)
+			.copied()
+			.or_else(|| self.expanded.then_some(false))
+	}
+
+	fn expand_all(&mut self) -> bool {
+		self.expanded = !self.expanded;
+		self.overrides.clear();
+		self.expanded
+	}
+}
+
 /// The ordered entries of one chat plus the reducer that grows them.
 #[derive(Debug, Default)]
 pub struct Transcript {
@@ -391,11 +418,8 @@ pub struct Transcript {
 	unplaced:      HashMap<(String, String), String>,
 	/// The subagents spawned, in spawn order.
 	agents:        Vec<Agent>,
-	/// The user's fold toggles, by tool node key.
-	folds:         HashMap<String, bool>,
-	/// Every foldable node shows open unless the user folded it since
-	/// (Ctrl+O).
-	expanded:      bool,
+	/// Fold choices in the main conversation.
+	pub folds:     Folds,
 	/// The session's cost when the live turn started.
 	cost_at_start: Option<f64>,
 	/// The live turn is agent-initiated ([`Transcript::agent_turn`]).
@@ -455,8 +479,8 @@ impl Transcript {
 		self.relays.clear();
 		self.unplaced.clear();
 		self.agents.clear();
-		self.folds.clear();
-		self.expanded = false;
+		self.folds.overrides.clear();
+		self.folds.expanded = false;
 		self.agent_live = false;
 		self.codex_error = None;
 		self.codex_closed = false;
@@ -728,13 +752,43 @@ impl Transcript {
 			acp::SessionUpdate::AgentThoughtChunk(chunk) => {
 				self.sub_chunk(&parent, chunk.content, true);
 			},
-			acp::SessionUpdate::ToolCall(call) => self.tool_call(call, Some(parent), now, blob),
-			acp::SessionUpdate::ToolCallUpdate(update) => {
+			acp::SessionUpdate::ConfigOptionUpdate(update) => {
+				let model = crate::config::select_of(
+					&update.config_options,
+					&acp::SessionConfigOptionCategory::Model,
+				)
+				.and_then(|(_, option)| crate::config::current_name(option));
+				if let Some(model) = model
+					&& self.agents.iter().any(|a| a.call == parent)
+				{
+					self.with_tool(&parent, |tool| set_input(tool, "model", model));
+				}
+			},
+			acp::SessionUpdate::ToolCall(mut call) => {
+				self.scope_call(&parent, &mut call.tool_call_id);
+				self.tool_call(call, Some(parent), now, blob);
+			},
+			acp::SessionUpdate::ToolCallUpdate(mut update) => {
+				self.scope_call(&parent, &mut update.tool_call_id);
 				self.tool_update(update, Some(parent), now, blob);
 			},
 			_ => {},
 		}
 		true
+	}
+
+	/// ACP call ids are session-local. Preserve the adapter id when free,
+	/// but never let a sibling's call or patch mutate the first child's tool.
+	fn scope_call(&self, parent: &str, id: &mut acp::ToolCallId) {
+		let mut n = 0;
+		let original = id.0.clone();
+		while self
+			.tool(&id.0)
+			.is_some_and(|t| t.parent.as_deref() != Some(parent))
+		{
+			n += 1;
+			*id = acp::ToolCallId::new(format!("{parent}:{n}:{original}"));
+		}
 	}
 
 	/// Call `id`, top-level or nested.
@@ -1040,7 +1094,7 @@ impl Transcript {
 
 	/// The user folded (`collapsed`) or unfolded the tool node `key`.
 	pub fn toggle(&mut self, key: &str, collapsed: bool) {
-		self.folds.insert(key.to_owned(), collapsed);
+		self.folds.overrides.insert(key.to_owned(), collapsed);
 		let call = key
 			.strip_suffix("/compaction")
 			.and_then(|id| self.compactions.get(id))
@@ -1064,23 +1118,17 @@ impl Transcript {
 	/// The user's fold of the tool node `key`, if they toggled it, else
 	/// open while every node is expanded ([`Transcript::expand_all`]).
 	pub fn fold(&self, key: &str) -> Option<bool> {
-		self
-			.folds
-			.get(key)
-			.copied()
-			.or_else(|| self.expanded.then_some(false))
+		self.folds.get(key)
 	}
 
 	/// Ctrl+O: opens every foldable node (tool output, subagents, plans,
 	/// summaries), or puts each back as it opens by default; the user's
 	/// own folds are forgotten either way. Whether they are now expanded.
 	pub fn expand_all(&mut self) -> bool {
-		self.expanded = !self.expanded;
-		self.folds.clear();
 		for item in &mut self.items {
 			item.rev += 1;
 		}
-		self.expanded
+		self.folds.expand_all()
 	}
 
 	/// Ctrl+T: folds or unfolds the newest turn's to-do list; `false`
@@ -1445,13 +1493,21 @@ impl Transcript {
 		if t.text.is_empty() {
 			return;
 		}
-		self.with_tool(parent, |tool| {
-			if thought {
-				tool.thought.push_str(&t.text);
+		let range = self.with_tool(parent, |tool| {
+			let text = if thought {
+				&mut tool.thought
 			} else {
-				tool.said.push_str(&t.text);
-			}
+				&mut tool.said
+			};
+			let start = text.len();
+			text.push_str(&t.text);
+			start..text.len()
 		});
+		if let Some(range) = range
+			&& let Some(stream) = self.stream_mut(parent)
+		{
+			stream.chunk(range, thought);
+		}
 	}
 }
 

@@ -373,7 +373,8 @@ impl App {
 	fn dock(&mut self, ui: &mut Ui, action: dock::Action) {
 		match action {
 			dock::Action::Agents => self.open_roster(),
-			dock::Action::View(id) => self.reveal(ui, &id),
+			dock::Action::View(id) => self.view_child(&id),
+			dock::Action::Task(id) => self.reveal(ui, &id),
 			dock::Action::Focus(name) => {
 				let call = self
 					.transcript
@@ -381,7 +382,7 @@ impl App {
 					.find(|a| a.name == name)
 					.map(|a| a.tool.id.clone());
 				if let Some(call) = call {
-					self.reveal(ui, &call);
+					self.view_child(&call);
 				}
 			},
 			dock::Action::Back => self.screen.child = None,
@@ -449,7 +450,7 @@ impl App {
 					Pending::Logout,
 				);
 			},
-			Effect::Reveal(id) => self.reveal(ui, &id),
+			Effect::ViewChild(id) => self.view_child(&id),
 			Effect::Authenticate(Method::Agent(id)) => {
 				self.request(
 					acp::AGENT_METHOD_NAMES.authenticate,

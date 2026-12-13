@@ -1089,6 +1089,145 @@ fn subagent_update(child: &str, fields: Value) -> Value {
 }
 
 #[test]
+fn native_children_share_neither_tool_ids_nor_folds_and_keep_their_own_message_order() {
+	let mut t = Transcript::new();
+	t.submit("Investigate", 0, 1000);
+	for id in ["A", "B"] {
+		apply(
+			&mut t,
+			subagent_update(
+				id,
+				json!({
+					"title":"Worker", "description":"Explorer", "state":{"state":"running"}
+				}),
+			),
+			1100,
+		);
+	}
+	let cx = Context {
+		cwd:      Path::new("/work/app"),
+		now:      3000,
+		terminal: &|_| None,
+		name:     "Agent",
+		version:  "",
+		logo:     None,
+		rewind:   false,
+	};
+	let mut main = Main::child(t.observed().next().unwrap());
+	let show =
+		|cache: &mut Main, t: &Transcript| cache.child_nodes(t.observed().next().unwrap(), &cx);
+	let early = show(&mut main, &t);
+	assert_eq!(find(&early, "md").unwrap().props()["text"], "Explorer");
+
+	// Claude sends two linked views of a launch. Codex may use a
+	// different message id on the receiving session.
+	let message = |id: &str| {
+		json!({
+			"sessionUpdate":"session_message", "messageId": id, "senderSessionId":"P", "recipientSessionId":"A",
+			"content":[{"type":"text", "text":"Check the parser"}]
+		})
+	};
+	apply(&mut t, message("out"), 1150);
+	thread(&mut t, "A", message("in"), 1151);
+	thread(&mut t, "A", said("Reading "), 1200);
+	thread(&mut t, "A", said("parser."), 1201);
+	for (id, path) in [("A", "parser.rs"), ("B", "lexer.rs")] {
+		thread(
+			&mut t,
+			id,
+			json!({"sessionUpdate":"tool_call","toolCallId":"read",
+			"kind":"read","title":path,"status":"in_progress","locations":[{"path":path}]}),
+			1300,
+		);
+	}
+	let rows = t.subagents();
+	assert_ne!(rows[0].name, rows[1].name);
+	let mut agents = t.observed();
+	assert_eq!(agents.next().unwrap().activity(), "parser.rs");
+	assert_eq!(agents.next().unwrap().activity(), "lexer.rs");
+	drop(agents);
+	thread(
+		&mut t,
+		"B",
+		json!({"sessionUpdate":"tool_call_update","toolCallId":"read","status":"failed"}),
+		1350,
+	);
+	assert_eq!(t.tool("read").unwrap().status, ToolStatus::Running);
+	thread(
+		&mut t,
+		"A",
+		json!({"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed",
+		"rawOutput":"1: fn parse() {}"}),
+		1400,
+	);
+	thread(&mut t, "A", said("Done."), 1450);
+	apply(
+		&mut t,
+		subagent_update("A", json!({"state":{"state":"idle","stopReason":"end_turn"}})),
+		1500,
+	);
+	let root = show(&mut main, &t);
+	let [assignment, before, read, after] = root.child_nodes() else {
+		panic!("{root:?}")
+	};
+	assert_eq!(find(assignment, "md").unwrap().props()["text"], "Check the parser");
+	assert_eq!(find(before, "md").unwrap().props()["text"], "Reading parser.");
+	assert_eq!(read.props()["status"], "done");
+	assert_eq!(find(after, "md").unwrap().props()["text"], "Done.");
+	assert_eq!(t.running_subagents(), 1);
+	t.observed_mut("A").unwrap().toggle("read", false);
+	assert_eq!(show(&mut main, &t).child_nodes()[2].props()["collapsed"], false);
+	assert_eq!(t.fold("read"), None, "opening a child must not unfold the parent's card");
+	t.forget_observed();
+	assert!(t.observed().next().is_none());
+	assert!(!thread(&mut t, "A", said("Late"), 1600));
+}
+
+#[test]
+fn cancellation_stops_the_childs_command_but_not_its_independent_subagent() {
+	let mut t = Transcript::new();
+	t.submit("Review", 0, 1000);
+	apply(&mut t, subagent_update("a", json!({"title":"Reviewer"})), 1100);
+	thread(&mut t, "a", subagent_update("b", json!({"title":"Assistant"})), 1150);
+	thread(
+		&mut t,
+		"a",
+		json!({
+			"sessionUpdate":"tool_call","toolCallId":"command","kind":"execute",
+			"title":"cargo check","status":"in_progress"
+		}),
+		1200,
+	);
+	apply(
+		&mut t,
+		subagent_update("a", json!({"state":{"state":"idle","stopReason":"cancelled"}})),
+		1700,
+	);
+	let command = t.tool("command").unwrap();
+	assert_eq!((command.status, command.took), (ToolStatus::Cancelled, Some(500)));
+	assert_eq!(t.tool("b").unwrap().status, ToolStatus::Running);
+}
+
+#[test]
+fn nested_handback_is_the_childs_report_not_its_owners_assignment() {
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1000);
+	t.subagent(None, spawned("a", "Review", "Audit", Some("Audit the parser")), 1100);
+	t.subagent(Some("a"), spawned("b", "Check", "Check lexer", None), 1200);
+	let report = json!({"sessionUpdate":"session_message", "messageId":"report",
+		"senderSessionId":"b", "recipientSessionId":"a", "content":[{"type":"text", "text":"Lexer OK"}]});
+	thread(&mut t, "b", report.clone(), 1300);
+	thread(&mut t, "a", report, 1301);
+	let mut agents = t.observed();
+	let owner = agents.next().unwrap();
+	assert_eq!(owner.prompt, "Audit the parser");
+	assert_eq!(owner.parts().count(), 1);
+	let child = agents.next().unwrap();
+	assert_eq!(child.activity(), "Lexer OK");
+	assert_eq!(child.parts().count(), 1);
+}
+
+#[test]
 fn subagent_updates_announce_patch_and_map_states() {
 	let mut t = Transcript::new();
 	t.submit("investigate", 0, 1_000);
@@ -1121,7 +1260,10 @@ fn subagent_updates_announce_patch_and_map_states() {
 	// Omitted keeps, null clears.
 	apply(&mut t, subagent_update("C1", json!({"title": null, "capabilities": null})), 1_400);
 	let row = &t.subagents()[0];
-	assert_eq!((row.name.as_str(), row.task.as_str(), row.cancellable), ("", "Find the bug", false));
+	assert_eq!(
+		(row.name.as_str(), row.task.as_str(), row.cancellable),
+		("C1", "Find the bug", false)
+	);
 	let card = t.tool("C1").expect("the card");
 	assert_eq!(card.raw_input, Some(json!({"prompt": "Find the bug"})));
 	assert_eq!(card.title, "");

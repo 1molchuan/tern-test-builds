@@ -39,12 +39,16 @@ impl Transcript {
 			};
 			self.subagent(owner, spawned, now);
 		}
-		let Some(agent) = self.agents.iter_mut().rev().find(|agent| agent.id == id) else {
+		let Some(index) = self.agents.iter().rposition(|agent| agent.id == id) else {
 			return;
 		};
-		if let Some(title) = &title {
-			agent.name.clone_from(title);
+		if let Some(title) = &title
+			&& self.agents[index].name != *title
+		{
+			self.agents[index].alias = self.alias(title, &self.agents[index].call);
+			self.agents[index].name.clone_from(title);
 		}
+		let agent = &mut self.agents[index];
 		if let Some(description) = &description {
 			agent.task.clone_from(description);
 		}
@@ -78,6 +82,11 @@ impl Transcript {
 			}
 			tool.resolve();
 		});
+		if let Some((status, _)) = state
+			&& status.settled()
+		{
+			self.end_child_calls(&call, status, now);
+		}
 	}
 
 	/// A `session_message` seen on session `envelope` (`None`: the open
@@ -146,10 +155,19 @@ impl Transcript {
 			};
 			let sender = sender.map(|s| &*s.0);
 			let recipient = recipient.map(|r| &*r.0);
-			let found = recipient
-				.and_then(known)
+			// A grandchild's handback names two known sessions: it is
+			// the sender's report, not a new assignment for its owner.
+			let from = sender.and_then(known);
+			let to = recipient.and_then(known);
+			let handback = from.as_ref().is_some_and(|call| {
+				self
+					.tool(call)
+					.is_some_and(|tool| tool.parent.is_some() && tool.parent == to)
+			});
+			let found = to
+				.filter(|_| !handback)
 				.map(|call| (call, true))
-				.or_else(|| sender.and_then(known).map(|call| (call, false)))
+				.or_else(|| from.map(|call| (call, false)))
 				.or_else(|| envelope.and_then(|e| known(e).map(|call| (call, sender != Some(e)))));
 			let held = self.unplaced.remove(&key).unwrap_or_default();
 			let Some((call, to_child)) = found else {
@@ -175,13 +193,38 @@ impl Transcript {
 		text.apply(&mut relay.text);
 		let call = relay.call.clone();
 		let new = relay.text.clone();
-		if relay.to_child {
-			if let Some(agent) = self.agents.iter_mut().find(|agent| agent.call == call) {
-				agent.prompted = true;
-			}
-			self.with_tool(&call, |tool| set_input(tool, "prompt", &new));
+		// The two linked views of a launch/handback can have different
+		// message ids. Index the payload once, not once per envelope.
+		let first_text = old.is_empty() && !new.is_empty();
+		let added = if relay.to_child {
+			let prompted = self
+				.agents
+				.iter_mut()
+				.find(|agent| agent.call == call)
+				.is_some_and(|agent| std::mem::replace(&mut agent.prompted, true));
+			self.with_tool(&call, |tool| {
+				let same = prompted
+					&& tool
+						.raw_input
+						.as_ref()
+						.and_then(|i| i.get("prompt"))
+						.and_then(Value::as_str)
+						== Some(&new);
+				set_input(tool, "prompt", &new);
+				!same
+			})
 		} else {
-			self.with_tool(&call, |tool| relay_said(&mut tool.said, &old, &new));
+			self.with_tool(&call, |tool| {
+				let before = tool.said.len();
+				relay_said(&mut tool.said, &old, &new);
+				tool.said.len() > before
+			})
+		};
+		if first_text
+			&& added == Some(true)
+			&& let Some(stream) = self.stream_mut(&call)
+		{
+			stream.relay(key);
 		}
 	}
 }

@@ -70,6 +70,8 @@ pub enum Action {
 	Agents,
 	/// Open the transcript of this launch call.
 	View(String),
+	/// Reveal the launch in the main transcript.
+	Task(String),
 	/// Switch by the unique name the tray and composer show.
 	Focus(String),
 	/// Return to the parent's draft.

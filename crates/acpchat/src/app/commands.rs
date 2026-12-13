@@ -299,14 +299,16 @@ impl App {
 		self.overlays.open(roster);
 	}
 
-	/// Opens a separately recorded child without replacing the parent session.
-	/// Native ACP children live inside their enclosing transcript cards.
-	pub(super) fn reveal(&mut self, ui: &mut Ui, id: &str) {
+	/// Opens a child transcript without replacing the parent session.
+	pub(super) fn view_child(&mut self, id: &str) {
 		if let Some(child) = self.transcript.observed().find(|a| a.tool.id == id) {
 			self.screen.child = Some((id.to_owned(), view::Main::child(child)));
 			self.draft.escaped = None;
-			return;
 		}
+	}
+
+	/// Return to the launch itself, including all enclosing task cards.
+	pub(super) fn reveal(&mut self, ui: &mut Ui, id: &str) {
 		self.screen.child = None;
 		for key in self.transcript.reveal_folds(id) {
 			self.transcript.toggle(&key, false);
