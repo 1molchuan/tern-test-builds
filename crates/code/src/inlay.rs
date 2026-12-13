@@ -1,10 +1,15 @@
 //! Inline inlay hints: muted type and parameter annotations rendered inside
 //! code rows without disturbing logical caret or selection column mapping.
 
-use stencil_textbuf::{Bias, ChangeSet};
-use stencil_ui::Ui;
+use std::ops::Range;
 
-use crate::{CodeView, Document};
+use stencil_textbuf::{Bias, ChangeSet};
+use stencil_ui::{Ui, gfx};
+
+use crate::{
+	CodeView, Document,
+	cells::{Clusters, width},
+};
 
 /// Kind of an inline inlay hint.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -30,6 +35,25 @@ impl InlayKind {
 	}
 }
 
+/// Documentation for one part of an inlay label, or for the whole label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlayTooltip {
+	/// UTF-8 bytes in the unpadded label. The first matching range wins.
+	pub range:    Range<usize>,
+	/// Documentation supplied with this hint.
+	pub markdown: String,
+}
+
+/// A symbol or inlay under the pointer, anchored to its painted cells.
+pub struct CodeHover<'a> {
+	/// Document byte to query if the hint didn't supply its own documentation.
+	pub byte:     usize,
+	/// Viewport bounds of the hover target.
+	pub rect:     gfx::Rect,
+	/// An inlay's own documentation, when available.
+	pub markdown: Option<&'a str>,
+}
+
 /// One inline inlay hint anchored at a UTF-8 byte offset in the document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InlayHint {
@@ -43,9 +67,42 @@ pub struct InlayHint {
 	pub padding_left:  bool,
 	/// Insert a trailing space after the hint label.
 	pub padding_right: bool,
+	/// Label-part documentation, followed by any whole-hint fallback.
+	pub tooltips:      Vec<InlayTooltip>,
 }
 
 impl InlayHint {
+	/// Width on the same cell grid the painter uses for the label.
+	pub(crate) fn cells(&self) -> u32 {
+		label_cells(&self.label) + u32::from(self.padding_left) + u32::from(self.padding_right)
+	}
+
+	/// The uninterrupted run of cells at `cell` with the same documentation.
+	pub(crate) fn tooltip(&self, cell: u32, cells: u32) -> (Range<u32>, Option<&str>) {
+		let mut span = 0..cells;
+		let pad = u32::from(self.padding_left);
+		for tooltip in &self.tooltips {
+			let start = if tooltip.range.start == 0 {
+				0
+			} else {
+				pad + label_cells(&self.label[..tooltip.range.start])
+			};
+			let end = if tooltip.range.end == self.label.len() {
+				cells
+			} else {
+				pad + label_cells(&self.label[..tooltip.range.end])
+			};
+			if cell < start {
+				span.end = span.end.min(start);
+			} else if cell >= end {
+				span.start = span.start.max(end);
+			} else {
+				return (span.start.max(start)..span.end.min(end), Some(&tooltip.markdown));
+			}
+		}
+		(span, None)
+	}
+
 	/// Formatted text rendered in cells (including optional padding spaces).
 	#[must_use]
 	pub fn display_text(&self) -> String {
@@ -59,6 +116,10 @@ impl InlayHint {
 		}
 		out
 	}
+}
+
+fn label_cells(label: &str) -> u32 {
+	Clusters::from(label, 0).map(|(_, c)| width(c).max(1)).sum()
 }
 
 /// A view's active inlay hints, sorted by byte offset and mapped through edits.
@@ -104,9 +165,11 @@ impl CodeView {
 	) {
 		self.catch_up(doc);
 		self.inlays.set(list, doc.text.len());
-		// Force row glyph re-placement so glyphs shift cleanly around hints.
+		// Filled rows cache both placement and indices into the previous list.
 		for row in &mut self.rows.frame.borrow_mut().rows {
-			row.dirty = true;
+			if row.ghost.is_none() {
+				row.line = usize::MAX;
+			}
 		}
 		self.layout(ui, doc);
 	}
@@ -135,6 +198,7 @@ mod tests {
 				kind:          InlayKind::Type,
 				padding_left:  false,
 				padding_right: false,
+				tooltips:      Vec::new(),
 			}],
 			20,
 		);
@@ -150,9 +214,9 @@ mod tests {
 		// Hint 1 at logical col 5 (`: i32`, width 5) -> visual cols 5..10
 		// Hint 2 at logical col 12 (`n: `, width 3)  -> visual cols 17..20
 		row.inlays
-			.push(RowInlay { col: 5, width: 5, text: ": i32".into(), kind: 1 });
+			.push(RowInlay { index: 0, col: 5, width: 5, text: ": i32".into(), kind: 1 });
 		row.inlays
-			.push(RowInlay { col: 12, width: 3, text: "n: ".into(), kind: 2 });
+			.push(RowInlay { index: 1, col: 12, width: 3, text: "n: ".into(), kind: 2 });
 
 		// Glyphs at or after a hint shift right; caret right at a hint stays
 		// before it.

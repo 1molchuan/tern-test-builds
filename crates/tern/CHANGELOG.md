@@ -19,7 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Code intelligence**: complete names and jump to definitions with installed language servers. Add the Language Server widget to follow the focused file.
+- **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
 - In Claude Code, Codex and Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
 
 ### Changed

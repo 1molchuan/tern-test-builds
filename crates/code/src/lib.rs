@@ -167,7 +167,7 @@ pub use self::{
 	document::{Document, FileMeta},
 	ghost::{Advance as GhostAdvance, GhostText},
 	host::{AtomHover, CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
-	inlay::{InlayHint, InlayKind},
+	inlay::{CodeHover, InlayHint, InlayKind, InlayTooltip},
 	inline_ai::{AiHunk, HunkState, InlineAiRequest, InlineAiSession, InlineAiStatus},
 	input::{command, run_chord},
 	kind::{Kind, Mode},
@@ -675,8 +675,6 @@ struct Input {
 	hunk_bar:       Option<touch::HunkBar>,
 	/// A finger's key strip over the keyboard (`.ed-keys`).
 	strip:          Option<NodeId>,
-	/// Timer for pointer dwell hover notifications (`CodeHost::lsp_hover`).
-	hover_timer:    Option<TimerId>,
 	language:       LanguagePointer,
 }
 
@@ -954,7 +952,6 @@ impl CodeView {
 				find_from_text: false,
 				hunk_bar:       None,
 				strip:          None,
-				hover_timer:    None,
 				language:       LanguagePointer::default(),
 			},
 			carets: Carets {

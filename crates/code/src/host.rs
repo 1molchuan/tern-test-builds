@@ -18,7 +18,7 @@ use std::{
 };
 
 use stencil_textbuf::Transaction;
-use stencil_ui::{HasUi, KeyPress, Modifiers, Ui};
+use stencil_ui::{HasUi, KeyPress, Modifiers, Ui, gfx};
 
 use crate::{AtomKind, CodeView, Exit, document::Document};
 
@@ -132,10 +132,9 @@ pub trait CodeHost: HasUi + Sized + 'static {
 		false
 	}
 
-	/// Called after the pointer rests over text in `id` (`Some(byte)`) or
-	/// leaves the view (`None`), so the host can display an LSP hover popover
-	/// anchored at `rect`.
-	fn lsp_hover(&mut self, _id: u64, _byte: Option<usize>, _rect: Option<stencil_ui::gfx::Rect>) {}
+	/// Tracks the pointer over code (`None` off text). The host can resolve
+	/// [`CodeView::hover_target`] after a dwell and keep its popup interactive.
+	fn lsp_hover(&mut self, _id: u64, _point: Option<gfx::Vec2>) {}
 
 	/// Called after text `text` is inserted by typing in `id`, so the host can
 	/// trigger or update autocomplete / signature help.

@@ -12,7 +12,7 @@ use crate::{
 	Anchor, CodeView, Document, Layout, LongRows, LongRowsRun, Metrics, Slot,
 	cells::{Clusters, advance},
 	git, limits,
-	paint::{Row, token_ink},
+	paint::{Row, RowInlay, token_ink},
 	work,
 	wrap::RowStart,
 };
@@ -66,7 +66,6 @@ impl CodeView {
 		self.unfill(&reshaped);
 		let offset = self.offset().min(self.max_offset());
 		self.set_offset(offset);
-		self.scroll.x = self.scroll.x.clamp(0.0, self.max_x(doc));
 		let top_row = self.anchor_row();
 		let shown = match self.layout {
 			Layout::Block => top_row..top_row + view_rows,
@@ -77,6 +76,17 @@ impl CodeView {
 		self.want_long_rows(doc, first..last);
 		self.fill_rows(doc, first, last);
 		self.rows.filled = first..last;
+		// The horizontal extent includes the newly filled rows' hints. If a
+		// shorter extent clamps the scroll, recenter any long-line windows.
+		self.fold_marks(doc);
+		let x = self.scroll.x.clamp(0.0, self.max_x(doc));
+		if self.scroll.x != x {
+			self.scroll.x = x;
+			if self.invalidate_windows() {
+				self.fill_rows(doc, first, last);
+				self.fold_marks(doc);
+			}
+		}
 		let gutter = self.gutter_cols(doc);
 		let blame_cols = self.blame_gutter_cols();
 		{
@@ -99,7 +109,6 @@ impl CodeView {
 			};
 		}
 		self.guides(doc);
-		self.fold_marks(doc);
 		self.sync_ast_chrome(doc);
 		let span = {
 			let frame = self.rows.frame.borrow();
@@ -241,6 +250,18 @@ impl CodeView {
 			version: doc.version,
 			handle: work::spawn(task, waker),
 		});
+	}
+
+	/// A horizontal reveal or clamp moved the viewport out of the old slice.
+	pub(crate) fn invalidate_windows(&self) -> bool {
+		let mut changed = false;
+		for row in &mut self.rows.frame.borrow_mut().rows {
+			if row.window {
+				row.line = usize::MAX;
+				changed = true;
+			}
+		}
+		changed
 	}
 
 	/// Puts visual rows `first..last` in the frame, reusing rows that were
@@ -413,13 +434,41 @@ impl CodeView {
 		} else if len > limits::COLUMN_INDEX_BYTES {
 			// A window of a long line around the horizontal scroll.
 			let w = f64::from(metrics.map_or(7.0, |m| m.w));
-			let from_col = (self.scroll.x / w).floor() - 256.0;
+			let mut from_col = (self.scroll.x / w).floor() - 256.0;
+			// A window starts at a *source* column, even when scrolled
+			// into a hint. Keep its span bounded by the viewport, not by
+			// the sum of all the preceding labels.
+			let from = self.inlays.list.partition_point(|h| h.byte < range.start);
+			let mut before_window = from_col > 0.0;
+			for hint in self.inlays.list[from..]
+				.iter()
+				.take_while(|h| h.byte <= range.end)
+			{
+				let cells = hint.cells();
+				row.hinted_end += cells;
+				if before_window {
+					let byte = text.floor_char(hint.byte) - range.start;
+					let anchor = f64::from(self.text.map.col(text, line, byte));
+					if from_col > anchor {
+						from_col = (from_col - f64::from(cells)).max(anchor);
+					}
+					before_window = from_col > anchor;
+				}
+			}
+			if row.hinted_end > 0 {
+				row.hinted_end += self.text.map.col(text, line, len);
+			}
 			let to_col = from_col + f64::from(self.text.size[0]) / w + 512.0;
 			let a = self
 				.text
 				.map
 				.hit(text, self.text.map.row_of(line), from_col.max(0.0))
 				- range.start;
+			row.inlay_prefix = self.inlays.list[from..]
+				.iter()
+				.take_while(|h| h.byte < range.start + a)
+				.map(|h| h.cells())
+				.sum();
 			let b = self.text.map.hit(text, self.text.map.row_of(line), to_col) - range.start;
 			let col = self.text.map.col(text, line, a);
 			row.text
@@ -513,7 +562,45 @@ impl CodeView {
 				row.ghost_inline = Some((at32, at32 + add));
 			}
 		}
+		if !self.inlays.list.is_empty() {
+			self.fill_inlays(row, range);
+		}
 		row.dirty = true;
+	}
+
+	/// Hints live as long as the source slice they displace. Walk it once
+	/// in anchor order; a hint at a wrap break belongs to the following row.
+	fn fill_inlays(&self, row: &mut Row, line: Range<usize>) {
+		let start = line.start + row.byte0;
+		let extra = row.preedit.or(row.ghost_inline);
+		let end = start + row.text.len() - extra.map_or_default(|(a, b)| (b - a) as usize);
+		let from = self.inlays.list.partition_point(|h| h.byte < start);
+		let mut clusters = Clusters::from(&row.text, 0).peekable();
+		let mut col = row.col0;
+		let tab = self.text.map.tab();
+		for (index, h) in self.inlays.list.iter().enumerate().skip(from) {
+			if h.byte > end || (h.byte == end && end != line.end) {
+				break;
+			}
+			let local = h.byte - start;
+			let at = local + splice_shift(extra, local);
+			while let Some((_, c)) = clusters.next_if(|&(byte, _)| byte < at) {
+				col += advance(c, col, tab);
+			}
+			row.inlays.push(RowInlay {
+				index,
+				col: col - row.col0 + row.x0,
+				width: h.cells(),
+				text: h.display_text(),
+				kind: h.kind.code(),
+			});
+		}
+		if !row.window && !row.inlays.is_empty() {
+			for (_, c) in clusters {
+				col += advance(c, col, tab);
+			}
+			row.hinted_end = row.visual_col_glyph(col - row.col0 + row.x0);
+		}
 	}
 
 	/// Indent guides for the rows (blank lines take the smaller indentation
@@ -600,12 +687,11 @@ impl CodeView {
 	pub(crate) fn col_in_row(row: &Row, line_start: usize, byte: usize, tab: u32) -> Option<u32> {
 		let local = byte.checked_sub(line_start + row.byte0)?;
 		let extra = row.preedit.or(row.ghost_inline);
-		let shift = extra.map_or_default(|(a, b)| if local as u32 > a { b - a } else { 0 }) as usize;
 		let end = row.text.len() - extra.map_or_default(|(a, b)| (b - a) as usize);
 		if local > end {
 			return None;
 		}
-		let local = local + shift;
+		let local = local + splice_shift(extra, local);
 		let mut col = row.col0;
 		for (at, cluster) in Clusters::from(&row.text, 0) {
 			if at >= local {
@@ -614,6 +700,15 @@ impl CodeView {
 			col += advance(cluster, col, tab);
 		}
 		Some(col - row.col0 + row.x0)
+	}
+}
+
+/// An IME composition or ghost occupies row bytes, but not document bytes.
+/// Its anchor stays before the inserted text.
+fn splice_shift(extra: Option<(u32, u32)>, local: usize) -> usize {
+	match extra {
+		Some((a, b)) if local > a as usize => (b - a) as usize,
+		_ => 0,
 	}
 }
 

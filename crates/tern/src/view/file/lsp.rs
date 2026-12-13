@@ -13,8 +13,12 @@
 //! - Document Formatting (`⌥⇧F`)
 //! - The widget bar's focused language server status
 
+pub(super) mod hover;
+
 use serde_json::{Value, json};
-use stencil_code::{Diagnostic as CodeDiag, InlayHint as CodeInlay, InlayKind, Severity};
+use stencil_code::{
+	Diagnostic as CodeDiag, InlayHint as CodeInlay, InlayKind, InlayTooltip, Severity,
+};
 use stencil_hash::HashMap;
 use stencil_kit::{
 	Completion as CompletionView, ListboxReveal, ListboxRow, MenuItem, ToastLevel, toast_level,
@@ -25,8 +29,9 @@ use stencil_lsp::{
 	registry::{ServerPreference, language_id_for_path, preferred_server},
 	types::{
 		CodeActionOrCommand, CompletionContext, CompletionItem, CompletionList,
-		CompletionTriggerKind, DiagnosticSeverity, Hover, Location, PrepareRenameResponse,
-		ServerCapabilities, SignatureHelp, TextEdit, WorkspaceEdit, completion_kind_tag,
+		CompletionTriggerKind, DiagnosticSeverity, Documentation, InlayHintLabel, Location,
+		PrepareRenameResponse, ServerCapabilities, SignatureHelp, TextEdit, WorkspaceEdit,
+		completion_kind_tag,
 	},
 	uri::uri_to_path,
 };
@@ -34,7 +39,10 @@ use stencil_textbuf::{EditKind, fuzzy, segment::identifier_at};
 use stencil_ui::{Key, KeyPress, Modifiers, NodeId, css::Property as P, gfx, ui};
 
 use super::*;
-use crate::{files::wire::LspDiagnostic, view::commands::Command};
+use crate::{
+	files::wire::{LspDiagnostic, LspInlay},
+	view::commands::Command,
+};
 
 /// Maximum completion candidates rendered in the autocomplete list.
 const MAX_COMPLETIONS: usize = 40;
@@ -46,8 +54,8 @@ enum Pending {
 	Completion,
 	/// Resolving an item (documentation, detail and possibly import edits).
 	CompletionResolve { index: usize },
-	/// Hover popover anchored at `rect`.
-	Hover { block: u64, doc: u64, rect: gfx::Rect },
+	/// The current hover target's documentation.
+	Hover,
 	/// Signature help bar anchored at caret.
 	SignatureHelp { block: u64, doc: u64 },
 	/// Jump to definition / type definition / implementation.
@@ -209,8 +217,8 @@ pub(super) struct LspState {
 	completion_query: Option<CompletionQuery>,
 	/// Active autocomplete popup.
 	completion:       Option<CompletionPopup>,
-	/// Active hover popover `(block, root)`.
-	hover:            Option<(u64, NodeId)>,
+	/// Pointer dwell, outstanding request and interactive documentation card.
+	hover:            hover::State,
 	/// Active signature help bar `(block, root)`.
 	signature:        Option<(u64, NodeId)>,
 	/// Active references / code-actions list popup.
@@ -243,8 +251,8 @@ pub(super) fn sync_config(app: &mut Tern) {
 		if inlays_off {
 			clear_inlays(app);
 		}
-		if hover_off {
-			close_hover(app);
+		if hover_off || inlays_off {
+			hover::close(app);
 		}
 		if signatures_off {
 			close_signature(app);
@@ -259,14 +267,14 @@ pub(super) fn sync(app: &mut Tern) {
 	}
 	finish_landing(app);
 	sync_queries(app);
-	if app.session.settings.lsp.inlay_hints {
-		request_visible_inlays(app);
-	}
 }
 
 /// Releases position queries only after the daemon has the editor's snapshot.
 pub(super) fn sync_queries(app: &mut Tern) {
 	sync_completion(app);
+	if app.session.settings.lsp.enabled && app.session.settings.lsp.inlay_hints {
+		request_visible_inlays(app);
+	}
 	if let Some(nav) = &app.files.lsp.navigation {
 		if !nav.current(app) {
 			app.files.lsp.navigation = None;
@@ -344,7 +352,7 @@ fn clear_inlays(app: &mut Tern) {
 /// Closes every floating LSP overlay.
 pub(super) fn close_all_popups(app: &mut Tern) {
 	close_completion(app);
-	close_hover(app);
+	hover::close(app);
 	close_signature(app);
 	close_list(app);
 	close_rename(app);
@@ -543,6 +551,9 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 			Pending::Completion => {
 				app.files.lsp.completion_query = None;
 			},
+			Pending::Hover => {
+				hover::close(app);
+			},
 			Pending::CompletionResolve { .. } => {
 				if let Some(cmp) = &mut app.files.lsp.completion {
 					cmp.resolving = None;
@@ -596,16 +607,7 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 				return true;
 			}
 		},
-		Pending::Hover { block, doc, rect } => {
-			if !app.files.doc_of_block(block).is_some_and(|d| d.id == doc) {
-				return false;
-			}
-			if let Ok(Some(hover)) = serde_json::from_str::<Option<Hover>>(&payload_json) {
-				show_hover(app, block, rect, &hover);
-				return true;
-			}
-			close_hover(app);
-		},
+		Pending::Hover => return hover::response(app, &payload_json),
 		Pending::SignatureHelp { block, doc } => {
 			if !current_source(app, block, doc) {
 				return false;
@@ -720,7 +722,7 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 			{
 				return false;
 			}
-			if let Ok(items) = serde_json::from_str::<Vec<Value>>(&payload_json) {
+			if let Ok(items) = serde_json::from_str::<Vec<LspInlay>>(&payload_json) {
 				let text = app.files.doc(doc).and_then(|d| d.text.clone());
 				if let (Some(text), Some(view)) =
 					(text, app.stage.file_mut(block).and_then(|v| v.code_mut()))
@@ -729,31 +731,7 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 					if borrowed.version != version {
 						return false;
 					}
-					let hints: Vec<CodeInlay> = items
-						.into_iter()
-						.filter_map(|v| {
-							let byte = v.get("byte")?.as_u64()? as usize;
-							let label = v.get("label")?.as_str()?.to_owned();
-							let kind = match v.get("kind").and_then(Value::as_u64) {
-								Some(1) => InlayKind::Type,
-								Some(2) => InlayKind::Parameter,
-								_ => InlayKind::Other,
-							};
-							Some(CodeInlay {
-								byte,
-								label,
-								kind,
-								padding_left: v
-									.get("paddingLeft")
-									.and_then(Value::as_bool)
-									.unwrap_or(false),
-								padding_right: v
-									.get("paddingRight")
-									.and_then(Value::as_bool)
-									.unwrap_or(false),
-							})
-						})
-						.collect();
+					let hints = items.into_iter().map(code_inlay).collect();
 					view.set_inlay_hints(&mut app.ui, &borrowed, hints);
 					return true;
 				}
@@ -887,7 +865,7 @@ pub(super) fn run_command(app: &mut Tern, cmd: Command) {
 		Command::LspFindReferences => request_references(app),
 		Command::LspRenameSymbol => request_rename(app),
 		Command::LspCodeActions => request_code_actions(app),
-		Command::LspHover => request_hover_at_caret(app),
+		Command::LspHover => hover::at_caret(app),
 		Command::LspTriggerCompletion => {
 			if let Some(id) = focused(app)
 				&& let Some(view) = app.stage.file_mut(id).and_then(|v| v.code_mut())
@@ -1098,25 +1076,6 @@ fn request_rename(app: &mut Tern) {
 	}
 }
 
-fn request_hover_at_caret(app: &mut Tern) {
-	if !app.session.settings.lsp.enabled || !app.session.settings.lsp.hover {
-		return;
-	}
-	let Some((block, doc, _host, byte)) = focused_code_context(app) else {
-		return;
-	};
-	let rect =
-		caret_rect_of(app, block, doc).unwrap_or_else(|| gfx::Rect::new(80.0, 80.0, 8.0, 16.0));
-	close_hover(app);
-	let params = json!({ "byte": byte }).to_string();
-	if let Some(ticket) = app.files.client.lsp_request(doc, "hover", params) {
-		app.files
-			.lsp
-			.pending
-			.insert(ticket, Pending::Hover { block, doc, rect });
-	}
-}
-
 /// Requests LSP document formatting for the focused code block, returning
 /// whether a request started (LSP disabled or no context: `false`, so the
 /// caller can fall back to the external formatter).
@@ -1169,6 +1128,50 @@ pub(crate) fn request_format(app: &mut Tern) -> bool {
 	}
 }
 
+fn code_inlay(hint: LspInlay) -> CodeInlay {
+	let mut tooltips = Vec::new();
+	let mut add = |range, doc: Documentation| {
+		let markdown = match doc {
+			Documentation::String(text) => text,
+			Documentation::Markup(m) => m.value,
+		};
+		if !markdown.trim().is_empty() {
+			tooltips.push(InlayTooltip { range, markdown });
+		}
+	};
+	let label = match hint.label {
+		InlayHintLabel::String(label) => label,
+		InlayHintLabel::Parts(parts) => {
+			let mut label = String::with_capacity(parts.iter().map(|p| p.value.len()).sum());
+			for part in parts {
+				let start = label.len();
+				label.push_str(&part.value);
+				if start < label.len()
+					&& let Some(doc) = part.tooltip
+				{
+					add(start..label.len(), doc);
+				}
+			}
+			label
+		},
+	};
+	if let Some(doc) = hint.tooltip {
+		add(0..label.len(), doc);
+	}
+	CodeInlay {
+		byte: hint.byte,
+		label,
+		kind: match hint.kind {
+			Some(1) => InlayKind::Type,
+			Some(2) => InlayKind::Parameter,
+			_ => InlayKind::Other,
+		},
+		padding_left: hint.padding_left,
+		padding_right: hint.padding_right,
+		tooltips,
+	}
+}
+
 /// Requests inlay hints for every visible code block whose version or visible
 /// range changed since the last query.
 fn request_visible_inlays(app: &mut Tern) {
@@ -1177,7 +1180,7 @@ fn request_visible_inlays(app: &mut Tern) {
 		let Some(doc) = app.files.doc(doc_id) else {
 			continue;
 		};
-		if doc.load != Load::Ready || doc.file.is_note() {
+		if doc.load != Load::Ready || doc.file.is_note() || !app.files.client.lsp_synced(doc_id) {
 			continue;
 		}
 		let Some(text) = &doc.text else {
@@ -1202,9 +1205,17 @@ fn request_visible_inlays(app: &mut Tern) {
 		}
 		let version = borrowed.version;
 		drop(borrowed);
-		app.files.lsp.inlay_synced.insert(block_id, key);
 		let params = json!({ "startByte": vis.start, "endByte": vis.end }).to_string();
 		if let Some(ticket) = app.files.client.lsp_request(doc_id, "inlayHint", params) {
+			// A slow reply for a previous viewport must not erase the hints
+			// already shown for the current one, even at the same version.
+			for (stale, _) in
+				app.files.lsp.pending.extract_if(
+					|_, p| matches!(p, Pending::InlayHints { block, .. } if *block == block_id),
+				) {
+				app.files.client.lsp_cancel(stale);
+			}
+			app.files.lsp.inlay_synced.insert(block_id, key);
 			app.files.lsp.pending.insert(ticket, Pending::InlayHints {
 				block: block_id,
 				doc: doc_id,
@@ -1286,11 +1297,9 @@ pub(super) fn on_key(app: &mut Tern, block: u64, press: &KeyPress) -> bool {
 		}
 	}
 	if press.key == Key::Escape {
-		let had_any = app.files.lsp.hover.is_some()
-			|| app.files.lsp.signature.is_some()
-			|| app.files.lsp.rename.is_some();
+		let had_any =
+			hover::close(app) || app.files.lsp.signature.is_some() || app.files.lsp.rename.is_some();
 		if had_any {
-			close_hover(app);
 			close_signature(app);
 			close_rename(app);
 			return true;
@@ -1348,57 +1357,12 @@ pub(super) fn on_cmd_click(
 	navigate(app, block, byte, method, mods.alt, fallback.cloned().map(|t| (t, mods)))
 }
 
-/// Handles 350ms mouse dwell hover notifications from `CodeView`.
-pub(super) fn on_hover_dwell(
-	app: &mut Tern,
-	block: u64,
-	byte: Option<usize>,
-	rect: Option<gfx::Rect>,
-) {
-	if !app.session.settings.lsp.enabled || !app.session.settings.lsp.hover {
-		return;
-	}
-	let (Some(byte), Some(rect)) = (byte, rect) else {
-		close_hover(app);
-		return;
-	};
-	let Some(doc) = app.files.doc_of_block(block) else {
-		return;
-	};
-	let doc_id = doc.id;
-	if !app
-		.files
-		.lsp
-		.capabilities(doc_id)
-		.is_some_and(|caps| caps.hover)
-	{
-		close_hover(app);
-		return;
-	}
-	let has_ident = doc
-		.text
-		.as_ref()
-		.is_some_and(|t| identifier_at(&t.borrow().text, byte).is_some());
-	if !has_ident {
-		close_hover(app);
-		return;
-	}
-	close_hover(app);
-	let params = json!({ "byte": byte }).to_string();
-	if let Some(ticket) = app.files.client.lsp_request(doc_id, "hover", params) {
-		app.files
-			.lsp
-			.pending
-			.insert(ticket, Pending::Hover { block, doc: doc_id, rect });
-	}
-}
-
 /// Requests completion for the new prefix and updates signature help.
 pub(super) fn on_typed(app: &mut Tern, block: u64, inserted: &str) {
 	if !app.session.settings.lsp.enabled {
 		return;
 	}
-	close_hover(app);
+	hover::close(app);
 	if inserted.is_empty() {
 		return;
 	}
@@ -1819,34 +1783,6 @@ fn close_completion(app: &mut Tern) {
 	for ticket in ticket.into_iter().chain(resolve) {
 		app.files.client.lsp_cancel(ticket);
 		app.files.lsp.pending.remove(&ticket);
-	}
-}
-
-// ---- Hover Popover ----
-
-fn show_hover(app: &mut Tern, block: u64, rect: gfx::Rect, hover: &Hover) {
-	close_hover(app);
-	let body = hover.contents.to_markdown();
-	if body.trim().is_empty() {
-		return;
-	}
-	let parent = app.ui.root();
-	let r = ui!(&mut app.ui, parent =>
-		<div class="lsp-pop lsp-hover" role="tooltip">
-			<div class="lsp-hover-body">{body}</div>
-		</div>
-	);
-	place_popup(&mut app.ui, r.root, rect, 420.0, 200.0, true);
-	app.files.lsp.hover = Some((block, r.root));
-}
-
-fn close_hover(app: &mut Tern) {
-	app.files
-		.lsp
-		.pending
-		.retain(|_, request| !matches!(request, Pending::Hover { .. }));
-	if let Some((_, node)) = app.files.lsp.hover.take() {
-		app.ui.remove(node);
 	}
 }
 

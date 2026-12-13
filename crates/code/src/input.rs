@@ -24,6 +24,7 @@ use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Keymap, Modifiers, NodeId,
 	PointerButton, ScrollPhase, Ui,
 	css::{Property as P, TransformFn},
+	gfx,
 };
 
 use super::{
@@ -31,7 +32,7 @@ use super::{
 	edit::{self, Outcome, Reach},
 	select::{self, Motion, Unit},
 };
-use crate::{CodeHost, CodeMut, MenuContext, OpenTarget, find, keys::Chord};
+use crate::{CodeHost, CodeHover, CodeMut, MenuContext, OpenTarget, cells, find, keys::Chord};
 
 /// Attaches the view's handlers.
 pub fn wire<A: CodeHost>(
@@ -70,9 +71,6 @@ pub fn wire<A: CodeHost>(
 			view.hover_blame(ui, &doc, None);
 			view.hover_diagnostic(ui, &doc, None);
 			view.input.pointer = None;
-			if let Some(prev) = view.input.hover_timer.take() {
-				ui.cancel_timer(prev);
-			}
 			view.set_link(ui, &doc, None);
 			ui.remove_class(view.nodes.text, "gutter");
 			view.hover_gutter(ui, false);
@@ -80,7 +78,7 @@ pub fn wire<A: CodeHost>(
 			view.hover_runnable(ui, None);
 			view.hover_atom(ui, &doc, None)
 		};
-		app.lsp_hover(id, None, None);
+		app.lsp_hover(id, None);
 		if let Some(atom::Hovered(hover)) = atom {
 			app.atom_hover(id, slot, hover);
 		}
@@ -289,20 +287,22 @@ impl CodeView {
 		doc: &crate::Document,
 		range: std::ops::Range<usize>,
 	) -> Option<stencil_ui::gfx::Rect> {
-		let m = self.font.metrics?;
-		let origin = ui.rect(self.nodes.text);
-		let gutter = self.gutter_cols(doc) as f32 * m.w;
-		let (_, row, start) = self.text.map.point(&doc.text, range.start);
-		let (_, end_row, end) = self.text.map.point(&doc.text, range.end);
-		let end = if end_row == row { end } else { start + 1 };
-		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.scroll.band.over;
-		let x = (f64::from(start) * f64::from(m.w) - self.scroll.x) as f32;
-		Some(stencil_ui::gfx::Rect::new(
-			origin.x + gutter + x,
-			origin.y + y,
-			end.saturating_sub(start).max(1) as f32 * m.w,
-			m.h,
-		))
+		let (_, row, mut start) = self.text.map.point(&doc.text, range.start);
+		let (_, end_row, mut end) = self.text.map.point(&doc.text, range.end);
+		let frame = self.rows.frame.borrow();
+		if let Some(r) = row
+			.checked_sub(frame.first)
+			.and_then(|i| frame.rows.get(i as usize))
+		{
+			start = r.visual_col_glyph(start);
+			end = r.visual_col_caret(end);
+		}
+		let cells = if end_row == row {
+			end.saturating_sub(start).max(1)
+		} else {
+			1
+		};
+		self.cell_rect(ui, doc, row, start, cells)
 	}
 
 	/// The viewport box of the primary caret (a popover anchored to it: a
@@ -312,17 +312,9 @@ impl CodeView {
 		ui: &mut Ui<A>,
 		doc: &crate::Document,
 	) -> Option<stencil_ui::gfx::Rect> {
-		let m = self.font.metrics?;
-		let origin = ui.rect(self.nodes.text);
-		let gutter = self.gutter_cols(doc) as f32 * m.w;
-		let (_, row, col) = self.text.map.point(&doc.text, self.sels.primary().head);
-		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.scroll.band.over;
-		let x = (f64::from(col) * f64::from(m.w) - self.scroll.x) as f32;
-		Some(stencil_ui::gfx::Rect::from_origin_size(
-			stencil_ui::gfx::Vec2::new(origin.x + gutter, origin.y + y)
-				+ stencil_ui::gfx::Vec2::new(x, 0.0),
-			stencil_ui::gfx::Size::new(2.0, m.h),
-		))
+		let mut rect = self.caret_rect(ui, doc)?;
+		rect.w = 2.0;
+		Some(rect)
 	}
 
 	/// The document byte under viewport point (`x`, `y`) (a drop's
@@ -347,11 +339,8 @@ impl CodeView {
 		x: f32,
 		y: f32,
 	) -> Option<(usize, u64, f64)> {
-		let m = self.font.metrics?;
-		let origin = ui.rect(self.nodes.text);
-		let gutter = self.gutter_cols(doc) as f32 * m.w;
 		let row = self.row_at(ui, y)?;
-		let vis_col = ((f64::from(x - origin.x - gutter) + self.scroll.x) / f64::from(m.w)).max(0.0);
+		let vis_col = self.visual_column(ui, doc, x)?.max(0.0);
 		let col = {
 			let frame = self.rows.frame.borrow();
 			let idx = row
@@ -365,6 +354,75 @@ impl CodeView {
 		Some((self.text.map.hit(&doc.text, row, col), row, col))
 	}
 
+	fn visual_column<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		x: f32,
+	) -> Option<f64> {
+		let w = self.font.metrics?.w;
+		Some((f64::from(x - self.text_left(ui, doc)) + self.scroll.x) / f64::from(w))
+	}
+
+	/// The inlay part or identifier actually painted under `point`. Unlike a
+	/// caret hit, the right half of a glyph still belongs to that glyph.
+	pub fn hover_target<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		point: Vec2,
+	) -> Option<CodeHover<'_>> {
+		let vis = self.row_at(ui, point.y)?;
+		let frame = self.rows.frame.borrow();
+		let row = frame.rows.get(vis.checked_sub(frame.first)? as usize)?;
+		if row.ghost.is_some() || row.line == usize::MAX {
+			return None;
+		}
+		let x = self.visual_column(ui, doc, point.x)?;
+		let mut target = |byte, start, cells, markdown| {
+			let rect = self.cell_rect(ui, doc, vis, start, cells)?;
+			rect
+				.contains(point)
+				.then_some(CodeHover { byte, rect, markdown })
+		};
+		for (start, label) in row.inlay_positions() {
+			if x < f64::from(start) {
+				break;
+			}
+			if x < f64::from(start + label.width) {
+				let hint = &self.inlays.list[label.index];
+				let (span, markdown) = hint.tooltip(x as u32 - start, label.width);
+				return target(hint.byte, start + span.start, span.end - span.start, markdown);
+			}
+		}
+		let tab = self.text.map.tab();
+		let col = (row.logical_col(x) as u32).checked_sub(row.x0)? + row.col0;
+		let from = (0, row.col0);
+		let (at, _) = cells::cluster_at(&row.text, from, col, tab);
+		let word = stencil_textbuf::segment::identifier_at(row.text.as_str(), at)?;
+		if !word.contains(&at) {
+			return None;
+		}
+		let mut byte = doc.text.line_to_byte(row.line) + row.byte0 + at;
+		if let Some((a, b)) = row.preedit.or(row.ghost_inline) {
+			if (a..b).contains(&(at as u32)) {
+				return None;
+			}
+			if at as u32 >= b {
+				byte -= (b - a) as usize;
+			}
+		}
+		let logical = |i| cells::col_from(&row.text, from, i, tab) - row.col0 + row.x0;
+		// A hint can split a token; its cells have their own hover target.
+		super::paint::source_cells(
+			&row.inlays,
+			row.inlay_prefix,
+			logical(word.start),
+			logical(word.end),
+		)
+		.find_map(|(start, end)| target(byte, start, end - start, None))
+	}
+
 	/// Viewport rectangle of document byte `byte` (one cell wide, one row tall),
 	/// accounting for inline inlay hints, for anchoring popups (autocomplete,
 	/// hover, signature help, inline rename).
@@ -374,8 +432,6 @@ impl CodeView {
 		doc: &crate::Document,
 		byte: usize,
 	) -> Option<stencil_ui::gfx::Rect> {
-		let m = self.font.metrics?;
-		let origin = ui.rect(self.nodes.text);
 		let byte = byte.min(doc.text.len());
 		let (_, vis_row, logical_col) = self.text.map.point(&doc.text, byte);
 		let col = {
@@ -388,12 +444,23 @@ impl CodeView {
 				None => logical_col,
 			}
 		};
-		let gutter = f64::from(self.gutter_cols(doc) as f32 * m.w);
-		let x = f64::from(origin.x) + gutter + f64::from(col as f32 * m.w) - self.scroll.x;
-		let y = f64::from(origin.y)
-			+ (vis_row as f64).mul_add(f64::from(m.h), -self.offset())
+		self.cell_rect(ui, doc, vis_row, col, 1)
+	}
+
+	fn cell_rect<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		row: u64,
+		col: u32,
+		cells: u32,
+	) -> Option<gfx::Rect> {
+		let m = self.font.metrics?;
+		let x = f64::from(self.text_left(ui, doc)) + f64::from(col) * f64::from(m.w) - self.scroll.x;
+		let y = f64::from(ui.rect(self.nodes.text).y)
+			+ (row as f64).mul_add(f64::from(m.h), -self.offset())
 			+ f64::from(self.scroll.band.over);
-		Some(stencil_ui::gfx::Rect::new(x as f32, y as f32, m.w, m.h))
+		Some(gfx::Rect::new(x as f32, y as f32, cells as f32 * m.w, m.h))
 	}
 
 	/// Viewport rectangle of the primary caret.
@@ -576,13 +643,7 @@ impl CodeView {
 			let x = (self.scroll.x + dx).clamp(0.0, max_x);
 			if x != self.scroll.x {
 				self.scroll.x = x;
-				// Long lines hold a window around the old scroll: refill.
-				let mut frame = self.rows.frame.borrow_mut();
-				for row in &mut frame.rows {
-					if row.window {
-						row.line = usize::MAX;
-					}
-				}
+				self.invalidate_windows();
 			}
 		}
 		self.show_bar(ui);
@@ -2244,26 +2305,13 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 			view.hover_diagnostic(ui, &doc, over);
 		}
 		let atom = view.hover_atom(ui, &doc, Some((ev.x, ev.y)));
-		// Arm a 350ms dwell timer for LSP hover documentation over text.
-		if let Some(prev) = view.input.hover_timer.take() {
-			ui.cancel_timer(prev);
-		}
-		if view.input.language.hover && !gutter && !ev.mods.primary {
-			let (px, py) = (ev.x, ev.y);
-			let timer = ui.after(350.0, move |app: &mut A| {
-				let target = app.code(id, slot).and_then(|CodeMut { ui, view, doc }| {
-					view.input.hover_timer = None;
-					let (at, ..) = view.hit_at(ui, &doc, px, py)?;
-					let rect = view.byte_rect(ui, &doc, at);
-					Some((at, rect))
-				});
-				if let Some((at, rect)) = target {
-					app.lsp_hover(id, Some(at), rect);
-				}
-			});
-			view.input.hover_timer = Some(timer);
-		}
+		let track = view.input.language.hover;
+		let point =
+			(!gutter && !ev.mods.primary && !ui.direct(ev.pointer)).then_some(Vec2::new(ev.x, ev.y));
 		drop(doc);
+		if track {
+			app.lsp_hover(id, point);
+		}
 		if let Some(atom::Hovered(hover)) = atom {
 			app.atom_hover(id, slot, hover);
 		}
@@ -2440,6 +2488,7 @@ fn modifiers<A: CodeHost>(app: &mut A, id: u64, slot: u32, mods: Modifiers) {
 /// scroll three rows. ⌥ multiplies the travel by
 /// [`stencil_ui::InputTuning::fast_wheel`].
 fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	app.lsp_hover(id, None);
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};

@@ -468,7 +468,7 @@ pub fn all(text: &Rope, tab: u32, quoted: Quoted<'_>) -> Vec<(usize, usize)> {
 }
 
 /// Display columns `s` takes (tab stops every `tab` from its start).
-fn cols(s: &str, tab: u32) -> u32 {
+pub(crate) fn cols(s: &str, tab: u32) -> u32 {
 	Clusters::from(s, 0).fold(0, |col, (_, cluster)| col + advance(cluster, col, tab))
 }
 

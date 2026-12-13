@@ -62,11 +62,26 @@ impl CodeView {
 		let Some(m) = self.font.metrics else {
 			return 0.0;
 		};
-		if self.text.map.wraps() {
-			return 0.0;
+		let mut cols = if self.text.map.wraps() {
+			0.0
+		} else {
+			Self::content_cols(doc)
+		};
+		// Wrapping follows the document, not transient hints. A row whose
+		// labels push its tail past the viewport can still scroll sideways.
+		if !self.inlays.list.is_empty() {
+			for row in &self.rows.frame.borrow().rows {
+				if row.hinted_end > 0 && row.line != usize::MAX {
+					let mut end = row.hinted_end;
+					if row.chip.is_some() {
+						end += paint::CLOSER_COL + crate::fold::cols(&row.closer, self.text.map.tab());
+					}
+					cols = cols.max(f64::from(end) + 2.0);
+				}
+			}
 		}
 		let text_w = f64::from(self.text.size[0] - self.gutter_cols(doc) as f32 * m.w);
-		(Self::content_cols(doc) * f64::from(m.w) - text_w).max(0.0)
+		(cols * f64::from(m.w) - text_w.max(0.0)).max(0.0)
 	}
 
 	/// Gutter width in cells (blame lane + numbers + padding; 0 when both off).
@@ -173,7 +188,7 @@ impl CodeView {
 			return;
 		};
 		self.scroll.reveal_due = None;
-		let (_, row, col) = self.text.map.point(&doc.text, at);
+		let (line, row, mut col) = self.text.map.point(&doc.text, at);
 		if self.layout == Layout::Block {
 			let h = f64::from(m.h);
 			let y = row as f64 * h;
@@ -191,7 +206,19 @@ impl CodeView {
 				}
 			}
 		}
-		if !self.text.map.wraps() {
+		if !self.inlays.list.is_empty() {
+			// The target need not be in the old frame. A caret at the
+			// anchor stays before all hints at that byte.
+			let sub = (row - self.text.map.row_of(line)) as u32;
+			let (start, _) = self.text.map.row(&doc.text, line, sub);
+			let first = doc.text.line_to_byte(line) + start.byte as usize;
+			let from = self.inlays.list.partition_point(|h| h.byte < first);
+			for hint in self.inlays.list[from..].iter().take_while(|h| h.byte < at) {
+				col += hint.cells();
+			}
+		}
+		if !self.text.map.wraps() || !self.inlays.list.is_empty() || self.scroll.x > 0.0 {
+			let old = self.scroll.x;
 			let x = f64::from(col as f32 * m.w);
 			let text_w = f64::from(self.text.size[0] - self.gutter_cols(doc) as f32 * m.w);
 			let margin = f64::from(MARGIN_COLS * m.w);
@@ -199,6 +226,9 @@ impl CodeView {
 				self.scroll.x = (x - margin).max(0.0);
 			} else if x > self.scroll.x + text_w - margin {
 				self.scroll.x = x - text_w + margin;
+			}
+			if self.scroll.x != old {
+				self.invalidate_windows();
 			}
 		}
 		self.layout(ui, doc);

@@ -12,7 +12,8 @@ use std::{
 
 use flume::{Receiver, Sender};
 use parking_lot::Mutex;
-use serde_json::{Value, json};
+use serde::Serializer;
+use serde_json::{Value, json, value::Serializer as ValueSerializer};
 use stencil_hash::HashMap;
 use stencil_lsp::{
 	LspConfig, LspError, LspManager, ManagerEvent,
@@ -31,7 +32,7 @@ use stencil_thread::Qos;
 use super::{
 	disk,
 	hub::Sink,
-	wire::{LspDiagnostic, Reply},
+	wire::{LspDiagnostic, LspInlay, Reply},
 };
 
 /// In-flight cancellable LSP request keyed by `(conn, request_id)`.
@@ -432,23 +433,15 @@ fn run_method(
 		"inlayHint" => {
 			let range = parse_range(rope, &params);
 			let hints = client.inlay_hint(path, range)?;
-			// Return hints with pre-resolved UTF-8 byte offsets so clients can
-			// place them directly without re-converting UTF-16.
-			let resolved: Vec<Value> = hints
-				.into_iter()
-				.map(|hint| {
-					let byte = stencil_lsp::position::position_to_byte(rope, hint.position);
-					json!({
-						"byte": byte,
-						"line": hint.position.line,
-						"label": hint.label.text(),
-						"kind": hint.kind,
-						"paddingLeft": hint.padding_left.unwrap_or(false),
-						"paddingRight": hint.padding_right.unwrap_or(false),
-					})
-				})
-				.collect();
-			Ok(Value::Array(resolved))
+			let resolved = hints.into_iter().map(|hint| LspInlay {
+				byte:          stencil_lsp::position::position_to_byte(rope, hint.position),
+				label:         hint.label,
+				kind:          hint.kind,
+				padding_left:  hint.padding_left.unwrap_or(false),
+				padding_right: hint.padding_right.unwrap_or(false),
+				tooltip:       hint.tooltip,
+			});
+			Ok(ValueSerializer.collect_seq(resolved)?)
 		},
 		_ => Err(LspError::Unsupported("method")),
 	}

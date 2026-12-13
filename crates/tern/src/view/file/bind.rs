@@ -131,7 +131,7 @@ pub fn sync(app: &mut Tern) {
 				type_definition: settings.lsp.enabled && caps.is_some_and(|c| c.type_definition),
 				hover:           settings.lsp.enabled
 					&& settings.lsp.hover
-					&& caps.is_some_and(|c| c.hover),
+					&& caps.is_some_and(|c| c.hover || (settings.lsp.inlay_hints && c.inlay_hint)),
 			});
 		}
 		// Once the text is in: back where the block stood (a reopen, a

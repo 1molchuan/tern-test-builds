@@ -1375,6 +1375,11 @@ impl CodeView {
 			));
 		}
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
+		let frame = self.rows.frame.borrow();
+		let (start, end) = frame.index(row).map_or((start, end), |i| {
+			let row = &frame.rows[i];
+			(row.visual_col_glyph(start), row.visual_col_caret(end))
+		});
 		let x = (f64::from(start) * f64::from(m.w) - self.scroll.x) as f32;
 		let w = end.saturating_sub(start).max(1) as f32 * m.w;
 		Some(gfx::Rect::from_origin_size(

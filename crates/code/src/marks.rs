@@ -6,10 +6,10 @@ use std::ops::Range;
 
 use crate::{
 	CodeView, Document, DragMode, Layout,
-	cells::{Clusters, advance, width},
+	cells::{Clusters, advance},
 	git,
 	inline_ai::AiLine,
-	paint::{self, Caret, Frame, Row, RowInlay},
+	paint::{self, Caret, Frame, Row, source_cells},
 };
 
 impl CodeView {
@@ -82,9 +82,8 @@ impl CodeView {
 				}
 				let ca = Self::col_in_row(row, line_start, line_start + a, tab).unwrap_or(row.x0);
 				let cb = Self::col_in_row(row, line_start, line_start + b, tab).unwrap_or(ca);
-				if ca < cb {
-					row.words.push((ca, cb));
-				}
+				row.words
+					.extend(source_cells(&row.inlays, row.inlay_prefix, ca, cb));
 			}
 		};
 		for (i, row) in rows.iter_mut().enumerate() {
@@ -99,12 +98,10 @@ impl CodeView {
 			row.blame_label.clear();
 			row.blame_heat = None;
 			if row.line == usize::MAX {
-				row.inlays.clear();
 				continue;
 			}
 			// Phantom rows hold no text: no carets, selections or finds.
 			if let Some(k) = row.ghost {
-				row.inlays.clear();
 				match row.phantom_kind {
 					paint::PHANTOM_COMPLETION | paint::PHANTOM_ROOM => {
 						row.git = 0;
@@ -205,45 +202,26 @@ impl CodeView {
 			let row_end = row_start + text_len;
 			let at_end = row_end == line_end;
 			let vis_row = first + i as u64;
-			// Populate inline inlay hints for this row; mark row dirty if they
-			// changed.
-			if self.inlays.list.is_empty() {
-				if !row.inlays.is_empty() {
-					row.inlays.clear();
-					row.dirty = true;
-				}
-			} else {
-				let mut next_inlays: smallvec::SmallVec<[RowInlay; 2]> = smallvec::SmallVec::new();
-				let from = self.inlays.list.partition_point(|h| h.byte < row_start);
-				for h in &self.inlays.list[from..] {
-					if h.byte > row_end || (h.byte == row_end && !at_end) {
-						break;
-					}
-					if let Some(col) = Self::col_in_row(row, line_start, h.byte, tab) {
-						let text = h.display_text();
-						let cells: u32 = Clusters::from(&text, 0).map(|(_, c)| width(c).max(1)).sum();
-						if cells > 0 {
-							next_inlays.push(RowInlay { col, width: cells, text, kind: h.kind.code() });
-						}
-					}
-				}
-				if row.inlays != next_inlays {
-					row.inlays = next_inlays;
-					row.dirty = true;
-				}
-			}
+			// Convert the clipped document range to source columns once, then
+			// split its paint at hints. Endpoints alone would tint the hints too.
+			let cols = |row: &Row, m: &Range<usize>| {
+				let at = |byte| Self::col_in_row(row, line_start, byte, tab).unwrap_or(row.x0);
+				(at(m.start.max(row_start)), at(m.end.min(row_end)))
+			};
+			let hints = &row.inlays;
+			let prefix = row.inlay_prefix;
+			let spans = |a, b| source_cells(hints, prefix, a, b);
 			for (k, sel) in self.sels.iter().enumerate() {
 				let r = sel.range();
 				if !sel.is_empty() && r.start <= row_end && r.end > row_start {
-					let a = row.visual_col_glyph(
-						Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0),
-					);
-					let b = row.visual_col_caret(
-						Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(row.x0),
-					);
+					let (a, b) = cols(row, &r);
 					let eol = at_end && r.end > line_end;
-					if a < b || eol {
-						row.sel.push((a, b.max(a), eol));
+					// The selected newline's half-cell follows even an end-of-line
+					// hint.
+					let end = eol.then(|| row.visual_col_glyph(b));
+					for (start, stop) in spans(a, b + u32::from(eol)) {
+						let newline = end.is_some_and(|col| stop > col);
+						row.sel.push((start, stop - u32::from(newline), newline));
 					}
 				}
 				// A caret at a wrapped row's break belongs to the next row.
@@ -254,11 +232,10 @@ impl CodeView {
 					&& head >= row_start
 					&& (head < row_end || (head == row_end && at_end));
 				if on_row && let Some(col) = Self::col_in_row(row, line_start, head, tab) {
-					let col = row.visual_col_caret(col);
-					let col = if k == primary {
-						col + self.preedit_caret(row)
+					let col = if k == primary && row.preedit.is_some() {
+						row.visual_col_glyph(col) + self.preedit_caret(row, col)
 					} else {
-						col
+						row.visual_col_caret(col)
 					};
 					let caret = Caret { row: vis_row, col };
 					if k == primary {
@@ -278,15 +255,8 @@ impl CodeView {
 				&& r.start < row_end
 				&& r.end > row_start
 			{
-				let a = row.visual_col_glyph(
-					Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0),
-				);
-				let b = row.visual_col_caret(
-					Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(row.x0),
-				);
-				if a < b {
-					link.push((vis_row, a, b));
-				}
+				let (a, b) = cols(row, r);
+				link.extend(spans(a, b).map(|(a, b)| (vis_row, a, b)));
 			}
 			if let Some(at) = drop_at
 				&& at >= row_start
@@ -317,46 +287,28 @@ impl CodeView {
 				{
 					continue;
 				}
-				let a = row.visual_col_glyph(
-					Self::col_in_row(row, line_start, d.range.start.max(row_start), tab)
-						.unwrap_or(row.x0),
-				);
-				let b = row.visual_col_caret(
-					Self::col_in_row(row, line_start, end.min(row_end), tab).unwrap_or(row.x0),
-				);
-				row.diags.push((a, b.max(a + 1), d.severity.code()));
+				let (a, b) = cols(row, &(d.range.start..end));
+				row.diags
+					.extend(spans(a, b.max(a + 1)).map(|(a, b)| (a, b, d.severity.code())));
 			}
-			// A mark's display columns on the row, when it shows there.
-			let cols = |row: &Row, m: &Range<usize>| {
-				if m.end < row_start || m.start > row_end {
-					return None;
-				}
-				let a = row.visual_col_glyph(
-					Self::col_in_row(row, line_start, m.start.max(row_start), tab).unwrap_or(row.x0),
-				);
-				let b = row.visual_col_caret(
-					Self::col_in_row(row, line_start, m.end.min(row_end), tab).unwrap_or(row.x0),
-				);
-				(a < b).then_some((a, b))
-			};
 			let found = &self.atoms.found;
 			let from = found.partition_point(|f| f.range.end <= row_start);
 			for f in found[from..].iter().take_while(|f| f.range.start < row_end) {
-				if let Some((a, b)) = cols(row, &f.range) {
-					let kind = self.atoms.list[f.atom].kind.code();
-					row.atoms.push((a, b, kind));
-				}
+				let (a, b) = cols(row, &f.range);
+				let kind = self.atoms.list[f.atom].kind.code();
+				row.atoms.extend(spans(a, b).map(|(a, b)| (a, b, kind)));
 			}
 			for m in visible {
-				if let Some((a, b)) = cols(row, m) {
-					row.marks.push((a, b, current_hit.as_ref() == Some(m)));
+				if m.end > row_start && m.start < row_end {
+					let (a, b) = cols(row, m);
+					let current = current_hit.as_ref() == Some(m);
+					row.marks.extend(spans(a, b).map(|(a, b)| (a, b, current)));
 				}
 			}
 			for m in occur {
-				if *m != own
-					&& let Some(span) = cols(row, m)
-				{
-					row.occur.push(span);
+				if *m != own && m.end > row_start && m.start < row_end {
+					let (a, b) = cols(row, m);
+					row.occur.extend(spans(a, b));
 				}
 			}
 			for (r, active) in &snippet_stops {
@@ -368,10 +320,13 @@ impl CodeView {
 						&& (r.start < row_end || (r.start == row_end && at_end))
 						&& let Some(a) = Self::col_in_row(row, line_start, r.start, tab)
 					{
+						let a = row.visual_col_glyph(a);
 						row.snippets.push((a, a, *active));
 					}
-				} else if let Some((a, b)) = cols(row, r) {
-					row.snippets.push((a, b, *active));
+				} else {
+					let (a, b) = cols(row, r);
+					row.snippets
+						.extend(spans(a, b).map(|(a, b)| (a, b, *active)));
 				}
 			}
 			// Gutter blame heat & hunk label.
@@ -392,12 +347,12 @@ impl CodeView {
 				}
 			}
 			// Track the end column of the primary caret's line for inline blame.
-			if row.line == primary_doc_line && at_end && row.chip.is_none() {
+			if self.blame.inline && row.line == primary_doc_line && at_end && row.chip.is_none() {
 				let mut col = row.col0;
 				for (_, cluster) in Clusters::from(&row.text, 0) {
 					col += advance(cluster, col, tab);
 				}
-				let end_col = col - row.col0 + row.x0;
+				let end_col = row.visual_col_glyph(col - row.col0 + row.x0);
 				primary_last_row = Some((vis_row, end_col));
 			}
 		}
@@ -435,16 +390,17 @@ impl CodeView {
 
 	/// Display columns of the composition before its caret (the IME's own
 	/// caret sits inside the composition).
-	fn preedit_caret(&self, row: &Row) -> u32 {
+	fn preedit_caret(&self, row: &Row, at: u32) -> u32 {
 		let (Some((pre, cursor)), Some(_)) = (&self.input.preedit, row.preedit) else {
 			return 0;
 		};
 		let upto = cursor.map_or(pre.len(), |(s, _)| s.min(pre.len()));
-		let mut col = 0;
+		let start = row.col0 + (at - row.x0);
+		let mut col = start;
 		let tab = self.text.map.tab();
 		for (_, cluster) in Clusters::from(&pre[..upto], 0) {
 			col += advance(cluster, col, tab);
 		}
-		col
+		col - start
 	}
 }

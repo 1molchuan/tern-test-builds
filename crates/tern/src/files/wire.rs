@@ -66,7 +66,7 @@ use serde::{Deserialize, Serialize};
 use stencil_files::{search, symbols};
 use stencil_lsp::{
 	LspConfig, ServerStatus,
-	types::{Diagnostic as LspRawDiagnostic, ServerCapabilities},
+	types::{Diagnostic as LspRawDiagnostic, Documentation, InlayHintLabel, ServerCapabilities},
 };
 use stencil_textbuf::{
 	Rope,
@@ -242,6 +242,25 @@ impl From<std::io::Error> for Error {
 			_ => Self::Io(error.to_string()),
 		}
 	}
+}
+
+/// An inlay resolved against the hub's text, preserving label-part
+/// documentation.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspInlay {
+	/// UTF-8 insertion offset in the buffer.
+	pub byte:          usize,
+	/// One label or a sequence of independently hoverable parts.
+	pub label:         InlayHintLabel,
+	/// LSP hint kind (type or parameter).
+	pub kind:          Option<u8>,
+	/// Leave a cell before the label.
+	pub padding_left:  bool,
+	/// Leave a cell after the label.
+	pub padding_right: bool,
+	/// Documentation for parts without their own tooltip.
+	pub tooltip:       Option<Documentation>,
 }
 
 /// An LSP diagnostic paired with its UTF-8 byte range in the hub's buffer.

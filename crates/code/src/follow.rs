@@ -172,7 +172,7 @@ impl CodeView {
 		self.rows.stale = true;
 		self.rows.seen = Some(doc.version);
 		for row in &mut self.rows.frame.borrow_mut().rows {
-			row.dirty = true;
+			row.line = usize::MAX;
 		}
 	}
 

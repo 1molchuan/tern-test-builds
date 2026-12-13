@@ -282,6 +282,10 @@ impl CodeView {
 			end -= 1;
 		}
 		let (_, first, col) = self.text.map.point(&doc.text, start);
+		let frame = self.rows.frame.borrow();
+		let col = frame
+			.index(first)
+			.map_or(col, |i| frame.rows[i].visual_col_glyph(col));
 		let (_, last, _) = self.text.map.point(&doc.text, end);
 		let row_h = f64::from(m.h);
 		let (offset, over) = (self.offset(), f64::from(self.scroll.band.over));

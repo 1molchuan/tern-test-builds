@@ -21,19 +21,93 @@
 	}
 }
 
-/* Hover popover */
+/* The card scrolls as one document, including its code examples. */
 .lsp-hover {
-	max-width: min(540px, calc(100vw - 24px));
-	max-height: 320px;
-	padding: 8px 12px;
+	/* Even a single signature floats over several lines of source. */
+	--pop-filter: glass(frosted, var(--glass-tint));
+	zoom: var(--tn-zoom, 1);
+	display: block;
+	width: max-content;
+	max-width: min(540px, calc(100vw - 16px));
 	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
 	pointer-events: auto;
-}
-
-.lsp-hover-body {
-	font: 400 12px/1.45 var(--mono);
-	color: var(--t1);
-	white-space: pre-wrap;
+	.md {
+		padding: 10px 12px;
+		font: 400 13px/1.45 var(--sans);
+		overflow-wrap: anywhere;
+		user-select: text;
+		p,
+		ul,
+		ol,
+		blockquote,
+		.callout,
+		.tbl,
+		.code {
+			margin: 0 0 8px;
+		}
+		h1,
+		h2,
+		h3,
+		h4,
+		h4.h5,
+		h4.h6 {
+			margin: 12px 0 4px;
+			font: 550 13px/1.35 var(--sans);
+			letter-spacing: -0.01em;
+			color: var(--t1);
+		}
+		h1,
+		h2 {
+			font-size: 15px;
+		}
+		strong {
+			font-weight: 550;
+		}
+		hr {
+			margin: 10px 0;
+		}
+		ul,
+		ol {
+			padding-left: 18px;
+		}
+		li {
+			margin: 0 0 4px;
+		}
+		blockquote {
+			padding: 0 0 0 10px;
+		}
+		.callout {
+			padding: 8px;
+			gap: 8px;
+			font-size: 13px;
+		}
+		code {
+			font-size: 12px;
+		}
+		.code {
+			border-radius: 6px;
+			background: var(--l1);
+			box-shadow: none;
+			.code-head {
+				display: none;
+			}
+			pre {
+				padding: 6px 8px;
+				overflow: visible;
+				white-space: pre-wrap;
+				line-height: 1.45;
+			}
+		}
+		> :first-child {
+			margin-top: 0;
+		}
+		> :last-child,
+		blockquote > :last-child {
+			margin-bottom: 0;
+		}
+	}
 }
 
 /* Signature help bar */

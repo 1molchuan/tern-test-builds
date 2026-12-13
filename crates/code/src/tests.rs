@@ -618,6 +618,53 @@ mod pointer {
 		Vec2::new(left + (col as f32 + 0.2) * m.w, rect.y + (row as f32 + 0.5) * m.h)
 	}
 
+	#[test]
+	fn inlay_parts_and_adjacent_source_have_distinct_hover_boxes() {
+		use crate::{InlayHint, InlayKind, InlayTooltip};
+
+		let mut app = mounted("read(value)");
+		let hints = vec![InlayHint {
+			byte:          5,
+			label:         "中:".into(),
+			kind:          InlayKind::Parameter,
+			padding_left:  true,
+			padding_right: true,
+			tooltips:      vec![InlayTooltip { range: 0..3, markdown: "wide".into() }, InlayTooltip {
+				range:    0..4,
+				markdown: "parameter".into(),
+			}],
+		}];
+		app.view
+			.as_mut()
+			.unwrap()
+			.set_inlay_hints(&mut app.ui, &app.doc, hints);
+		let at = |app: &mut App, col| {
+			let point = cell(app, (0, col));
+			let hover = app
+				.view
+				.as_ref()
+				.unwrap()
+				.hover_target(&mut app.ui, &app.doc, point)?;
+			Some((hover.byte, hover.rect, hover.markdown.map(str::to_owned)))
+		};
+		let (_, wide, doc) = at(&mut app, 7).unwrap();
+		assert_eq!(doc.as_deref(), Some("wide"));
+		assert!(wide.contains(cell(&mut app, (0, 6))));
+		assert!(!wide.contains(cell(&mut app, (0, 8))));
+		assert_eq!(at(&mut app, 8).unwrap().2.as_deref(), Some("parameter"));
+		let (byte, word, doc) = at(&mut app, 10).unwrap();
+		assert_eq!((byte, doc), (5, None));
+		assert!(word.contains(cell(&mut app, (0, 14))));
+		assert!(!word.contains(cell(&mut app, (0, 9))));
+		assert!(at(&mut app, 15).is_none());
+		app.view
+			.as_mut()
+			.unwrap()
+			.set_inlay_hints(&mut app.ui, &app.doc, Vec::new());
+		assert_eq!(at(&mut app, 5).unwrap().0, 5);
+		assert!(at(&mut app, 10).is_none());
+	}
+
 	/// Presses `button` over cell `at`.
 	fn down(app: &mut App, at: (u32, u32), button: PointerButton, clicks: u32, mods: Modifiers) {
 		let at = cell(app, at);
@@ -1591,6 +1638,69 @@ fn adds_two() {
 	assert_eq!(app.runs[0].kind, crate::RunnableKind::Test);
 	assert_eq!(app.runs[0].symbol, "adds_two");
 	assert_eq!(app.runs[0].command, "cargo test adds_two -- --exact --nocapture");
+}
+
+fn inlay(byte: usize, label: &str) -> crate::InlayHint {
+	crate::InlayHint {
+		byte,
+		label: label.into(),
+		kind: crate::InlayKind::Parameter,
+		padding_left: false,
+		padding_right: false,
+		tooltips: Vec::new(),
+	}
+}
+
+#[test]
+fn inlay_gaps_exclude_source_marks_and_keep_tabs_on_source_stops() {
+	let (mut app, _) = app("a\t=>z", Layout::Block, 480.0, 200.0);
+	frame(&mut app, 0.0);
+	let App { ui, view: Some(view), doc, .. } = &mut app else {
+		panic!("mounted");
+	};
+	view.set_tab_width(ui, doc, 4);
+	view.set_selections(ui, doc, Selections::single(Selection::new(0, 5)));
+	view.set_diagnostics(ui, doc, vec![crate::Diagnostic::error(0..5, "invalid expression")]);
+	let mut wide = inlay(1, "名");
+	wide.padding_right = true;
+	view.set_inlay_hints(ui, doc, vec![inlay(3, ":"), wide, inlay(1, "a:")]);
+	{
+		let painted = view.rows.frame.borrow();
+		let row = &painted.rows[0];
+		// Five label cells before the three-cell tab, one between '=' and '>'.
+		assert_eq!(&row.sel[..], &[(0, 1, false), (6, 10, false), (11, 13, false)]);
+		assert_eq!(&row.diags[..], &[(0, 1, 0), (6, 10, 0), (11, 13, 0)]);
+		assert_eq!(painted.carets[0].col, 13);
+	}
+	view.set_inlay_hints(ui, doc, Vec::new());
+	let painted = view.rows.frame.borrow();
+	assert_eq!(&painted.rows[0].diags[..], &[(0, 7, 0)]);
+	assert_eq!(painted.carets[0].col, 7);
+}
+
+#[test]
+fn inlay_reveal_reaches_the_last_glyph_even_on_wrapped_and_windowed_rows() {
+	for (len, wrap) in [
+		(4, WrapMode::Never),
+		(4, WrapMode::Character),
+		(limits::COLUMN_INDEX_BYTES + 32, WrapMode::Never),
+	] {
+		let (mut app, _) = app(&"a".repeat(len), Layout::Block, 260.0, 160.0);
+		frame(&mut app, 0.0);
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_wrap(ui, doc, wrap);
+		view.set_inlay_hints(ui, doc, vec![inlay(1, &"b".repeat(300))]);
+		view.set_caret(ui, doc, len);
+		let text = ui.rect(view.nodes.text);
+		let last = view.byte_rect(ui, doc, len - 1).expect("last source glyph");
+		assert!(last.x >= text.x && last.right() <= text.right(), "{len} {wrap:?}: {last:?}");
+		let painted = view.rows.frame.borrow();
+		assert_eq!(painted.carets[0].col, len as u32 + 300);
+		drop(painted);
+		assert_eq!(view.offset_at(ui, doc, last.x + last.w * 0.25, last.center().y), Some(len - 1));
+	}
 }
 
 #[test]
