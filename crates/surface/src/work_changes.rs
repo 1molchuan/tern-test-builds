@@ -232,6 +232,27 @@ fn written<'d>(doc: &'d Document, node: &'d Node) -> Option<&'d str> {
 	codes.next().is_none().then_some(source)
 }
 
+/// Every line of `source`, added.
+fn put_down(source: &str) -> Stat {
+	Stat { added: source.lines().count() as u64, removed: 0 }
+}
+
+/// What write `node` put down when its meta counts no lines (omp's `N
+/// lines`), as its review records it. The fold's step and run stats count it
+/// so the head's counter agrees with the review.
+pub(crate) fn written_stat(doc: &Document, node: &Node) -> Option<Stat> {
+	let p = Props(node.props());
+	if tool(node) != Some("write") || failed(p) || target(p).is_none() {
+		return None;
+	}
+	written(doc, node).map(put_down)
+}
+
+/// A call that errored or the turn cut changed nothing.
+fn failed(p: Props<'_>) -> bool {
+	matches!(p.str("status"), Some("error" | "cancelled"))
+}
+
 fn marked_stats<'a>(lines: impl Iterator<Item = &'a str>) -> Stat {
 	let mut stat = Stat::default();
 	for line in lines {
@@ -289,7 +310,7 @@ impl Capture<'_> {
 			.fold(Stat::default(), |acc, s| acc + Stat::words(s));
 		let patch_tool =
 			matches!(name, "apply_patch" | "patch" | "ast_edit") || p.str("access") == Some("write");
-		let changed = !matches!(p.str("status"), Some("error" | "cancelled"))
+		let changed = !failed(p)
 			&& (matches!(name, "edit" | "write") || (patch_tool && meta != Stat::default()));
 		// What the call's patches do without a header saying otherwise. omp's
 		// edit, never translated, titles a call that creates its file `Create`;
@@ -315,8 +336,12 @@ impl Capture<'_> {
 			// after-image, not the patch: only its stats count.
 			let creates = name == "write" && meta.removed == 0;
 			if creates && let Some(source) = written(self.doc, node) {
-				let added = source.lines().count() as u64;
-				self.record(path, Stat { added, removed: 0 }, FileChange::Added, || {
+				let stats = if meta == Stat::default() {
+					put_down(source)
+				} else {
+					meta
+				};
+				self.record(path, stats, FileChange::Added, || {
 					vec![Hunk {
 						old_start: 0,
 						new_start: 1,

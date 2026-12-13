@@ -155,7 +155,7 @@ use crate::{
 	text::{self, Span},
 	thoughts,
 	view::{self, Cx, State},
-	work_changes::Changes,
+	work_changes::{self, Changes},
 };
 
 /// Steps a run shows above its last before the head holds the rest.
@@ -706,14 +706,19 @@ pub(crate) struct Stat {
 
 impl Stat {
 	/// What tool `node` and the tools nested in it changed, by their `meta`
-	/// strings' `+N` and `−N` (`-N`) words, as the tool kind colors them.
+	/// strings' `+N` and `−N` (`-N`) words, as the tool kind colors them; a
+	/// write whose meta counts no lines by its code
+	/// ([`work_changes::written_stat`]).
 	pub(crate) fn of(doc: &Document, node: &Node) -> Self {
 		let tool = node.kind() == Kind::Tool || part::omp_tool(node).is_some();
-		let stat = Props(node.props())
+		let mut stat = Props(node.props())
 			.arr("meta")
 			.iter()
 			.filter(|_| tool)
 			.fold(Self::default(), |acc, meta| acc + Self::words(meta.as_str().unwrap_or_default()));
+		if tool && stat == Self::default() {
+			stat = work_changes::written_stat(doc, node).unwrap_or_default();
+		}
 		doc.children(node)
 			.fold(stat, |acc, kid| acc + Self::of(doc, kid))
 	}
