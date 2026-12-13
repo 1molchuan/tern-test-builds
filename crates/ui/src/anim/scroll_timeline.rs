@@ -36,144 +36,165 @@
 //! ([`Document::set_timeline_scroll`]); that element then is a scroll
 //! container to timelines, at that position.
 
+use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
-use super::{effect::ScrollLink, refresh, slots, timing::Timing};
+use super::{Effect, NodeAnim, effect::ScrollLink, refresh, slots, timing::Timing};
 use crate::{
 	ComputedStyle, Document, NodeId,
 	css::{Keyword, LengthContext, Property, ScrollAxis, Scroller, Timeline, Value},
+	gfx::Vec2,
 };
 
-/// Cached scroll-timeline resolution and last-sampled scroll inputs for one
-/// scroll-driven effect on a linked node.
-#[derive(Clone, Debug)]
-struct CachedLink {
-	/// Effect id (`Effect::id`).
-	effect_id:     u64,
-	/// `NodeAnim::tracks_epoch` when this entry was recorded; bumps on every
-	/// style/animation change of the linked node (timeline, range, timing,
-	/// play-state).
-	tracks_epoch:  u64,
-	/// `Cache::resolve_epoch` when `source` was resolved (bumped on
-	/// `scroll-timeline-name`/`-axis`, `timeline-scope`, `sources` membership,
-	/// DOM insert/remove/reparent, `overflow`/`display`, and `has_box` flips).
-	resolve_epoch: u64,
-	/// Resolved `(source, axis)` for the link's timeline, or `None` while
-	/// inactive (no matching/unambiguous rendered scroll container).
-	source:        Option<(NodeId, usize)>,
-	/// Last `(offset, max)` of `source` along `axis` used to compute
-	/// `link.local`, or `None` if not yet evaluated or inactive.
-	last_position: Option<(f32, f32)>,
+/// An effect id survives transitions starting or ending earlier in composite order.
+struct Target {
+	node: NodeId,
+	id:   u64,
+	axis: usize,
 }
 
-/// Snapshot of the document epochs at the end of a clean [`sync`] pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SyncStamp {
-	/// `Document::structure_generation()` (DOM, layout, `has_box`, `max_scroll`,
-	/// overflow and most styles).
-	structure_gen: u64,
-	/// `Document::scroll_epoch` (any DOM scroll container offset change).
-	scroll_epoch:  u64,
-	/// `Cache::resolve_epoch` (`scroll-timeline-name`/`-axis`, `timeline-scope`,
-	/// `set_timeline_scroll` membership).
-	resolve_epoch: u64,
-	/// `Cache::source_epoch` (`set_timeline_scroll` position changes).
-	source_epoch:  u64,
-	/// `Cache::link_epoch` (any linked node's animation/timeline/play-state
-	/// changed via `restyled` or a new linked node was added).
-	link_epoch:    u64,
-	/// Number of entries in `AnimState::linked`.
-	linked_len:    usize,
+#[derive(Default)]
+struct Source {
+	targets:  SmallVec<[Target; 1]>,
+	layout:   u64,
+	position: Option<(Vec2, Vec2)>,
 }
 
-/// Document-wide cache for [`sync`]: keeps resolved `(source, axis)` per
-/// scroll-driven effect across frames and skips [`sync`] entirely when no
-/// input it depends on changed.
+/// Tree, style and layout notify us of *any* move, overflow or box change.
+/// Only the paths and scroll containers read during resolution can affect it.
+struct Dependency {
+	parent:   Option<NodeId>,
+	boxed:    bool,
+	scroller: Option<bool>,
+}
+
+#[derive(Default)]
+struct Plan {
+	dependencies: HashMap<NodeId, Dependency>,
+	/// Unresolved effects share the inactive (`None`) source.
+	sources:      HashMap<Option<NodeId>, Source>,
+	moved:        Vec<NodeId>,
+}
+
+impl Plan {
+	fn holds(&self, doc: &Document) -> bool {
+		self.dependencies.iter().all(|(&node, dep)| {
+			doc.nodes.get(node).is_some_and(|n| {
+				n.parent == dep.parent
+					&& n.layout.has_box == dep.boxed
+					&& dep.scroller.is_none_or(|was| was == scrolls(doc, node))
+			})
+		})
+	}
+
+	fn resolve(&mut self, doc: &Document) {
+		self.dependencies.clear();
+		self.sources.clear();
+		let mut resolver = Resolver { doc, dependencies: &mut self.dependencies, scoped: None };
+		for &node in doc.anim.scroll_cache.linked.keys() {
+			for effect in &doc.nodes[node].anim.effects {
+				let Some(link) = effect.scroll.as_deref().filter(|_| active(effect)) else {
+					continue;
+				};
+				let (source, axis) = resolver
+					.source(node, &link.timeline)
+					.map_or((None, 0), |(src, axis)| (Some(src), axis));
+				self.sources.entry(source).or_default().targets.push(Target {
+					node,
+					id: effect.id,
+					axis,
+				});
+			}
+		}
+	}
+}
+
+/// Active scroll-driven effects, indexed by node on mutation and by source
+/// when sampling. The document's general mutation clock is not a timeline input.
 #[derive(Default)]
 pub(super) struct Cache {
-	/// Bumped when any element's `scroll-timeline-name`,
-	/// `scroll-timeline-axis`, `timeline-scope`, or `sources` membership
-	/// changes.
-	resolve_epoch: u64,
-	/// Bumped when any [`Document::set_timeline_scroll`] value changes.
-	source_epoch:  u64,
-	/// Bumped when any linked node is restyled (covering `animation-timeline`,
-	/// `animation-range`, `animation-play-state`, timing, etc.).
-	link_epoch:    u64,
-	/// Last clean [`sync`] stamp; `None` forces the next [`sync`] to run.
-	last_sync:     Option<SyncStamp>,
-	/// Cached link state per linked node (indexed by `NodeId`).
-	entries:       HashMap<NodeId, Vec<CachedLink>>,
-	/// Reused scratch buffer for `sync`.
-	moved:         Vec<(usize, Option<f64>)>,
+	linked:       HashMap<NodeId, SmallVec<[(u64, f64); 1]>>,
+	plan:         Plan,
+	resolve:      bool,
+	check_tree:   bool,
+	layout:       u64,
+	scroll_epoch: u64,
+	#[cfg(test)]
+	sampled:      usize,
+}
+
+/// Paused and canceled effects hold their last local time until played again.
+pub(super) fn active(effect: &Effect) -> bool {
+	effect.scroll.is_some() && !effect.paused && !effect.canceled
 }
 
 impl Cache {
-	/// Drops cached link entries for a freed or unlinked node.
+	/// Whether there are no active scroll-driven effects.
+	pub(super) fn is_empty(&self) -> bool {
+		self.linked.is_empty()
+	}
+
+	/// Records the effects that need sampling and the part of their timing
+	/// that maps scroll progress to local time. Unlike `tracks_epoch`, neither
+	/// changes on an unrelated restyle. Returns whether to request a flush.
+	pub(super) fn track(&mut self, node: NodeId, anim: &NodeAnim) -> bool {
+		if !anim.linked {
+			self.forget(node);
+			return false;
+		}
+		let links = anim
+			.effects
+			.iter()
+			.filter(|e| active(e))
+			.map(|e| (e.id, span(&e.timing)));
+		let saved = self.linked.entry(node).or_default();
+		if saved.iter().copied().eq(links.clone()) {
+			return false;
+		}
+		saved.clear();
+		saved.extend(links);
+		self.resolve = true;
+		true
+	}
+
+	/// Drops a freed node or one whose last link stopped running.
 	pub(super) fn forget(&mut self, node: NodeId) {
-		self.entries.remove(&node);
-		self.last_sync = None;
+		self.linked.remove(&node);
+		self.resolve = true;
+		if self.linked.is_empty() {
+			self.plan.sources.clear();
+			self.plan.dependencies.clear();
+		}
 	}
 
-	/// Invalidates all cached timeline resolutions (a named timeline, axis,
-	/// scope, or `sources` membership changed).
+	/// Recheck the paths used to resolve sources after a tree or box change.
+	pub(super) fn check_tree(&mut self) {
+		self.check_tree = true;
+	}
+
+	/// A timeline declaration or a source's membership changed.
 	pub(super) fn invalidate_resolution(&mut self) {
-		self.resolve_epoch = self.resolve_epoch.wrapping_add(1);
-		self.last_sync = None;
-	}
-
-	/// Invalidates both timeline resolutions and `sources` positions (e.g. a
-	/// node in `sources` was freed or added/removed).
-	pub(super) fn invalidate_source_set(&mut self) {
-		self.resolve_epoch = self.resolve_epoch.wrapping_add(1);
-		self.source_epoch = self.source_epoch.wrapping_add(1);
-		self.last_sync = None;
-	}
-
-	/// Notes that a `sources` position changed without changing membership.
-	fn note_source_scroll(&mut self) {
-		self.source_epoch = self.source_epoch.wrapping_add(1);
-		self.last_sync = None;
-	}
-
-	/// Notes that a linked node's own animation/timeline state may have changed.
-	fn note_link_change(&mut self) {
-		self.link_epoch = self.link_epoch.wrapping_add(1);
-		self.last_sync = None;
+		self.resolve = true;
 	}
 }
 
-/// Whether `old` and `new` differ in any scroll-timeline declaration property
-/// (`scroll-timeline-name`, `scroll-timeline-axis`, `timeline-scope`). These
-/// properties have `Invalidation::None`, so changing them does not bump
-/// `Document::structure_generation()`.
-fn timeline_decl_changed(old: Option<&ComputedStyle>, new: &ComputedStyle) -> bool {
-	let Some(old) = old else {
-		return !new.is(Property::ScrollTimelineName, Keyword::None)
-			|| !new.is(Property::TimelineScope, Keyword::None);
-	};
-	old.get(Property::ScrollTimelineName) != new.get(Property::ScrollTimelineName)
-		|| old.get(Property::ScrollTimelineAxis) != new.get(Property::ScrollTimelineAxis)
-		|| old.get(Property::TimelineScope) != new.get(Property::TimelineScope)
-}
-
-/// Notes whether element `node`'s new base `style` names scroll timelines
-/// (`scroll-timeline-name`), so [`named_source`] finds it, and invalidates
-/// cached scroll-timeline resolutions when timeline declarations or a linked
-/// node's own animation properties change.
+/// Track declarations and changes to which timeline and range each active
+/// animation uses. Effect membership, play state and timing are observed by
+/// [`Cache::track`] after CSS and imperative updates alike.
 pub(super) fn restyled(
 	doc: &mut Document,
 	node: NodeId,
 	old: Option<&ComputedStyle>,
 	style: &ComputedStyle,
 ) {
-	let names = !style.is(Property::ScrollTimelineName, Keyword::None);
-	let decl_changed = timeline_decl_changed(old, style);
 	let Some(n) = doc.nodes.get_mut(node) else {
 		return;
 	};
-	let linked = n.anim.linked;
-	if n.anim.named != names {
+	let old = old.unwrap_or(&n.style.base);
+	let changed = |p| old.get(p) != style.get(p);
+	let names = matches!(style.get(Property::ScrollTimelineName), Value::Idents(_));
+	let membership = n.anim.named != names;
+	if membership {
 		n.anim.named = names;
 		if names {
 			doc.anim.named.push(node);
@@ -181,18 +202,22 @@ pub(super) fn restyled(
 			doc.anim.named.retain(|&n| n != node);
 		}
 	}
-	if decl_changed {
+	if membership
+		|| (names && (changed(Property::ScrollTimelineName) || changed(Property::ScrollTimelineAxis)))
+		|| changed(Property::TimelineScope)
+		|| (n.anim.linked
+			&& (changed(Property::AnimationName)
+				|| changed(Property::AnimationTimeline)
+				|| changed(Property::AnimationRange)))
+	{
 		doc.anim.scroll_cache.invalidate_resolution();
-	}
-	if linked || !style.is(Property::AnimationTimeline, Keyword::Auto) {
-		doc.anim.scroll_cache.note_link_change();
 	}
 }
 
 /// A scroll position changed: while effects run on scroll timelines, the
 /// next frame flushes to move them.
-pub const fn scrolled(doc: &mut Document) {
-	if !doc.anim.linked.is_empty() {
+pub fn scrolled(doc: &mut Document) {
+	if doc.anim.has_scroll_linked() {
 		doc.anim.scroll_due = true;
 	}
 }
@@ -218,14 +243,20 @@ impl Document {
 			Some(position) => self.anim.sources.insert(node, position),
 			None => self.anim.sources.remove(&node),
 		};
-		if old != scroll {
-			if old.is_some() != scroll.is_some() {
-				self.anim.scroll_cache.invalidate_source_set();
-			} else {
-				self.anim.scroll_cache.note_source_scroll();
-			}
-			scrolled(self);
+		if old == scroll {
+			return;
 		}
+		let cache = &mut self.anim.scroll_cache;
+		if old.is_some() != scroll.is_some() {
+			// A previously ineligible candidate may now win `scroll(nearest)`.
+			if !cache.plan.dependencies.contains_key(&node) {
+				return;
+			}
+			cache.invalidate_resolution();
+		} else if !cache.plan.sources.contains_key(&Some(node)) {
+			return;
+		}
+		scrolled(self);
 	}
 }
 
@@ -235,145 +266,79 @@ impl Document {
 /// whether any overlay changed. Reads current layout: the flush calls it
 /// after each layout.
 pub fn sync(doc: &mut Document) -> bool {
-	doc.anim.scroll_due = false;
-	if doc.anim.linked.is_empty() {
-		doc.anim.scroll_cache.last_sync = None;
+	let due = std::mem::take(&mut doc.anim.scroll_due);
+	if !doc.anim.has_scroll_linked() {
 		return false;
 	}
-	let structure_gen = doc.structure_generation();
-	let resolve_epoch = doc.anim.scroll_cache.resolve_epoch;
-	let stamp = SyncStamp {
-		structure_gen,
-		scroll_epoch: doc.scroll_epoch,
-		resolve_epoch,
-		source_epoch: doc.anim.scroll_cache.source_epoch,
-		link_epoch: doc.anim.scroll_cache.link_epoch,
-		linked_len: doc.anim.linked.len(),
-	};
-	if doc.anim.scroll_cache.last_sync == Some(stamp) {
+	let layout = doc.layout_revision(doc.root());
+	let cache = &doc.anim.scroll_cache;
+	let resolve = cache.resolve || (cache.check_tree && !cache.plan.holds(doc));
+	let scrolled = cache.scroll_epoch != doc.scroll_epoch;
+	let cache = &mut doc.anim.scroll_cache;
+	cache.check_tree = false;
+	if !resolve && !due && !scrolled && cache.layout == layout {
 		return false;
 	}
 
-	let now = doc.now;
-	let mut changed = false;
-	let mut any_suspended = false;
-	let mut moved = std::mem::take(&mut doc.anim.scroll_cache.moved);
-	let mut entries = std::mem::take(&mut doc.anim.scroll_cache.entries);
-	let mut linked = std::mem::take(&mut doc.anim.linked);
-	linked.retain(|&node| {
-		let Some(n) = doc.nodes.get(node) else {
-			entries.remove(&node);
-			return false;
-		};
-		moved.clear();
-		let tracks_epoch = n.anim.tracks_epoch;
-		let cached = entries.entry(node).or_default();
-		let mut any = false;
-		let mut slot = 0usize;
-		for (i, effect) in n.anim.effects.iter().enumerate() {
-			let Some(link) = effect.scroll.as_deref() else {
-				continue;
-			};
-			any = true;
-			let entry = if slot < cached.len() && cached[slot].effect_id == effect.id {
-				&mut cached[slot]
-			} else {
-				let fresh = CachedLink {
-					effect_id:     effect.id,
-					tracks_epoch:  tracks_epoch.wrapping_sub(1),
-					resolve_epoch: resolve_epoch.wrapping_sub(1),
-					source:        None,
-					last_position: None,
-				};
-				if slot < cached.len() {
-					cached[slot] = fresh;
-				} else {
-					cached.push(fresh);
-				}
-				&mut cached[slot]
-			};
-			slot += 1;
-
-			if effect.paused || effect.canceled {
-				// While paused/canceled, `local` stays frozen; clear
-				// `last_position` and do not stamp a full skip so an API
-				// `anim_play` (which does not restyle) immediately resumes.
-				any_suspended = true;
-				entry.last_position = None;
-				continue;
+	cache.layout = layout;
+	cache.scroll_epoch = doc.scroll_epoch;
+	cache.resolve = false;
+	let mut plan = std::mem::take(&mut cache.plan);
+	if resolve {
+		plan.resolve(doc);
+	}
+	for (&source, input) in &mut plan.sources {
+		let position = source.map(|src| {
+			if let Some(&reported) = doc.anim.sources.get(&src) {
+				return reported;
 			}
-
-			let own_changed = entry.tracks_epoch != tracks_epoch;
-			if own_changed || entry.resolve_epoch != resolve_epoch {
-				entry.source = source(doc, node, &link.timeline);
-				entry.tracks_epoch = tracks_epoch;
-				entry.resolve_epoch = resolve_epoch;
-				entry.last_position = None;
-			}
-
-			let local = match entry.source {
-				None => {
-					entry.last_position = None;
-					None
-				},
-				Some((src, axis)) => {
-					let (offset, max) = source_position(doc, src, axis);
-					if !own_changed && entry.last_position == Some((offset, max)) {
-						continue;
-					}
-					entry.last_position = Some((offset, max));
-					local_time_at(offset, max, link, &effect.timing)
+			let revision = doc.layout_revision(src);
+			let max = match input.position {
+				Some((_, max)) if input.layout == revision => max,
+				_ => {
+					input.layout = revision;
+					doc.max_scroll(src)
 				},
 			};
+			(doc.nodes[src].scroll, max)
+		});
+		if !resolve && position == input.position {
+			continue;
+		}
+		input.position = position;
+		for &Target { node, id, axis } in &input.targets {
+			#[cfg(test)]
+			{
+				doc.anim.scroll_cache.sampled += 1;
+			}
+			let effect = doc.nodes[node]
+				.anim
+				.effects
+				.iter_mut()
+				.find(|e| e.id == id)
+				.expect("active scroll effect");
+			let link = effect.scroll.as_deref_mut().expect("active scroll link");
+			let local = position.and_then(|(offset, max)| {
+				local_time_at(offset[axis], max[axis], link, &effect.timing)
+			});
 			if local != link.local {
-				moved.push((i, local));
-			}
-		}
-		cached.truncate(slot);
-		if !any {
-			entries.remove(&node);
-			doc.nodes[node].anim.linked = false;
-			return false;
-		}
-		if moved.is_empty() {
-			return true;
-		}
-		let anim = &mut doc.nodes[node].anim;
-		for &(i, local) in &moved {
-			if let Some(link) = anim.effects[i].scroll.as_deref_mut() {
 				link.local = local;
+				plan.moved.push(node);
 			}
 		}
-		let result = refresh(&mut doc.nodes, &mut doc.anim, now, node, None);
+	}
+
+	// Several timelines may contribute to a single overlay.
+	plan.moved.sort_unstable();
+	plan.moved.dedup();
+	let mut changed = false;
+	for node in plan.moved.drain(..) {
+		let result = refresh(&mut doc.nodes, &mut doc.anim, doc.now, node, None);
 		changed |= result.changed;
 		slots::refreshed(doc, node, result);
-		true
-	});
-	linked.append(&mut doc.anim.linked);
-	doc.anim.linked = linked;
-	doc.anim.scroll_cache.entries = entries;
-	doc.anim.scroll_cache.moved = moved;
-	doc.anim.scroll_cache.last_sync = if changed || any_suspended {
-		None
-	} else {
-		Some(SyncStamp {
-			structure_gen: doc.structure_generation(),
-			scroll_epoch:  doc.scroll_epoch,
-			resolve_epoch: doc.anim.scroll_cache.resolve_epoch,
-			source_epoch:  doc.anim.scroll_cache.source_epoch,
-			link_epoch:    doc.anim.scroll_cache.link_epoch,
-			linked_len:    doc.anim.linked.len(),
-		})
-	};
+	}
+	doc.anim.scroll_cache.plan = plan;
 	changed
-}
-
-/// Current `(offset, max)` of scroll container `source` along `axis`.
-fn source_position(doc: &Document, source: NodeId, axis: usize) -> (f32, f32) {
-	doc.anim.sources.get(&source).map_or_else(
-		|| (doc.node(source).scroll[axis], doc.max_scroll(source)[axis]),
-		|(offset, max)| (offset[axis], max[axis]),
-	)
 }
 
 /// The local time (ms) `link` gives an effect with `timing` at scroll
@@ -414,74 +379,117 @@ pub fn span(timing: &Timing) -> f64 {
 	}
 }
 
-/// The scroll container `timeline` follows for element `node`, with the
-/// axis (index into `[x, y]`); `None` while it has no rendered scroll
-/// container.
-fn source(doc: &Document, node: NodeId, timeline: &Timeline) -> Option<(NodeId, usize)> {
-	let (source, axis) = match timeline {
-		Timeline::Auto | Timeline::None => return None,
-		Timeline::Named(name) => named_source(doc, node, name)?,
-		Timeline::Scroll(scroller, axis) => {
-			let source = match scroller {
-				Scroller::Nearest => doc
-					.inclusive_ancestors(node)
-					.skip(1)
-					.find(|&n| scrolls(doc, n))?,
-				Scroller::Root => {
-					let root = doc.root();
-					if scrolls(doc, root) { root } else { doc.body() }
-				},
-				Scroller::Itself => node,
-			};
-			(source, axis.index())
-		},
-	};
-	scrolls(doc, source).then_some((source, axis))
+type Resolved = (NodeId, usize);
+type Scoped<'a> = HashMap<(NodeId, &'a str), Option<Resolved>>;
+
+/// Resolution borrows the document's names only for the duration of a rebuild.
+struct Resolver<'a> {
+	doc:          &'a Document,
+	dependencies: &'a mut HashMap<NodeId, Dependency>,
+	scoped:       Option<Scoped<'a>>,
 }
 
-/// The element whose `scroll-timeline-name` declares `name` as element
-/// `node` sees it, with the axis it declares: `node` or its nearest
-/// ancestor naming it, unless an ancestor below that one scopes the name
-/// (`timeline-scope`): then the one rendered element of the scoping
-/// ancestor's subtree naming it (none with several).
-fn named_source(doc: &Document, node: NodeId, name: &str) -> Option<(NodeId, usize)> {
-	for at in doc.inclusive_ancestors(node) {
-		if let Some(axis) = names(doc, at, name) {
-			return Some((at, axis));
-		}
-		if scopes(doc, at, name) {
-			let mut found = doc
-				.anim
-				.named
-				.iter()
-				.copied()
-				.filter(|&c| {
-					c != at
-						&& doc.contains(c)
-						&& doc.node(c).layout.has_box
-						&& doc.inclusive_ancestors(c).any(|a| a == at)
-				})
-				.filter_map(|c| Some((c, names(doc, c, name)?)));
-			let first = found.next()?;
-			return found.next().is_none().then_some(first);
-		}
+impl<'a> Resolver<'a> {
+	fn watch(&mut self, node: NodeId) -> &mut Dependency {
+		self.dependencies.entry(node).or_insert_with(|| {
+			let n = self.doc.node(node);
+			Dependency { parent: n.parent, boxed: n.layout.has_box, scroller: None }
+		})
 	}
-	None
+
+	fn scrolls(&mut self, node: NodeId) -> bool {
+		let doc = self.doc;
+		*self.watch(node).scroller.get_or_insert_with(|| scrolls(doc, node))
+	}
+
+	fn source(&mut self, node: NodeId, timeline: &'a Timeline) -> Option<Resolved> {
+		let doc = self.doc;
+		let (source, axis) = match timeline {
+			Timeline::Auto | Timeline::None => return None,
+			Timeline::Named(name) => self.named_source(node, name)?,
+			Timeline::Scroll(scroller, axis) => {
+				let source = match scroller {
+					Scroller::Nearest => {
+						self.watch(node);
+						let source = doc.inclusive_ancestors(node).skip(1).find(|&n| self.scrolls(n))?;
+						return Some((source, axis.index()));
+					},
+					Scroller::Root => {
+						let root = doc.root();
+						if self.scrolls(root) { root } else { doc.body() }
+					},
+					Scroller::Itself => node,
+				};
+				(source, axis.index())
+			},
+		};
+		self.scrolls(source).then_some((source, axis))
+	}
+
+	fn named_source(&mut self, node: NodeId, name: &'a str) -> Option<Resolved> {
+		let doc = self.doc;
+		for at in doc.inclusive_ancestors(node) {
+			self.watch(at);
+			if doc.nodes[at].anim.named
+				&& let Some((_, axis)) = names(doc, at).find(|&(n, _)| n == name)
+			{
+				return Some((at, axis));
+			}
+			if scopes(doc, at, name) {
+				if self.scoped.is_none() {
+					self.scoped = Some(self.index_scopes());
+				}
+				return self.scoped.as_ref()?.get(&(at, name)).copied().flatten();
+			}
+		}
+		None
+	}
+
+	/// Index each rendered declaration up its ancestor chain once, rather
+	/// than scanning every named node for every consumer of a scoped name.
+	fn index_scopes(&mut self) -> Scoped<'a> {
+		let doc = self.doc;
+		let mut index = Scoped::default();
+		for &node in &doc.anim.named {
+			if !self.watch(node).boxed {
+				continue;
+			}
+			for at in doc.inclusive_ancestors(node).skip(1) {
+				self.watch(at);
+				if doc.node(at).style.computed.is(Property::TimelineScope, Keyword::None) {
+					continue;
+				}
+				for (name, axis) in names(doc, node) {
+					index
+						.entry((at, name))
+						.and_modify(|found| {
+							if found.is_some_and(|(other, _)| other != node) {
+								*found = None;
+							}
+						})
+						.or_insert(Some((node, axis)));
+				}
+			}
+		}
+		index
+	}
 }
 
-/// The axis (index into `[x, y]`) of the scroll timeline `name` that
-/// `node` declares, if it does.
-fn names(doc: &Document, node: NodeId, name: &str) -> Option<usize> {
+/// Timeline declarations with their corresponding (cyclic) axis.
+fn names(doc: &Document, node: NodeId) -> impl Iterator<Item = (&str, usize)> {
 	let style = &doc.node(node).style.computed;
-	let Value::Idents(list) = style.get(Property::ScrollTimelineName) else {
-		return None;
+	let names: &[String] = match style.get(Property::ScrollTimelineName) {
+		Value::Idents(list) => list,
+		_ => &[],
 	};
-	let i = list.iter().position(|n| n == name)?;
-	let axis = match style.get(Property::ScrollTimelineAxis) {
-		Value::Keywords(axes) if !axes.is_empty() => ScrollAxis::from_keyword(axes[i % axes.len()]),
-		_ => None,
-	};
-	Some(axis.unwrap_or_default().index())
+	let axes = style.get(Property::ScrollTimelineAxis);
+	names.iter().enumerate().map(move |(i, name)| {
+		let axis = match axes {
+			Value::Keywords(axes) if !axes.is_empty() => ScrollAxis::from_keyword(axes[i % axes.len()]),
+			_ => None,
+		};
+		(name.as_str(), axis.unwrap_or_default().index())
+	})
 }
 
 /// Whether `node`'s `timeline-scope` hoists the timeline `name` from its
@@ -498,7 +506,8 @@ fn scopes(doc: &Document, node: NodeId, name: &str) -> bool {
 /// with `overflow` other than `visible`/`clip` on an axis, or reporting a
 /// scroll position of its own ([`Document::set_timeline_scroll`]).
 fn scrolls(doc: &Document, node: NodeId) -> bool {
-	doc.anim.sources.contains_key(&node) || crate::input::scroll::programmatic_scroller(doc, node)
+	doc.node(node).layout.has_box
+		&& (doc.anim.sources.contains_key(&node) || crate::input::scroll::programmatic_scroller(doc, node))
 }
 
 #[cfg(test)]
@@ -522,6 +531,53 @@ mod tests {
 		}
 		doc.append(parent, node);
 		node
+	}
+
+	#[test]
+	fn unrelated_edits_skip_sampling_but_a_new_scroll_extent_moves_the_effect() {
+		let mut doc = Document::new();
+		#[expect(clippy::literal_string_with_formatting_args, reason = "CSS braces")]
+		let errors = doc.add_sheet(
+			"range.css",
+			"html,body{margin:0}body{timeline-scope:--t}.s{height:100px;overflow:auto;\
+			 scroll-timeline-name:--t}.c{height:300px}.c.tall{height:500px}\
+			 @keyframes fade{from{opacity:0}to{opacity:1}}.bar{animation:fade linear both;\
+			 animation-timeline:--t}.bar.ink{color:red}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let s = div(&mut doc, body, "s");
+		let content = div(&mut doc, s, "c");
+		let bar = div(&mut doc, body, "bar");
+		let label = div(&mut doc, body, "label");
+		doc.set_text(label, "one");
+		doc.update(0.0);
+		doc.scroll_to(s, 0.0, 100.0, ScrollBehavior::Instant);
+		doc.update(16.0);
+		assert_eq!(opacity(&doc, bar), Some(0.5));
+
+		let sampled = doc.anim.scroll_cache.sampled;
+		doc.set_text(label, "a different label");
+		doc.set_attr(label, "title", "updated");
+		doc.add_class(bar, "ink");
+		doc.update(32.0);
+		div(&mut doc, label, "unrelated");
+		doc.update(48.0);
+		assert_eq!(doc.anim.scroll_cache.sampled, sampled);
+		assert_eq!(opacity(&doc, bar), Some(0.5));
+
+		doc.add_class(content, "tall");
+		doc.update(64.0);
+		assert_eq!(opacity(&doc, bar), Some(0.25));
+
+		let id = super::super::AnimId(doc.nodes[bar].anim.effects[0].id);
+		doc.anim_pause(id);
+		doc.scroll_to(s, 0.0, 200.0, ScrollBehavior::Instant);
+		doc.update(80.0);
+		assert_eq!(opacity(&doc, bar), Some(0.25));
+		doc.anim_play(id);
+		doc.update(96.0);
+		assert_eq!(opacity(&doc, bar), Some(0.5));
 	}
 
 	#[test]

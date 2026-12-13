@@ -330,8 +330,7 @@ pub struct NodeAnim {
 	/// Timeline times `[from, until)` over which its last [`refresh`] found
 	/// every running effect holding still: [`tick`] skips it in between.
 	still:        DVec2,
-	/// Listed in [`AnimState::linked`]: some effect runs on a scroll
-	/// timeline.
+	/// The scroll cache tracks at least one active scroll-driven effect.
 	linked:       bool,
 	/// Listed in [`AnimState::named`]: the element names scroll timelines
 	/// (`scroll-timeline-name`).
@@ -491,9 +490,6 @@ pub struct AnimState {
 	delays:                 HashMap<NodeId, f64>,
 	/// Ended and canceled CSS effects awaiting their events.
 	pub(crate) motion:      Motion,
-	/// Nodes with effects on scroll timelines, which
-	/// [`scroll_timeline::sync`] moves to their scroll positions.
-	linked:                 Vec<NodeId>,
 	/// Elements naming scroll timelines (`scroll-timeline-name`), in the
 	/// order they were first styled so.
 	named:                  Vec<NodeId>,
@@ -504,8 +500,7 @@ pub struct AnimState {
 	/// Scroll positions the document doesn't own, `(offset, max)` per
 	/// element ([`Document::set_timeline_scroll`]).
 	sources:                HashMap<NodeId, (crate::gfx::Vec2, crate::gfx::Vec2)>,
-	/// Cached scroll-timeline resolutions and per-sync epochs
-	/// ([`scroll_timeline::Cache`]).
+	/// Active scroll-driven effects and their resolved sources.
 	scroll_cache:           scroll_timeline::Cache,
 }
 
@@ -513,13 +508,13 @@ impl AnimState {
 	/// Whether any effect is on a scroll timeline, so cached scroll-timeline
 	/// resolutions must be invalidated on a layout change.
 	pub(crate) fn has_scroll_linked(&self) -> bool {
-		!self.linked.is_empty()
+		!self.scroll_cache.is_empty()
 	}
 
 	/// Invalidates cached scroll-timeline source resolutions after DOM
 	/// reparenting, `overflow`/`display` changes, or `has_box` changes.
 	pub(crate) fn invalidate_scroll_resolution(&mut self) {
-		self.scroll_cache.invalidate_resolution();
+		self.scroll_cache.check_tree();
 	}
 
 	/// Without a hidden boundary there need not be a parking pass for many
@@ -1145,10 +1140,6 @@ fn update<'k>(
 		}
 		keyframes::update(anim, state, node, now, new, delay, reduced, lookup);
 		anim.effects.sort_by_key(Effect::order);
-		if !anim.linked && anim.effects.iter().any(|e| e.scroll.is_some()) {
-			anim.linked = true;
-			state.linked.push(node);
-		}
 	} else if !retained {
 		// Unrendered elements lose their CSS transitions and animations; WAAPI
 		// animations survive, as in browsers.
@@ -1251,7 +1242,6 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 		state.move_nested -= 1;
 	}
 	if anim.linked {
-		state.linked.retain(|&n| n != node);
 		state.scroll_cache.forget(node);
 	}
 	if anim.named {
@@ -1259,7 +1249,7 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 		state.scroll_cache.invalidate_resolution();
 	}
 	if !state.sources.is_empty() && state.sources.remove(&node).is_some() {
-		state.scroll_cache.invalidate_source_set();
+		state.scroll_cache.invalidate_resolution();
 	}
 	state.value_slots.forget(node);
 	if !state.below_hidden.is_empty() {
@@ -1574,13 +1564,20 @@ fn refresh(
 	let mut next: Option<f64> = None;
 	let mut waapi = false;
 	let mut has_css = false;
+	let mut linked = false;
 	for e in &anim.effects {
 		has_css |= matches!(e.kind, Kind::Css { .. });
+		linked |= scroll_timeline::active(e);
 		if e.running() {
 			waapi |= matches!(e.kind, Kind::Waapi);
 			let at = e.next_change(now, policy);
 			next = Some(next.map_or(at, |held| held.min(at)));
 		}
+	}
+	// Imperative play/pause/cancel and CSS changes all pass through here.
+	if linked || anim.linked {
+		anim.linked = linked;
+		state.scroll_due |= state.scroll_cache.track(node, anim);
 	}
 	let running = next.is_some();
 	let parking = if running && !waapi {
