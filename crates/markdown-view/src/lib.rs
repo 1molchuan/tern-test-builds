@@ -2412,10 +2412,10 @@ impl<'b> Builder<'b> {
 		group
 	}
 
-	/// Makes `chip` (a `code.ref`) a file location chip: `.md-loc`, a file
-	/// icon first, `data-go` its `href` resolved against [`Hooks::cwd`]; a
-	/// click (Space, Enter) tells [`Hooks::on_goto`] and emits
-	/// [`MarkdownAction::Goto`].
+	/// Makes `chip` (a `code.ref`, or a diff's path) a file location chip:
+	/// `.md-loc`, a file icon first, `data-go` its `href` resolved against
+	/// [`Hooks::cwd`]; a click (Space, Enter) tells [`Hooks::on_goto`] and
+	/// emits [`MarkdownAction::Goto`].
 	fn loc_chip(&mut self, chip: NodeId, href: &str) {
 		let target = match self.hooks.cwd.as_deref() {
 			Some(cwd) if !href.starts_with(['/', '~']) => {
@@ -2635,7 +2635,7 @@ impl<'b> Builder<'b> {
 
 	/// A diff fence's file sections ([`stencil_markdown::diff_files`]):
 	/// `div.md-diff > div.md-diff-file` each, its head (`div.md-diff-head`:
-	/// the path, and a file location chip at the first hunk's new line),
+	/// the path, a location link to the first hunk's new line or the file),
 	/// then its rows twice, side by side (`div.md-diff-split`, a row per
 	/// pair) and unified (`div.md-diff-unified`), the diff's width showing
 	/// one. Paired changed lines mark their changed words (`span.md-dw`).
@@ -2645,15 +2645,14 @@ impl<'b> Builder<'b> {
 			let section = self.el(wrap, Tag::Div, &["md-diff-file"]);
 			let head = self.el(section, Tag::Div, &["md-diff-head"]);
 			let name = self.el(head, Tag::Span, &["md-diff-path"]);
-			self.text(name, file.path.unwrap_or("diff"));
-			if let Some(path) = file.path
-				&& let Some(line) = file.hunks.iter().find_map(|h| h.new_start)
-			{
-				let written = format!("{path}:{}", line.max(1));
-				let chip = self.el(head, Tag::Code, &["ref"]);
-				self.loc_chip(chip, &format!("{path}#L{}", line.max(1)));
-				self.text(chip, &written);
+			if let Some(path) = file.path {
+				let href = match file.hunks.iter().find_map(|h| h.new_start) {
+					Some(line) => format!("{path}#L{}", line.max(1)),
+					None => path.to_owned(),
+				};
+				self.loc_chip(name, &href);
 			}
+			self.text(name, file.path.unwrap_or("diff"));
 			let rows = diff_rows(file);
 			let layout: Vec<layout::Row> = rows.iter().map(|r| r.row).collect();
 			let split = self.el(section, Tag::Div, &["md-diff-split"]);

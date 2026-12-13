@@ -536,6 +536,7 @@
 		box-shadow: inset 0 0 0 1px var(--l2);
 		overflow: hidden;
 		font: 12px/1.6 var(--mono);
+		tab-size: 4;
 	}
 	.md-diff-file + .md-diff-file {
 		border-top: 1px solid var(--l2);
@@ -549,6 +550,19 @@
 		color: var(--t2);
 		border-bottom: 1px solid var(--l1);
 	}
+	/* the file's path, opening it at the first hunk */
+	.md-diff-path {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		&.md-loc {
+			cursor: pointer;
+			&:hover {
+				color: var(--t1);
+			}
+		}
+	}
 	.md-diff-split {
 		display: none;
 	}
@@ -560,9 +574,13 @@
 			display: none;
 		}
 	}
+	/* split halves, as a git block's: a hairline between them, the missing side hatched */
 	.md-dr {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
+		> .md-dl:first-child {
+			box-shadow: inset -1px 0 0 var(--l1);
+		}
 	}
 	.md-dsep {
 		padding: 2px 12px;
@@ -580,6 +598,15 @@
 		&.del {
 			background: rgb(from var(--bad) r g b/12%);
 		}
+		&.nil {
+			background: repeating-linear-gradient(
+				135deg,
+				var(--l2) 0px,
+				var(--l2) 1px,
+				transparent 1px,
+				transparent 7px
+			);
+		}
 	}
 	.md-dn {
 		flex: none;
@@ -596,6 +623,26 @@
 	.md-dt {
 		flex: 1;
 		min-width: 0;
+	}
+	/* a changed line's number on a deeper tint, its number and sign in the status color */
+	.md-dl.add {
+		.md-dn {
+			background: rgb(from var(--ok) r g b/8%);
+		}
+		:is(.md-dn, .md-dm) {
+			color: var(--ok);
+		}
+	}
+	.md-dl.del {
+		.md-dn {
+			background: rgb(from var(--bad) r g b/8%);
+		}
+		:is(.md-dn, .md-dm) {
+			color: var(--bad);
+		}
+	}
+	.md-dw {
+		border-radius: 3px;
 	}
 	.md-dl.add .md-dw {
 		background: rgb(from var(--ok) r g b/28%);

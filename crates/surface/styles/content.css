@@ -365,9 +365,9 @@
 		width: 12px;
 		height: 12px;
 	}
-	/* fences and diagram sources take the user's Tab width (Env::tab_width) */
+	/* fences, diffs and diagram sources take the user's Tab width (Env::tab_width) */
 	.sf-md .md .code pre,
-	.sf-md .md .mfig-src {
+	.sf-md .md :is(.md-diff, .mfig-src) {
 		tab-size: var(--sf-tab);
 	}
 	/* and are code: the terminal's thickening and cell width (a sheet setting its own size resets the
