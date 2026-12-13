@@ -121,6 +121,9 @@ pub struct DocWindow<D: Doc> {
 	/// frame, after a resize, and after a frame that did not present. While
 	/// it does and nothing changed, frames neither paint nor render.
 	pub(crate) stale:       bool,
+	/// The first frame on a new backing must publish on the window thread.
+	#[cfg(target_os = "macos")]
+	sync_backing:           bool,
 	/// The render options and clear color of the last frame rendered.
 	look:                   Option<(RenderOptions, stencil_ui::color::Rgba)>,
 	/// The device's hung command buffers ([`Gpu::hangs`]) as of the last
@@ -873,6 +876,8 @@ impl<D: Doc> DocWindow<D> {
 			renderer,
 			surface: None,
 			stale: true,
+			#[cfg(target_os = "macos")]
+			sync_backing: false,
 			look: None,
 			hangs,
 			failures,
@@ -1568,10 +1573,12 @@ impl<D: Doc> DocWindow<D> {
 		let Some(surface) = self.surface.as_mut() else {
 			return;
 		};
+		#[cfg(target_os = "macos")]
+		let sync = web || self.sync_backing || host.live_resizing();
+		#[cfg(target_os = "ios")]
+		let sync = web || host.live_resizing();
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		surface.set_presentation_mode(stencil_ui::gfx::PresentationMode::for_resize(
-			web || host.live_resizing(),
-		));
+		surface.set_presentation_mode(stencil_ui::gfx::PresentationMode::for_resize(sync));
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
 		if web {
 			host.begin_geometry();
@@ -1596,6 +1603,11 @@ impl<D: Doc> DocWindow<D> {
 		};
 		// Not on screen: the next frame renders again, changed or not.
 		self.stale = presented != Presented::Shown;
+		#[cfg(target_os = "macos")]
+		if self.sync_backing && !self.stale {
+			self.sync_backing = false;
+			tracing::debug!("presented first frame on new window backing");
+		}
 		// The window is up once its first frame shows.
 		if presented == Presented::Shown && matches!(self.setup, Setup::Pending) {
 			self.setup = Setup::Done;
@@ -2211,6 +2223,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.doc.ui().set_viewport(size.w, size.h, scale as f32);
 		let scope = self.setup_scope();
 		if let Some(surface) = &mut self.surface {
+			#[cfg(target_os = "macos")]
+			if host.take_backing_change() {
+				self.sync_backing = true;
+				surface.reset_backing();
+			}
 			#[cfg(not(target_os = "android"))]
 			{
 				let px = |v: f64| (v * scale).round() as u32;
@@ -2237,13 +2254,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					surface.configure(&self.gpu, width, height);
 				}
 			}
-			// Through the surface, which first waits out the frame another
-			// thread is presenting the other way; the iOS host only says it
-			// resizes and leaves turning the flag on to this.
-			#[cfg(any(target_os = "macos", target_os = "ios"))]
-			surface.set_presentation_mode(stencil_ui::gfx::PresentationMode::for_resize(
-				host.live_resizing(),
-			));
 		}
 		if !self.setup_ok(host, scope) {
 			return;

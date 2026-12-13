@@ -247,6 +247,8 @@ pub struct ViewIvars {
 	frame_gate: crate::FrameGate,
 	/// Full refresh rate of the screen the clock follows.
 	screen_hz: Cell<f64>,
+	/// A screen, backing scale or color profile change awaiting a new drawable.
+	backing_changed: Cell<bool>,
 	/// The app asked for another frame.
 	frame_requested: Cell<bool>,
 	/// Display-link callbacks so far: numbers the refresh interval running
@@ -372,6 +374,7 @@ impl ViewIvars {
 			frame_rate: Cell::new(None),
 			frame_gate: crate::FrameGate::default(),
 			screen_hz: Cell::new(FALLBACK_HZ),
+			backing_changed: Cell::new(false),
 			frame_requested: Cell::new(false),
 			refresh: Cell::new(0),
 			resized_in: Cell::new(None),
@@ -489,8 +492,7 @@ define_class!(
 		fn view_did_change_backing_properties(&self) {
 			// SAFETY: forwarding the same selector to NSView.
 			let _: () = unsafe { msg_send![super(self), viewDidChangeBackingProperties] };
-			self.update_contents_scale();
-			self.notify_resize(false);
+			self.backing_changed();
 		}
 
 		#[unsafe(method(accessibilityChildren))]
@@ -1419,6 +1421,10 @@ impl StencilView {
 		self.ivars().live_resizing.get()
 	}
 
+	pub(crate) fn take_backing_change(&self) -> bool {
+		self.ivars().backing_changed.take()
+	}
+
 	/// Last known dark-appearance state.
 	pub(crate) fn dark_appearance(&self) -> bool {
 		self.ivars().dark.get()
@@ -1475,7 +1481,15 @@ impl StencilView {
 	pub(crate) fn screen_changed(&self) {
 		let iv = self.ivars();
 		let hz = self.screen_hz();
-		iv.screen_hz.set(hz);
+		let previous_hz = iv.screen_hz.replace(hz);
+		let screen = self.window().and_then(|window| window.screen());
+		tracing::info!(
+			previous_hz,
+			hz,
+			builtin = screen.as_deref().is_some_and(window::is_builtin),
+			scale = screen.as_ref().map(|screen| screen.backingScaleFactor()),
+			"window changed screen"
+		);
 		let stale = matches!(
 			iv.clock.borrow().as_ref(),
 			Some(Clock::Timer { interval, .. }) if (*interval - 1.0 / hz).abs() > 1e-6
@@ -1490,6 +1504,15 @@ impl StencilView {
 			}
 		}
 		self.apply_frame_rate();
+		// Moving between displays need not change the backing *size*. The
+		// old display may still be scanning out buffers from this window.
+		self.backing_changed();
+	}
+
+	fn backing_changed(&self) {
+		self.update_contents_scale();
+		self.ivars().backing_changed.set(true);
+		self.notify_resize(false);
 	}
 
 	/// Cached refresh of the current screen.
@@ -2077,8 +2100,11 @@ impl StencilView {
 	fn update_contents_scale(&self) {
 		if let (Some(window), Some(layer)) = (self.window(), self.layer()) {
 			let scale = window.backingScaleFactor();
-			tracing::debug!(scale, "scale changed");
-			layer.setContentsScale(scale);
+			let previous = layer.contentsScale();
+			tracing::info!(previous, scale, "window backing properties changed");
+			if previous != scale {
+				layer.setContentsScale(scale);
+			}
 		}
 	}
 

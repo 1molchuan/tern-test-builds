@@ -394,6 +394,14 @@ impl Surface {
 			.set_presentation_mode(mode, || Self::settle_showing(showing));
 	}
 
+	/// Retire the previous display's buffers before reconfiguring the window.
+	/// Publish the first replacement inside the backing change's transaction.
+	#[cfg(target_os = "macos")]
+	pub fn reset_backing(&mut self) {
+		self.set_presentation_mode(PresentationMode::SyncTransaction);
+		self.inner.reset_backing();
+	}
+
 	/// Whether a frame drawn now could take one of the surfaces macOS windows
 	/// present through. The window asks before it draws, so a full pool
 	/// costs a refresh rather than a frame drawn for nothing.

@@ -15,7 +15,6 @@ use std::{
 use objc2::{ClassType, Message, rc::autoreleasepool, runtime::ProtocolObject};
 #[cfg(target_os = "ios")]
 use objc2_core_foundation::CGSize;
-#[cfg(target_os = "ios")]
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::NSObjectProtocol;
 use objc2_metal::MTLCommandBuffer;
@@ -96,16 +95,18 @@ impl crate::gpu::Surface<Metal> {
 		settle_courier: impl FnOnce(),
 	) {
 		let layer = &self.raw.layer;
-		self.raw.mode = self.raw.mode.transition(
+		let previous = self.raw.mode;
+		self.raw.mode = previous.transition(
 			next,
 			|| {
 				settle_courier();
 				layer.wait_for_presents();
 			},
 			|mode| {
+				tracing::debug!(?previous, ?mode, "Metal presentation mode changed");
 				layer
 					.raw
-					.setPresentsWithTransaction(mode == PresentationMode::SyncTransaction)
+					.setPresentsWithTransaction(mode == PresentationMode::SyncTransaction);
 			},
 		);
 	}
@@ -114,6 +115,11 @@ impl crate::gpu::Surface<Metal> {
 	/// handed to Metal before enabling Core Animation transactions.
 	pub(crate) fn wait_for_presents(&self) {
 		self.raw.layer.wait_for_presents();
+	}
+
+	#[cfg(target_os = "macos")]
+	pub(crate) fn reset_backing(&self) {
+		self.raw.layer.pool.reset_backing();
 	}
 
 	/// Whether a frame could take one of the pool's surfaces now.
@@ -234,6 +240,12 @@ impl backend::Surface<Metal> for Surface {
 		let layer = &self.layer.raw;
 		debug_assert_eq!(config.format, Format::Bgra8, "Apple presents BGRA");
 		layer.setOpaque(config.opaque);
+		// Tag the parent as well as macOS's IOSurfaces. AppKit can replace
+		// the backing color space independently of a pixel-size change.
+		// SAFETY: immutable CoreGraphics color-space name constant.
+		let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
+			.ok_or_else(|| Error::CreateSurface("sRGB color space unavailable".into()))?;
+		layer.setColorspace(Some(&srgb));
 		#[cfg(target_os = "macos")]
 		self.layer.pool.configure(config, layer);
 		#[cfg(target_os = "ios")]
@@ -243,11 +255,6 @@ impl backend::Surface<Metal> for Surface {
 			layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
 			// Drawables are only rendered into: the fastest kind.
 			layer.setFramebufferOnly(true);
-			// sRGB, what the renderer writes: the system color-matches every
-			// drawable the same way on any display.
-			// SAFETY: immutable CoreGraphics color-space name constant.
-			let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
-			layer.setColorspace(srgb.as_deref());
 			layer.setMaximumDrawableCount((config.latency + 1).clamp(2, 3) as usize);
 			layer.setDrawableSize(CGSize::new(f64::from(width), f64::from(height)));
 			// A drawable within a second, or none: never a frozen thread.

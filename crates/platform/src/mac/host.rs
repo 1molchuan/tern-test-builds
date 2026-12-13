@@ -361,6 +361,12 @@ impl Host {
 		self.view.live_resizing()
 	}
 
+	/// Whether the screen or backing properties changed since the renderer
+	/// last configured its display buffers, even if the pixel size is equal.
+	pub fn take_backing_change(&mut self) -> bool {
+		self.view.take_backing_change()
+	}
+
 	/// Whether the window is entering or in full screen.
 	pub fn is_fullscreen(&self) -> bool {
 		self.view.is_fullscreen()

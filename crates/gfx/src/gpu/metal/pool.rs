@@ -36,7 +36,8 @@ use std::{
 
 use block2::RcBlock;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint};
+use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFType, CGPoint};
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{NSDictionary, NSNull, NSString};
 use objc2_io_surface::{
 	IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceColorSpace, kIOSurfaceHeight,
@@ -139,10 +140,21 @@ struct Published {
 	order:      u64,
 	/// Frames published so far.
 	count:      u64,
-	/// Last applied `contentsScale` on `child` (avoid redundant CA mutations).
-	last_scale: f64,
+	/// Scale of the configured buffers, never sampled from AppKit on a
+	/// Metal scheduling thread.
+	scale:     f64,
 	/// Last applied device-pixel size on `child`.
-	last_size:  [u32; 2],
+	last_size: [u32; 2],
+}
+
+impl Published {
+	fn retire(&mut self, state: &mut State) {
+		// Reject every lease from the old backing, including one whose
+		// scheduled handler has not yet run. Keep the front until replaced.
+		self.order = state.leased;
+		self.last_size = [0, 0];
+		state.slots.clear();
+	}
 }
 
 impl Pool {
@@ -186,15 +198,28 @@ impl Pool {
 		})
 	}
 
-	/// Takes the surface's opacity and scale, and drops the surfaces of
-	/// another size (the window server keeps those it still shows).
-	pub(super) fn configure(&self, config: &SurfaceConfig, parent: &CAMetalLayer) {
-		self.child.setOpaque(config.opaque);
-		self.child.setContentsScale(parent.contentsScale());
+	/// A different display or profile can have the same size and scale.
+	pub(super) fn reset_backing(&self) {
+		let mut published = self.published.lock();
 		let mut state = self.state.lock();
-		if state.size != config.size {
-			state.slots.clear();
+		tracing::info!(size = ?state.size, scale = published.scale, slots = state.slots.len(),
+			"retiring IOSurface pool for display change");
+		published.retire(&mut state);
+	}
+
+	/// Keep the old contents at their old scale until the replacement pixels,
+	/// bounds and scale can be installed together in one CA transaction.
+	pub(super) fn configure(&self, config: &SurfaceConfig, parent: &CAMetalLayer) {
+		let scale = parent.contentsScale();
+		let mut published = self.published.lock();
+		self.child.setOpaque(config.opaque);
+		let mut state = self.state.lock();
+		if state.size != config.size || published.scale != scale {
+			tracing::debug!(old_size = ?state.size, size = ?config.size,
+				old_scale = published.scale, scale, "reconfiguring IOSurface pool");
+			published.retire(&mut state);
 			state.size = config.size;
+			published.scale = scale;
 		}
 	}
 
@@ -222,6 +247,8 @@ impl Pool {
 			None if state.slots.len() < COUNT => {
 				let slot = Arc::new(make(shared, state.size)?);
 				state.slots.push(Arc::clone(&slot));
+				tracing::debug!(size = ?state.size, slots = state.slots.len(),
+					"allocated sRGB IOSurface");
 				slot
 			},
 			None => return Ok(None),
@@ -250,17 +277,9 @@ impl Pool {
 		let [width, height] = slot.size;
 		CATransaction::begin();
 		CATransaction::setDisableActions(true);
-		// The window's scale may have changed since the surface was set up.
-		let scale = self
-			.child
-			.superlayer()
-			.map_or_else(|| self.child.contentsScale(), |parent| parent.contentsScale());
-		if published.last_scale.to_bits() != scale.to_bits() {
-			self.child.setContentsScale(scale);
-			published.last_scale = scale;
-			published.last_size = [0, 0];
-		}
 		if published.last_size != slot.size {
+			let scale = published.scale;
+			self.child.setContentsScale(scale);
 			let mut bounds = self.child.bounds();
 			bounds.size.width = f64::from(width) / scale;
 			bounds.size.height = f64::from(height) / scale;
@@ -278,7 +297,8 @@ impl Pool {
 		if !nested {
 			CATransaction::flush();
 		}
-		drop(published);
+		// Keep the front pointer in the same publication order as contents:
+		// a delayed older callback must not make the visible slot leasable.
 		let watch = tracing::enabled!(tracing::Level::TRACE) || self.monitor.collecting();
 		if watch {
 			self.monitor.acquired(frame_id(frame), lease.at);
@@ -411,11 +431,12 @@ fn make(shared: &Shared, [width, height]: [u32; 2]) -> Result<Slot, Error> {
 	// CFNumber its key takes.
 	let surface = unsafe { IOSurfaceRef::new(properties.as_opaque()) }
 		.ok_or_else(|| Error::OutOfMemory(format!("{width}×{height} IOSurface")))?;
-	// SAFETY: `kIOSurfaceColorSpace` takes a color space name; sRGB is what
-	// the renderer writes.
-	unsafe {
-		surface.set_value(kIOSurfaceColorSpace, &CFString::from_static_str("kCGColorSpaceSRGB"));
-	}
+	// SAFETY: immutable CoreGraphics color-space name constant.
+	let profile = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
+		.and_then(|space| space.property_list())
+		.ok_or_else(|| Error::CreateSurface("cannot serialize sRGB for IOSurface".into()))?;
+	// SAFETY: kIOSurfaceColorSpace takes CGColorSpaceCopyPropertyList output.
+	unsafe { surface.set_value(kIOSurfaceColorSpace, &profile) };
 	let descriptor = MTLTextureDescriptor::new();
 	descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
 	// SAFETY: the surface's own, non-zero size.
@@ -452,20 +473,60 @@ mod tests {
 		types::{Format, Pacing},
 	};
 
+	fn config(size: [u32; 2]) -> SurfaceConfig {
+		SurfaceConfig { format: Format::Bgra8, size, pacing: Pacing::Fifo, opaque: true, latency: 2 }
+	}
+
 	fn pool() -> (Arc<Pool>, Arc<Shared>) {
 		let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
 		let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
 		let parent = CAMetalLayer::new();
 		let pool = Pool::new(&parent);
-		let config = SurfaceConfig {
-			format:  Format::Bgra8,
-			size:    [64, 48],
-			pacing:  Pacing::Fifo,
-			opaque:  true,
-			latency: 2,
-		};
-		pool.configure(&config, &parent);
+		pool.configure(&config([64, 48]), &parent);
 		(pool, Arc::clone(device.shared()))
+	}
+
+	#[test]
+	fn backing_move_publishes_scale_bounds_and_pixels_together() {
+		let (pool, shared) = pool();
+		let parent = CAMetalLayer::new();
+		parent.addSublayer(&pool.child);
+		parent.setContentsScale(2.0);
+		pool.configure(&config([128, 96]), &parent);
+		pool.lease(&shared).unwrap().unwrap().publish_nested();
+		let late = pool.lease(&shared).unwrap().unwrap();
+		let original = pool.state.lock().front.clone().unwrap();
+		parent.setContentsScale(1.0);
+		pool.configure(&config([64, 48]), &parent);
+		late.publish_nested();
+		assert_eq!(pool.child.contentsScale(), 2.0);
+		assert!(Arc::ptr_eq(&original, pool.state.lock().front.as_ref().unwrap()));
+		let next = pool.lease(&shared).unwrap().unwrap();
+		// A second move before Metal's scheduled handler must not resize
+		// pixels already drawn for the 1x display.
+		parent.setContentsScale(2.0);
+		next.publish_nested();
+		assert_eq!(pool.child.contentsScale(), 1.0);
+		let bounds = pool.child.bounds();
+		assert_eq!((bounds.size.width, bounds.size.height), (64.0, 48.0));
+	}
+
+	#[test]
+	fn equal_size_display_change_retires_old_buffers_and_keeps_srgb() {
+		let (pool, shared) = pool();
+		let old = pool.lease(&shared).unwrap().unwrap();
+		let slot = Arc::clone(&old.slot);
+		drop(old);
+		pool.reset_backing();
+		let next = pool.lease(&shared).unwrap().unwrap();
+		assert!(!Arc::ptr_eq(&slot, &next.slot));
+		// SAFETY: immutable framework keys and a serialized color space.
+		unsafe {
+			let profile = next.slot.surface.value(kIOSurfaceColorSpace).unwrap();
+			let actual = CGColorSpace::with_property_list(&profile).unwrap();
+			let srgb = CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).unwrap();
+			assert_eq!(actual, srgb);
+		}
 	}
 
 	#[test]
