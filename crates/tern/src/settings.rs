@@ -80,6 +80,10 @@ pub const DEFAULT_OPACITY: u8 = 60;
 /// baked profile's `background-blur = 64`.
 pub const DEFAULT_BLUR: u8 = 56;
 
+/// The default [`Settings::glass_frost`] (%): the glass material's regular
+/// frost.
+pub const DEFAULT_GLASS_FROST: u8 = 50;
+
 /// Largest [`Settings::blur`] (pt).
 pub const MAX_BLUR: u8 = 100;
 
@@ -642,6 +646,11 @@ pub struct Settings {
 	/// The blur radius behind [`Material::Clear`] (pt, 0–[`MAX_BLUR`], 0:
 	/// sharp).
 	pub blur:                    u8,
+	/// How much floating glass (menus, popovers, the palette, dialogs)
+	/// frosts what lies behind it, 0–100 %: 0 clear, 50 regular, 100
+	/// frosted; larger glass frosts up to twice as much (`--glass-frost`,
+	/// `styles/themes.css`).
+	pub glass_frost:             u8,
 	/// Pane cards or flush panes.
 	pub density:                 Density,
 	/// Programs that speak the Tern Surface Protocol (omp) draw native
@@ -1262,6 +1271,7 @@ impl Default for Settings {
 			material:                Material::default(),
 			opacity:                 DEFAULT_OPACITY,
 			blur:                    DEFAULT_BLUR,
+			glass_frost:             DEFAULT_GLASS_FROST,
 			density:                 Density::default(),
 			native_surfaces:         true,
 			command_lenses:          true,
@@ -1648,6 +1658,7 @@ impl Settings {
 		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
+		settings.glass_frost = settings.glass_frost.min(100);
 		settings.unfocused_dim = settings.unfocused_dim.min(MAX_DIM);
 		settings.padding_x = settings.padding_x.min(MAX_PADDING);
 		settings.padding_y = settings.padding_y.min(MAX_PADDING);

@@ -25,6 +25,7 @@
 --ed-pill-clear    <length>
 --ek-bar           <length>
 --fl-app           <color>
+--glass-frost      *                   inline
 --glass-tint       <color>
 --i                <integer>
 --insp             <length>            inline

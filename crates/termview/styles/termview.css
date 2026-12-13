@@ -1038,9 +1038,9 @@ html.tn-phone {
 		padding: 0 14px;
 		border-radius: 14px;
 		white-space: nowrap;
-		/* a readout, not a control: frosted glass */
+		/* a readout, not a control: frosted glass toward the opaque popover color */
 		background: var(--pop-fill);
-		backdrop-filter: glass(frosted);
+		backdrop-filter: glass(frosted, var(--pop-face));
 		box-shadow: var(--tv-chip-shadow);
 		b {
 			overflow: hidden;

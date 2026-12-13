@@ -117,14 +117,14 @@
 		--code-bg: rgb(from var(--dock-fg) r g b/4%);
 		--tbl-head: rgb(from var(--dock-fg) r g b/5%);
 		--accent-ink: color-mix(in oklab, var(--accent), var(--dock-fg) 35%);
-		/* solid: the fill is the panel's ink, no glass behind it */
+		/* glass tinted the ink at 90%: what lies behind shows only as color */
 		--pop-face: var(--panel);
-		--pop-fill: var(--panel);
-		--pop-filter: none;
+		--pop-fill: transparent;
+		--pop-filter: glass(var(--glass-frost), rgb(from var(--dock-ink) r g b/90%));
 		--pop-shadow: var(--dock-shadow);
 		--pop-shadow-busy: var(--dock-shadow);
-		--modal-fill: var(--panel);
-		--modal-filter: none;
+		--modal-fill: transparent;
+		--modal-filter: glass(var(--glass-frost), rgb(from var(--dock-ink) r g b/90%));
 		--modal-shadow: var(--dock-shadow);
 		--modal-shadow-busy: var(--dock-shadow);
 		--rim: var(--dock-rim);
@@ -133,7 +133,7 @@
 		--ov-frost: none;
 		color: var(--t1);
 	}
-	/* One matte face, including at rest when there is no foreground filter.
+	/* One face, the ink's glass, including at rest when there is no foreground filter.
 	   Override the component paint too: skins may draw their own gradients,
 	   outlines and shadows rather than using the popover/modal tokens. */
 	#tabbar .tb-in,
@@ -150,9 +150,9 @@
 	.tn-pane.foot .sf-prefs.sf-window > .pf {
 		--panel: var(--dock-ink);
 		--ov-face: var(--dock-ink);
-		background: var(--dock-ink);
+		background: transparent;
 		border-color: transparent;
-		backdrop-filter: none;
+		backdrop-filter: glass(var(--glass-frost), rgb(from var(--dock-ink) r g b/90%));
 		box-shadow: var(--dock-shadow);
 		-stencil-rim: var(--dock-rim);
 		outline: none;

@@ -500,17 +500,20 @@ pub fn mount(app: &mut Tern) {
 	app.picker = Picker { root, card, listbox: Some(listbox), content, ..Picker::default() };
 }
 
-/// Applies the interface style's material, density and opacity to `<html>`.
+/// Applies the interface style's material, density, opacity and glass frost
+/// to `<html>`.
 ///
 /// `mat-glass`/`mat-clear`/`mat-solid` (solid takes `glass` off, so the kit
 /// paints its opaque surfaces over the window's material),
-/// `dense-compact`/`dense-islands` (`styles/style.css`), and the glass's alpha
-/// for the opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`).
+/// `dense-compact`/`dense-islands` (`styles/style.css`), the glass's alpha
+/// for the opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`) and
+/// floating glass's frost, 0–1 (`--glass-frost`).
 /// The window's backdrop follows in `Doc::sync` (`view::window`).
 pub fn sync_style(app: &mut Tern) {
 	let s = &app.session.settings;
 	let (material, islands) = (s.material, s.density == Density::Islands);
 	let alpha = (s.opacity, app.theme == Theme::Dark);
+	let frost = f32::from(s.glass_frost) / 100.0;
 	let html = app.ui.root();
 	let ui = &mut app.ui;
 	if ui.has_class(html, "glass") {
@@ -525,7 +528,8 @@ pub fn sync_style(app: &mut Tern) {
 	let (panel, page) = glass_alpha(alpha.0, alpha.1);
 	ui.style(html)
 		.var("--tn-panel-a", panel)
-		.var("--tn-page-a", page);
+		.var("--tn-page-a", page)
+		.var("--glass-frost", frost);
 }
 
 /// The glass's panel and page alpha for `opacity` (%) in the dark or light

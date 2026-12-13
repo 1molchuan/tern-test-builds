@@ -61,10 +61,10 @@ use super::{
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		ComposerText, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR,
-		Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, MarkdownColors, Material,
-		PaneHeaders, PointerShape, ProgramSettings, Ripples, Settings, TAB_WIDTH_RANGE,
-		TabOrientation, ThemePref, WEIGHT_RANGE, WelcomeIntro,
+		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
+		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING,
+		MarkdownColors, Material, PaneHeaders, PointerShape, ProgramSettings, Ripples, Settings,
+		TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{Tern, commands::Command, keymap},
 	widgets,
@@ -207,6 +207,17 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	if !phone {
 		window_style(doc, prefs, model, sec);
 	}
+	stepper(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.glass_frost"),
+		&stencil_i18n::tr!("prefs.appearance.how_much_menus_popovers_and_the_palette"),
+		|s| i64::from(s.glass_frost),
+		|s, v| s.glass_frost = u8::try_from(v).unwrap_or(DEFAULT_GLASS_FROST),
+		Steps::new(0, 100, 5).unit(stencil_i18n::tr!("prefs.units.percent")),
+	);
 	let labels =
 		std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| Density::ALL[i].localized_label());
 	let densities = std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| {

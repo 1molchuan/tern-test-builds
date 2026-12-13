@@ -40,12 +40,16 @@
 	   black (a mid gray turns the glass to fog over a dark terminal), so a theme's glass is its
 	   own without the accent, which stays for selection and focus. The tint's 70% alpha scales
 	   the blend toward it, letting more of the backdrop's color through than the material's own
-	   tint would. `--pop-face` is the opaque popover color (Increase Contrast's fill); in the
-	   light it carries 3% of the ink */
+	   tint would. `--glass-frost` is Settings › Appearance › Glass frost (view/picker.rs sets it
+	   on <html>), regular by default. `--pop-face` is the opaque popover color (Increase
+	   Contrast's fill); in the light it carries 3% of the ink. The composer's face lets 40% of
+	   the transcript through */
 	--pop-face: light-dark(color-mix(in oklab, var(--tn-pop), var(--ink) 3%), var(--tn-pop));
+	--composer-face: rgb(from var(--pop-face) r g b/60%);
 	--glass-tint: light-dark(rgb(from var(--tn-pop) r g b/70%), oklch(from var(--tn-pop) 0.2 c h/70%));
-	--pop-filter: glass(regular, var(--glass-tint));
-	--modal-filter: glass(regular, var(--glass-tint));
+	--glass-frost: 0.5;
+	--pop-filter: glass(var(--glass-frost), var(--glass-tint));
+	--modal-filter: glass(var(--glass-frost), var(--glass-tint));
 	/* the light dim is ink, not page: page over a page-colored window dimmed nothing */
 	--modal-dim: light-dark(rgb(from var(--ink) r g b/8%), rgb(0 0 0/30%));
 	--modal-dim-filter: none;
@@ -243,8 +247,8 @@
 /* a window out of focus recedes: what floats on the shared glass frosts, as Apple's glass shifts
    its appearance when its window loses focus (view/window.rs sets `inactive`) */
 	:scope.tn-themed.inactive {
-		--pop-filter: glass(frosted, var(--glass-tint));
-		--modal-filter: glass(frosted, var(--glass-tint));
+		--pop-filter: glass(frosted, rgb(from var(--glass-tint) r g b/100%));
+		--modal-filter: glass(frosted, rgb(from var(--glass-tint) r g b/100%));
 	}
 
 	@media (prefers-contrast: more) {

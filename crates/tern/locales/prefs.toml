@@ -17955,6 +17955,12 @@ vi = "Làm mờ"
 zh-Hans = "模糊"
 zh-Hant = "模糊"
 
+[prefs.appearance.glass_frost]
+en = "Glass frost"
+
+[prefs.appearance.how_much_menus_popovers_and_the_palette]
+en = "How much menus, popovers and the palette blur what's behind them."
+
 [prefs.appearance.whether_clear_blurs_the_desktop_behind_the]
 en = "Whether Clear blurs the desktop behind the window."
 ar = "تحديد ما إذا كانت خامة «شفاف» تموّه سطح المكتب خلف النافذة."
