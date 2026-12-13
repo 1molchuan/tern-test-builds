@@ -3,17 +3,21 @@
 //! source offset and back (the editorial Markdown editor's caret model).
 //!
 //! [`crate::parse_mapped`] returns a [`SourceMap`] beside the [`Document`]:
-//! a flat pre-order list of [`BlockSpan`]s (one per [`Block`] and per list
-//! item, in the order a tree walk meets them) and a flat list of [`Run`]s.
+//! a flat pre-order list of [`BlockSpan`]s (one per [`Block`], per list
+//! item, per tab or column, and per written title of a callout, fold, tab
+//! or column, in the order a tree walk meets them: a container, its title,
+//! its blocks) and a flat list of [`Run`]s.
 //! Offsets are `u32` byte offsets into the parsed source (chunk-local when a
 //! chunk was parsed; a view adds the chunk's base).
 //!
 //! Invariants (property-tested over the oracle fixtures):
 //!
 //! - Only leaf blocks (headings, paragraphs, code, tables, math, mermaid, HTML,
-//!   rules) own runs, and the runs of each leaf **tile its span**: no gaps, no
-//!   overlaps, in source order. Runs of consecutive leaves follow each other,
-//!   so all runs are sorted by offset.
+//!   rules, titles) own runs, and the runs of each leaf **tile its span**: no
+//!   gaps, no overlaps, in source order. Runs of consecutive leaves follow each
+//!   other, so all runs are sorted by offset (but for the blocks a `:::tabs` or
+//!   `:::columns` directive holds before its first pane, which lead that pane
+//!   after its title).
 //! - The concatenated [`Run::visible`] text of a leaf's text runs (`Text`,
 //!   `Escape`, `Entity`, `Pad`, `SoftBreak`) is exactly the text the renderer
 //!   draws for it, in drawing order. Hidden syntax (emphasis delimiters, link
@@ -114,8 +118,33 @@ pub enum BlockKind {
 	},
 	/// Block quote.
 	Quote,
-	/// `> [!KIND]` callout (a quote whose first line is the marker).
+	/// Callout: a `:::KIND` directive, or a `> [!KIND]` quote (whose first
+	/// line is the marker).
 	Callout,
+	/// `:::details` fold.
+	Details,
+	/// Tab group (a `:::tabs` directive, or consecutive `:::tab` ones).
+	Tabs,
+	/// Column group (a `:::columns` directive, or consecutive `:::column`
+	/// ones).
+	Columns,
+	/// Card group (a `:::cards` directive, or consecutive `:::card` ones).
+	Cards,
+	/// `:::steps` stepper: its first list's items are the steps (a step's
+	/// status marker is its item's `task`).
+	Steps,
+	/// `:::stats` tile set: its first list's items are the tiles, each
+	/// holding title leaves for its before, value and label.
+	Stats,
+	/// `:::tree`: its first list's items are the nodes, a node's first
+	/// paragraph its label, its first nested list its children.
+	Tree,
+	/// One tab, column or card.
+	Pane,
+	/// Inline content on a container's own line: the written title of a
+	/// callout, fold, tab, column or card (its opener or marker line), or a
+	/// stat tile's before, value or label.
+	Title,
 	/// Fenced or indented code.
 	Code {
 		/// The opening fence run (the indentation of indented code).
@@ -151,7 +180,21 @@ pub enum BlockKind {
 impl BlockKind {
 	/// Whether blocks of this kind own runs (containers hold blocks).
 	pub const fn is_leaf(&self) -> bool {
-		!matches!(self, Self::ListItem { .. } | Self::Quote | Self::Callout | Self::List { .. })
+		!matches!(
+			self,
+			Self::ListItem { .. }
+				| Self::Quote
+				| Self::Callout
+				| Self::Details
+				| Self::Tabs
+				| Self::Columns
+				| Self::Cards
+				| Self::Steps
+				| Self::Stats
+				| Self::Tree
+				| Self::Pane
+				| Self::List { .. }
+		)
 	}
 }
 
@@ -202,6 +245,8 @@ pub enum AtomKind {
 	Swatch,
 	/// A mermaid diagram.
 	Mermaid,
+	/// An inline tag drawn as a pill (`[INFERENCE]`).
+	Pill,
 }
 
 /// Inline marks of a text run.

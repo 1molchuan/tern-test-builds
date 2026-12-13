@@ -8,7 +8,7 @@ use std::{fmt::Write as _, fs, path::PathBuf};
 
 use serde_json::Value;
 use stencil_markdown::{
-	Align, Block, Cell, Document, Inline, ListItem, Options, mermaid_kind, parse,
+	Align, Block, CalloutKind, Cell, Document, Inline, ListItem, Options, mermaid_kind, parse,
 };
 
 /// The prototype's `IC.info` icon body.
@@ -72,17 +72,43 @@ fn block(out: &mut String, b: &Block) {
 			out.push_str("</p>");
 		},
 		Block::List { start, tight, tasks, items } => list(out, *start, *tight, *tasks, items),
-		Block::Callout { kind, blocks: body } => {
+		Block::Callout { kind, title, blocks: body } => {
 			let _ = write!(out, r#"<div class="callout {}">"#, kind.class());
-			let svg = if kind.icon() == "warn" {
+			let svg = if matches!(kind, CalloutKind::Warning | CalloutKind::Caution) {
 				ICON_WARN
 			} else {
 				ICON_INFO
 			};
 			icon(out, svg, "ico co-ic");
-			out.push_str(r#"<div class="co-body">"#);
+			// Its title line (`tools/oracle/markdown/spec.ts`): the title, else
+			// the label.
+			out.push_str(r#"<div class="co-body"><div class="co-title">"#);
+			if title.is_empty() {
+				esc(out, &kind.label());
+			} else {
+				inlines(out, title);
+			}
+			out.push_str("</div>");
 			blocks(out, body);
 			out.push_str("</div></div>");
+		},
+		// The prototype has no folds or groups (no fixture holds one).
+		Block::Details { blocks: body, .. } => blocks(out, body),
+		Block::Steps { .. } | Block::Stats { .. } | Block::Tree { .. } => {
+			b.for_each_nested(&mut |nested| blocks(out, nested));
+		},
+		Block::Diff { text, .. } => {
+			out.push_str(r#"<div class="code"><div class="code-head"><span>diff"#);
+			out.push_str(
+				r#"</span><button class="btn sm quiet code-copy">Copy</button></div><pre><code>"#,
+			);
+			esc(out, text);
+			out.push_str("</code></pre></div>");
+		},
+		Block::Tabs(panes) | Block::Columns(panes) | Block::Cards(panes) => {
+			for pane in panes {
+				blocks(out, &pane.blocks);
+			}
 		},
 		Block::Quote(body) => {
 			out.push_str("<blockquote>");
@@ -228,6 +254,7 @@ fn inlines(out: &mut String, nodes: &[Inline]) {
 				out.push_str("</code>");
 			},
 			Inline::Swatch { text, .. } => esc(out, text),
+			Inline::Pill { text, .. } => esc(out, text),
 			Inline::Link { content, href, internal: true, .. } => {
 				out.push_str(r#"<span class="ilink" data-go=""#);
 				esc(out, href);

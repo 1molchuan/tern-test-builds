@@ -113,6 +113,13 @@ pub(crate) struct CodeOpts {
 }
 
 impl CodeOpts {
+	/// The node's `cwd`: where its file locations resolve.
+	pub(crate) fn cwd(&self) -> Option<&str> {
+		self.cwd.as_deref()
+	}
+}
+
+impl CodeOpts {
 	/// The options node props `p` give.
 	pub(crate) fn of(p: Props<'_>) -> Self {
 		Self {

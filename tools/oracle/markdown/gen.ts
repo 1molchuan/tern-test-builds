@@ -2,6 +2,8 @@
 // range) under Bun and writes JSON fixtures for `crates/markdown/tests/oracle.rs` and kit's
 // `markdown_dom.rs`. Code blocks are recorded plain: the prototype's keyword tokenizer `hl` is
 // replaced by its escaper, since Stencil highlights code with syntect instead.
+// Callouts are then brought to the omp rich-block spec (`spec.ts`): titled `> [!KIND] Title`
+// quotes and aliases are callouts, and every callout opens with its title line.
 //
 //   bun tools/oracle/markdown/gen.ts [path/to/index.html]
 //
@@ -10,6 +12,8 @@
 // variants, and synthetic edge cases.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { followSpec } from './spec';
 
 const ROOT = join(import.meta.dir, '..', '..', '..');
 const HTML = process.argv[2] ?? join(ROOT, 'research', 'explorations', 'agent-canvas', 'workspace', 'index.html');
@@ -150,7 +154,7 @@ for (const d of docs) {
 	if (seen.has(d.name)) throw new Error(`duplicate fixture ${d.name}`);
 	seen.add(d.name);
 	const r = api.renderMarkdown(d.src, { skipTitle: d.skipTitle });
-	const fixture = { src: d.src, skipTitle: d.skipTitle, html: r.html, mermaid: r.mermaid, heads: r.heads };
+	const fixture = { src: d.src, skipTitle: d.skipTitle, html: followSpec(d.src, r.html), mermaid: r.mermaid, heads: r.heads };
 	writeFileSync(join(OUT, `${d.name}.json`), JSON.stringify(fixture, null, '\t') + '\n');
 }
 

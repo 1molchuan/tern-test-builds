@@ -3,7 +3,8 @@
 //! swatches, breaks) and pending delimiters (`*` `_` `~~` runs, `[` / `![`
 //! brackets), resolving links when their `]` arrives and emphasis with the
 //! CommonMark "process emphasis" algorithm over a linked delimiter stack. The
-//! flat entry list is then folded into the node tree.
+//! flat entry list is then folded into the node tree. A `[NAME]` of a pill
+//! tag ([`Pill`]) is an atom before it could open a bracket.
 //!
 //! A mapped parse ([`parse_mapped`]) also records, per entry, its range of
 //! the leaf text and how it renders ([`Hint`]); folding then emits the
@@ -16,9 +17,9 @@ use std::{borrow::Cow, cell::OnceCell, ops::Range};
 use stencil_color::Rgba8;
 
 use crate::{
-	ImageSize, Inline, MAX_DEPTH, Math, Options,
+	ImageSize, Inline, MAX_DEPTH, Math, Options, Pill,
 	content::{Content, TextRuns},
-	entity, is_artifact_path,
+	entity, is_artifact_path, location,
 	link::{self, Refs, Target},
 	map::{AtomKind, Marks, RunKind},
 	tag,
@@ -47,11 +48,13 @@ pub fn parse_mapped<'a>(
 	scanner.build(Some(runs))
 }
 
-/// The plain text of `nodes` (text, code, math and link content; raw HTML
-/// dropped; breaks as spaces), borrowed when `nodes` is one text node.
+/// The plain text of `nodes` (text, code, math, pill labels and link
+/// content; raw HTML dropped; breaks as spaces).
 pub fn plain<'a>(nodes: &[Inline<'a>]) -> Cow<'a, str> {
-	if let [Inline::Text(text)] = nodes {
-		return text.clone();
+	match nodes {
+		[Inline::Text(text)] => return text.clone(),
+		[Inline::Pill { pill, .. }] => return Cow::Borrowed(pill.label()),
+		_ => {},
 	}
 	let mut out = String::new();
 	push_plain(&mut out, nodes);
@@ -79,6 +82,7 @@ fn each_plain(nodes: &[Inline<'_>], f: &mut impl FnMut(&str)) {
 			Inline::Text(text) | Inline::Code { text, .. } => f(text),
 			Inline::Math { tex, .. } => f(tex),
 			Inline::Swatch { text, .. } => f(text),
+			Inline::Pill { pill, .. } => f(pill.label()),
 			Inline::Image { alt, .. } => f(alt),
 			Inline::SoftBreak | Inline::Break => f(" "),
 			Inline::Link { content, .. }
@@ -245,12 +249,14 @@ struct Open<'a> {
 enum Entry<'a> {
 	/// A finished node.
 	Node(Inline<'a>),
-	/// A bare autolink (a plain text inside another link).
+	/// A bare autolink or file location (a plain text inside another link).
 	Bare {
 		/// Link text as written.
-		text: Cow<'a, str>,
+		text:     Cow<'a, str>,
 		/// Target.
-		href: Cow<'a, str>,
+		href:     Cow<'a, str>,
+		/// A file location: an in-app link.
+		internal: bool,
 	},
 	/// An emphasis delimiter run.
 	Run(Run),
@@ -431,8 +437,9 @@ impl<'s, 'a> Scanner<'s, 'a> {
 				b'\n' => self.newline(pos),
 				b'\\' => self.backslash(pos),
 				b'`' => self.code_span(pos),
+				b'_' | b'~' if let Some(end) = self.bare_location(pos) => end,
 				b'*' | b'_' | b'~' => self.delim_run(pos),
-				b'[' => self.open_bracket(pos, 1),
+				b'[' => self.pill(pos).unwrap_or_else(|| self.open_bracket(pos, 1)),
 				b'!' if b.get(pos + 1) == Some(&b'[') => self.open_bracket(pos, 2),
 				b']' => self.close_bracket(pos),
 				b'<' => self.angle(pos),
@@ -540,6 +547,31 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		let tex = self.content.cow(span.body);
 		let node = Entry::Node(Inline::Math { tex, display: span.display });
 		Some(self.emit(pos, span.end, node, Hint::Atom(AtomKind::Math)))
+	}
+
+	/// `[NAME]` of a pill tag at `pos` (ASCII case-insensitively), emitted as
+	/// a pill; `None` when there is none or a link takes it: `(` or `[`
+	/// follows it, or a reference definition names it.
+	fn pill(&mut self, pos: usize) -> Option<usize> {
+		let b = self.s.as_bytes();
+		let (pill, end) = Pill::TABLE.into_iter().find_map(|(name, pill)| {
+			let close = pos + 1 + name.len();
+			let tag = b.get(pos + 1..close)?;
+			(tag.eq_ignore_ascii_case(name.as_bytes()) && b.get(close) == Some(&b']'))
+				.then_some((pill, close + 1))
+		})?;
+		if matches!(b.get(end), Some(b'(' | b'['))
+			|| self.refs.get(&self.s[pos + 1..end - 1]).is_some()
+		{
+			return None;
+		}
+		let text = self.content.cow(pos..end);
+		Some(self.emit(
+			pos,
+			end,
+			Entry::Node(Inline::Pill { pill, text }),
+			Hint::Atom(AtomKind::Pill),
+		))
 	}
 
 	/// `$`: a math span, or a literal dollar.
@@ -940,6 +972,11 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		{
 			return end;
 		}
+		if (c.is_ascii_alphanumeric() || matches!(c, b'/' | b'.' | b'@' | b'+' | b'-'))
+			&& let Some(end) = self.bare_location(pos)
+		{
+			return end;
+		}
 		let word_start = pos
 			.checked_sub(1)
 			.is_none_or(|p| !is_email_local(self.s.as_bytes()[p]) || self.s.as_bytes()[p] == b'_');
@@ -950,6 +987,15 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			return end;
 		}
 		pos + 1
+	}
+
+	/// A bare file location (`src/foo.ts:42`, [`location`]) at `pos`, between
+	/// its boundaries: an in-app link to it (text inside another link).
+	fn bare_location(&mut self, pos: usize) -> Option<usize> {
+		let (loc, end) = location::bare(self.s, pos)?;
+		let text = self.content.cow(pos..end);
+		let href = Cow::Owned(loc.href(self.s));
+		Some(self.emit(pos, end, Entry::Bare { text, href, internal: true }, Hint::Syntax))
 	}
 
 	/// A GFM bare URL (`http://`, `https://`, `ftp://`, `www.`), or a bare
@@ -1015,7 +1061,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			text.clone()
 		};
 		let (entry, hint) = if allowed(&href) {
-			(Entry::Bare { text, href }, Hint::Syntax)
+			(Entry::Bare { text, href, internal: false }, Hint::Syntax)
 		} else {
 			(Entry::Node(Inline::Text(text)), Hint::Text)
 		};
@@ -1046,7 +1092,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		}
 		let text = self.content.cow(pos..end);
 		let href = Cow::Owned(format!("mailto:{text}"));
-		Some(self.emit(pos, end, Entry::Bare { text, href }, Hint::Syntax))
+		Some(self.emit(pos, end, Entry::Bare { text, href, internal: false }, Hint::Syntax))
 	}
 
 	/// Removes delimiter `id` from the stack.
@@ -1164,12 +1210,9 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			}
 			match entry {
 				Entry::Node(node) => tree.push(node),
-				Entry::Bare { text, href } if tree.links == 0 => tree.push(Inline::Link {
-					content: vec![Inline::Text(text)],
-					href,
-					title: None,
-					internal: false,
-				}),
+				Entry::Bare { text, href, internal } if tree.links == 0 => {
+					tree.push(Inline::Link { content: vec![Inline::Text(text)], href, title: None, internal });
+				},
 				Entry::Bare { text, .. } => tree.push(Inline::Text(text)),
 				Entry::Run(run) => {
 					for _ in &run.closes {
@@ -1401,7 +1444,7 @@ fn tag_img<'a>(raw: &Cow<'a, str>) -> Option<tag::Img<'a>> {
 
 /// A code span node for `text`.
 fn code(text: Cow<'_, str>) -> Inline<'_> {
-	let path = is_artifact_path(&text);
+	let path = is_artifact_path(&text) || location::location(&text).is_some();
 	let swatch = code_swatch(&text);
 	Inline::Code { text, path, swatch }
 }

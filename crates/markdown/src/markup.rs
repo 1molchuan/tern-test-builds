@@ -1055,7 +1055,11 @@ fn element<'a>(role: Role, tag: Cow<'a, str>, content: Vec<Inline<'a>>) -> Vec<I
 fn plain(nodes: &[Inline<'_>], out: &mut String) {
 	for node in nodes {
 		match node {
-			Inline::Text(t) | Inline::Code { text: t, .. } | Inline::Html(t) => out.push_str(t),
+			// A code element shows the original brackets and case, not a pill.
+			Inline::Text(t)
+			| Inline::Code { text: t, .. }
+			| Inline::Html(t)
+			| Inline::Pill { text: t, .. } => out.push_str(t),
 			Inline::Swatch { text, .. } => out.push_str(text),
 			Inline::Math { tex, .. } => out.push_str(tex),
 			Inline::SoftBreak | Inline::Break => out.push(' '),

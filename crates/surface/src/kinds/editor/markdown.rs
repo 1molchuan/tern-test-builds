@@ -247,7 +247,8 @@ impl Preview {
 				BlockKind::ListItem { marker, task } => {
 					out.item(text, &map, at, span(marker), task.as_ref().map(span));
 				},
-				BlockKind::Quote | BlockKind::Callout => {
+				// A `:::` directive's callout is no quote.
+				BlockKind::Quote | BlockKind::Callout if !text[at.clone()].starts_with(':') => {
 					out.looks.push((at.clone(), Look::QUOTE));
 					bars.extend(quote_bars(text, &map, at));
 				},
@@ -476,8 +477,15 @@ fn collect_blocks(blocks: &[Block<'_>], out: &mut Vec<String>) {
 			Block::Paragraph(inlines) | Block::Heading { content: inlines, .. } => {
 				collect_inlines(inlines, out);
 			},
-			Block::Quote(inner) | Block::Callout { blocks: inner, .. } => {
+			Block::Quote(inner)
+			| Block::Callout { blocks: inner, .. }
+			| Block::Details { blocks: inner, .. } => {
 				collect_blocks(inner, out);
+			},
+			Block::Tabs(panes) | Block::Columns(panes) => {
+				for pane in panes {
+					collect_blocks(&pane.blocks, out);
+				}
 			},
 			Block::List { items, .. } => {
 				for item in items {

@@ -9,6 +9,13 @@
 //! up their leading link reference definitions. The finished block tree is
 //! converted to the AST, running the inline machine on every leaf.
 //!
+//! Directives (`:::name Title` … `:::`) are containers like quotes that
+//! consume no prefix: a closer line ends the innermost open directive its
+//! colons name ([`directive::target`]) with every block opened inside it,
+//! wherever among the open containers the line is matched; a line no open
+//! directive takes is text. Converting groups their `tab` / `column`
+//! children ([`Machine::blocks_of`]).
+//!
 //! Every block remembers where it starts and the last line it holds, so a
 //! mapped parse ([`parse`] with a [`SourceMap`]) records each block's span
 //! and tiles each leaf with runs as it converts: leaf text keeps its lines
@@ -19,8 +26,9 @@ use std::borrow::Cow;
 
 use crate::{
 	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, MAX_DEPTH, Math,
-	Options, Severity,
+	Options, Pane, Severity, Step, StepStatus, StepsPart, Tile, TreeNode,
 	content::{self, Content, Line, Origin, TextRuns, Tiler},
+	directive::{self, Name},
 	inline,
 	link::{self, Refs},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, RunKind, SourceMap},
@@ -448,10 +456,23 @@ impl<'a> Cursor<'a> {
 					false
 				}
 			},
-			Kind::List { .. } | Kind::Document => true,
+			Kind::List { .. } | Kind::Document | Kind::Directive { .. } => true,
 			_ => false,
 		}
 	}
+}
+
+/// The depth among `open` (down to `upto`) of the directive a closer of
+/// `m` colons closes ([`directive::target`]).
+fn closer_target(open: &[usize], nodes: &[Node<'_>], upto: usize, m: usize) -> Option<usize> {
+	let directives = open[..=upto.min(open.len() - 1)]
+		.iter()
+		.enumerate()
+		.filter_map(|(depth, &id)| match nodes[id].kind {
+			Kind::Directive { colons, .. } => Some((depth, colons)),
+			_ => None,
+		});
+	directive::target(directives, m)
 }
 
 /// Kind and content of a block in the tree.
@@ -469,6 +490,16 @@ enum Kind<'a> {
 		marker: u8,
 		/// Tight (computed when closed).
 		tight:  bool,
+	},
+	/// `:::name Title` directive, closed by a colon line
+	/// ([`directive::closer`]).
+	Directive {
+		/// Colons of its opener.
+		colons: usize,
+		/// What it opens.
+		name:   Name,
+		/// Its title (empty when none).
+		title:  &'a str,
 	},
 	/// List item.
 	Item {
@@ -545,7 +576,9 @@ impl Kind<'_> {
 	/// Whether a block of this kind may hold a child of kind `child`.
 	const fn can_contain(&self, child: &Self) -> bool {
 		match self {
-			Self::Document | Self::Quote | Self::Item { .. } => !matches!(child, Self::Item { .. }),
+			Self::Document | Self::Quote | Self::Item { .. } | Self::Directive { .. } => {
+				!matches!(child, Self::Item { .. })
+			},
 			Self::List { .. } => matches!(child, Self::Item { .. }),
 			_ => false,
 		}
@@ -945,6 +978,16 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			let paragraph = matches!(self.kind(container), Kind::Paragraph(_));
 			let para_like = paragraph || matches!(self.kind(container), Kind::Table { .. });
 			let interrupting = para_like || (!all_matched && tip_paragraph);
+			if !indented
+				&& let Some(m) = directive::closer(rest)
+				&& let Some(depth) = closer_target(&self.open, &self.nodes, container, m)
+			{
+				// The closer ends the directive and everything opened inside it.
+				let id = self.open[depth];
+				self.nodes[id].last_line = i;
+				self.close_from(depth);
+				return;
+			}
 			if !indented && rest.starts_with('>') && self.nests(container) {
 				self.cur.advance_bytes(cur.nonspace + 1 - cur.offset);
 				if matches!(self.cur.byte(self.cur.offset), Some(b' ' | b'\t')) {
@@ -964,6 +1007,16 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				let info = rest[len..].trim_matches([' ', '\t']);
 				let fence = Kind::Fence { ch, len, indent: cur.indent, info, lines: Vec::new() };
 				container = self.add(container, fence);
+				consumed = true;
+				break;
+			}
+			if !indented
+				&& self.nests(container)
+				&& let Some(open) = directive::opener(rest)
+			{
+				let kind =
+					Kind::Directive { colons: open.colons, name: open.name, title: open.title };
+				container = self.add(container, kind);
 				consumed = true;
 				break;
 			}
@@ -1042,6 +1095,9 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 
 		self.cur.find_nonspace();
 		let blank = self.cur.blank;
+		// A colon-only line is no lazy continuation, as a fence line is not.
+		let colon_line =
+			self.cur.indent <= 3 && directive::closer(&line.text[self.cur.nonspace..]).is_some();
 		let id = self.open[container];
 		if blank && let Some(&last) = self.nodes[id].children.last() {
 			self.nodes[last].last_line_blank = true;
@@ -1050,6 +1106,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			&& !matches!(
 				self.nodes[id].kind,
 				Kind::Quote
+					| Kind::Directive { .. }
 					| Kind::Heading { .. }
 					| Kind::Rule
 					| Kind::Fence { .. }
@@ -1062,7 +1119,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		for &ancestor in &self.open[..container] {
 			self.nodes[ancestor].last_line_blank = false;
 		}
-		if self.open.len() - 1 > container && tip_paragraph && !blank {
+		if self.open.len() - 1 > container && tip_paragraph && !blank && !colon_line {
 			let text = self.cur.rest_from_nonspace(line.nl);
 			let tip = self.open[self.open.len() - 1];
 			self.nodes[tip].last_line = i;
@@ -1098,7 +1155,11 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			Kind::Paragraph(lines) => lines.push(text),
 			Kind::Table { rows, .. } => rows.push(text.text),
 			Kind::Heading { .. } | Kind::Rule => {},
-			Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item { .. } => {
+			Kind::Document
+			| Kind::Quote
+			| Kind::Directive { .. }
+			| Kind::List { .. }
+			| Kind::Item { .. } => {
 				if !blank {
 					self.here = line_at + self.cur.nonspace;
 					self.add(container, Kind::Paragraph(vec![text]));
@@ -1119,7 +1180,11 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		let has_children = !self.nodes[id].children.is_empty();
 		let cur = &mut self.cur;
 		match &self.nodes[id].kind {
-			kind @ (Kind::Quote | Kind::Item { .. } | Kind::List { .. } | Kind::Document) => {
+			kind @ (Kind::Quote
+			| Kind::Item { .. }
+			| Kind::List { .. }
+			| Kind::Document
+			| Kind::Directive { .. }) => {
 				if cur.continues_container(kind, has_children) {
 					Continues::Yes
 				} else {
@@ -1152,12 +1217,20 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			},
 			Kind::Html { kind, lines } => {
 				cur.find_nonspace();
+				let rest = &cur.line[cur.nonspace..];
 				let ends = if cur.blank {
 					kind.ends_at_blank()
 				} else {
-					lines.last().is_some_and(|last| {
-						kind.ends_before(last.text, &cur.line[cur.nonspace..], cur.indent)
-					})
+					lines
+						.last()
+						.is_some_and(|last| kind.ends_before(last.text, rest, cur.indent))
+						// A closer of a directive around it ends one that
+						// would end at a blank line.
+						|| (kind.ends_at_blank()
+							&& cur.indent <= 3
+							&& directive::closer(rest).is_some_and(|m| {
+								closer_target(&self.open, &self.nodes, depth - 1, m).is_some()
+							}))
 				};
 				if ends { Continues::No } else { Continues::Yes }
 			},
@@ -1357,6 +1430,14 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				return None;
 			}
 		}
+		// A closer of a directive among them ends them.
+		cur.find_nonspace();
+		if cur.indent <= 3
+			&& let Some(m) = directive::closer(&cur.line[cur.nonspace..])
+			&& closer_target(&self.open, &self.nodes, depth, m).is_some()
+		{
+			return None;
+		}
 		Some(cur)
 	}
 
@@ -1421,11 +1502,423 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 	/// The AST of the children of block `id`; `mermaid` numbers the mermaid
 	/// fences of the enclosing (sub)document.
 	fn children(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> Vec<Block<'a>> {
-		self.nodes[id]
-			.children
+		let mut out = Vec::with_capacity(self.nodes[id].children.len());
+		self.blocks_of(&self.nodes[id].children, mermaid, m, &mut out);
+		out
+	}
+
+	/// Appends the AST of sibling blocks `ids` to `out`: a run of `tab`
+	/// (`column`) directives is one group, a `tabs` (`columns`) directive a
+	/// group of its `tab` (`column`) children, or its body when it has none.
+	fn blocks_of(
+		&self,
+		ids: &[usize],
+		mermaid: &mut usize,
+		m: &mut Mapper<'_>,
+		out: &mut Vec<Block<'a>>,
+	) {
+		let mut k = 0;
+		while k < ids.len() {
+			let id = ids[k];
+			let name = match self.nodes[id].kind {
+				Kind::Directive { name, .. } => Some(name),
+				_ => None,
+			};
+			match name {
+				Some(pane @ (Name::Tab | Name::Column | Name::Card)) => {
+					let run = ids[k..]
+						.iter()
+						.take_while(
+							|&&c| matches!(self.nodes[c].kind, Kind::Directive { name, .. } if name == pane),
+						)
+						.count();
+					let panes: Vec<Planned> = ids[k..k + run]
+						.iter()
+						.map(|&tab| Planned { tab, lead: &[], trail: Vec::new() })
+						.collect();
+					let start = self.nodes[id].start;
+					let end = self.line_end(self.nodes[ids[k + run - 1]].last_line);
+					out.push(self.group(pane, start..end, &panes, m));
+					k += run;
+				},
+				Some(group @ (Name::Tabs | Name::Columns | Name::Cards)) => {
+					let pane = match group {
+						Name::Tabs => Name::Tab,
+						Name::Columns => Name::Column,
+						_ => Name::Card,
+					};
+					let node = &self.nodes[id];
+					let panes = self.plan(&node.children, pane);
+					if panes.is_empty() {
+						self.blocks_of(&node.children, mermaid, m, out);
+					} else {
+						let span = node.start..self.line_end(node.last_line);
+						out.push(self.group(pane, span, &panes, m));
+					}
+					k += 1;
+				},
+				_ => {
+					out.extend(self.block(id, mermaid, m));
+					k += 1;
+				},
+			}
+		}
+	}
+
+	/// The panes of a `tabs` (`columns`) directive with `children`: each
+	/// `pane` child with the other children up to the next one; those
+	/// before the first lead it.
+	fn plan<'c>(&self, children: &'c [usize], pane: Name) -> Vec<Planned<'c>> {
+		let is_pane =
+			|c: usize| matches!(self.nodes[c].kind, Kind::Directive { name, .. } if name == pane);
+		let Some(first) = children.iter().position(|&c| is_pane(c)) else {
+			return Vec::new();
+		};
+		let mut panes: Vec<Planned<'c>> = Vec::new();
+		for &c in &children[first..] {
+			match panes.last_mut() {
+				Some(last) if !is_pane(c) => last.trail.push(c),
+				_ => panes.push(Planned { tab: c, lead: &[], trail: Vec::new() }),
+			}
+		}
+		panes[0].lead = &children[..first];
+		panes
+	}
+
+	/// The tab, column or card group (as `pane` says) of `panes` over
+	/// `span`.
+	fn group(
+		&self,
+		pane: Name,
+		span: std::ops::Range<usize>,
+		panes: &[Planned<'_>],
+		m: &mut Mapper<'_>,
+	) -> Block<'a> {
+		let kind = match pane {
+			Name::Tab => BlockKind::Tabs,
+			Name::Column => BlockKind::Columns,
+			_ => BlockKind::Cards,
+		};
+		let open = m.open(kind, span.start);
+		let panes = panes
 			.iter()
-			.filter_map(|&child| self.block(child, mermaid, m))
-			.collect()
+			.map(|planned| {
+				let node = &self.nodes[planned.tab];
+				let start = planned
+					.lead
+					.first()
+					.map_or(node.start, |&lead| self.nodes[lead].start.min(node.start));
+				let pane = m.open(BlockKind::Pane, start);
+				let title = match node.kind {
+					Kind::Directive { title, .. } => self.title(title, m),
+					_ => Vec::new(),
+				};
+				let mut mermaid = 0;
+				let mut blocks = Vec::new();
+				self.blocks_of(planned.lead, &mut mermaid, m, &mut blocks);
+				self.blocks_of(&node.children, &mut mermaid, m, &mut blocks);
+				self.blocks_of(&planned.trail, &mut mermaid, m, &mut blocks);
+				m.close(pane, self.line_end(node.last_line));
+				Pane { title, blocks }
+			})
+			.collect();
+		m.close(open, span.end);
+		match pane {
+			Name::Tab => Block::Tabs(panes),
+			Name::Column => Block::Columns(panes),
+			_ => Block::Cards(panes),
+		}
+	}
+
+	/// A directive's or callout's `title` as inline content, mapped as a
+	/// [`BlockKind::Title`] leaf; empty when none.
+	fn title(&self, title: &'a str, m: &mut Mapper<'_>) -> Vec<Inline<'a>> {
+		if title.is_empty() {
+			return Vec::new();
+		}
+		let lines = [Line { pad: "", text: title, nl: "" }];
+		let (content, runs) = self.inlines(&content::join(self.src, &lines), m);
+		if let Some(runs) = runs {
+			let at = self.at(title);
+			m.leaf(BlockKind::Title, at..at + title.len(), |t| {
+				Origin::of_lines(self.src, &lines).emit(&runs, t);
+			});
+		}
+		content
+	}
+
+	/// A `steps`, `stats` or `tree` directive: its lists (`stats`, `tree`:
+	/// its first) drawn as the steps, tiles or nodes, its other blocks as
+	/// written.
+	fn special(&self, node: &Node<'a>, name: Name, m: &mut Mapper<'_>) -> Block<'a> {
+		let kind = match name {
+			Name::Steps => BlockKind::Steps,
+			Name::Stats => BlockKind::Stats,
+			_ => BlockKind::Tree,
+		};
+		let open = m.open(kind, node.start);
+		let children = &node.children;
+		let at = children
+			.iter()
+			.position(|&c| matches!(self.nodes[c].kind, Kind::List { .. }));
+		let (head, list, tail) = match at {
+			Some(i) => (&children[..i], Some(children[i]), &children[i + 1..]),
+			None => (&children[..], None, &[][..]),
+		};
+		let mut mermaid = 0;
+		if name == Name::Steps {
+			// Every list in it is steps.
+			let mut parts = Vec::new();
+			let mut k = 0;
+			while k < children.len() {
+				let run = children[k..]
+					.iter()
+					.take_while(|&&c| !matches!(self.nodes[c].kind, Kind::List { .. }))
+					.count();
+				let mut blocks = Vec::new();
+				self.blocks_of(&children[k..k + run], &mut mermaid, m, &mut blocks);
+				parts.extend(blocks.into_iter().map(StepsPart::Block));
+				k += run;
+				if let Some(&list) = children.get(k) {
+					parts.push(StepsPart::Steps(self.list_items(list, m, |id, m| {
+						let (status, blocks) = self.marked_item(id, &mut mermaid, m, step_marker);
+						Step { status: status.unwrap_or(StepStatus::Pending), blocks }
+					})));
+					k += 1;
+				}
+			}
+			m.close(open, self.line_end(node.last_line));
+			return Block::Steps(parts);
+		}
+		let mut before = Vec::new();
+		self.blocks_of(head, &mut mermaid, m, &mut before);
+		let block = match name {
+			Name::Stats => {
+				let tiles = list.map_or_default(|list| {
+					self.list_items(list, m, |id, m| self.tile(id, &mut mermaid, m))
+				});
+				Block::Stats { before, tiles, after: Vec::new() }
+			},
+			_ => {
+				let nodes = list.map_or_default(|list| {
+					self.list_items(list, m, |id, m| self.tree_node(id, &mut mermaid, m))
+				});
+				Block::Tree { before, nodes, after: Vec::new() }
+			},
+		};
+		let mut rest = Vec::new();
+		self.blocks_of(tail, &mut mermaid, m, &mut rest);
+		m.close(open, self.line_end(node.last_line));
+		match block {
+			Block::Stats { before, tiles, .. } => Block::Stats { before, tiles, after: rest },
+			Block::Tree { before, nodes, .. } => Block::Tree { before, nodes, after: rest },
+			other => other,
+		}
+	}
+
+	/// The items of list `id` made by `item`, mapped in the list's
+	/// container.
+	fn list_items<T>(
+		&self,
+		id: usize,
+		m: &mut Mapper<'_>,
+		mut item: impl FnMut(usize, &mut Mapper<'_>) -> T,
+	) -> Vec<T> {
+		let node = &self.nodes[id];
+		let Kind::List { start, tight, .. } = node.kind else {
+			return Vec::new();
+		};
+		let open = m.open(BlockKind::List { ordered: start.is_some(), tight }, node.start);
+		let items = node.children.iter().map(|&c| item(c, m)).collect();
+		m.close(open, node.start);
+		items
+	}
+
+	/// Opens list item `id` in the map (its marker, and the `marker` range
+	/// of a task box or status marker).
+	fn open_item(&self, id: usize, marker: Option<std::ops::Range<usize>>, m: &mut Mapper<'_>) -> (Opened, usize) {
+		let node = &self.nodes[id];
+		let width = match node.kind {
+			Kind::Item { width, .. } => width,
+			_ => 0,
+		};
+		let bullet = node.start..node.start + width;
+		let own_end = marker.as_ref().map_or(bullet.end, |t| t.end);
+		let kind = BlockKind::ListItem {
+			marker: content::to_u32(&bullet),
+			task:   marker.as_ref().map(content::to_u32),
+		};
+		(m.open(kind, node.start), own_end)
+	}
+
+	/// List item `id`'s blocks and the state of a marker (`marker` reads it
+	/// and its length) starting its first paragraph, then a space, a tab or
+	/// the line's end, which are dropped.
+	fn marked_item<S>(
+		&self,
+		id: usize,
+		mermaid: &mut usize,
+		m: &mut Mapper<'_>,
+		marker: fn(&str) -> Option<(S, usize)>,
+	) -> (Option<S>, Vec<Block<'a>>) {
+		let children = &self.nodes[id].children;
+		let marked = children
+			.first()
+			.and_then(|&first| match &self.nodes[first].kind {
+				Kind::Paragraph(lines) => {
+					let text = lines.first()?.text;
+					let (state, len) = marker(text)?;
+					let after = &text[len..];
+					if !(after.is_empty() || after.starts_with([' ', '\t'])) {
+						return None;
+					}
+					let mut rest = lines.clone();
+					rest[0].text = after.trim_start_matches([' ', '\t']);
+					if rest.len() > 1 && rest[0].text.is_empty() {
+						rest.remove(0);
+					}
+					let at = self.at(text);
+					Some((state, rest, at..at + len))
+				},
+				_ => None,
+			});
+		let (open, own_end) = self.open_item(id, marked.as_ref().map(|(_, _, r)| r.clone()), m);
+		let item = match marked {
+			None => (None, self.children(id, mermaid, m)),
+			Some((state, rest, _)) => {
+				let mut blocks: Vec<Block<'a>> = if rest.iter().all(|l| l.text.is_empty()) {
+					Vec::new()
+				} else {
+					self.paragraph(&rest, m).into_iter().collect()
+				};
+				self.blocks_of(&children[1..], mermaid, m, &mut blocks);
+				(Some(state), blocks)
+			},
+		};
+		m.close(open, own_end);
+		item
+	}
+
+	/// A `stats` tile of list item `id`: its first paragraph split into
+	/// before, value and label pieces (title leaves), its other blocks.
+	fn tile(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> Tile<'a> {
+		let (open, own_end) = self.open_item(id, None, m);
+		let children = &self.nodes[id].children;
+		let mut tile = Tile { from: None, value: None, label: None, delta: None, blocks: Vec::new() };
+		let mut rest = &children[..];
+		if let Some(&first) = children.first()
+			&& let Kind::Paragraph(lines) = &self.nodes[first].kind
+			&& !lines.is_empty()
+		{
+			rest = &children[1..];
+			let lines = self.content_lines(lines);
+			let (value, label) = split_at_sep(&lines, &[" · "], true).unwrap_or((lines, Vec::new()));
+			let (from, value) = match split_at_sep(&value, &[" → ", " -> "], false) {
+				Some((from, after)) => (from, after),
+				None => (Vec::new(), value),
+			};
+			tile.from = self.piece(&from, m);
+			tile.value = self.piece(&value, m);
+			tile.label = self.piece(&label, m);
+			if let (Some(from), Some(value)) = (&tile.from, &tile.value) {
+				tile.delta = delta(&inline::plain(from), &inline::plain(value));
+			}
+		}
+		self.blocks_of(rest, mermaid, m, &mut tile.blocks);
+		m.close(open, own_end);
+		tile
+	}
+
+	/// Inline content of `lines` (trimmed), mapped as a title leaf; `None`
+	/// when they hold no text.
+	fn piece(&self, lines: &[Line<'a>], m: &mut Mapper<'_>) -> Option<Vec<Inline<'a>>> {
+		let mut lines: Vec<Line<'a>> = lines
+			.iter()
+			.copied()
+			.skip_while(|l| l.text.trim_matches([' ', '\t']).is_empty())
+			.collect();
+		while lines
+			.pop_if(|l| l.text.trim_matches([' ', '\t']).is_empty())
+			.is_some()
+		{}
+		let first = lines.first_mut()?;
+		first.text = first.text.trim_start_matches([' ', '\t']);
+		first.pad = "";
+		let last = lines.last_mut()?;
+		last.text = last.text.trim_end_matches([' ', '\t']);
+		last.nl = "";
+		let (content, runs) = self.inlines(&content::join(self.src, &lines), m);
+		if let Some(runs) = runs {
+			let span = self.line_start(&lines[0])..self.leaf_line_end(&lines[lines.len() - 1]);
+			m.leaf(BlockKind::Title, span, |t| Origin::of_lines(self.src, &lines).emit(&runs, t));
+		}
+		Some(content)
+	}
+
+	/// A `tree` node of list item `id`: its first paragraph the label, its
+	/// first nested list the children.
+	fn tree_node(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> TreeNode<'a> {
+		let (open, own_end) = self.open_item(id, None, m);
+		let children = &self.nodes[id].children;
+		let mut label = None;
+		let mut blocks = Vec::new();
+		let mut rest = &children[..];
+		if let Some(&first) = children.first()
+			&& let Kind::Paragraph(lines) = &self.nodes[first].kind
+		{
+			rest = &children[1..];
+			match self.paragraph(lines, m) {
+				Some(Block::Paragraph(content)) => label = Some(content),
+				Some(other) => blocks.push(other),
+				None => {},
+			}
+		}
+		let at = rest
+			.iter()
+			.position(|&c| matches!(self.nodes[c].kind, Kind::List { .. }));
+		let (head, list, tail) = match at {
+			Some(i) => (&rest[..i], Some(rest[i]), &rest[i + 1..]),
+			None => (rest, None, &[][..]),
+		};
+		self.blocks_of(head, mermaid, m, &mut blocks);
+		let kids: Vec<TreeNode<'a>> = list.map_or_default(|list| {
+			self.list_items(list, m, |id, m| self.tree_node(id, mermaid, m))
+		});
+		let mut after = Vec::new();
+		self.blocks_of(tail, mermaid, m, &mut after);
+		m.close(open, own_end);
+		let dir = !kids.is_empty()
+			|| label
+				.as_ref()
+				.is_some_and(|l| inline::plain(l).trim_end().ends_with('/'));
+		TreeNode { label, dir, blocks, children: kids, after }
+	}
+
+	/// A callout or fold directive.
+	fn directive(
+		&self,
+		node: &Node<'a>,
+		name: Name,
+		title: &'a str,
+		m: &mut Mapper<'_>,
+	) -> Block<'a> {
+		if matches!(name, Name::Steps | Name::Stats | Name::Tree) {
+			return self.special(node, name, m);
+		}
+		let kind = match name {
+			Name::Callout(_) => BlockKind::Callout,
+			_ => BlockKind::Details,
+		};
+		let open = m.open(kind, node.start);
+		let title = self.title(title, m);
+		let mut mermaid = 0;
+		let mut blocks = Vec::with_capacity(node.children.len());
+		self.blocks_of(&node.children, &mut mermaid, m, &mut blocks);
+		m.close(open, self.line_end(node.last_line));
+		match name {
+			Name::Callout(kind) => Block::Callout { kind, title, blocks },
+			_ => Block::Details { summary: title, blocks },
+		}
 	}
 
 	/// The AST of block `id`: `None` for a paragraph that held only
@@ -1436,6 +1929,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		Some(match &node.kind {
 			Kind::Document | Kind::Item { .. } => return None,
 			Kind::Quote => self.quote(id, m),
+			&Kind::Directive { name, title, .. } => self.directive(node, name, title, m),
 			Kind::List { start, tight, .. } => {
 				let kind = BlockKind::List { ordered: start.is_some(), tight: *tight };
 				let open = m.open(kind, node.start);
@@ -1485,6 +1979,9 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 					let closed = self.eof_fence != Some(id);
 					if lang.eq_ignore_ascii_case("svg") {
 						Block::Svg { source: text, closed }
+					} else if lang.eq_ignore_ascii_case("diff") || lang.eq_ignore_ascii_case("patch") {
+						let path = info.split([' ', '\t']).filter(|w| !w.is_empty()).nth(1);
+						Block::Diff { path, text, closed }
 					} else {
 						Block::Code { lang, text, closed }
 					}
@@ -1633,12 +2130,11 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			.first()
 			.and_then(|&first| match &self.nodes[first].kind {
 				Kind::Paragraph(lines) => {
-					let name = lines
-						.first()?
-						.text
-						.trim_end_matches([' ', '\t'])
-						.strip_circumfix("[!", ']')?;
-					CalloutKind::from_name(name).map(|kind| (kind, &lines[1..]))
+					let after = lines.first()?.text.strip_prefix("[!")?;
+					let close = after.find(']')?;
+					let kind = CalloutKind::from_name(&after[..close])?;
+					let title = after[close + 1..].trim_matches([' ', '\t']);
+					Some((kind, title, &lines[1..]))
 				},
 				_ => None,
 			});
@@ -1650,14 +2146,11 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		let open = m.open(map_kind, node.start);
 		let block = match marker {
 			None => Block::Quote(self.children(id, &mut mermaid, m)),
-			Some((kind, rest)) => {
+			Some((kind, title, rest)) => {
+				let title = self.title(title, m);
 				let mut blocks: Vec<Block<'a>> = self.paragraph(rest, m).into_iter().collect();
-				blocks.extend(
-					children[1..]
-						.iter()
-						.filter_map(|&child| self.block(child, &mut mermaid, m)),
-				);
-				Block::Callout { kind, blocks }
+				self.blocks_of(&children[1..], &mut mermaid, m, &mut blocks);
+				Block::Callout { kind, title, blocks }
 			},
 		};
 		m.close(open, self.line_end(node.last_line));
@@ -1667,61 +2160,8 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 	/// A list item; a leading `[ ]` / `[x]` / `[X]` then whitespace makes it
 	/// a task.
 	fn item(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> ListItem<'a> {
-		let node = &self.nodes[id];
-		let width = match node.kind {
-			Kind::Item { width, .. } => width,
-			_ => 0,
-		};
-		let children = &node.children;
-		let task = children
-			.first()
-			.and_then(|&first| match &self.nodes[first].kind {
-				Kind::Paragraph(lines) => {
-					let text = lines.first()?.text;
-					let (checkbox, after) = text.split_at_checked(3)?;
-					let done = match checkbox {
-						"[ ]" => false,
-						"[x]" | "[X]" => true,
-						_ => return None,
-					};
-					if !(after.is_empty() || after.starts_with([' ', '\t'])) {
-						return None;
-					}
-					let mut rest = lines.clone();
-					rest[0].text = after.trim_start_matches([' ', '\t']);
-					if rest.len() > 1 && rest[0].text.is_empty() {
-						rest.remove(0);
-					}
-					Some((done, rest, self.at(text)))
-				},
-				_ => None,
-			});
-		let marker = node.start..node.start + width;
-		let task_range = task.as_ref().map(|&(_, _, at)| at..at + 3);
-		let own_end = task_range.as_ref().map_or(marker.end, |t| t.end);
-		let kind = BlockKind::ListItem {
-			marker: content::to_u32(&marker),
-			task:   task_range.as_ref().map(content::to_u32),
-		};
-		let open = m.open(kind, node.start);
-		let item = match task {
-			None => ListItem { task: None, blocks: self.children(id, mermaid, m) },
-			Some((done, rest, _)) => {
-				let mut blocks: Vec<Block<'a>> = if rest.iter().all(|l| l.text.is_empty()) {
-					Vec::new()
-				} else {
-					self.paragraph(&rest, m).into_iter().collect()
-				};
-				blocks.extend(
-					children[1..]
-						.iter()
-						.filter_map(|&child| self.block(child, mermaid, m)),
-				);
-				ListItem { task: Some(done), blocks }
-			},
-		};
-		m.close(open, own_end);
-		item
+		let (task, blocks) = self.marked_item(id, mermaid, m, task_marker);
+		ListItem { task, blocks }
 	}
 
 	/// A GFM table; rows are padded or truncated to the header's width.
@@ -1786,6 +2226,127 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		}
 		Block::Table { align: align.to_vec(), head: head_cells, rows: body }
 	}
+}
+
+/// A GFM task box (`[ ]`, `[x]`, `[X]`): done, and its length.
+fn task_marker(text: &str) -> Option<(bool, usize)> {
+	match text.get(..3)? {
+		"[ ]" => Some((false, 3)),
+		"[x]" | "[X]" => Some((true, 3)),
+		_ => None,
+	}
+}
+
+/// A step's status marker: `✓` `✔` `[x]` `[X]` (done), `✗` `✘` `[!]`
+/// (failed), `○` `[ ]` (pending); with its length.
+fn step_marker(text: &str) -> Option<(StepStatus, usize)> {
+	if let Some((done, len)) = task_marker(text) {
+		let status = if done {
+			StepStatus::Done
+		} else {
+			StepStatus::Pending
+		};
+		return Some((status, len));
+	}
+	if text.starts_with("[!]") {
+		return Some((StepStatus::Failed, 3));
+	}
+	let c = text.chars().next()?;
+	let status = match c {
+		'✓' | '✔' => StepStatus::Done,
+		'✗' | '✘' => StepStatus::Failed,
+		'○' => StepStatus::Pending,
+		_ => return None,
+	};
+	Some((status, c.len_utf8()))
+}
+
+/// `lines` split at separator `seps` (any of them; the `last` occurrence or
+/// the first) within one line: the lines before it and after it.
+fn split_at_sep<'a>(
+	lines: &[Line<'a>],
+	seps: &[&str],
+	last: bool,
+) -> Option<(Vec<Line<'a>>, Vec<Line<'a>>)> {
+	let found = |line: &Line<'a>| {
+		seps
+			.iter()
+			.filter_map(|sep| {
+				let at = if last {
+					line.text.rfind(sep)
+				} else {
+					line.text.find(sep)
+				}?;
+				Some((at, sep.len()))
+			})
+			.reduce(|a, b| if (a.0 < b.0) == last { b } else { a })
+	};
+	let (k, (at, len)) = if last {
+		lines
+			.iter()
+			.enumerate()
+			.rev()
+			.find_map(|(k, line)| found(line).map(|f| (k, f)))?
+	} else {
+		lines
+			.iter()
+			.enumerate()
+			.find_map(|(k, line)| found(line).map(|f| (k, f)))?
+	};
+	let mut before = lines[..=k].to_vec();
+	let mut after = lines[k..].to_vec();
+	let line = lines[k];
+	before[k] = Line { pad: line.pad, text: &line.text[..at], nl: "" };
+	after[0] = Line { pad: "", text: &line.text[at + len..], nl: line.nl };
+	Some((before, after))
+}
+
+/// A number at the start of `s` (`[-+]?\d+(\.\d+)?`) and the text after it.
+fn leading_number(s: &str) -> Option<(f64, &str)> {
+	let b = s.as_bytes();
+	let mut i = usize::from(matches!(b.first(), Some(b'-' | b'+')));
+	let digits = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+	if digits == 0 {
+		return None;
+	}
+	i += digits;
+	// Grouping commas (`1,000`) make no number.
+	if b.get(i) == Some(&b',') && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+		return None;
+	}
+	if b.get(i) == Some(&b'.') {
+		let frac = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+		if frac > 0 {
+			i += 1 + frac;
+		}
+	}
+	Some((s[..i].parse().ok()?, &s[i..]))
+}
+
+/// A tile's change from `before` to `after` in percent (rounded as
+/// JavaScript's `Math.round` does): when both start with a number followed
+/// by the same unit and `before` is not 0; `None` when it rounds to 0.
+fn delta(before: &str, after: &str) -> Option<i64> {
+	let (from, unit) = leading_number(before.trim())?;
+	let (to, to_unit) = leading_number(after.trim())?;
+	if unit.trim() != to_unit.trim() || from == 0.0 {
+		return None;
+	}
+	#[expect(clippy::cast_possible_truncation, reason = "a percentage, finite")]
+	let pct = ((to - from) / from * 100.0 + 0.5).floor() as i64;
+	(pct != 0).then_some(pct)
+}
+
+/// One pane of a tab or column group as converted: its directive, the
+/// blocks before it that lead it (a group's blocks before its first pane)
+/// and those after it up to the next.
+struct Planned<'c> {
+	/// The `tab` / `column` directive.
+	tab:   usize,
+	/// Blocks before it.
+	lead:  &'c [usize],
+	/// Blocks after it.
+	trail: Vec<usize>,
 }
 
 /// `lines` with the last one's trailing spaces and tabs dropped.

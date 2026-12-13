@@ -814,6 +814,43 @@
 	box-shadow: none;
 	font: inherit;
 	color: var(--omp-mdCode, var(--t1));
+		/* the rule in the kind's tone, as markdown.css tones the callout box */
+		:scope .sf-md .md .callout.tip {
+			box-shadow: inset 1px 0 0 rgb(from var(--ok) r g b/70%);
+		}
+		:scope .sf-md .md .callout.important {
+			box-shadow: inset 1px 0 0 rgb(from var(--tk-keyword) r g b/70%);
+		}
+		:scope .sf-md .md .callout.warning {
+		:scope .sf-md .md .callout.caution {
+			box-shadow: inset 1px 0 0 var(--bad);
+		}
+		:scope .sf-md .md .callout.insight {
+			box-shadow: inset 1px 0 0 rgb(from var(--tk-type) r g b/70%);
+		}
+		/* tabs and folds on the transcript's rhythm */
+		:scope .sf-md .md :is(.md-tabs, .md-details, .md-columns) {
+			margin: calc(0.25 * var(--sf-lh)) 0 calc(0.5 * var(--sf-lh));
+		}
+		:scope .sf-md .md .md-tab {
+			padding: 0 var(--sf-cw);
+			line-height: var(--sf-lh);
+		}
+		:scope .sf-md .md :is(.md-steps, .md-stats, .md-tree-block, .md-cards, .md-diff) {
+			margin: calc(0.25 * var(--sf-lh)) 0 calc(0.5 * var(--sf-lh));
+		}
+		/* steps, tiles, trees and diffs in the terminal's face and rhythm */
+		:scope .sf-md .md .md-step {
+			padding-bottom: calc(0.25 * var(--sf-lh));
+		}
+		:scope .sf-md .md .md-diff {
+			font: inherit;
+			border-radius: 0;
+			box-shadow: inset 1px 0 0 var(--l3);
+		}
+		:scope .sf-md .md .md-stat-to {
+			font-size: 1.3em;
+		}
 }
 .sf-chat-console .sf-md .md :is(h1, h2, h3, h4) code {
 	color: inherit;

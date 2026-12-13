@@ -2330,7 +2330,14 @@ mod tests {
 			for block in blocks {
 				match block {
 					Block::Heading { content, .. } => out.push(anchor::heading_slug(content)),
-					Block::Quote(inner) | Block::Callout { blocks: inner, .. } => walk(inner, out),
+					Block::Quote(inner)
+					| Block::Callout { blocks: inner, .. }
+					| Block::Details { blocks: inner, .. } => walk(inner, out),
+					Block::Tabs(panes) | Block::Columns(panes) => {
+						for pane in panes {
+							walk(&pane.blocks, out);
+						}
+					},
 					Block::List { items, .. } => {
 						for item in items {
 							walk(&item.blocks, out);

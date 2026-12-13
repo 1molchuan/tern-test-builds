@@ -58,6 +58,7 @@ fn push_text(out: &mut String, nodes: &[Inline<'_>]) {
 			Inline::Text(text) | Inline::Code { text, .. } => out.push_str(text),
 			Inline::Math { tex, .. } => out.push_str(tex),
 			Inline::Swatch { text, .. } => out.push_str(text),
+			Inline::Pill { pill, .. } => out.push_str(pill.label()),
 			Inline::SoftBreak | Inline::Break => out.push(' '),
 			Inline::Link { content, .. }
 			| Inline::Strong(content)
@@ -106,7 +107,7 @@ pub fn fragment(fragment: &str) -> String {
 
 /// The headings of Markdown `src` with their anchors ([`Slugger`]) and the
 /// byte offsets where they start, in document order (headings in lists,
-/// quotes and callouts too).
+/// quotes and every other container too).
 pub fn headings(src: &str) -> Vec<(String, usize)> {
 	let (doc, map) = parse_mapped(src, &Options::default(), &crate::Definitions::default());
 	let mut slugs = Vec::new();
@@ -130,13 +131,7 @@ fn collect(blocks: &[Block<'_>], out: &mut Vec<String>) {
 	for block in blocks {
 		match block {
 			Block::Heading { content, .. } => out.push(heading_slug(content)),
-			Block::List { items, .. } => {
-				for item in items {
-					collect(&item.blocks, out);
-				}
-			},
-			Block::Quote(blocks) | Block::Callout { blocks, .. } => collect(blocks, out),
-			_ => {},
+			other => other.for_each_nested(&mut |nested| collect(nested, out)),
 		}
 	}
 }

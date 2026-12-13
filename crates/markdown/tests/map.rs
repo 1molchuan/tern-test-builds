@@ -9,7 +9,7 @@ use std::{fs, path::PathBuf};
 use serde_json::Value;
 use stencil_markdown::{
 	Block, BlockKind, Cell, Definitions, Document, Inline, ListItem, Marks, Options, Pos, RunKind,
-	SourceMap, chunk_iter, chunks, definitions, parse, parse_mapped, parse_with,
+	SourceMap, StepsPart, TreeNode, chunk_iter, chunks, definitions, parse, parse_mapped, parse_with,
 };
 
 /// Constructs worth mapping that the fixtures do not all cover.
@@ -28,6 +28,16 @@ const CORPUS: &[&str] = &[
 	"$$\nx = 1\n$$\n\n\\begin{align}\na &= b\n\\end{align}\n\n<div>\nraw\n</div>\n\n---\n",
 	"Setext\n===\n\nTwo\nlines\n---\n\n* [ ] task\n* [x] done\n  - nested\n\n1. one\n\n2. two\n",
 	"> [!NOTE]\n> Callout *body*\n\n```mermaid\ngraph TD\nA-->B\n```\n\n    indented\n\n    more\n",
+	":::warning Breaking *change*\nFirst.\n\n```sh\n:::\n```\n\nSecond.\n:::\n\nafter\n",
+	"::::tabs\n:::tab One\n# a\n\nbody\n:::\n:::tab Two\n\n- x\n\n  \
+	 y\n::::\n\n:::column\nl\n:::\n\n:::column Right\nr\n:::\n",
+	"> [!tip] Obsidian *title*\n> body\n\n:::details\nfolded\n\n:::insight\nnested\n:::\n\nPill \
+	 [INFERENCE] here.\n",
+	"- item\n  :::note\n  in a list\n\n  still\n  :::\n- next\n\n:::fold Unclosed\ntext\n\nmore\n",
+	":::steps\nDone so far:\n\n1. ✓ Reproduced with `bun test`\n2. [!] Suite: *two* failures\n3. [ ] Benchmark\n   not run\n\nThat's all.\n:::\n",
+	":::stats\n- 40 ms → 2 ms · p50 *latency*\n- 1.2 GB -> 300 MB · peak · memory\n- 682 · tests\n- just a value\n\n  more\n:::\n",
+	":::tree\n- src/\n  - main.rs: *entry*\n  - parse/\n    - block.rs\n- Cargo.toml\n\n  notes\n:::\n\n:::card A\none\n:::\n\n:::card\ntwo\n:::\n",
+	"See src/foo.ts:42, `./a/b.rs:3:7` and [x.rs:1](y). Not Makefile:3.\n\n```diff src/a.rs\n@@ -1 +1 @@\n-a\n+b\n```\n",
 	"Text with trailing   \nspaces and `` ` `` ticks, `  padded  `, [a *b* c](</x y>)\n",
 	"<!--\n\ncomment with blank lines\n\n-->\n\nafter\n",
 	"para\n\n```\norphan fence\n\n# Heading\n\n| a | b |\n|---|---|\n",
@@ -104,6 +114,7 @@ fn drawn(doc: &Document<'_>) -> Vec<(&'static str, Option<String>)> {
 				| Inline::Html(_)
 				| Inline::Image { .. }
 				| Inline::Swatch { .. }
+				| Inline::Pill { .. }
 				| Inline::Math { .. } => {},
 			}
 		}
@@ -129,9 +140,87 @@ fn drawn(doc: &Document<'_>) -> Vec<(&'static str, Option<String>)> {
 						blocks(out, body);
 					}
 				},
-				Block::Callout { blocks: body, .. } => {
-					out.push(("callout", None));
+				Block::Callout { title, blocks: body, .. }
+				| Block::Details { summary: title, blocks: body } => {
+					let kind = if matches!(b, Block::Callout { .. }) {
+						"callout"
+					} else {
+						"details"
+					};
+					out.push((kind, None));
+					if !title.is_empty() {
+						leaf(out, "title", title);
+					}
 					blocks(out, body);
+				},
+				Block::Steps(parts) => {
+					out.push(("steps", None));
+					for part in parts {
+						match part {
+							StepsPart::Block(b) => blocks(out, std::slice::from_ref(b)),
+							StepsPart::Steps(steps) => {
+								out.push(("list", None));
+								for step in steps {
+									out.push(("item", None));
+									blocks(out, &step.blocks);
+								}
+							},
+						}
+					}
+				},
+				Block::Stats { before, tiles, after } => {
+					out.push(("stats", None));
+					blocks(out, before);
+					if !tiles.is_empty() {
+						out.push(("list", None));
+						for tile in tiles {
+							out.push(("item", None));
+							for piece in [&tile.from, &tile.value, &tile.label].into_iter().flatten() {
+								leaf(out, "title", piece);
+							}
+							blocks(out, &tile.blocks);
+						}
+					}
+					blocks(out, after);
+				},
+				Block::Tree { before, nodes, after } => {
+					fn tree(out: &mut Vec<(&'static str, Option<String>)>, nodes: &[TreeNode<'_>]) {
+						if nodes.is_empty() {
+							return;
+						}
+						out.push(("list", None));
+						for node in nodes {
+							out.push(("item", None));
+							if let Some(label) = &node.label {
+								leaf(out, "paragraph", label);
+							}
+							blocks(out, &node.blocks);
+							tree(out, &node.children);
+							blocks(out, &node.after);
+						}
+					}
+					out.push(("tree", None));
+					blocks(out, before);
+					tree(out, nodes);
+					blocks(out, after);
+				},
+				Block::Diff { text, .. } => out.push(("code", Some(text.to_string()))),
+				Block::Tabs(panes) | Block::Columns(panes) | Block::Cards(panes) => {
+					out.push((
+						match b {
+							Block::Tabs(_) => "tabs",
+							Block::Columns(_) => "columns",
+							_ => "cards",
+						},
+						None,
+					));
+					for pane in panes {
+						out.push(("pane", None));
+						if !pane.title.is_empty() {
+							leaf(out, "title", &pane.title);
+						}
+						blocks(out, &pane.blocks);
+					}
 				},
 				Block::Quote(body) => {
 					out.push(("quote", None));
@@ -175,6 +264,15 @@ const fn kind_name(kind: &BlockKind) -> &'static str {
 		BlockKind::ListItem { .. } => "item",
 		BlockKind::Quote => "quote",
 		BlockKind::Callout => "callout",
+		BlockKind::Details => "details",
+		BlockKind::Tabs => "tabs",
+		BlockKind::Columns => "columns",
+		BlockKind::Cards => "cards",
+		BlockKind::Steps => "steps",
+		BlockKind::Stats => "stats",
+		BlockKind::Tree => "tree",
+		BlockKind::Pane => "pane",
+		BlockKind::Title => "title",
 		BlockKind::Code { .. } => "code",
 		BlockKind::Table { .. } => "table",
 		BlockKind::Math => "math",
@@ -443,7 +541,14 @@ fn chunked_parses_with_definitions_equal_a_whole_parse() {
 				match b {
 					Block::Mermaid { index, .. } => *index = 0,
 					Block::List { items, .. } => items.iter_mut().for_each(|i| walk(&mut i.blocks)),
-					Block::Callout { blocks, .. } | Block::Quote(blocks) => walk(blocks),
+					Block::Callout { blocks, .. }
+					| Block::Details { blocks, .. }
+					| Block::Quote(blocks) => walk(blocks),
+					Block::Tabs(panes) | Block::Columns(panes) => {
+						for p in panes.iter_mut() {
+							walk(&mut p.blocks);
+						}
+					},
 					_ => {},
 				}
 			}
@@ -515,6 +620,19 @@ fn chunks_split_at_blank_lines_outside_multiline_blocks() {
 		]
 	);
 	assert_eq!(pieces("<!--\n\nc\n\n-->\n\nafter\n"), ["<!--\n\nc\n\n-->\n\n", "after\n"]);
+	// A directive holding blank lines is one chunk, a fenced colon line in it no
+	// closer; an unclosed one runs to the end.
+	assert_eq!(pieces(":::note\na\n\n```\n:::\n```\n\nb\n:::\n\nafter\n"), [
+		":::note\na\n\n```\n:::\n```\n\nb\n:::\n\n",
+		"after\n"
+	]);
+	assert_eq!(pieces("::::tabs\n:::tab A\n\nx\n::::\n\nafter\n"), [
+		"::::tabs\n:::tab A\n\nx\n::::\n\n",
+		"after\n"
+	]);
+	assert_eq!(pieces(":::tip\na\n\nb\n"), [":::tip\na\n\nb\n"]);
+	// An unknown name opens nothing.
+	assert_eq!(pieces(":::spoiler\n\nb\n"), [":::spoiler\n\n", "b\n"]);
 	// A definition no longer keeps the document in one chunk.
 	assert_eq!(pieces("see [x]\n\n[x]: https://example.com\n"), [
 		"see [x]\n\n",

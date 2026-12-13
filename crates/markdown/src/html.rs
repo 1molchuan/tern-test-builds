@@ -9,15 +9,13 @@
 
 use std::fmt::Write as _;
 
-use crate::{Align, Block, Cell, Inline, LengthUnit, Options, parse};
+use crate::{Align, Block, Cell, Inline, LengthUnit, Options, StepStatus, StepsPart, TreeNode, parse};
 
 /// The HTML rendering of Markdown `src`.
 pub fn render(src: &str) -> String {
 	let doc = parse(src, &Options::default());
 	let mut out = String::with_capacity(src.len() * 2);
-	for b in &doc.blocks {
-		block(&mut out, b);
-	}
+	blocks(&mut out, &doc.blocks);
 	out
 }
 
@@ -38,6 +36,13 @@ fn esc(out: &mut String, text: &str) {
 			'"' => out.push_str("&quot;"),
 			c => out.push(c),
 		}
+	}
+}
+
+/// Appends a sequence of blocks in document order.
+fn blocks(out: &mut String, body: &[Block<'_>]) {
+	for b in body {
+		block(out, b);
 	}
 }
 
@@ -82,18 +87,118 @@ fn block(out: &mut String, b: &Block) {
 			}
 			let _ = write!(out, "</{tag}>");
 		},
-		Block::Callout { blocks, kind } => {
+		Block::Callout { blocks: body, kind, title } => {
 			let _ = write!(out, "<blockquote data-callout=\"{}\">", kind.class());
-			for b in blocks {
-				block(out, b);
+			out.push_str("<p><strong>");
+			if title.is_empty() {
+				esc(out, &kind.label());
+			} else {
+				inlines(out, title);
 			}
+			out.push_str("</strong></p>");
+			blocks(out, body);
 			out.push_str("</blockquote>");
 		},
-		Block::Quote(blocks) => {
-			out.push_str("<blockquote>");
-			for b in blocks {
-				block(out, b);
+		Block::Details { summary, blocks: body } => {
+			out.push_str("<details><summary>");
+			if summary.is_empty() {
+				esc(out, &crate::details_label());
+			} else {
+				inlines(out, summary);
 			}
+			out.push_str("</summary>");
+			blocks(out, body);
+			out.push_str("</details>");
+		},
+		// A static copy shows every panel in reading order, each under an
+		// `<h4>` of its label; columns stack, a titled one under its title.
+		Block::Tabs(panes) | Block::Columns(panes) | Block::Cards(panes) => {
+			let tabs = matches!(b, Block::Tabs(_));
+			for (i, pane) in panes.iter().enumerate() {
+				if tabs || !pane.title.is_empty() {
+					out.push_str("<h4>");
+					if pane.title.is_empty() {
+						esc(out, &crate::tab_label(i + 1));
+					} else {
+						inlines(out, &pane.title);
+					}
+					out.push_str("</h4>");
+				}
+				blocks(out, &pane.blocks);
+			}
+		},
+		// Steps: an ordered list, each item led by its status glyph.
+		Block::Steps(parts) => {
+			let mut n = 0;
+			for part in parts {
+				let steps = match part {
+					StepsPart::Block(b) => {
+						block(out, b);
+						continue;
+					},
+					StepsPart::Steps(steps) => steps,
+				};
+				let _ = write!(out, "<ol start=\"{}\">", n + 1);
+				n += steps.len();
+				for step in steps {
+					let glyph = match step.status {
+						StepStatus::Done => "✓",
+						StepStatus::Failed => "✗",
+						StepStatus::Pending => "○",
+					};
+					let _ = write!(out, "<li>{glyph} ");
+					item_blocks(out, &step.blocks);
+					out.push_str("</li>");
+				}
+				out.push_str("</ol>");
+			}
+		},
+		// Stats: a list of `before → <strong>value</strong> (delta) label`.
+		Block::Stats { before, tiles, after } => {
+			blocks(out, before);
+			if !tiles.is_empty() {
+				out.push_str("<ul>");
+				for tile in tiles {
+					out.push_str("<li>");
+					if let Some(from) = &tile.from {
+						out.push_str("<s>");
+						inlines(out, from);
+						out.push_str("</s> → ");
+					}
+					if let Some(value) = &tile.value {
+						out.push_str("<strong>");
+						inlines(out, value);
+						out.push_str("</strong>");
+					}
+					if let Some(delta) = tile.delta {
+						let _ = write!(out, " ({})", delta_text(delta));
+					}
+					if let Some(label) = &tile.label {
+						out.push(' ');
+						inlines(out, label);
+					}
+					blocks(out, &tile.blocks);
+					out.push_str("</li>");
+				}
+				out.push_str("</ul>");
+			}
+			blocks(out, after);
+		},
+		// A tree: nested lists.
+		Block::Tree { before, nodes, after } => {
+			blocks(out, before);
+			tree(out, nodes);
+			blocks(out, after);
+		},
+		// Copied as its source.
+		Block::Diff { text, .. } => {
+			out.push_str("<pre><code class=\"language-diff\">");
+			esc(out, text);
+			out.push_str("</code></pre>");
+		},
+		Block::Quote(body) => {
+			out.push_str("<blockquote>");
+			blocks(out, body);
 			out.push_str("</blockquote>");
 		},
 		Block::Table { align, head, rows } => {
@@ -158,6 +263,44 @@ fn block(out: &mut String, b: &Block) {
 	}
 }
 
+/// A list item's blocks: a leading paragraph inline.
+fn item_blocks(out: &mut String, body: &[Block<'_>]) {
+	for (k, b) in body.iter().enumerate() {
+		match b {
+			Block::Paragraph(content) if k == 0 => inlines(out, content),
+			b => block(out, b),
+		}
+	}
+}
+
+/// Tree `nodes` as a nested list.
+fn tree(out: &mut String, nodes: &[TreeNode<'_>]) {
+	if nodes.is_empty() {
+		return;
+	}
+	out.push_str("<ul>");
+	for node in nodes {
+		out.push_str("<li>");
+		if let Some(label) = &node.label {
+			inlines(out, label);
+		}
+		blocks(out, &node.blocks);
+		tree(out, &node.children);
+		blocks(out, &node.after);
+		out.push_str("</li>");
+	}
+	out.push_str("</ul>");
+}
+
+/// A tile's change as drawn: `−95%` (U+2212) or `+12%`.
+pub fn delta_text(pct: i64) -> String {
+	if pct < 0 {
+		format!("\u{2212}{}%", pct.unsigned_abs())
+	} else {
+		format!("+{pct}%")
+	}
+}
+
 /// Opens a table cell with its column's alignment.
 fn open_cell(out: &mut String, tag: &str, align: Option<Align>) {
 	match align {
@@ -186,6 +329,11 @@ fn inlines(out: &mut String, nodes: &[Inline]) {
 				out.push_str("</code>");
 			},
 			Inline::Swatch { text, .. } => esc(out, text),
+			Inline::Pill { pill, .. } => {
+				let _ = write!(out, "<mark data-pill=\"{}\">", pill.name());
+				esc(out, pill.label());
+				out.push_str("</mark>");
+			},
 			Inline::Link { content, href, title, .. } => {
 				out.push_str("<a href=\"");
 				esc(out, href);

@@ -9,7 +9,7 @@ formula.
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`text`](#text) | `tern.ui.text(spans)` | Styled spans that wrap, clamp or truncate |
-| [`md`](#md) | `tern.ui.md(text)` | Markdown in omp's dialect: callouts, tables, tasks, math, mermaid |
+| [`md`](#md) | `tern.ui.md(text)` | Markdown in omp's dialect: callouts, folds, tabs, columns, tables, tasks, math, mermaid |
 | [`doc`](#doc) | `tern.ui.node("doc", …)` | A Markdown document the user reads, edits in place and comments on |
 | [`code`](#code) | `tern.ui.code(text, lang?, start?)` | A highlighted code block with optional line numbers and marks |
 | [`shell`](#shell) | `tern.ui.node("shell", …)` | A shell command with its live execution trace: statements reflowed, each with its state, exit and duration |
@@ -425,7 +425,12 @@ written; copied as HTML it is an `img` keeping its size.
 | Severity pills | a table cell that is exactly `high`, `medium` or `low` (any case) | `span.sev.<level> > i + text` |
 | Task lists | `- [ ]`, `- [x]` | `ul.tasks > li.task` (`.done` when checked, its text struck through), read-only boxes `span.cb[role=checkbox]` (`.on` when checked) |
 | Strikethrough, autolinks | `~~x~~`, bare URLs (`http://`, `https://`, `file://`, `www.`) and emails | `del`, links |
-| Callouts | a quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` (any case) | `div.callout.<kind> > .co-ic + div.co-body`; warning and caution tint with `--warn` and a warning icon, the rest with `--accent` and an info icon |
+| Callouts | `:::KIND Title` … `:::`, or a quote whose first line is `[!KIND]` with an optional title after it (Obsidian's `> [!warning] Breaking change`). KIND is `note` (`info`), `tip` (`hint`), `important`, `warning` (`warn`), `caution` (`danger`, `error`) or `insight`, any case; `:::tip[Title]` brackets the title | `div.callout.<kind> > .co-ic + div.co-body`, the body's first line `div.co-title`: the title, else the kind's label. Each kind has its tone and icon: note the accent and an info icon, tip `--ok` and a lightbulb, important violet and a bubble, warning `--warn` and a triangle, caution `--bad` and a stop sign, insight teal and a star |
+| Directives | `:::name Title` opens a block of Markdown (three or more colons; the name any case) that a line of colons closes: the innermost one opened with as many, else the innermost opened with fewer, with everything inside it. So `:::tabs` around `:::tab` blocks each closed by `:::` and `::::tabs` around them both work. Colon lines in a code fence are code; an unknown name stays text; an unclosed one runs to the end of what holds it | The blocks below; it may sit in a list, a quote or another directive |
+| Folds | `:::details Summary` (`:::fold`), or `<details><summary>…</summary>` | `div.md-details` closed, its `div.md-summary` (a chevron and the summary, else "Details") a button that opens and closes it |
+| Tabs | `:::tabs` around `:::tab Title` blocks, or `:::tab` blocks one after another; blocks inside `:::tabs` outside a tab join the tab before them | `div.md-tabs > div.md-tab-strip` (a `div.md-tab[role=tab]` per tab: its title, else "Tab N") then a `div.md-tab-panel` per tab; the first tab and its panel are `.on`, a click switches, and the choice stays while the message streams |
+| Columns | `:::columns` around `:::column Title` blocks, or `:::column` blocks one after another | `div.md-columns > div.md-column` (a titled one headed by `div.md-column-title`), side by side at equal widths, stacked when the column is too narrow |
+| Inline tags | `[INFERENCE]` (any case), not as a link's text, when a reference definition names it, or in code | `span.sev.md-pill.warning > i + text`: a pill reading "inference" in the warning tone |
 | Math | `$…$`, `\(…\)` inline; `$$…$$`, `\[…\]`, a `\begin{env}…\end{env}` block display | `span.math` (`.display`) or `div.math-display` around a typeset `svg` in `currentColor`; a formula that fails shows `code.math-err` titled with the error. The wrapper holds the TeX in `data-tex`, and a text selection copies it as `$tex$` / `$$tex$$`. Words side by side between dollars with no backslash (`only with $$ ig, and on $$ close`) stay text, since math would run them together. An `md` right under a thought (a section with `chatPart = "thought"`, or omp's `omp.thinking…` role; see [Chat capabilities](../protocol/documents.md#chat-capabilities)) reads `$` and `$$` strictly, as a model thinking aloud writes shell beside its TeX: a dollar span typesets only standing apart from words (no letter or digit before its opener, no space inside its delimiters unless a `$$` span fills its line, no letter, digit, `{` or `(` after its closer), so `R=$HOME`, `${A}${B}` and `$(cmd)` stay text while `$x$` and `($\sum_i x_i$)` typeset |
 | Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--code-bg`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |
 | Mermaid | ```` ```mermaid ```` | `figure.mfig[data-m] > div.mfig-head (icon, "mermaid · <kind>", Source, Copy, Open) + div.mfig-body` with the diagram at natural size; wide diagrams scroll sideways |
@@ -513,13 +518,14 @@ running command ends then too).
 | Annotated headings | `.sf-h-annotated .sf-md .md h2` |
 | Lists, tasks | `ul`, `ol`, `li > .li-t`, `ul.tasks`, `li.task`, `li.task.done`, `.cb`, `.cb.on` |
 | Tables | `.tbl`, `table`, `th`, `td`, `.sev.high`/`.medium`/`.low` |
-| Callouts | `.callout`, `.callout.note`/`.tip`/`.important`/`.warning`/`.caution`, `.co-ic`, `.co-body` |
+| Callouts | `.callout`, `.callout.note`/`.tip`/`.important`/`.warning`/`.caution`/`.insight`, `.co-ic`, `.co-body`, `.co-title` |
+| Folds, tabs, columns | `.md-details`, `.md-summary`, `.md-tabs`, `.md-tab-strip`, `.md-tab`, `.md-tab.on`, `.md-tab-panel`, `.md-columns`, `.md-column`, `.md-column-title` |
 | Code fences | `.code`, `.code-head`, `.code-copy`, `pre code`, `.tk-*` |
 | A fence's run | `.code.runnable`, `.code.ran`, `.code.running`, `.code.failed`, `.code-run`, `.code-out`, `.code-out-foot`, `.code-out-state[data-tone]`, `.code-out-time`, `.code-out-clear` |
 | Mermaid | `.mfig`, `.mfig-head`, `.mfig-open`, `.mfig-body` |
 | Math | `.math`, `.math.display`, `.math-display`, `code.math-err` |
 | Images | `.md-img`, `.md-img.framed`, `.md-img-frame`, `.md-img-alt` |
-| Inline code, swatches | `code`, `.chip`, `.swatch` |
+| Inline code, swatches, pills | `code`, `.chip`, `.swatch`, `.md-pill` |
 
 All the inner selectors are kit's Markdown DOM (inner, may change). Blocks sit `0.5 × --sf-lh` apart (`gap` on
 `.sf-md`). Variables: `--code-bg`, `--chip-bg`, `--t1`…`--t4`, `--accent`, `--warn`, the

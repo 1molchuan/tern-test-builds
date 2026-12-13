@@ -570,12 +570,12 @@ impl State {
 		if ev.mods.primary {
 			return stencil_termview::link_at(ui, ev.target);
 		}
-		// A citation (its chip, pill or cited run, a sources row) opens on a
-		// plain click everywhere.
+		// A citation (its chip, pill or cited run, a sources row) or a file
+		// location chip opens on a plain click everywhere.
 		if !ev.mods.shift
 			&& !click_selected(ui)
 			&& ui
-				.closest(ev.target, ".sf-cite,.sf-cite-list .src")
+				.closest(ev.target, ".sf-cite,.sf-cite-list .src,code.md-loc")
 				.is_some()
 		{
 			return stencil_termview::link_at(ui, ev.target);

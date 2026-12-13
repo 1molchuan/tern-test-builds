@@ -2,7 +2,7 @@
 //! out (`contain-intrinsic-height: auto <estimate>`): once laid out, a box
 //! keeps the height it had, so these only place what was never shown.
 
-use stencil_markdown::{Block, ListItem};
+use stencil_markdown::{Block, ListItem, StepsPart};
 
 use super::{Drawing, EmbedFence, detail_columns, drawing::picture, embed::embed};
 
@@ -18,6 +18,12 @@ const LIST_LINE: f32 = 31.66;
 const TABLE_LINE: f32 = 39.25;
 /// A display formula, or any other block of one line (px).
 const BLOCK: f32 = 42.0;
+/// A callout's title or a fold's summary line (px).
+const TITLE: f32 = 30.0;
+/// A tab group's strip (px).
+const TAB_STRIP: f32 = 40.0;
+/// A stat tile (px).
+const TILE: f32 = 96.0;
 /// A list item's estimated extent (app type `A`'s embed fences sized by
 /// their renderers).
 pub fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streaming: bool) -> f32 {
@@ -77,17 +83,79 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 				+ stencil_diagram_view::figure::root_size(source).map_or_default(|size| size.h)
 				+ 24.0
 		},
-		Block::Quote(blocks) | Block::Callout { blocks, .. } => {
-			blocks
+		Block::Quote(blocks) => blocks_height(blocks, streaming) + 20.0,
+		// The title line over the body.
+		Block::Callout { blocks, .. } => blocks_height(blocks, streaming) + TITLE + 20.0,
+		// Folds draw closed: their summary line.
+		Block::Details { .. } => TITLE + 14.0,
+		// The strip over the first panel (the one shown until a pick).
+		Block::Tabs(panes) => {
+			TAB_STRIP
+				+ panes
+					.first()
+					.map_or(0.0, |p| blocks_height(&p.blocks, streaming))
+				+ 14.0
+		},
+		// Side by side: the tallest column (a title heads it).
+		Block::Columns(panes) => {
+			panes
 				.iter()
 				.map(|b| block_height::<A>(b, streaming))
-				.sum::<f32>()
-				+ 20.0
+				.map(|p| {
+					blocks_height(&p.blocks, streaming) + if p.title.is_empty() { 0.0 } else { TITLE }
+				})
+				.fold(0.0, f32::max)
+				+ 14.0
 		},
+		// A wrapping grid: a row of cards each, two to a row.
+		Block::Cards(panes) => {
+			panes
+				.chunks(2)
+				.map(|row| {
+					row.iter()
+						.map(|p| blocks_height(&p.blocks, streaming) + TITLE)
+						.fold(0.0, f32::max)
+				})
+				.sum::<f32>()
+				+ 14.0
+		},
+		Block::Steps(parts) => {
+			parts
+				.iter()
+				.map(|part| match part {
+					StepsPart::Block(b) => block_height(b, streaming),
+					StepsPart::Steps(steps) => {
+						steps.iter().map(|s| blocks_height(&s.blocks, streaming).max(LIST_LINE)).sum()
+					},
+				})
+				.sum::<f32>()
+				+ 14.0
+		},
+		// Tiles wrap three to a row.
+		Block::Stats { before, tiles, after } => {
+			blocks_height(before, streaming)
+				+ tiles.len().div_ceil(3) as f32 * TILE
+				+ blocks_height(after, streaming)
+		},
+		Block::Tree { before, nodes, after } => {
+			fn rows(nodes: &[stencil_markdown::TreeNode<'_>], streaming: bool) -> f32 {
+				nodes
+					.iter()
+					.map(|n| LIST_LINE + blocks_height(&n.blocks, streaming) + rows(&n.children, streaming))
+					.sum()
+			}
+			blocks_height(before, streaming) + rows(nodes, streaming) + blocks_height(after, streaming)
+		},
+		Block::Diff { text, .. } => code_height(text),
 		Block::Heading { .. } => 56.0,
 		Block::Rule => 20.0,
 		_ => BLOCK,
 	}
+}
+
+/// The summed extents of `blocks`.
+fn blocks_height(blocks: &[Block<'_>], streaming: bool) -> f32 {
+	blocks.iter().map(|b| block_height(b, streaming)).sum()
 }
 
 /// A code block's estimated extent: its header and `text`'s lines.

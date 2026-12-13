@@ -939,3 +939,17 @@ fn one_keystroke_in_a_megabyte_stays_local() {
 	let doc = step.apply(&doc).unwrap();
 	assert_eq!(source.offset_of(&doc, source.pos_of(&doc, at)), at);
 }
+
+/// An empty paragraph split off the block before definitions reads back:
+/// the blank lines before them are written anew (they count as empty
+/// paragraphs), the definitions kept.
+#[test]
+fn an_empty_paragraph_before_definitions_reads_back() {
+	let src = "a\n\n\n[ref]: x\nb\n";
+	let (doc, mut source) = Source::open(src);
+	let (new_src, after, _) =
+		transact(&mut source, &doc, src, |tr| tr.split(2, 1, None).is_ok(), "split")
+			.expect("a split");
+	assert_eq!(new_src, "a\n\n\n\n[ref]: x\nb\n");
+	assert_eq!(parse(&new_src).doc, after);
+}

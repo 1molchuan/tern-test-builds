@@ -6,7 +6,8 @@ use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_color::Rgba8;
 use stencil_markdown::{
-	Block, CalloutKind, Cell, HtmlToken, Inline, Length, ListItem, Math, Options, html_tokens, parse,
+	Block, CalloutKind, Cell, Definitions, HtmlToken, Inline, Length, ListItem, Math, Options, Pane,
+	Pill, StepStatus, StepsPart, TreeNode, chunks, html_tokens, parse, parse_with,
 };
 
 /// The blocks of `src`.
@@ -60,6 +61,9 @@ fn flat(nodes: &[Inline<'_>]) -> String {
 			},
 			Inline::Swatch { text, .. } => {
 				let _ = write!(out, "<swatch>{text}</swatch>");
+			},
+			Inline::Pill { text, .. } => {
+				let _ = write!(out, "<pill>{text}</pill>");
 			},
 			Inline::Html(raw) => {
 				let _ = write!(out, "<html>{raw}</html>");
@@ -319,12 +323,15 @@ fn lazy_continuation_extends_paragraphs_only() {
 	assert!(matches!(&blocks("> a\n\nb")[..], [Block::Quote(_), Block::Paragraph(_)]));
 	assert!(matches!(&blocks("> a\n---")[..], [Block::Quote(_), Block::Rule]));
 	match &blocks("> [!WARNING]\n> body\nlazy")[..] {
-		[Block::Callout { kind: CalloutKind::Warning, blocks }] => {
+		[Block::Callout { kind: CalloutKind::Warning, blocks, .. }] => {
 			assert!(matches!(&blocks[..], [Block::Paragraph(c)] if c.len() == 3));
 		},
 		other => panic!("{other:?}"),
 	}
-	assert!(matches!(&blocks("> [!NOTE] text")[..], [Block::Quote(_)]));
+	// Text after the marker is the callout's title (Obsidian's form).
+	assert!(
+		matches!(&blocks("> [!NOTE] text")[..], [Block::Callout { title, .. }] if flat(title) == "text")
+	);
 }
 
 /// The deepest container nesting in `blocks` (quotes, callouts, lists and
@@ -968,3 +975,369 @@ fn plain_text_borrows_from_the_source() {
 		other => panic!("{other:?}"),
 	}
 }
+
+/// A compact outline of `blocks`: each block's kind, a callout's kind and
+/// title, a group's panes with their titles, a paragraph's text.
+fn outline(blocks: &[Block<'_>]) -> String {
+	fn panes(out: &mut String, kind: &str, panes: &[Pane<'_>]) {
+		out.push_str(kind);
+		out.push('[');
+		for (i, p) in panes.iter().enumerate() {
+			if i > 0 {
+				out.push_str(" | ");
+			}
+			out.push_str(&flat(&p.title));
+			out.push(':');
+			out.push_str(&outline(&p.blocks));
+		}
+		out.push(']');
+	}
+	let mut out = String::new();
+	for (i, b) in blocks.iter().enumerate() {
+		if i > 0 {
+			out.push(' ');
+		}
+		match b {
+			Block::Callout { kind, title, blocks } => {
+				let _ = write!(out, "{}({})[{}]", kind.class(), flat(title), outline(blocks));
+			},
+			Block::Details { summary, blocks } => {
+				let _ = write!(out, "details({})[{}]", flat(summary), outline(blocks));
+			},
+			Block::Tabs(p) => panes(&mut out, "tabs", p),
+			Block::Columns(p) => panes(&mut out, "columns", p),
+			Block::Cards(p) => panes(&mut out, "cards", p),
+			Block::Paragraph(c) => out.push_str(&flat(c)),
+			Block::Code { text, .. } => {
+				let _ = write!(out, "code({text})");
+			},
+			Block::List { items, .. } => {
+				out.push_str("list[");
+				for (k, item) in items.iter().enumerate() {
+					if k > 0 {
+						out.push_str(" | ");
+					}
+					out.push_str(&outline(&item.blocks));
+				}
+				out.push(']');
+			},
+			Block::Quote(inner) => {
+				let _ = write!(out, "quote[{}]", outline(inner));
+			},
+			other => {
+				let _ = write!(out, "{other:?}");
+			},
+		}
+	}
+	out
+}
+
+#[test]
+fn directives_close_flat_or_pandoc_style() {
+	let flat_style = ":::tabs\n:::tab A\na\n:::\n:::tab B\nb\n:::\n:::\nafter";
+	assert_eq!(outline(&blocks(flat_style)), "tabs[A:a | B:b] after");
+	let pandoc = "::::tabs\n:::tab A\na\n:::\n:::tab B\nb\n:::\n::::\nafter";
+	assert_eq!(outline(&blocks(pandoc)), "tabs[A:a | B:b] after");
+	// `::::` while an inner `:::tab` is open closes both.
+	let short = "::::tabs\n:::tab A\na\n:::tab B\nb\n::::\nafter";
+	assert_eq!(outline(&blocks(short)), "tabs[A:a tabs[B:b]] after");
+	let both = "::::tabs\n:::tab A\na\n::::\nafter";
+	assert_eq!(outline(&blocks(both)), "tabs[A:a] after");
+	// More colons than any open directive close the innermost.
+	assert_eq!(outline(&blocks(":::note\na\n:::::\nb")), "note()[a] b");
+	// A closer no directive is open for is text.
+	assert_eq!(outline(&blocks("a\n:::\n\n::::")), "a\n::: ::::");
+}
+
+#[test]
+fn colon_lines_in_code_are_code() {
+	assert_eq!(outline(&blocks(":::note\n```\n:::\n```\n:::\nafter")), "note()[code(:::)] after");
+	// Four columns in, a line is never a fence.
+	assert_eq!(outline(&blocks(":::note\na\n\n    :::\n:::")), "note()[a code(:::)]");
+	// An unclosed fence in a directive runs to its end, taking the closer.
+	assert_eq!(outline(&blocks(":::note\n```\n:::\n")), "note()[code(:::)]");
+}
+
+#[test]
+fn unknown_names_stay_text_with_their_closer() {
+	assert_eq!(outline(&blocks(":::spoiler\nhidden\n:::")), ":::spoiler\nhidden\n:::");
+	assert_eq!(outline(&blocks(":::note:\nx")), ":::note:\nx");
+	assert_eq!(outline(&blocks("::note\nx")), "::note\nx");
+}
+
+#[test]
+fn unclosed_directives_run_to_their_containers_end() {
+	assert_eq!(outline(&blocks(":::warning Careful\na\n\nb\n")), "warning(Careful)[a b]");
+	assert_eq!(outline(&blocks("> :::tip\n> in\n\nout")), "quote[tip()[in]] out");
+	assert_eq!(outline(&blocks("- :::note\n  in\n- next")), "list[note()[in] | next]");
+	// A colon-only line continues no paragraph lazily: outside the item, it ends
+	// it.
+	assert_eq!(
+		outline(&blocks("- item\n  :::note\n  text\n:::\nafter")),
+		"list[item note()[text]] :::\nafter"
+	);
+}
+
+#[test]
+fn openers_interrupt_paragraphs_and_closers_end_them() {
+	assert_eq!(outline(&blocks("para\n:::note\nin\n:::\nout")), "para note()[in] out");
+	assert_eq!(
+		outline(&blocks(":::note\nline one\nline two\n:::\nout")),
+		"note()[line one\nline two] out"
+	);
+}
+
+#[test]
+fn directive_names_aliases_and_titles() {
+	let src = ":::info\n:::\n:::HINT Use \
+	           *this*\n:::\n:::warn\n:::\n:::danger\n:::\n:::error\n:::\n:::insight\n:::\n::: \
+	           important [Read me]\n:::\n:::tip[Bracketed]\n:::\n:::fold\n:::";
+	assert_eq!(
+		outline(&blocks(src)),
+		"note()[] tip(Use <em>this</em>)[] warning()[] caution()[] caution()[] insight()[] \
+		 important(Read me)[] tip(Bracketed)[] details()[]"
+	);
+}
+
+#[test]
+fn obsidian_alerts_take_titles_and_aliases() {
+	assert_eq!(
+		outline(&blocks("> [!warning] Breaking change\n> body")),
+		"warning(Breaking change)[body]"
+	);
+	assert_eq!(outline(&blocks("> [!DANGER]\n> x")), "caution()[x]");
+	assert_eq!(outline(&blocks("> [!Insight] Why\n> x")), "insight(Why)[x]");
+	// Only callout kinds: folds and groups stay quotes.
+	assert_eq!(outline(&blocks("> [!details] x")), "quote[[!details] x]");
+	assert_eq!(outline(&blocks("> [!tabs]")), "quote[[!tabs]]");
+}
+
+#[test]
+fn sibling_tabs_group_without_a_wrapper() {
+	let src = ":::tab A\na\n:::\n\n:::tab\nb\n:::\npara\n:::tab C\nc\n:::";
+	assert_eq!(outline(&blocks(src)), "tabs[A:a | :b] para tabs[C:c]");
+	let cols = ":::column\nl\n:::\n:::column Right\nr\n:::";
+	assert_eq!(outline(&blocks(cols)), "columns[:l | Right:r]");
+	// Blocks in a group before its first pane lead it, after one join it.
+	let lead = "::::tabs\nlead\n:::tab A\na\n:::\ntrail\n::::";
+	assert_eq!(outline(&blocks(lead)), "tabs[A:lead a trail]");
+	// A group with no panes is its body.
+	assert_eq!(outline(&blocks(":::columns\njust text\n:::")), "just text");
+}
+
+#[test]
+fn inference_pills_except_in_links_and_code() {
+	let pill = |nodes: &[Inline<'_>]| {
+		nodes
+			.iter()
+			.filter(|n| matches!(n, Inline::Pill { pill: Pill::Inference, .. }))
+			.count()
+	};
+	assert_eq!(pill(&inlines("A claim [INFERENCE] and [inference].")), 2);
+	assert!(
+		matches!(&inlines("[Inference]")[..], [Inline::Pill { text, .. }] if text == "[Inference]")
+	);
+	assert_eq!(pill(&inlines("[INFERENCE](https://x.y)")), 0);
+	assert!(matches!(&inlines("[INFERENCE](https://x.y)")[..], [Inline::Link { .. }]));
+	assert_eq!(pill(&inlines("[INFERENCE][ref] and [INFERENCE][]")), 0);
+	assert_eq!(pill(&inlines("`[INFERENCE]` and \\[INFERENCE]")), 0);
+	assert_eq!(pill(&inlines("[INFERENCES] [ INFERENCE]")), 0);
+	match &blocks("[INFERENCE]\n\n[inference]: /why")[..] {
+		[Block::Paragraph(c)] => assert!(matches!(&c[..], [Inline::Link { .. }])),
+		other => panic!("{other:?}"),
+	}
+	match &blocks("```\n[INFERENCE]\n```")[..] {
+		[Block::Code { text, .. }] => assert_eq!(text, "[INFERENCE]"),
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn chunked_parse_equals_a_whole_parse_across_directives() {
+	let src = "intro\n\n:::details Why\nfirst\n\n```\n:::\n```\n\n::::tabs\n:::tab \
+	           A\n\na\n:::\n:::tab B\n\nb\n::::\n\nlast in fold\n:::\n\nafter\n";
+	let parts = chunks(src);
+	assert_eq!(parts.len(), 3, "{parts:?}");
+	let opts = Options::default();
+	let defs = Definitions::default();
+	let chunked: Vec<_> = parts
+		.iter()
+		.flat_map(|p| parse_with(&src[p.clone()], &opts, &defs).blocks)
+		.collect();
+	assert_eq!(chunked, blocks(src));
+	assert_eq!(
+		outline(&chunked),
+		"intro details(Why)[first code(:::) tabs[A:a | B:b] last in fold] after"
+	);
+}
+
+#[test]
+fn step_markers_set_the_status_and_leave_the_content() {
+	let src = ":::steps\nBefore.\n\n1. ✓ a\n2. ✔ b\n3. [x] c\n4. ✗ d\n5. ✘ e\n6. [!] f\n7. ○ g\n8. [ ] h\n9. i\n- ✓x\n\nAfter.\n:::";
+	let [Block::Steps(parts)] = &blocks(src)[..] else {
+		panic!("{:?}", blocks(src));
+	};
+	use StepStatus::{Done, Failed, Pending};
+	// Every list in it is steps; the blocks between draw as written.
+	let mut got = Vec::new();
+	for part in parts {
+		match part {
+			StepsPart::Block(b) => got.push(format!("block {}", outline(std::slice::from_ref(b)))),
+			StepsPart::Steps(steps) => {
+				got.push("list".to_owned());
+				got.extend(steps.iter().map(|s| format!("{:?} {}", s.status, outline(&s.blocks))));
+			},
+		}
+	}
+	let want: Vec<String> = ["block Before.".to_owned(), "list".to_owned()]
+		.into_iter()
+		.chain(
+			[(Done, "a"), (Done, "b"), (Done, "c"), (Failed, "d"), (Failed, "e"), (Failed, "f"), (Pending, "g"), (Pending, "h"), (Pending, "i")]
+				.map(|(s, t)| format!("{s:?} {t}")),
+		)
+		// A marker must be followed by whitespace.
+		.chain(["list".to_owned(), "Pending ✓x".to_owned(), "block After.".to_owned()])
+		.collect();
+	assert_eq!(got, want);
+	assert!(matches!(&blocks(":::timeline\n- ✓ x\n:::")[..], [Block::Steps(_)]));
+}
+
+/// The tiles of `src`, as `(before, value, label, delta)`.
+fn tiles(src: &str) -> Vec<(String, String, String, Option<i64>)> {
+	match &blocks(src)[..] {
+		[Block::Stats { tiles, .. }] => tiles
+			.iter()
+			.map(|t| {
+				let text = |p: &Option<Vec<Inline<'_>>>| p.as_deref().map(flat).unwrap_or_default();
+				(text(&t.from), text(&t.value), text(&t.label), t.delta)
+			})
+			.collect(),
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn stats_split_at_the_last_dot_and_compute_deltas() {
+	let t = |a: &str, b: &str, c: &str, d: Option<i64>| (a.to_owned(), b.to_owned(), c.to_owned(), d);
+	assert_eq!(tiles(":::stats\n- 40 ms → 2 ms · p50 latency\n- 3 · x · y\n- 682\n:::"), [
+		t("40 ms", "2 ms", "p50 latency", Some(-95)),
+		t("", "3 · x", "y", None),
+		t("", "682", "", None),
+	]);
+	assert_eq!(tiles(":::metrics\n- 1.2 GB -> 300 MB · peak\n- 0 → 5 · zero\n- 1000 → 1001 · tiny\n- 8 → 9 · half\n- 200 → 199 · down half\n- -4 → +2 · signs\n:::"), [
+		// Unit mismatch, before 0, rounds to 0: no delta.
+		t("1.2 GB", "300 MB", "peak", None),
+		t("0", "5", "zero", None),
+		t("1000", "1001", "tiny", None),
+		// 12.5 rounds up, -0.5 to 0 (as JavaScript's `Math.round`).
+		t("8", "9", "half", Some(13)),
+		t("200", "199", "down half", None),
+		t("-4", "+2", "signs", Some(-150)),
+	]);
+	// Grouping commas are no number.
+	assert_eq!(tiles(":::stats\n- 1,000 → 2,000 · n\n:::")[0].3, None);
+}
+
+#[test]
+fn trees_nest_their_lists() {
+	fn shape(nodes: &[TreeNode<'_>]) -> String {
+		nodes
+			.iter()
+			.map(|n| {
+				let label = n.label.as_deref().map(flat).unwrap_or_default();
+				let dir = if n.dir { "/" } else { "" };
+				let kids = if n.children.is_empty() {
+					String::new()
+				} else {
+					format!("({})", shape(&n.children))
+				};
+				format!("{label}{dir}{kids}[{}]", outline(&n.blocks))
+			})
+			.collect::<Vec<_>>()
+			.join(" ")
+	}
+	let src = ":::tree\n- src/\n  - main.rs: entry\n  - parse\n\n    notes\n\n    - block.rs\n- Cargo.toml\n:::";
+	match &blocks(src)[..] {
+		[Block::Tree { nodes, .. }] => {
+			assert_eq!(shape(nodes), "src//(main.rs: entry[] parse/(block.rs[])[notes])[] Cargo.toml[]");
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn cards_group_like_tabs_and_chunk_whole() {
+	let src = ":::card A\none\n:::\n\n:::card\ntwo\n:::\n\npara\n\n::::grid\nlead\n:::card C\nc\n:::\n::::\n";
+	assert_eq!(outline(&blocks(src)), "cards[A:one | :two] para cards[C:lead c]");
+	let parts = chunks(src);
+	let chunked: Vec<_> = parts
+		.iter()
+		.flat_map(|p| parse_with(&src[p.clone()], &Options::default(), &Definitions::default()).blocks)
+		.collect();
+	assert_eq!(chunked, blocks(src));
+	assert_eq!(&src[parts[0].clone()], ":::card A\none\n:::\n\n:::card\ntwo\n:::\n\n");
+}
+
+/// The in-app links and chips of paragraph `src`: `(text, href)` of each
+/// internal link, `(text, "code")` of each in-app code span.
+fn in_app(src: &str) -> Vec<(String, String)> {
+	fn walk(nodes: &[Inline<'_>], out: &mut Vec<(String, String)>) {
+		for n in nodes {
+			match n {
+				Inline::Link { content, href, internal: true, .. } => {
+					out.push((flat(content), href.to_string()));
+				},
+				Inline::Code { text, path: true, .. } => out.push((text.to_string(), "code".to_owned())),
+				Inline::Link { content, .. } | Inline::Strong(content) | Inline::Em(content) => {
+					walk(content, out);
+				},
+				_ => {},
+			}
+		}
+	}
+	let mut out = Vec::new();
+	walk(&inlines(src), &mut out);
+	out
+}
+
+#[test]
+fn file_locations_link_in_text_and_code() {
+	let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+	assert_eq!(in_app("See src/foo.ts:42, foo.ts:7 and ./a/b.rs:3:7."), [
+		pair("src/foo.ts:42", "src/foo.ts#L42"),
+		pair("foo.ts:7", "foo.ts#L7"),
+		pair("./a/b.rs:3:7", "./a/b.rs#L3C7"),
+	]);
+	assert_eq!(in_app("(src/foo.ts:42-50) \"x.rs:1–2\" ~/n.md:9!"), [
+		pair("src/foo.ts:42-50", "src/foo.ts#L42-L50"),
+		pair("x.rs:1–2", "x.rs#L1-L2"),
+		pair("~/n.md:9", "~/n.md#L9"),
+	]);
+	assert_eq!(in_app("`src/foo.ts:42` and `docs/a.md`"), [pair("src/foo.ts:42", "code"), pair("docs/a.md", "code")]);
+	// Not locations, or not where they may stand.
+	for no in [
+		"Makefile:3 localhost:8080 0.0.0.0:3000 foo.ts:0",
+		"a=src/a.rs:3 and src/a.rs:3x",
+		"[src/a.rs:3](https://x.dev) and <https://x.dev/a.rs:3>",
+		"https://x.dev/src/a.rs:3 and www.x.dev/a.rs:3",
+		"`see src/a.rs:3` and $a.rs:3$",
+	] {
+		assert_eq!(in_app(no), [], "{no}");
+	}
+	match &blocks("```\nsrc/a.rs:3\n```")[..] {
+		[Block::Code { .. }] => {},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn diff_fences_name_their_file() {
+	match &blocks("```diff src/a.rs\n-a\n+b\n```\n\n```patch\n+x\n```")[..] {
+		[Block::Diff { path: Some("src/a.rs"), .. }, Block::Diff { path: None, text, .. }] => {
+			let files = stencil_markdown::diff_files(None, text);
+			assert_eq!(files.len(), 1);
+		},
+		other => panic!("{other:?}"),
+	}
+}
+

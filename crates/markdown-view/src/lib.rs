@@ -69,6 +69,18 @@
 //!   (`.md-shut` while it is closed). Inline HTML pairs into links, emphasis
 //!   and code around the Markdown between its tags (not in a mapped build,
 //!   whose runs are the tags), comments hidden.
+//! - Rich blocks (`:::name Title` directives, [`stencil_markdown::Block`]): a
+//!   callout is `div.callout.KIND > svg.co-ic + div.co-body`, its first line
+//!   `div.co-title` (the title, else the kind's localized label), toned per
+//!   kind; a fold (`:::details`) is the `div.md-details` disclosure a README
+//!   `<details>` draws, closed; a tab group is `div.md-tabs` (kit's tab list
+//!   `div.md-tab-strip` of `div.md-tab[role=tab]`, then a `div.md-tab-panel`
+//!   per tab, the chosen one `.on`; a click, Space or Enter on a tab chooses
+//!   it, emitting [`MarkdownAction::Tab`]); a column group is `div.md-columns >
+//!   div.md-column`, side by side until the column is too narrow. What the
+//!   reader chose in a [`MarkdownView`]'s tab groups and folds survives its
+//!   renders (a streamed source re-rendering). `[INFERENCE]` is a
+//!   `span.sev.md-pill.warning` pill.
 //! - Other raw HTML stays literal source text, its markup colored by the
 //!   `.tk-*` classes ([`stencil_markdown::html_tokens`]): blocks are
 //!   `div.md-html`, inline tags and comments `span.md-ihtml`.
@@ -125,12 +137,15 @@ mod figure;
 
 use stencil_color::Rgba8;
 use stencil_diagram_view::attach_fence;
+use stencil_diff::layout;
 use stencil_highlight::{self as highlight, Grammar};
 use stencil_icons::{Icon, IconSet};
-use stencil_kit::{Button, ButtonHandle, decorative_icon, lazy_box};
+use stencil_kit::{Button, ButtonHandle, Tabs, decorative_icon, lazy_box};
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, Document, ImageSize, Inline, LengthUnit, ListItem,
 	Math, Options, RunKind, SourceMap,
+	DiffFile, DiffLine, DiffLineKind, LengthUnit, ListItem, Math, Options, Pane, RunKind, SourceMap,
+	StepsPart, Tile, TreeNode,
 	markup::{self, Element},
 	plain,
 };
@@ -283,9 +298,45 @@ pub struct ImageZoom<'a> {
 /// Task callback: a task box asked to change state.
 pub type OnTask<A> = Rc<dyn Fn(&mut A, TaskToggle)>;
 
-/// Details callback: a README `<details>`' summary toggled it (its
-/// `div.md-details`, open now).
+/// Details callback: a README `<details>`' or a `:::details` fold's summary
+/// toggled it (its `div.md-details`, open now).
 pub type OnDetails<A> = Rc<dyn Fn(&mut A, NodeId, bool)>;
+
+	/// README `<details>` or `:::details` disclosure toggled.
+	/// A tab of a tab group (`:::tabs`) chosen.
+	Tab {
+		/// The `div.md-tabs` node.
+		group: NodeId,
+		/// The chosen tab's position.
+		index: usize,
+	},
+	/// A file location chip (`src/foo.ts:42`) clicked: its target, the
+	/// path (against [`Hooks::cwd`]) and its line as `#L42` (`#L42C7`,
+	/// `#L42-L50`).
+	Goto(String),
+/// What the reader chose in a view's tab groups and folds, by their
+/// position among the document's groups (folds), so a re-render of a
+/// streamed source keeps it.
+#[derive(Debug, Default)]
+struct Picks {
+	/// The chosen tab of each tab group.
+	tabs:  Vec<Option<usize>>,
+	/// Whether each fold was opened (closed) by the reader.
+	folds: Vec<Option<bool>>,
+	/// Whether each tree directory was opened (closed) by the reader.
+	nodes: Vec<Option<bool>>,
+}
+
+/// [`Picks`] shared with the controls that change them.
+type SharedPicks = Rc<RefCell<Picks>>;
+
+/// Sets `slots[at]`, growing `slots` to hold it.
+fn pick<T: Copy>(slots: &mut Vec<Option<T>>, at: usize, value: T) {
+	if slots.len() <= at {
+		slots.resize(at + 1, None);
+	}
+	slots[at] = Some(value);
+}
 
 /// The top-level blocks a spanning `<details>` folds, each with every
 /// spanning details around it: hidden (`.md-shut`) while any is closed.
@@ -484,7 +535,15 @@ pub struct Hooks<A: 'static> {
 	/// tooltip and accessible name, for a compact head
 	/// ([`MarkdownView::code_icons`]).
 	pub code_icons:    bool,
+	/// The directory relative file location chips resolve against (the
+	/// session's working directory).
+	pub cwd:           Option<Rc<str>>,
+	/// A file location chip clicked ([`MarkdownAction::Goto`]'s target).
+	pub on_goto:       Option<OnGoto>,
 }
+
+/// File location callback: a chip clicked, with its target.
+pub type OnGoto = Rc<dyn Fn(&mut Document, &str)>;
 
 impl<A: 'static> Default for Hooks<A> {
 	fn default() -> Self {
@@ -524,6 +583,8 @@ impl<A: 'static> Clone for Hooks<A> {
 			code_icons:    self.code_icons,
 		}
 	}
+		&& a.cwd == b.cwd
+		&& opt_rc_eq(&a.on_goto, &b.on_goto)
 }
 
 /// Where a mapped render records its DOM (see [`Builder::sink`]).
@@ -668,6 +729,11 @@ struct RenderState {
 	/// The README HTML elements earlier blocks left open
 	/// ([`Builder::wraps`]).
 	wraps:    Vec<Wrap>,
+	/// Tab groups, folds and tree directories before the block
+	/// ([`Builder::groups`]).
+	groups:   usize,
+	folds:    usize,
+	dirs:     usize,
 	headings: usize,
 	figures:  usize,
 	rows:     usize,
@@ -1105,6 +1171,22 @@ impl<A: 'static> MarkdownView<A> {
 		self.hooks.code_icons = icons;
 		self
 	}
+	/// Resolves relative file location chips against `cwd` ([`Hooks::cwd`]).
+	#[must_use]
+	pub fn cwd(mut self, cwd: Option<&str>) -> Self {
+		self.hooks.cwd = cwd.map(Rc::from);
+		self
+	}
+
+	/// Tells `f` the target of a file location chip clicked
+	/// ([`Hooks::on_goto`]).
+	#[must_use]
+	pub fn on_goto(mut self, f: impl Fn(&mut Document, &str) + 'static) -> Self {
+		self.hooks.on_goto = Some(Rc::new(f));
+		self
+	}
+
+			picks: SharedPicks::default(),
 }
 
 /// A mounted [`MarkdownView`].
@@ -1148,6 +1230,8 @@ pub struct MarkdownHandle<A: 'static> {
 	fences:       Vec<Fence>,
 	/// Where the drawn nodes come from in the source ([`Built::origins`]).
 	origins:      Origins,
+	/// The tabs and folds the reader chose, kept across renders.
+	picks:        SharedPicks,
 }
 
 impl<A: 'static> Handle for MarkdownHandle<A> {
@@ -1201,6 +1285,12 @@ enum LocalText {
 	},
 	SvgLabel,
 	TikzLabel,
+	/// The label of a callout without a title.
+	Callout(CalloutKind),
+	/// The summary of a fold without one.
+	Details,
+	/// The label of the tab at this 1-based position without a title.
+	Tab(usize),
 }
 
 /// Where a button shows its word.
@@ -1266,6 +1356,9 @@ fn update_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
 		Some(LocalText::TikzLabel) => {
 			ui.set_attr(node, "aria-label", stencil_i18n::tr!("figure.tikz"));
 		},
+		Some(&LocalText::Callout(kind)) => doc.set_text(node, &kind.label()),
+		Some(LocalText::Details) => doc.set_text(node, &stencil_markdown::details_label()),
+		Some(&LocalText::Tab(n)) => doc.set_text(node, &stencil_markdown::tab_label(n)),
 		None => {},
 	}
 }
@@ -1313,6 +1406,14 @@ impl<A: HasUi> MarkdownHandle<A> {
 	pub const fn set_code_icons(&mut self, icons: bool) {
 		self.dirty |= self.hooks.code_icons != icons;
 		self.hooks.code_icons = icons;
+	}
+
+	/// Resolves file location chips against `cwd` ([`Hooks::cwd`]).
+	pub fn set_cwd(&mut self, cwd: Option<&str>) {
+		if self.hooks.cwd.as_deref() != cwd {
+			self.dirty = true;
+			self.hooks.cwd = cwd.map(Rc::from);
+		}
 	}
 
 	/// The code blocks drawn since the last call, with
@@ -1556,6 +1657,10 @@ impl<A: HasUi> MarkdownHandle<A> {
 		builder.fence = state.fence;
 		builder.mermaid = state.mermaid;
 		builder.wraps = state.wraps;
+		builder.groups = state.groups;
+		builder.fold = state.folds;
+		builder.dir = state.dirs;
+		builder.picks = Some(Rc::clone(&self.picks));
 		let built = builder.build(self.root, &doc);
 		for next in &mut states {
 			next.headings += state.headings;
@@ -1590,6 +1695,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 			.lazy(true);
 		builder.states = Some(&mut states);
 		builder.backing = Some(&self.source);
+		builder.picks = Some(Rc::clone(&self.picks));
 		let built = builder.build(self.root, &doc);
 		self.headings = built.headings;
 		self.figures = built.figures;
@@ -1680,6 +1786,14 @@ pub struct Builder<'b, A: 'static> {
 	/// The spanning details the current top-level block drew, in order
 	/// ([`Self::details`]), for its [`Wrap`]s.
 	folds:      Vec<(NodeId, Fold)>,
+	/// Tab groups drawn so far (the next one's position in [`Picks`]).
+	groups:      usize,
+	/// Folds drawn so far (the next one's position in [`Picks`]).
+	fold:        usize,
+	/// Tree directories drawn so far (the next one's position in [`Picks`]).
+	dir:         usize,
+	/// What the reader chose, kept by the view across its renders.
+	picks:       Option<SharedPicks>,
 }
 
 impl<'b, A: HasUi> Builder<'b, A> {
@@ -1710,6 +1824,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			backing: None,
 			wraps: Vec::new(),
 			folds: Vec::new(),
+			groups: 0,
+			fold: 0,
+			dir: 0,
+			picks: None,
 		}
 	}
 
@@ -1743,6 +1861,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		for block in &doc.blocks {
 			let state = RenderState {
 				wraps:    self.wraps.clone(),
+				groups:   self.groups,
+				folds:    self.fold,
+				dirs:     self.dir,
 				headings: self.out.headings.len(),
 				figures:  self.out.figures.len(),
 				rows:     self.out.source_rows.len(),
@@ -1976,12 +2097,27 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		spans: bool,
 		children: &[Element],
 	) {
+		let (_, head, body) = self.disclosure(parent, open, spans);
+		self.content(head, summary);
+		self.elements(body, children);
+	}
+
+	/// The shell of a [`Self::details`] disclosure under `parent`: its
+	/// summary line (the chevron; its content follows) and body. A fold the
+	/// reader opened or closed in an earlier render of the view keeps that.
+	/// Returns the `div.md-details`, its summary line and its body.
+	fn disclosure(&mut self, parent: NodeId, open: bool, spans: bool) -> (NodeId, NodeId, NodeId) {
+		let at = self.fold;
+		self.fold += 1;
+		let picks = self.picks.clone();
+		let open = picks
+			.as_ref()
+			.and_then(|p| p.borrow().folds.get(at).copied().flatten())
+			.unwrap_or(open);
 		let el = self.el(parent, Tag::Div, &["md-details", "toggle"]);
 		let head = self.el(el, Tag::Div, &["md-summary"]);
 		self.icon(head, Icon::ChevR, &["md-chev"]);
-		self.content(head, summary);
 		let body = self.el(el, Tag::Div, &["md-details-body"]);
-		self.elements(body, children);
 		self.ui.toggle_class(el, "open", open);
 		self.ui.set_attr(head, "role", "button");
 		self.ui.set_attr(head, "tabindex", "0");
@@ -2003,10 +2139,410 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				let shut = folds.iter().any(|&f| !ui.has_class(f, "open"));
 				ui.toggle_class(*block, "md-shut", shut);
 			}
+			if let Some(picks) = &picks {
+				pick(&mut picks.borrow_mut().folds, at, open);
+			}
 			if let Some(f) = &on_details {
 				f(app, el, open);
 			}
 		});
+		(el, head, body)
+	}
+
+	/// Draws a callout's, fold's or tab's written `title` into `el` (a
+	/// mapped build's [`stencil_markdown::BlockKind::Title`] leaf), or the
+	/// localized `fallback` label when there is none.
+	fn title(&mut self, el: NodeId, title: &[Inline], fallback: LocalText) {
+		if title.is_empty() {
+			// Its own text node, or a span after what `el` holds (a chevron).
+			let label = if self.doc.children(el).is_empty() {
+				el
+			} else {
+				self.el(el, Tag::Span, &[])
+			};
+			set_local_text(self.doc, label, fallback);
+		} else {
+			self.written_title(el, title);
+		}
+	}
+
+	/// Draws a written (non-empty) `title` into `el`, its source map leaf.
+	fn written_title(&mut self, el: NodeId, title: &[Inline]) {
+		let index = self.enter();
+		self.content(el, title);
+		self.record(el, index);
+	}
+
+	/// A tab group: `div.md-tabs > div.md-tab-strip` (kit's tab list: a
+	/// `div.md-tab[role=tab]` per pane, labeled by its title or `Tab N`)
+	/// then a `div.md-tab-panel` per pane. The chosen tab (the first, or
+	/// the one the reader chose in an earlier render) and its panel are
+	/// `.on`; a click (or Space, Enter) on another switches.
+	fn tabs(&mut self, parent: NodeId, panes: &[Pane]) -> NodeId {
+		let at = self.groups;
+		self.groups += 1;
+		let picks = self.picks.clone();
+		let chosen = picks
+			.as_ref()
+			.and_then(|p| p.borrow().tabs.get(at).copied().flatten())
+			.filter(|&i| i < panes.len())
+			.unwrap_or(0);
+		let group = self.el(parent, Tag::Div, &["md-tabs"]);
+		let strip = self.el(group, Tag::Div, &["md-tab-strip", "kit-tabs-underline"]);
+		Tabs::attach_manual(self.doc, strip, "");
+		let mut tabs = Vec::with_capacity(panes.len());
+		let mut panels = Vec::with_capacity(panes.len());
+		for (i, pane) in panes.iter().enumerate() {
+			let index = self.enter();
+			let tab = self.el(strip, Tag::Div, &["md-tab", "kit-tab"]);
+			self.doc.set_attr(tab, "role", "tab");
+			self.title(tab, &pane.title, LocalText::Tab(i + 1));
+			let panel = self.el(group, Tag::Div, &["md-tab-panel"]);
+			self.doc.set_attr(panel, "role", "tabpanel");
+			for b in &pane.blocks {
+				self.block(panel, b);
+			}
+			self.record(panel, index);
+			tabs.push(tab);
+			panels.push(panel);
+		}
+		let (tabs, panels): (Rc<[NodeId]>, Rc<[NodeId]>) = (tabs.into(), panels.into());
+		choose_tab(self.doc, &tabs, &panels, chosen);
+		for i in 0..tabs.len() {
+			let (tabs, panels, picks) = (Rc::clone(&tabs), Rc::clone(&panels), picks.clone());
+			self.on_press(tabs[i], move |doc| {
+				choose_tab(doc, &tabs, &panels, i);
+				if let Some(picks) = &picks {
+					pick(&mut picks.borrow_mut().tabs, at, i);
+				}
+				doc.emit(group, MarkdownAction::Tab { group, index: i });
+			});
+		}
+		group
+	}
+
+	/// Makes `chip` (a `code.ref`) a file location chip: `.md-loc`, a file
+	/// icon first, `data-go` its `href` resolved against [`Hooks::cwd`]; a
+	/// click (Space, Enter) tells [`Hooks::on_goto`] and emits
+	/// [`MarkdownAction::Goto`].
+	fn loc_chip(&mut self, chip: NodeId, href: &str) {
+		let target = match self.hooks.cwd.as_deref() {
+			Some(cwd) if !href.starts_with(['/', '~']) => {
+				let rel = href.strip_prefix("./").unwrap_or(href);
+				format!("{}/{rel}", cwd.trim_end_matches('/'))
+			},
+			_ => href.to_owned(),
+		};
+		self.doc.add_class(chip, "md-loc");
+		self.doc.set_attr(chip, "data-go", target.clone());
+		self.doc.set_attr(chip, "role", "link");
+		self.doc.set_attr(chip, "tabindex", "0");
+		self.icon(chip, Icon::File, &["md-loc-ic"]);
+		let on_goto = self.hooks.on_goto.clone();
+		self.on_press(chip, move |doc| {
+			if let Some(f) = &on_goto {
+				f(doc, &target);
+			}
+			doc.emit(chip, MarkdownAction::Goto(target.clone()));
+		});
+	}
+
+	/// A card group: `div.md-cards > div.md-card` per pane (its title in
+	/// `div.md-card-head`, then its blocks), wrapping as many to a row as fit.
+	fn cards(&mut self, parent: NodeId, panes: &[Pane]) -> NodeId {
+		let group = self.el(parent, Tag::Div, &["md-cards"]);
+		for pane in panes {
+			let index = self.enter();
+			let card = self.el(group, Tag::Div, &["md-card"]);
+			if !pane.title.is_empty() {
+				let head = self.el(card, Tag::Div, &["md-card-head"]);
+				self.written_title(head, &pane.title);
+			}
+			for b in &pane.blocks {
+				self.block(card, b);
+			}
+			self.record(card, index);
+		}
+		group
+	}
+
+	/// A stepper: `div.md-steps`, its blocks as written and each list's
+	/// steps an `ol.md-stepper` of `li.md-step.{done|failed|pending}` (a
+	/// numbered node, `span.md-step-n`, numbered straight through the lists,
+	/// joined to the next by a connector, beside `div.md-step-body`).
+	fn steps(&mut self, parent: NodeId, parts: &[StepsPart]) -> NodeId {
+		let wrap = self.el(parent, Tag::Div, &["md-steps"]);
+		let mut n = 0;
+		for part in parts {
+			match part {
+				StepsPart::Block(b) => {
+					self.block(wrap, b);
+				},
+				StepsPart::Steps(steps) => {
+					let index = self.enter();
+					let list = self.el(wrap, Tag::Ol, &["md-stepper"]);
+					for step in steps {
+						n += 1;
+						let item_index = self.enter();
+						let li = self.el(list, Tag::Li, &["md-step", step.status.class()]);
+						let num = self.el(li, Tag::Span, &["md-step-n"]);
+						self.doc.set_attr(num, "aria-hidden", "true");
+						self.text(num, &n.to_string());
+						let body = self.el(li, Tag::Div, &["md-step-body"]);
+						for b in &step.blocks {
+							self.block(body, b);
+						}
+						self.record(li, item_index);
+					}
+					self.record(list, index);
+				},
+			}
+		}
+		wrap
+	}
+
+	/// A tile set: `div.md-stats-block`, the blocks around it as written,
+	/// the tiles a wrapping `div.md-stats` grid of `div.md-stat` (the value
+	/// large in `div.md-stat-value`, after the before struck through in
+	/// `del.md-stat-from` and before the delta chip `span.md-stat-delta`; the
+	/// label under it in `div.md-stat-label`).
+	fn stats(&mut self, parent: NodeId, before: &[Block], tiles: &[Tile], after: &[Block]) -> NodeId {
+		let wrap = self.el(parent, Tag::Div, &["md-stats-block"]);
+		for b in before {
+			self.block(wrap, b);
+		}
+		if !tiles.is_empty() {
+			let index = self.enter();
+			let grid = self.el(wrap, Tag::Div, &["md-stats"]);
+			for tile in tiles {
+				let item_index = self.enter();
+				let el = self.el(grid, Tag::Div, &["md-stat"]);
+				let value = self.el(el, Tag::Div, &["md-stat-value"]);
+				if let Some(from) = &tile.from {
+					let s = self.el(value, Tag::Del, &["md-stat-from"]);
+					self.written_title(s, from);
+				}
+				if let Some(to) = &tile.value {
+					let span = self.el(value, Tag::Span, &["md-stat-to"]);
+					self.written_title(span, to);
+				}
+				if let Some(delta) = tile.delta {
+					let chip = self.el(value, Tag::Span, &["md-stat-delta"]);
+					self.text(chip, &stencil_markdown::html::delta_text(delta));
+				}
+				if let Some(label) = &tile.label {
+					let el_label = self.el(el, Tag::Div, &["md-stat-label"]);
+					self.written_title(el_label, label);
+				}
+				for b in &tile.blocks {
+					self.block(el, b);
+				}
+				self.record(el, item_index);
+			}
+			self.record(grid, index);
+		}
+		for b in after {
+			self.block(wrap, b);
+		}
+		wrap
+	}
+
+	/// A tree: `div.md-tree-block`, the blocks around it as written, the
+	/// nodes a `ul.md-tree` ([`Self::tree_nodes`]).
+	fn tree(&mut self, parent: NodeId, before: &[Block], nodes: &[TreeNode], after: &[Block]) -> NodeId {
+		let wrap = self.el(parent, Tag::Div, &["md-tree-block"]);
+		for b in before {
+			self.block(wrap, b);
+		}
+		self.tree_nodes(wrap, nodes);
+		for b in after {
+			self.block(wrap, b);
+		}
+		wrap
+	}
+
+	/// `ul.md-tree > li.md-node` per node: `div.md-node-row` (a directory's
+	/// chevron, a folder or file icon, the label), `div.md-node-body` (its
+	/// blocks), then its children's `ul.md-tree`. Directories (`.dir`) start
+	/// `.open` (or as the reader left them in an earlier render) and their
+	/// row (click, Space, Enter) folds them.
+	fn tree_nodes(&mut self, parent: NodeId, nodes: &[TreeNode]) {
+		if nodes.is_empty() {
+			return;
+		}
+		let index = self.enter();
+		let list = self.el(parent, Tag::Ul, &["md-tree"]);
+		for node in nodes {
+			let item_index = self.enter();
+			let li = self.el(list, Tag::Li, &["md-node"]);
+			let row = self.el(li, Tag::Div, &["md-node-row"]);
+			if node.dir {
+				self.icon(row, Icon::ChevR, &["md-chev"]);
+				self.icon(row, Icon::Folder, &["md-node-ic"]);
+			} else {
+				self.icon(row, Icon::File, &["md-node-ic"]);
+			}
+			let label = self.el(row, Tag::Span, &["md-node-label"]);
+			if let Some(text) = &node.label {
+				self.written_title(label, text);
+			}
+			if !node.blocks.is_empty() {
+				let body = self.el(li, Tag::Div, &["md-node-body"]);
+				for b in &node.blocks {
+					self.block(body, b);
+				}
+			}
+			self.tree_nodes(li, &node.children);
+			for b in &node.after {
+				self.block(li, b);
+			}
+			if node.dir {
+				self.dir_toggle(li, row);
+			}
+			self.record(li, item_index);
+		}
+		self.record(list, index);
+	}
+
+	/// Makes tree directory `li` fold on its `row`, open at first.
+	fn dir_toggle(&mut self, li: NodeId, row: NodeId) {
+		let at = self.dir;
+		self.dir += 1;
+		let picks = self.picks.clone();
+		let open = picks
+			.as_ref()
+			.and_then(|p| p.borrow().nodes.get(at).copied().flatten())
+			.unwrap_or(true);
+		self.doc.add_class(li, "dir");
+		self.doc.toggle_class(li, "open", open);
+		self.doc.set_attr(row, "role", "button");
+		self.doc.set_attr(row, "tabindex", "0");
+		self.doc.set_attr(row, "aria-expanded", if open { "true" } else { "false" });
+		self.on_press(row, move |doc| {
+			let open = !doc.has_class(li, "open");
+			doc.toggle_class(li, "open", open);
+			doc.set_attr(row, "aria-expanded", if open { "true" } else { "false" });
+			if let Some(picks) = &picks {
+				pick(&mut picks.borrow_mut().nodes, at, open);
+			}
+		});
+	}
+
+	/// A diff fence's file sections ([`stencil_markdown::diff_files`]):
+	/// `div.md-diff > div.md-diff-file` each, its head (`div.md-diff-head`:
+	/// the path, and a file location chip at the first hunk's new line),
+	/// then its rows twice, side by side (`div.md-diff-split`, a row per
+	/// pair) and unified (`div.md-diff-unified`), the diff's width showing
+	/// one. Paired changed lines mark their changed words (`span.md-dw`).
+	fn diff(&mut self, parent: NodeId, files: &[DiffFile]) -> NodeId {
+		let wrap = self.el(parent, Tag::Div, &["md-diff"]);
+		for file in files {
+			let section = self.el(wrap, Tag::Div, &["md-diff-file"]);
+			let head = self.el(section, Tag::Div, &["md-diff-head"]);
+			let name = self.el(head, Tag::Span, &["md-diff-path"]);
+			self.text(name, file.path.unwrap_or("diff"));
+			if let Some(path) = file.path
+				&& let Some(line) = file.hunks.iter().find_map(|h| h.new_start)
+			{
+				let written = format!("{path}:{}", line.max(1));
+				let chip = self.el(head, Tag::Code, &["ref"]);
+				self.loc_chip(chip, &format!("{path}#L{}", line.max(1)));
+				self.text(chip, &written);
+			}
+			let rows = diff_rows(file);
+			let layout: Vec<layout::Row> = rows.iter().map(|r| r.row).collect();
+			let split = self.el(section, Tag::Div, &["md-diff-split"]);
+			for vis in layout::split(&layout).vis {
+				self.diff_vis(split, &rows, vis);
+			}
+			let unified = self.el(section, Tag::Div, &["md-diff-unified"]);
+			for vis in layout::unified(&layout).vis {
+				self.diff_vis(unified, &rows, vis);
+			}
+		}
+		wrap
+	}
+
+	/// Draws visual row `vis` of a diff's `rows` into `parent`.
+	fn diff_vis(&mut self, parent: NodeId, rows: &[DiffRow<'_>], vis: layout::Vis) {
+		match vis {
+			layout::Vis::Hunk { row, .. } => {
+				let sep = self.el(parent, Tag::Div, &["md-dsep"]);
+				self.text(sep, rows[row].header.unwrap_or("⋯"));
+			},
+			layout::Vis::Line { row, side } => {
+				let r = &rows[row];
+				match side {
+					layout::Side::Old => self.diff_cell(parent, r.old, &r.old_spans, "del"),
+					layout::Side::New => self.diff_cell(parent, r.new, &r.new_spans, "add"),
+					layout::Side::Both => self.diff_cell(parent, r.new, &[], "ctx"),
+				}
+			},
+			layout::Vis::Pair { row } => {
+				let r = &rows[row];
+				let line = self.el(parent, Tag::Div, &["md-dr"]);
+				let context = r.row.kind == layout::Kind::Context;
+				self.diff_cell(line, r.old, &r.old_spans, if context { "ctx" } else { "del" });
+				self.diff_cell(line, r.new, &r.new_spans, if context { "ctx" } else { "add" });
+			},
+			_ => {},
+		}
+	}
+
+	/// One side of a diff row: `div.md-dl.{class}` (`.nil` without a line)
+	/// with its number, marker and text, `spans` marked.
+	fn diff_cell(&mut self, parent: NodeId, line: Option<&DiffLine<'_>>, spans: &[Range<usize>], class: &str) {
+		let Some(line) = line else {
+			self.el(parent, Tag::Div, &["md-dl", "nil"]);
+			return;
+		};
+		let el = self.el(parent, Tag::Div, &["md-dl", class]);
+		let number = match class {
+			"del" => line.old,
+			_ => line.new.or(line.old),
+		};
+		let n = self.el(el, Tag::Span, &["md-dn"]);
+		if let Some(number) = number {
+			self.text(n, &number.to_string());
+		}
+		let marker = self.el(el, Tag::Span, &["md-dm"]);
+		self.text(
+			marker,
+			match class {
+				"add" => "+",
+				"del" => "-",
+				_ => " ",
+			},
+		);
+		let text = self.el(el, Tag::Span, &["md-dt"]);
+		let mut at = 0;
+		for span in spans {
+			self.text(text, &line.text[at..span.start]);
+			let em = self.el(text, Tag::Span, &["md-dw"]);
+			self.text(em, &line.text[span.clone()]);
+			at = span.end;
+		}
+		self.text(text, &line.text[at..]);
+	}
+
+	/// A column group: `div.md-columns > div.md-column` per pane, side by
+	/// side at equal widths until the column is too narrow, then stacked; a
+	/// titled column's title heads it (`div.md-column-title`).
+	fn columns(&mut self, parent: NodeId, panes: &[Pane]) -> NodeId {
+		let group = self.el(parent, Tag::Div, &["md-columns"]);
+		for pane in panes {
+			let index = self.enter();
+			let column = self.el(group, Tag::Div, &["md-column"]);
+			if !pane.title.is_empty() {
+				let head = self.el(column, Tag::Div, &["md-column-title"]);
+				self.written_title(head, &pane.title);
+			}
+			for b in &pane.blocks {
+				self.block(column, b);
+			}
+			self.record(column, index);
+		}
+		group
 	}
 
 	/// Runs `f` when `el` is clicked, or focused and Space or Enter (no
@@ -2164,13 +2700,18 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		svg
 	}
 
-	/// Appends callout `kind`'s icon (`svg.co-ic`: warning and caution warn,
-	/// the others inform) to `parent`; returns the `svg`.
+	/// Appends callout `kind`'s icon (`svg.co-ic`, [`CalloutKind::icon`]: a
+	/// note informs, a tip a lightbulb, important a bubble's exclamation, a
+	/// warning a triangle, caution a stop octagon, an insight a star) to
+	/// `parent`; returns the `svg`.
 	pub fn callout_icon(&mut self, parent: NodeId, kind: CalloutKind) -> NodeId {
-		let icon = if kind.icon() == "warn" {
-			Icon::Warn
-		} else {
-			Icon::Info
+		let icon = match kind {
+			CalloutKind::Note => Icon::Info,
+			CalloutKind::Tip => Icon::Lightbulb,
+			CalloutKind::Important => Icon::MessageAlert,
+			CalloutKind::Warning => Icon::Warn,
+			CalloutKind::Caution => Icon::OctagonAlert,
+			CalloutKind::Insight => Icon::Star,
 		};
 		self.icon(parent, icon, &["co-ic"])
 	}
@@ -2233,14 +2774,45 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			Block::List { start, tight, tasks, items } => {
 				self.list(parent, *start, ListShape { tight: *tight, tasks: *tasks }, items)
 			},
-			Block::Callout { kind, blocks } => {
+			Block::Callout { kind, title, blocks } => {
 				let callout = self.el(parent, Tag::Div, &["callout", kind.class()]);
 				self.callout_icon(callout, *kind);
 				let body = self.el(callout, Tag::Div, &["co-body"]);
+				let head = self.el(body, Tag::Div, &["co-title"]);
+				self.title(head, title, LocalText::Callout(*kind));
 				for b in blocks {
 					self.block(body, b);
 				}
 				callout
+			},
+			Block::Details { summary, blocks } => {
+				let (el, head, body) = self.disclosure(parent, false, false);
+				self.title(head, summary, LocalText::Details);
+				for b in blocks {
+					self.block(body, b);
+				}
+				el
+			},
+			Block::Tabs(panes) => self.tabs(parent, panes),
+			Block::Columns(panes) => self.columns(parent, panes),
+			Block::Cards(panes) => self.cards(parent, panes),
+			Block::Steps(parts) => self.steps(parent, parts),
+			Block::Stats { before, tiles, after } => self.stats(parent, before, tiles, after),
+			Block::Tree { before, nodes, after } => self.tree(parent, before, nodes, after),
+			Block::Diff { text, .. } if self.inline_only || self.sink.is_some() => {
+				self.code_block(parent, index, "diff", text)
+			},
+			Block::Diff { path, text, .. } => {
+				let files = stencil_markdown::diff_files(*path, text);
+				if files.is_empty() {
+					self.code_block(parent, index, "diff", text)
+				} else {
+					let el = self.diff(parent, &files);
+					self.unit(el);
+					let src = self.source_of(text);
+					self.origin(&[el], src, false);
+					el
+				}
 			},
 			Block::Quote(blocks) => {
 				let quote = self.el(parent, Tag::Blockquote, &[]);
@@ -2959,6 +3531,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				| Inline::Code { text: t, .. }
 				| Inline::Math { tex: t, .. } => self.visible_text(t),
 				Inline::Swatch { text, .. } => self.visible_text(text),
+				Inline::Pill { text, .. } => self.visible_text(text),
 				_ => {},
 			}
 			match node {
@@ -2989,6 +3562,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					let code = self.el(parent, Tag::Code, if *path { &["ref"] } else { &[] });
 					if *path {
 						self.ui.set_attr(code, "data-go", text.clone().into_owned());
+						match stencil_markdown::location(text) {
+							Some(loc) => self.loc_chip(code, &loc.href(text)),
+							None => self
+								.doc
+								.set_attr(code, "data-go", text.clone().into_owned()),
+						}
 					}
 					if let Some(color) = swatch {
 						self.chip(code, *color);
@@ -3013,6 +3592,25 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					self.unit(swatch);
 					let src = self.source_of(text);
 					self.origin(&[swatch], src, true);
+				},
+				Inline::Pill { pill, text } => {
+					// A severity pill's dot and word, tinted in its tone.
+					let span = self.el(parent, Tag::Span, &["sev", "md-pill", pill.tone().class()]);
+					let dot = self.el(span, Tag::I, &[]);
+					self.doc.set_attr(dot, "aria-hidden", "true");
+					self.text(span, pill.label());
+					self.unit(span);
+					let src = self.source_of(text);
+					self.origin(&[span], src, false);
+				},
+				// A bare file location: its chip.
+				Inline::Link { content, href, internal: true, .. }
+					if let [Inline::Text(t)] = content.as_slice()
+						&& stencil_markdown::location(t).is_some() =>
+				{
+					let code = self.el(parent, Tag::Code, &["ref"]);
+					self.loc_chip(code, href);
+					self.inlines(code, content);
 				},
 				Inline::Link { content, href, title, internal: true } => {
 					let link = self.el(parent, Tag::Span, &["ilink"]);
@@ -3060,6 +3658,103 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				},
 			}
 		}
+	}
+}
+
+/// One aligned row of a diff file section: its layout row, the hunk
+/// header of a hunk row, and its lines with their changed words.
+struct DiffRow<'a> {
+	/// What the layout aligns.
+	row:       layout::Row,
+	/// A hunk row's header.
+	header:    Option<&'a str>,
+	/// The old side's line.
+	old:       Option<&'a DiffLine<'a>>,
+	/// The new side's line.
+	new:       Option<&'a DiffLine<'a>>,
+	/// Changed bytes of the old line (a paired change).
+	old_spans: Vec<Range<usize>>,
+	/// Changed bytes of the new line.
+	new_spans: Vec<Range<usize>>,
+}
+
+/// The aligned rows of `file`: per hunk its header row (when it has one),
+/// context rows, and each run of deleted then added lines paired row by
+/// row (the i-th deletion beside the i-th addition, their changed words
+/// marked). Notes draw no row.
+fn diff_rows<'a>(file: &'a DiffFile<'a>) -> Vec<DiffRow<'a>> {
+	let mut rows = Vec::new();
+	let row = |kind, old: bool, new: bool| layout::Row { kind, old, new };
+	for hunk in &file.hunks {
+		if let Some(header) = hunk.header {
+			rows.push(DiffRow {
+				row:       row(layout::Kind::Hunk, false, false),
+				header:    Some(header),
+				old:       None,
+				new:       None,
+				old_spans: Vec::new(),
+				new_spans: Vec::new(),
+			});
+		}
+		let lines: Vec<&DiffLine<'a>> = hunk
+			.lines
+			.iter()
+			.filter(|l| l.kind != DiffLineKind::Note)
+			.collect();
+		let mut k = 0;
+		while k < lines.len() {
+			if lines[k].kind == DiffLineKind::Context {
+				rows.push(DiffRow {
+					row:       row(layout::Kind::Context, true, true),
+					header:    None,
+					old:       Some(lines[k]),
+					new:       Some(lines[k]),
+					old_spans: Vec::new(),
+					new_spans: Vec::new(),
+				});
+				k += 1;
+				continue;
+			}
+			let dels: Vec<_> = lines[k..]
+				.iter()
+				.take_while(|l| l.kind == DiffLineKind::Del)
+				.copied()
+				.collect();
+			let adds: Vec<_> = lines[k + dels.len()..]
+				.iter()
+				.take_while(|l| l.kind == DiffLineKind::Add)
+				.copied()
+				.collect();
+			for i in 0..dels.len().max(adds.len()) {
+				let (old, new) = (dels.get(i).copied(), adds.get(i).copied());
+				let (old_spans, new_spans) = match (old, new) {
+					(Some(o), Some(n)) => stencil_diff::word_ranges(o.text, n.text),
+					_ => (Vec::new(), Vec::new()),
+				};
+				rows.push(DiffRow {
+					row: row(layout::Kind::Change, old.is_some(), new.is_some()),
+					header: None,
+					old,
+					new,
+					old_spans,
+					new_spans,
+				});
+			}
+			k += dels.len() + adds.len();
+		}
+	}
+	rows
+}
+
+/// Marks tab `chosen` of a tab group and its panel `.on` (the tab
+/// `aria-selected` and the group's Tab stop), every other one not.
+fn choose_tab(doc: &mut Document, tabs: &[NodeId], panels: &[NodeId], chosen: usize) {
+	for (i, (&tab, &panel)) in tabs.iter().zip(panels).enumerate() {
+		let on = i == chosen;
+		doc.toggle_class(tab, "on", on);
+		doc.toggle_class(panel, "on", on);
+		doc.set_attr(tab, "aria-selected", if on { "true" } else { "false" });
+		doc.set_attr(tab, "tabindex", if on { "0" } else { "-1" });
 	}
 }
 

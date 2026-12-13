@@ -4,6 +4,11 @@
 //! [`SourceMap`] (one [`BlockSpan`] per block and list item, in pre-order)
 //! are walked together, so every node gets its markup (bullet, fence,
 //! setext underline) and its source (see the module docs) from the spans.
+//!
+//! The rich blocks of the directive syntax (`:::` callouts, folds, tab and
+//! column groups) and titled `> [!KIND] Title` callouts have no node of their
+//! own: each is an opaque HTML block of its source, which edits as text and
+//! writes back byte for byte.
 
 use std::{ops::Range, sync::Arc};
 
@@ -301,6 +306,22 @@ impl<'s> Builder<'s> {
 		}
 	}
 
+	/// Skips the source map's blocks inside block `at` (they follow it in
+	/// pre-order).
+	fn skip_inside(&mut self, at: usize) {
+		let blocks = &self.map.blocks;
+		while let Some(block) = blocks.get(self.next) {
+			let mut parent = block.parent;
+			while parent != BlockSpan::ROOT && parent as usize > at {
+				parent = blocks[parent as usize].parent;
+			}
+			if parent as usize != at {
+				break;
+			}
+			self.next += 1;
+		}
+	}
+
 	/// The next block span (pre-order).
 	fn take(&mut self) -> &'s BlockSpan {
 		let span = self
@@ -438,12 +459,34 @@ impl<'s> Builder<'s> {
 	fn block(&mut self, block: &Block<'s>, stack: &mut Vec<Prefix>) -> (Node, Range<usize>) {
 		let leaf = self.next;
 		let bs = self.take();
+		let opaque = match block {
+			Block::Details { .. }
+			| Block::Tabs(_)
+			| Block::Columns(_)
+			| Block::Cards(_)
+			| Block::Steps { .. }
+			| Block::Stats { .. }
+			| Block::Tree { .. } => true,
+			Block::Callout { title, .. } => {
+				!title.is_empty() || self.src[range(&bs.span)].starts_with(':')
+			},
+			_ => false,
+		};
+		if opaque {
+			// Its source, as an HTML block's: the blocks inside it are its text.
+			self.skip_inside(leaf);
+			self.anchor(Anchor::Leaf(leaf));
+			let span = self.lead(bs.span.start as usize, stack)..bs.span.end as usize;
+			let source = self.source(span.clone(), stack);
+			return (html_block(&source).with_source(source), span);
+		}
 		if matches!(
 			block,
 			Block::Heading { .. }
 				| Block::Code { .. }
 				| Block::Mermaid { .. }
 				| Block::Svg { .. }
+				| Block::Diff { .. }
 				| Block::Html(_)
 		) {
 			self.anchor(Anchor::Leaf(leaf));
@@ -477,7 +520,8 @@ impl<'s> Builder<'s> {
 			Block::Heading { level, content, .. } => self.heading(bs, *level, content, stack),
 			Block::Code { text, .. }
 			| Block::Mermaid { source: text, .. }
-			| Block::Svg { source: text, .. } => self.code(&span, text),
+			| Block::Svg { source: text, .. }
+			| Block::Diff { text, .. } => self.code(&span, text),
 			Block::Math { tex } => NodeType::MathBlock.create(
 				Some(Attrs::Tex(Arc::from(&**tex))),
 				Fragment::empty(),
@@ -501,9 +545,16 @@ impl<'s> Builder<'s> {
 			Block::Quote(blocks) => {
 				self.quote(NodeType::Blockquote, Attrs::None, &span, blocks, stack)
 			},
-			Block::Callout { kind, blocks } => {
+			Block::Callout { kind, blocks, .. } => {
 				self.quote(NodeType::Callout, Attrs::Callout(*kind), &span, blocks, stack)
 			},
+			Block::Details { .. }
+			| Block::Tabs(_)
+			| Block::Columns(_)
+			| Block::Cards(_)
+			| Block::Steps { .. }
+			| Block::Stats { .. }
+			| Block::Tree { .. } => unreachable!("directives are opaque"),
 			Block::List { start, tight, items, .. } => self.list(&span, *start, *tight, items, stack),
 		};
 		let node = match node.kind() {
@@ -988,6 +1039,8 @@ fn inlines(content: &[Inline<'_>], marks: &MarkSet, out: &mut Vec<Node>) {
 				}
 			},
 			Inline::Swatch { text, .. } => out.push(Node::text_node(*text, marks.clone())),
+			// The tag as written: the editor shows its source.
+			Inline::Pill { text, .. } => out.push(Node::text_node(&**text, marks.clone())),
 			Inline::Link { content, href, title, .. } => {
 				let marks = Mark::link(href, title.as_deref()).add_to_set(marks);
 				inlines(content, &marks, out);

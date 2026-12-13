@@ -561,10 +561,11 @@ pub struct GridMenu {
 ///
 /// The nearest inclusive ancestor's `data-href` (surface spans and nodes
 /// with an `href`), `a[href]` (markdown links) or `.ilink[data-go]` (a
-/// markdown link to a workspace document, `docs/a.md`: a path). Surfaces
+/// markdown link to a workspace document, `docs/a.md`: a path) or
+/// `code.md-loc[data-go]` (a file location chip: a path and `#L12`). Surfaces
 /// open it on ⌘-click; the context menu offers it ([`GridMenu::link`]).
 pub fn link_at<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<String> {
-	let el = ui.closest(node, "[data-href],a[href],.ilink[data-go]")?;
+	let el = ui.closest(node, "[data-href],a[href],.ilink[data-go],code.md-loc[data-go]")?;
 	ui.attr(el, "data-href")
 		.or_else(|| ui.attr(el, "href"))
 		.or_else(|| ui.attr(el, "data-go"))?

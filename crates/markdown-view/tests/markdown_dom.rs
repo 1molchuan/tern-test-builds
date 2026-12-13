@@ -832,6 +832,52 @@ fn details_spanning_blocks_fold_them_until_the_summary_opens_it() {
 /// columns stay in the grid under their heads, the prose lists under the row
 /// by its head, open until the row's first cell folds it. A table with one
 /// prose column stays a grid.
+/// A tab group shows its first panel; a click on another tab shows that
+/// one instead, and the choice holds while the message streams on. A fold
+/// starts closed and its summary opens it.
+#[test]
+fn tabs_switch_on_a_click_and_keep_the_choice_while_streaming() {
+	// The group is the stream's last chunk: its closer re-renders it.
+	let src = ":::details\nfolded\n:::\n\n:::tabs\n:::tab First\none\n:::\n:::tab\ntwo\n:::\n";
+	let mut doc = Document::new();
+	setup(&mut doc);
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::install(&mut doc);
+	let body = doc.body();
+	doc.update(0.0);
+	let shown = |doc: &Document| -> Vec<String> {
+		with_class(doc, handle_root(doc), "md-tab-panel")
+			.into_iter()
+			.filter(|&p| doc.has_class(p, "on"))
+			.map(|p| doc.text_content(p))
+			.collect()
+	};
+	let tabs = with_class(&doc, handle.root, "md-tab");
+	let labels: Vec<String> = tabs.iter().map(|&t| doc.text_content(t)).collect();
+	assert_eq!(labels, ["First", "Tab 2"]);
+	assert_eq!(shown(&doc), ["one"]);
+	click(&mut doc, tabs[1]);
+	assert_eq!(shown(&doc), ["two"]);
+	assert_eq!(attr(&doc, tabs[1], "aria-selected").as_deref(), Some("true"));
+	handle.append(&mut doc, ":::\n");
+	doc.update(0.0);
+	assert_eq!(shown(&doc), ["two"], "a re-render keeps the chosen tab");
+	let [fold] = with_class(&doc, handle.root, "md-details")[..] else {
+		panic!("one fold");
+	};
+	assert!(!doc.has_class(fold, "open"), "a fold starts closed");
+	let [summary] = with_class(&doc, fold, "md-summary")[..] else {
+		panic!("one summary line");
+	};
+	assert_eq!(doc.text_content(summary), "Details");
+	click(&mut doc, summary);
+	assert!(doc.has_class(fold, "open"), "its summary opens it");
+}
+
+/// The `.md` root of the only view mounted in `doc`.
+fn handle_root(doc: &Document) -> NodeId {
+	with_class(doc, doc.body(), "md")[0]
+}
+
 #[test]
 fn prose_columns_fold_under_their_row() {
 	let long = "word ".repeat(40);

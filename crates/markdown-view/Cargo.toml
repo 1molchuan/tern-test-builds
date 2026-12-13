@@ -12,6 +12,7 @@ stencil-i18n.workspace = true
 parking_lot.workspace = true
 stencil-color.workspace = true
 stencil-diagram-view.workspace = true
+stencil-diff.workspace = true
 stencil-hash.workspace = true
 stencil-highlight.workspace = true
 stencil-icons.workspace = true

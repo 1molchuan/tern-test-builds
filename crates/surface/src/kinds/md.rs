@@ -229,6 +229,9 @@ pub(crate) struct Content<'a, A: 'static> {
 	pub images:      Option<OnImage<A>>,
 	/// Code blocks' Copy is an icon ([`MarkdownView::code_icons`]).
 	pub code_icons:  bool,
+	/// The node's `cwd`: where file location chips resolve
+	/// ([`MarkdownView::cwd`]).
+	pub cwd:         Option<&'a str>,
 }
 
 /// Mounts a markdown view of `src` into `parent`.
@@ -254,6 +257,7 @@ pub(crate) fn mount_view<A: HasUi>(
 		state: st,
 		images,
 		code_icons,
+		cwd,
 	} = content;
 	let code_marks = Rc::clone(&marks);
 	let code_hosts = Rc::clone(&mark_hosts);
@@ -262,6 +266,7 @@ pub(crate) fn mount_view<A: HasUi>(
 		.breaks(true)
 		.math(math)
 		.code_icons(code_icons)
+		.cwd(cwd)
 		.streaming(streaming)
 		.definitions(definitions)
 		.fences(true)
@@ -880,6 +885,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				state:       Rc::downgrade(cx.rc),
 				images:      images.clone(),
 				code_icons:  s.code.icons,
+				cwd:         s.code.cwd(),
 			}));
 			chunk.dirty = false;
 			chunk.live = live;
@@ -890,6 +896,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			view.set_streaming(live);
 			view.set_math(s.body.math());
 			view.set_code_icons(s.code.icons);
+			view.set_cwd(s.code.cwd());
 			view.set_definitions(Rc::clone(&s.defs));
 			view.set_source(cx.ui, &footnote_marks(&rail::shown(&chunk.src, chunk.cut)));
 			chunk.dirty = false;
@@ -1138,7 +1145,14 @@ fn tables_in<'d, 'a>(blocks: &'d [Block<'a>], out: &mut Vec<&'d Block<'a>>) {
 	for b in blocks {
 		match b {
 			Block::Table { .. } => out.push(b),
-			Block::Callout { blocks, .. } | Block::Quote(blocks) => tables_in(blocks, out),
+			Block::Callout { blocks, .. } | Block::Details { blocks, .. } | Block::Quote(blocks) => {
+				tables_in(blocks, out);
+			},
+			Block::Tabs(panes) | Block::Columns(panes) => {
+				for pane in panes {
+					tables_in(&pane.blocks, out);
+				}
+			},
 			Block::List { items, .. } => {
 				for item in items {
 					tables_in(&item.blocks, out);

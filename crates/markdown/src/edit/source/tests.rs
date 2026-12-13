@@ -180,9 +180,21 @@ fn anchors_match(name: &str, src: &str) {
 					},
 					// A block of `<img>` tags maps as the paragraph of images it
 					// reads as.
-					NodeType::HtmlBlock => {
-						matches!(kind, crate::BlockKind::Html | crate::BlockKind::Paragraph)
-					},
+					// A `:::` block or titled callout is the opaque block of its
+					// source.
+					NodeType::HtmlBlock => matches!(
+						kind,
+						crate::BlockKind::Html
+							| crate::BlockKind::Paragraph
+							| crate::BlockKind::Callout
+							| crate::BlockKind::Details
+							| crate::BlockKind::Tabs
+							| crate::BlockKind::Columns
+							| crate::BlockKind::Cards
+							| crate::BlockKind::Steps
+							| crate::BlockKind::Stats
+							| crate::BlockKind::Tree
+					),
 					_ => false,
 				};
 				assert!(ok, "{name}: {node:?} anchored at {kind:?}");
@@ -223,6 +235,9 @@ fn anchors_follow_the_textblocks() {
 		"a\n\n\n\nb",
 		"> a\n>\n>\n>\n> b",
 		"> [!NOTE]",
+		":::note Title\nx\n:::",
+		"::::tabs\n:::tab A\na\n:::\n::::\n\nafter",
+		"> [!tip] Title\n> body",
 		"- \n  - x",
 		"- [ ] ",
 		"- a\n\n  \n\n- b",
@@ -344,6 +359,27 @@ fn table_of(align: &[Align], rows: Vec<Built>) -> Built {
 
 // prosemirror-markdown's test-parse.ts, adapted to this schema and its
 // conventions (`-` bullets, tight lists, empty first paragraphs in items).
+
+/// `:::` blocks and titled callouts are opaque blocks of their source: they
+/// write back byte for byte (fresh too), their text being that source.
+#[test]
+fn directive_blocks_are_their_source() {
+	for text in [
+		":::warning Breaking *change*\nbody\n\n```\n:::\n```\n:::",
+		"::::tabs\n:::tab A\na\n:::\n:::tab\nb\n:::\n::::",
+		":::details\nfolded\n:::\n\n:::column\nl\n:::\n\n:::column Right\nr\n:::",
+		"> [!warning] Title\n> body",
+		"para\n\n- item\n\n  :::note\n  in\n  :::",
+	] {
+		stable(text);
+	}
+	let parsed = parse(":::tip\nx\n:::");
+	let block = parsed.doc.child(0);
+	assert_eq!(block.kind(), NodeType::HtmlBlock);
+	assert_eq!(block.text_content(), ":::tip\nx\n:::");
+	// An untitled quote callout stays a callout node.
+	assert_eq!(parse("> [!NOTE]\n> x").doc.child(0).kind(), NodeType::Callout);
+}
 
 #[test]
 fn paragraphs_and_headings() {

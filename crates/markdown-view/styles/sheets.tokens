@@ -1,0 +1,2 @@
+@use ../../highlight/styles/highlight.tokens
+@use ../../kit/styles/theme.tokens

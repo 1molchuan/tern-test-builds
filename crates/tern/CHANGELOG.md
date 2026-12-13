@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 - **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
 - In Claude Code, Codex and Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
 
+#### omp & agent chats
+
+- **Rich blocks in replies**: titled callouts (including a new insight callout), folds that open on a click, tabs you click through, side-by-side columns, and an inference pill marking unverified claims. Markdown files show them too
+
 ### Changed
 
 - **Liquid glass**: menus, popovers, the palette, notifications, toasts and floating bars are glass that bends what's behind it at the rim and takes on its colors while its text stays legible; larger glass frosts more

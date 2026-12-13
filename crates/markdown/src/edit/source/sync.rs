@@ -866,7 +866,7 @@ impl Source {
 		} else if b.is_empty() {
 			let s = &src[from..to];
 			let class = (side(l), side(r));
-			match Self::keep(s, class, nl, first, run_line) {
+			match self.keep(s, class, nl, first, run_line) {
 				Some(kept) => (kept, self.writer_sep(last, nr, r_open)),
 				None => (
 					self.writer_sep(nl, first, l_open),
@@ -978,13 +978,14 @@ impl Source {
 	) -> Cow<'s, str> {
 		candidates
 			.iter()
-			.find_map(|&(s, class)| Self::keep(s, class, l, r, r_line))
+			.find_map(|&(s, class)| self.keep(s, class, l, r, r_line))
 			.unwrap_or_else(|| self.writer_sep(l, r, open))
 	}
 
 	/// `s` (an old separator between sides `class`) when it still separates
 	/// `l` and `r` (`r_line`: the first line `r` is written on).
 	fn keep<'s>(
+		&self,
 		s: &'s str,
 		class: (Side, Side),
 		l: Option<&Node>,
@@ -1005,7 +1006,25 @@ impl Source {
 					_ if now.0 == Side::Empty || now.1 == Side::Empty => lines_only(),
 					_ => true,
 				});
-		ok.then_some(Cow::Borrowed(s))
+		if !ok {
+			return None;
+		}
+		// Kept definitions stay, but the blank lines before them count as
+		// empty paragraphs after the block before: when that block turned
+		// from an empty paragraph to another block or back, they are the
+		// writer's (its line ending and one blank line) again.
+		if !blank(s)
+			&& class.0 != now.0
+			&& class.0 != Side::Edge
+			&& now.0 != Side::Edge
+			&& let Some(text) = s.find(|c: char| !c.is_ascii_whitespace())
+		{
+			let line = line_start(s, text);
+			if s[..line].contains(['\n', '\r']) {
+				return Some(Cow::Owned(format!("{}{}", self.style.eol.repeat(2), &s[line..])));
+			}
+		}
+		Some(Cow::Borrowed(s))
 	}
 
 	/// The separator the writer puts between `l` and `r` (none: the
@@ -1647,9 +1666,8 @@ fn run_segs<'r>(text: &str, runs: impl Iterator<Item = &'r Run>) -> Vec<Seg> {
 			let (s, e) = (run.src.start as usize, run.src.end as usize);
 			let (w, unit) = match run.kind {
 				// Raw HTML is text in the tree (html-marked), its source.
-				RunKind::Text(_) | RunKind::Atom(AtomKind::Swatch | AtomKind::Html) => {
-					(e - s, Unit::Text)
-				},
+				RunKind::Text(_)
+				| RunKind::Atom(AtomKind::Swatch | AtomKind::Html | AtomKind::Pill) => (e - s, Unit::Text),
 				RunKind::Escape | RunKind::Entity | RunKind::Pad(_) => {
 					(run.width(text) as usize, Unit::Atom)
 				},

@@ -49,6 +49,13 @@
 //! draws it, for the views to draw it so; any other HTML stays its source
 //! in the views, colored by the pieces [`html_tokens`] splits it into.
 //!
+//! Rich blocks (omp's directive syntax): a `:::name Title` line opens a
+//! fence-closed container of Markdown that a line of three or more colons
+//! closes. Callouts ([`Block::Callout`], also GitHub's and Obsidian's
+//! `> [!KIND] Title`), folds ([`Block::Details`]), tab groups
+//! ([`Block::Tabs`]) and column groups ([`Block::Columns`]); any other name
+//! stays text. `[INFERENCE]` in prose is an [`Inline::Pill`].
+//!
 //! Link fragments name headings by GitHub's anchors ([`anchor`]).
 //!
 //! Editing (feature `editor`): `edit` is the rich Markdown editor — an
@@ -63,12 +70,15 @@ pub mod anchor;
 mod block;
 mod chunk;
 mod content;
+mod diffs;
+mod directive;
 #[cfg(feature = "editor")]
 pub mod edit;
 mod entity;
 pub mod html;
 mod inline;
 mod link;
+mod location;
 mod map;
 pub mod markup;
 mod math;
@@ -81,15 +91,17 @@ use stencil_color::Rgba8;
 
 pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
+	diffs::{DiffFile, DiffHunk, DiffLine, DiffLineKind, diff_files},
 	inline::plain,
+	location::{Location, in_app_target, location},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
 	math::{Math, Span as MathSpan},
 	tag::{HtmlToken, TagKind, html_tag, html_tokens, is_void, needs_closing, open_elements},
 };
 
-/// Open containers ([`Block::Quote`], lists, their items) inside which a
-/// `>` or list marker stays text, and open inline elements inside which
-/// emphasis adds no element.
+/// Open containers ([`Block::Quote`], lists, their items, directives)
+/// inside which a `>`, list marker or directive opener stays text, and open
+/// inline elements inside which emphasis adds no element.
 const MAX_DEPTH: usize = 32;
 
 /// Parse options.
@@ -147,12 +159,72 @@ pub enum Block<'a> {
 		/// Items in order.
 		items: Vec<ListItem<'a>>,
 	},
-	/// GitHub-style `> [!KIND]` callout.
+	/// Callout: a `:::KIND Title` directive, or GitHub's / Obsidian's
+	/// `> [!KIND] Title` quote.
 	Callout {
 		/// Callout flavor.
 		kind:   CalloutKind,
-		/// Body blocks (after the `[!KIND]` marker line).
+		/// The title shown in place of the kind's label
+		/// ([`CalloutKind::label`]); empty when none is written.
+		title:  Vec<Inline<'a>>,
+		/// Body blocks (after the opener or the `[!KIND]` marker line).
 		blocks: Vec<Self>,
+	},
+	/// A fold: a `:::details Summary` (`:::fold`) directive, drawn as an
+	/// HTML `<details>` is ([`markup::Element::Details`]): closed, its
+	/// summary toggling it.
+	Details {
+		/// The summary; empty when none is written (views label it
+		/// [`details_label`]).
+		summary: Vec<Inline<'a>>,
+		/// What it folds.
+		blocks:  Vec<Self>,
+	},
+	/// A tab group: a `:::tabs` directive's `:::tab` children, or
+	/// consecutive sibling `:::tab` directives. Views show one panel at a
+	/// time, the first selected.
+	Tabs(Vec<Pane<'a>>),
+	/// A column group: a `:::columns` directive's `:::column` children, or
+	/// consecutive sibling `:::column` directives, side by side.
+	Columns(Vec<Pane<'a>>),
+	/// A card group: a `:::cards` (`:::grid`) directive's `:::card`
+	/// children, or consecutive sibling `:::card` directives, in a wrapping
+	/// grid; a card's title is its head.
+	Cards(Vec<Pane<'a>>),
+	/// A stepper: a `:::steps` (`:::timeline`) directive. The items of the
+	/// lists directly in it are the steps, numbered 1..n straight through
+	/// them; its other blocks draw as written between.
+	Steps(Vec<StepsPart<'a>>),
+	/// A tile set: a `:::stats` (`:::metrics`) directive. The blocks around
+	/// its first list draw as written; that list's items are the tiles.
+	Stats {
+		/// The blocks before the list (all of them when it holds none).
+		before: Vec<Self>,
+		/// The tiles.
+		tiles:  Vec<Tile<'a>>,
+		/// The blocks after the list.
+		after:  Vec<Self>,
+	},
+	/// A tree: a `:::tree` directive. The blocks around its first list draw
+	/// as written; that list's items are the top nodes.
+	Tree {
+		/// The blocks before the list (all of them when it holds none).
+		before: Vec<Self>,
+		/// The top nodes.
+		nodes:  Vec<TreeNode<'a>>,
+		/// The blocks after the list.
+		after:  Vec<Self>,
+	},
+	/// A ```` ```diff ```` or ```` ```patch ```` fence: views draw the file
+	/// sections [`diff_files`] reads from it, a code block when it reads
+	/// none. Its source map block is the code block it is written as.
+	Diff {
+		/// The info string's second word, naming the file (````diff a.rs```).
+		path:   Option<&'a str>,
+		/// The fence's text verbatim (no trailing newline).
+		text:   Cow<'a, str>,
+		/// Whether the fence ended ([`Block::Code`]'s `closed`).
+		closed: bool,
 	},
 	/// `>` blockquote.
 	Quote(Vec<Self>),
@@ -218,6 +290,148 @@ pub enum Block<'a> {
 	/// Thematic break (`---`, `***`, `___`, or three or more of `─ ━ ═ = – —`
 	/// alone on a line).
 	Rule,
+}
+
+impl<'a> Block<'a> {
+	/// Calls `f` with each run of blocks nested in this one, in document
+	/// order: list items', a quote's, callout's or fold's body, every pane's,
+	/// step's and tile's blocks, a tree's nodes' blocks (nested nodes after
+	/// their parents'), and the blocks around a stepper's, tile set's or
+	/// tree's list.
+	pub fn for_each_nested(&self, f: &mut impl FnMut(&[Self])) {
+		fn nodes<'a>(tree: &[TreeNode<'a>], f: &mut impl FnMut(&[Block<'a>])) {
+			for node in tree {
+				f(&node.blocks);
+				nodes(&node.children, f);
+				f(&node.after);
+			}
+		}
+		match self {
+			Self::List { items, .. } => items.iter().for_each(|item| f(&item.blocks)),
+			Self::Quote(blocks)
+			| Self::Callout { blocks, .. }
+			| Self::Details { blocks, .. } => f(blocks),
+			Self::Tabs(panes) | Self::Columns(panes) | Self::Cards(panes) => {
+				panes.iter().for_each(|pane| f(&pane.blocks));
+			},
+			Self::Steps(parts) => {
+				for part in parts {
+					match part {
+						StepsPart::Block(block) => f(std::slice::from_ref(block)),
+						StepsPart::Steps(steps) => steps.iter().for_each(|step| f(&step.blocks)),
+					}
+				}
+			},
+			Self::Stats { before, tiles, after } => {
+				f(before);
+				tiles.iter().for_each(|tile| f(&tile.blocks));
+				f(after);
+			},
+			Self::Tree { before, nodes: tree, after } => {
+				f(before);
+				nodes(tree, f);
+				f(after);
+			},
+			_ => {},
+		}
+	}
+}
+
+/// One tab of a [`Block::Tabs`] or column of a [`Block::Columns`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pane<'a> {
+	/// The title on its opener; empty when none (a tab is labeled
+	/// [`tab_label`], a column has no head).
+	pub title:  Vec<Inline<'a>>,
+	/// Its blocks.
+	pub blocks: Vec<Block<'a>>,
+}
+
+/// One step of a [`Block::Steps`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step<'a> {
+	/// Its status, from the marker starting it.
+	pub status: StepStatus,
+	/// Its item's blocks, the marker removed.
+	pub blocks: Vec<Block<'a>>,
+}
+
+/// A piece of a [`Block::Steps`], in source order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepsPart<'a> {
+	/// A block drawn as written.
+	Block(Block<'a>),
+	/// A list's items: steps.
+	Steps(Vec<Step<'a>>),
+}
+
+/// A step's status: the marker (then whitespace) starting its item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StepStatus {
+	/// `✓`, `✔`, `[x]` or `[X]`.
+	Done,
+	/// `✗`, `✘` or `[!]`.
+	Failed,
+	/// `○`, `[ ]`, or no marker.
+	Pending,
+}
+
+impl StepStatus {
+	/// Lowercase name, used as the CSS class.
+	pub const fn class(self) -> &'static str {
+		match self {
+			Self::Done => "done",
+			Self::Failed => "failed",
+			Self::Pending => "pending",
+		}
+	}
+}
+
+/// One tile of a [`Block::Stats`]: its item's text split at the last ` · `
+/// into value and label, the value at ` → ` (or ` -> `) into before and
+/// after. Each part is `Some` when written (a source map title leaf).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile<'a> {
+	/// The before of a `before → after` value.
+	pub from:   Option<Vec<Inline<'a>>>,
+	/// The value (a `before → after` value's after).
+	pub value:  Option<Vec<Inline<'a>>>,
+	/// The label after the last ` · `.
+	pub label:  Option<Vec<Inline<'a>>>,
+	/// The change from `from` to `value` in percent, rounded: when both start
+	/// with a number (`[-+]?\d+(\.\d+)?`) followed by the same unit and the
+	/// before is not 0; `None` then too when it rounds to 0.
+	pub delta:  Option<i64>,
+	/// The item's blocks after its first paragraph.
+	pub blocks: Vec<Block<'a>>,
+}
+
+/// One node of a [`Block::Tree`]: a list item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeNode<'a> {
+	/// The label: the item's first paragraph, when it starts with one (a
+	/// source map paragraph).
+	pub label:    Option<Vec<Inline<'a>>>,
+	/// A directory: its label ends with `/` or it has children.
+	pub dir:      bool,
+	/// The item's blocks before its nested list (all others when it has
+	/// none), drawn under the label.
+	pub blocks:   Vec<Block<'a>>,
+	/// The children: the items of its first nested list.
+	pub children: Vec<TreeNode<'a>>,
+	/// The item's blocks after its nested list.
+	pub after:    Vec<Block<'a>>,
+}
+
+/// The label of tab `n` (1-based) written without a title: `Tab N`,
+/// localized.
+pub fn tab_label(n: usize) -> String {
+	stencil_i18n::tr!("block.tab", n = n)
+}
+
+/// The summary of a fold written without one: `Details`, localized.
+pub fn details_label() -> String {
+	stencil_i18n::tr!("block.details").into_owned()
 }
 
 /// One list item.
@@ -296,27 +510,46 @@ pub enum Align {
 	Right,
 }
 
-/// Callout flavor (`> [!NOTE]` etc.).
+/// Callout flavor (`:::note`, `> [!NOTE]` etc.).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CalloutKind {
-	/// `[!NOTE]`.
+	/// `note` (alias `info`).
 	Note,
-	/// `[!TIP]`.
+	/// `tip` (alias `hint`).
 	Tip,
-	/// `[!WARNING]`.
+	/// `warning` (alias `warn`).
 	Warning,
-	/// `[!IMPORTANT]`.
+	/// `important`.
 	Important,
-	/// `[!CAUTION]`.
+	/// `caution` (aliases `danger`, `error`).
 	Caution,
+	/// `insight`.
+	Insight,
 }
 
 impl CalloutKind {
-	/// Parses a marker name, ASCII case-insensitively.
+	/// Every kind.
+	pub const ALL: [Self; 6] =
+		[Self::Note, Self::Tip, Self::Warning, Self::Important, Self::Caution, Self::Insight];
+
+	/// Parses a marker or directive name or alias, ASCII case-insensitively.
 	pub fn from_name(name: &str) -> Option<Self> {
-		[Self::Note, Self::Tip, Self::Warning, Self::Important, Self::Caution]
+		const ALIASES: [(&str, CalloutKind); 5] = [
+			("info", CalloutKind::Note),
+			("hint", CalloutKind::Tip),
+			("warn", CalloutKind::Warning),
+			("danger", CalloutKind::Caution),
+			("error", CalloutKind::Caution),
+		];
+		Self::ALL
 			.into_iter()
 			.find(|k| name.eq_ignore_ascii_case(k.class()))
+			.or_else(|| {
+				ALIASES
+					.into_iter()
+					.find(|(alias, _)| name.eq_ignore_ascii_case(alias))
+					.map(|(_, kind)| kind)
+			})
 	}
 
 	/// Lowercase name, used as the CSS class.
@@ -327,14 +560,92 @@ impl CalloutKind {
 			Self::Warning => "warning",
 			Self::Important => "important",
 			Self::Caution => "caution",
+			Self::Insight => "insight",
 		}
 	}
 
-	/// Icon name the docs draw: `warn` for warning/caution, `info` otherwise.
+	/// The icon views draw (a `stencil-icons` file name): `info`,
+	/// `lightbulb`, `message-alert`, `warn`, `octagon-alert` or `star`.
 	pub const fn icon(self) -> &'static str {
 		match self {
-			Self::Warning | Self::Caution => "warn",
-			_ => "info",
+			Self::Note => "info",
+			Self::Tip => "lightbulb",
+			Self::Important => "message-alert",
+			Self::Warning => "warn",
+			Self::Caution => "octagon-alert",
+			Self::Insight => "star",
+		}
+	}
+
+	/// The label shown when the callout has no title (`Note`, `Tip`, …),
+	/// localized.
+	pub fn label(self) -> String {
+		match self {
+			Self::Note => stencil_i18n::tr!("block.note"),
+			Self::Tip => stencil_i18n::tr!("block.tip"),
+			Self::Important => stencil_i18n::tr!("block.important"),
+			Self::Warning => stencil_i18n::tr!("block.warning"),
+			Self::Caution => stencil_i18n::tr!("block.caution"),
+			Self::Insight => stencil_i18n::tr!("block.insight"),
+		}
+		.into_owned()
+	}
+}
+
+/// An inline tag drawn as a pill ([`Inline::Pill`]): `[NAME]` in prose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pill {
+	/// `[INFERENCE]`: a claim the agent did not observe.
+	Inference,
+}
+
+/// The tone a [`Pill`] is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tone {
+	/// The warning hue.
+	Warning,
+}
+
+impl Tone {
+	/// Lowercase name, used as the CSS class.
+	pub const fn class(self) -> &'static str {
+		match self {
+			Self::Warning => "warning",
+		}
+	}
+}
+
+impl Pill {
+	/// The tags read, by name (matched ASCII case-insensitively).
+	const TABLE: [(&str, Self); 1] = [("INFERENCE", Self::Inference)];
+
+	/// The pill tag `name` writes (`INFERENCE` for `[INFERENCE]`), ASCII
+	/// case-insensitively.
+	pub fn from_name(name: &str) -> Option<Self> {
+		Self::TABLE
+			.into_iter()
+			.find(|(n, _)| name.eq_ignore_ascii_case(n))
+			.map(|(_, pill)| pill)
+	}
+
+	/// The tag's name as the table writes it (`INFERENCE`).
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Inference => "INFERENCE",
+		}
+	}
+
+	/// The label drawn in the pill (`inference`).
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Inference => "inference",
+		}
+	}
+
+	/// The tone it is drawn in.
+	pub const fn tone(self) -> Tone {
+		match self {
+			Self::Inference => Tone::Warning,
 		}
 	}
 }
@@ -354,8 +665,9 @@ pub enum Inline<'a> {
 		/// Code text (CommonMark-normalized: newlines to spaces, one padding
 		/// space stripped from each side).
 		text:   Cow<'a, str>,
-		/// Whether the text is a workspace artifact path (`docs/*.md`,
-		/// `diagrams/*.mmd`): a clickable ref.
+		/// Whether the text opens in-app ([`in_app_target`]): a workspace
+		/// artifact path (`docs/*.md`, `diagrams/*.mmd`) or a file location
+		/// (`src/foo.ts:42`, [`Location`]), drawn as a chip.
 		path:   bool,
 		/// The color when the whole span is a hex color (`#1e90ff`).
 		swatch: Option<Rgba8>,
@@ -380,8 +692,10 @@ pub enum Inline<'a> {
 		href:     Cow<'a, str>,
 		/// Title, when given.
 		title:    Option<Cow<'a, str>>,
-		/// Whether `href` is a workspace artifact path (opens in-app instead of
-		/// a browser).
+		/// Whether `href` opens in-app instead of in a browser: a workspace
+		/// artifact path, or a file location ([`Location::href`]) a bare
+		/// `src/foo.ts:42` in text links to (its content the text as
+		/// written).
 		internal: bool,
 	},
 	/// Image `![alt](src "title")` (or a reference image), or an HTML
@@ -417,6 +731,15 @@ pub enum Inline<'a> {
 	/// Raw inline HTML tag or comment, shown as literal text (an `<img>` tag
 	/// with a `src` is an [`Self::Image`] instead).
 	Html(Cow<'a, str>),
+	/// An inline tag drawn as a pill: `[INFERENCE]` (any ASCII case), unless
+	/// a link takes it (it is followed by `(` or `[`, or a reference
+	/// definition names it); never in code.
+	Pill {
+		/// Which tag.
+		pill: Pill,
+		/// The tag as written, brackets included.
+		text: Cow<'a, str>,
+	},
 }
 
 /// The display size an `<img>` tag asks for.

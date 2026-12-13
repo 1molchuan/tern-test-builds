@@ -14,7 +14,7 @@ use std::{collections::HashMap, ops::Range};
 
 use memchr::memmem;
 
-use crate::{block, math, tag::HtmlBlock};
+use crate::{block, directive, math, tag::HtmlBlock};
 
 /// Splits markdown `src` into top-level block chunks; the ranges tile
 /// `src` in order.
@@ -29,10 +29,11 @@ pub fn chunks(src: &str) -> Vec<Range<usize>> {
 /// A chunk ends at a blank line followed by a line that starts a new block:
 /// never inside a code fence (```` ``` ```` / `~~~`), a display-math block
 /// (`$$`, `\[`) or an HTML block that runs to an end marker (`<pre>`,
-/// `<script>`, `<style>`, `<textarea>`, `<!--`, `<?`, `<!X`, `<![CDATA[`),
-/// and not before a list item or an indented continuation of a list, more
-/// indented code, or a fence with no info string (omp's orphan-fence repair
-/// judges such a fence by the prose line before it, so both parse
+/// `<script>`, `<style>`, `<textarea>`, `<!--`, `<?`, `<!X`, `<![CDATA[`) or
+/// an open `:::` directive (it may hold blank lines; an unclosed one runs to
+/// the end), and not before a list item or an indented continuation of a list,
+/// more indented code, or a fence with no info string (omp's orphan-fence
+/// repair judges such a fence by the prose line before it, so both parse
 /// together). Tables and paragraphs hold no blank lines, so they stay
 /// whole. Trailing blank lines belong to the chunk before them.
 ///
@@ -52,6 +53,8 @@ pub const fn chunk_iter(src: &str) -> ChunkIter<'_> {
 		fence: None,
 		math: None,
 		html: None,
+		directives: Vec::new(),
+		pane: None,
 		blank: false,
 		list: false,
 		item: 0,
@@ -78,27 +81,35 @@ struct Fence {
 #[derive(Clone, Debug)]
 pub struct ChunkIter<'s> {
 	/// The source.
-	src:   &'s str,
+	src:        &'s str,
 	/// Offset of the next line.
-	at:    usize,
+	at:         usize,
 	/// Start of the current chunk.
-	start: usize,
+	start:      usize,
 	/// Inside a code fence.
-	fence: Option<Fence>,
+	fence:      Option<Fence>,
 	/// Inside a display-math block.
-	math:  Option<math::Fence>,
+	math:       Option<math::Fence>,
 	/// Inside an HTML block that ends at a marker.
-	html:  Option<HtmlBlock>,
+	html:       Option<HtmlBlock>,
+	/// The colons of the open directives, outermost first: openers on a
+	/// line (or a list item's) of the chunk's level or a list's, closed by
+	/// the closers on such a line as the block machine closes them. One
+	/// missed or kept open only joins chunks a split could part.
+	directives: Vec<(usize, directive::Name)>,
+	/// The `tab` / `column` directive the last non-blank line closed (at
+	/// the chunk's level): one opening after blank lines joins its group.
+	pane:       Option<directive::Name>,
 	/// The last line was blank.
-	blank: bool,
+	blank:      bool,
 	/// The chunk holds a list.
-	list:  bool,
+	list:       bool,
 	/// Content column of the chunk's last list item.
-	item:  usize,
+	item:       usize,
 	/// The chunk ends in indented code.
-	code:  bool,
+	code:       bool,
 	/// The last line splits as though it were complete.
-	eager: bool,
+	eager:      bool,
 }
 
 impl ChunkIter<'_> {
@@ -183,7 +194,12 @@ impl ChunkIter<'_> {
 		let mut split = None;
 		if self.blank && complete {
 			let bare_fence = indent < 4 && fence_open(trimmed).is_some_and(|f| f.2.is_empty());
-			let continues = (self.list && (indent >= 2 || list_item(body).is_some()))
+			let continues = !self.directives.is_empty()
+				|| (indent < 4
+					&& self
+						.pane
+						.is_some_and(|pane| directive::opener(trimmed).is_some_and(|o| o.name == pane)))
+				|| (self.list && (indent >= 2 || list_item(body).is_some()))
 				|| (self.code && indent >= 4)
 				|| bare_fence;
 			if !continues && begin > self.start {
@@ -195,6 +211,26 @@ impl ChunkIter<'_> {
 			}
 		}
 		self.blank = false;
+		self.pane = None;
+		if indent < 4
+			&& let Some(m) = directive::closer(trimmed)
+			&& let Some(at) = directive::target(self.directives.iter().map(|d| d.0).enumerate(), m)
+		{
+			if at == 0 {
+				let outer = self.directives[0].1;
+				self.pane = matches!(
+					outer,
+					directive::Name::Tab | directive::Name::Column | directive::Name::Card
+				)
+				.then_some(outer);
+			}
+			self.directives.truncate(at);
+		}
+		if (indent < 4 || self.list)
+			&& let Some(open) = directive::opener(list_item(body).map_or(trimmed, |(_, rest)| rest))
+		{
+			self.directives.push((open.colons, open.name));
+		}
 		if indent < 4 || self.list {
 			if let Some((ch, len, _)) = fence_open(trimmed) {
 				// In the last list item when indented to its content; less
