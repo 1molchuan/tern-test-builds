@@ -42,7 +42,7 @@ use std::{
 
 use slotmap::SecondaryMap;
 use smallvec::SmallVec;
-use stencil_hash::{HashMap, HashSet};
+use stencil_hash::HashSet;
 use stencil_math::{Mat4, Vec2};
 
 use super::{
@@ -413,8 +413,9 @@ struct Sig {
 	/// Effects open a space without a transform. Transform steps check
 	/// the space requirement themselves when there is one.
 	effects:          bool,
-	/// This stacking context needs a surface for explicit blend isolation.
-	isolates:         bool,
+	/// A descendant needs this group's backdrop, requiring isolation or
+	/// preventing a fragment recording (even on a folded transform).
+	blends:           bool,
 	/// Paints a known opaque exclude mask as a decoration-only rim.
 	ring:             bool,
 	/// Its opacity folds into its background color ([`folds`]).
@@ -425,7 +426,7 @@ struct Sig {
 
 impl Sig {
 	/// What the order reads of `node` (`n`, whose style looks like `look`).
-	fn new(doc: &Document, node: NodeId, n: &Node, look: Look, blends: &mut Blends) -> Self {
+	fn new(doc: &Document, node: NodeId, n: &Node, look: Look, blends: &Blends) -> Self {
 		let fragment = doc.paint.is_fragment(node);
 		let descendant_blends = (fragment || look.isolates()) && blends.descendants(doc, node);
 		let records = fragment && !descendant_blends;
@@ -447,7 +448,7 @@ impl Sig {
 			// descendant dependencies, not merely replay their old inputs.
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
 			effects: !order.transform() && local_effects(doc, node, &look, records),
-			isolates: look.isolates() && descendant_blends,
+			blends: descendant_blends,
 			ring: super::background::ring_width(doc, node, look).is_some(),
 			fold: folds(doc, node, n, &look),
 			slotted,
@@ -455,7 +456,7 @@ impl Sig {
 	}
 
 	/// What the order reads of `node` now.
-	fn of(doc: &Document, node: NodeId, blends: &mut Blends) -> Self {
+	fn of(doc: &Document, node: NodeId, blends: &Blends) -> Self {
 		let n = doc.node(node);
 		Self::new(doc, node, n, Look::of_node(n), blends)
 	}
@@ -984,51 +985,48 @@ impl Dependencies {
 	}
 }
 
-/// The descendant contribution to a paint group, independently of any
-/// retention decision. Memoized along the searched paths, so an isolation
-/// or recording check revisits only paths invalidated by a mutation.
+/// Groups reached by a blending descendant, independently of retention.
 #[derive(Default)]
 struct Blends {
-	memo: HashMap<NodeId, (u64, bool)>,
-	seen: HashSet<NodeId>,
+	ancestors: HashSet<NodeId>,
+	previous:  HashSet<NodeId>,
 }
 
 impl Blends {
-	fn descendants(&mut self, doc: &Document, node: NodeId) -> bool {
-		if doc.paint.blending.is_empty() {
-			return false;
-		}
-		if let Some(known) = self.cached(doc, node) {
-			return known;
-		}
-		let mut stack = SmallVec::<[_; 8]>::new();
-		stack.push((node, box_children(doc, node).iter()));
-		while let Some((node, children)) = stack.last_mut() {
-			let Some(&child) = children.next() else {
-				self.memo.insert(*node, (doc.layout_revision(*node), false));
-				stack.pop();
-				continue;
-			};
-			match look::blend_reach(doc, child) {
-				BlendReach::None => {},
-				BlendReach::Here => break,
-				BlendReach::Children => match self.cached(doc, child) {
-					Some(true) => break,
-					Some(false) => {},
-					None => stack.push((child, box_children(doc, child).iter())),
-				},
-			}
-		}
-		let blends = !stack.is_empty();
-		for (node, _) in stack {
-			self.memo.insert(node, (doc.layout_revision(node), true));
-		}
-		blends
+	fn descendants(&self, doc: &Document, node: NodeId) -> bool {
+		!doc.paint.blending.is_empty() && self.ancestors.contains(&node)
 	}
 
-	fn cached(&self, doc: &Document, node: NodeId) -> Option<bool> {
-		let &(revision, blends) = self.memo.get(&node)?;
-		(revision == doc.layout_revision(node)).then_some(blends)
+	fn rebuild(&mut self, doc: &Document) {
+		self.ancestors.clear();
+		'blend: for &node in &doc.paint.blending {
+			if !doc.contains(node) || !matches!(look::blend_reach(doc, node), BlendReach::Here) {
+				continue;
+			}
+			// A detached or hidden subtree can still have boxes from an earlier
+			// layout. Check the path even above the first isolating group.
+			let mut at = node;
+			while at != doc.root() {
+				let Some(parent) = doc.parent(at) else { continue 'blend };
+				if self.ancestors.contains(&parent) {
+					break;
+				}
+				if box_children(doc, parent).is_empty() || Look::of_node(doc.node(parent)).none() {
+					continue 'blend;
+				}
+				at = parent;
+			}
+			// Include the first boundary itself: it sees this blend, but its
+			// parent doesn't. A blending boundary contributes in its own turn.
+			// Boxless `display: contents` ancestors pass their children through.
+			for parent in doc.ancestors(node) {
+				if !self.ancestors.insert(parent)
+					|| !matches!(look::blend_reach(doc, parent), BlendReach::Children)
+				{
+					break;
+				}
+			}
+		}
 	}
 }
 
@@ -1056,7 +1054,7 @@ pub struct Plan {
 	transforms:          Vec<Transform>,
 	/// What the walks recorded of each node.
 	recs:                NodeMap<Rec>,
-	blends:              RefCell<Blends>,
+	blends:              Blends,
 	/// What hit tests worked out of the boxes they met ([`Extent`]).
 	extents:             RefCell<NodeMap<Extent>>,
 	/// Every positioned box and stacking context the walk deferred, in walk
@@ -1211,6 +1209,7 @@ impl Plan {
 			self.builds += 1;
 		}
 		self.reset();
+		self.blends.rebuild(doc);
 		self.shifted.clear();
 		self.rebuilt = true;
 		self.walk(doc, false);
@@ -1242,6 +1241,7 @@ impl Plan {
 		{
 			self.builds += 1;
 		}
+		self.blends.rebuild(doc);
 		if self.littered() {
 			self.repack(doc);
 		} else {
@@ -1259,7 +1259,6 @@ impl Plan {
 	/// Empties the arenas and forgets what the walks recorded, for a walk
 	/// that fills them anew.
 	fn reset(&mut self) {
-		self.blends.get_mut().memo.clear();
 		self.geos.clear();
 		self.clips.clear();
 		self.spaces.clear();
@@ -1286,7 +1285,6 @@ impl Plan {
 	/// (or no longer reaches: pending layout may name a node that left) is
 	/// placed from its walk parent, as [`Plan::build`] places it.
 	fn rewalk(&mut self, doc: &Document) {
-		self.blends.get_mut().memo.clear();
 		for rec in self.recs.values_mut() {
 			rec.by_node = NONE;
 		}
@@ -1343,10 +1341,9 @@ impl Plan {
 
 	/// Whether `node` is a fragment root whose recording preserves the
 	/// backdrop of each blend inside it. Not part of [`Sig`]: a node with a
-	/// transform keeps its order when its recording changes. The blend search
-	/// is memoized ([`Blends`]), so a replay costs a lookup.
+	/// transform can keep its order when its recording changes.
 	pub(super) fn records_subtree(&self, doc: &Document, node: NodeId) -> bool {
-		doc.paint.is_fragment(node) && !self.blends.borrow_mut().descendants(doc, node)
+		doc.paint.is_fragment(node) && !self.blends.descendants(doc, node)
 	}
 
 	/// Whether `node` paints in its own stacking context, outside the
@@ -1602,12 +1599,11 @@ impl Plan {
 	/// [`Plan::patch_with_affected`] does not re-run `invalidate_blends` a
 	/// second time.
 	pub(crate) fn holds_or_affected(
-		&self,
+		&mut self,
 		doc: &Document,
 		changed: &[NodeId],
 	) -> Result<(), SmallVec<[NodeId; 8]>> {
-		let affected = self.invalidate_blends(doc, changed);
-		let mut blends = self.blends.borrow_mut();
+		let affected = self.invalidate_blends(doc);
 		let ok = changed
 			.iter()
 			.copied()
@@ -1616,47 +1612,30 @@ impl Plan {
 				self
 					.recs
 					.get(node)
-					.is_none_or(|rec| !doc.contains(node) || rec.sig == Sig::of(doc, node, &mut blends))
+					.is_none_or(|rec| !doc.contains(node) || rec.sig == Sig::of(doc, node, &self.blends))
 			});
 		if ok { Ok(()) } else { Err(affected) }
 	}
 
-	/// Drops only cached paths to mutations. Ancestors making an isolation
-	/// or retention decision must be checked along with the changed boxes.
-	fn invalidate_blends(&self, doc: &Document, changed: &[NodeId]) -> SmallVec<[NodeId; 8]> {
-		let mut blends = self.blends.borrow_mut();
-		let mut affected = SmallVec::new();
-		if doc.paint.blending.is_empty() && blends.memo.is_empty() {
-			return affected;
+	/// Recheck isolation and recording decisions only where a blend started
+	/// or stopped reaching the group, even if the group itself never changed.
+	fn invalidate_blends(&mut self, doc: &Document) -> SmallVec<[NodeId; 8]> {
+		let blends = &mut self.blends;
+		if doc.paint.blending.is_empty() && blends.ancestors.is_empty() {
+			return SmallVec::new();
 		}
-		if blends.memo.is_empty() {
-			return affected;
-		}
-		blends.seen.clear();
-		let moved = self.moves.iter().map(|m| match *m {
-			Moved::Joined(child) => child,
-			Moved::Left(parent) => parent,
-		});
-		for node in changed.iter().copied().chain(moved) {
-			if !doc.contains(node) {
-				blends.memo.remove(&node);
-				continue;
-			}
-			for at in doc.inclusive_ancestors(node) {
-				if !blends.seen.insert(at) {
-					break;
-				}
-				blends.memo.remove(&at);
-				if self
-					.recs
-					.get(at)
-					.is_some_and(|r| r.sig.look.isolates() || doc.paint.is_fragment(at))
-				{
-					affected.push(at);
-				}
-			}
-		}
-		affected
+		std::mem::swap(&mut blends.previous, &mut blends.ancestors);
+		blends.rebuild(doc);
+		blends
+			.previous
+			.symmetric_difference(&blends.ancestors)
+			.copied()
+			.filter(|&node| {
+				self.recs.get(node).is_some_and(|r| {
+					r.sig.blends || r.sig.look.isolates() || doc.paint.is_fragment(node)
+				})
+			})
+			.collect()
 	}
 
 	/// Brings geometry up to date by running only steps reading `changed`
@@ -2165,6 +2144,7 @@ impl Plan {
 		pre_affected: Option<SmallVec<[NodeId; 8]>>,
 	) {
 		let _span = tracing::trace_span!("order_patch").entered();
+		let affected = pre_affected.unwrap_or_else(|| self.invalidate_blends(doc));
 		if self.littered() || self.overflowed {
 			if self.littered() {
 				self.repack(doc);
@@ -2177,7 +2157,6 @@ impl Plan {
 			}
 			return;
 		}
-		let affected = pre_affected.unwrap_or_else(|| self.invalidate_blends(doc, changed));
 		self.epoch = self.epoch.wrapping_add(1);
 		let moves = std::mem::take(&mut self.moves);
 		for &m in &moves {
@@ -2197,7 +2176,7 @@ impl Plan {
 				&& self
 					.recs
 					.get(node)
-					.is_some_and(|rec| rec.sig != Sig::of(doc, node, &mut self.blends.borrow_mut()))
+					.is_some_and(|rec| rec.sig != Sig::of(doc, node, &self.blends))
 			{
 				self.mark(doc, node, true);
 			}
@@ -2337,7 +2316,7 @@ impl Plan {
 		let root = doc.root();
 		let n = doc.node(root);
 		let look = Look::of_node(n);
-		let sig = Sig::new(doc, root, n, look, self.blends.get_mut());
+		let sig = Sig::new(doc, root, n, look, &self.blends);
 		let prev = self.recs.get(root).copied();
 		let reuse = reuse && prev.is_some() && self.mark_of(root) != Some(true);
 		let mut rec = prev.unwrap_or_else(|| Rec::new(sig));
@@ -2377,7 +2356,7 @@ impl Plan {
 			if look.none() {
 				continue;
 			}
-			let sig = Sig::new(doc, root, n, look, self.blends.get_mut());
+			let sig = Sig::new(doc, root, n, look, &self.blends);
 			let mut r = self
 				.recs
 				.get(root)
@@ -2486,7 +2465,7 @@ impl Plan {
 		}
 		let fold = space.is_none() && folds(doc, node, n, &look);
 		let layered = space.is_some()
-			|| rec.sig.isolates
+			|| (look.isolates() && rec.sig.blends)
 			|| ((look.layer() && !rec.sig.ring || slotted(doc, node)) && !fold);
 		if layered {
 			self.items.push(Item::Push { node, geo, space });
@@ -2671,7 +2650,7 @@ impl Plan {
 		// out of it goes ([`Extent`]).
 		self.extents.get_mut().remove(node);
 		let look = Look::of_node(n);
-		let sig = Sig::new(doc, node, n, look, self.blends.get_mut());
+		let sig = Sig::new(doc, node, n, look, &self.blends);
 		let prev = self.recs.get(node).copied();
 		// The last order's part of the node is where `base` says (the node
 		// kept its place in the tree and reads the same).
@@ -3891,24 +3870,94 @@ mod tests {
 		assert!(plan.push(pseudo).is_some(), "text must go through the full mask");
 	}
 
-	#[test]
-	fn descendant_blend_boundary_changes_patch_the_isolating_ancestor() {
+	fn blend_tree() -> (Document, [NodeId; 3]) {
 		let mut doc = Document::new();
 		let errors = doc.add_sheet(
 			"t.css",
-			"body{margin:0}.scope{isolation:isolate}.holder{transform:translateX(1px)}
-			.holder.layered{transform:rotate(5deg)}.blend{mix-blend-mode:multiply;height:32px}",
+			"body{margin:0}.scope{isolation:isolate}.translated{transform:translateX(1px)}
+			.layered{transform:rotate(5deg)}.blend{mix-blend-mode:multiply;height:32px}
+			.contents{display:contents}.hidden{display:none}",
 		);
 		assert!(errors.is_empty(), "{errors:?}");
 		let scope = doc.create(Tag::Div);
 		let holder = doc.create(Tag::Div);
 		let blend = doc.create(Tag::Div);
 		doc.add_class(scope, "scope");
-		doc.add_class(holder, "holder");
-		doc.add_class(blend, "blend");
 		doc.append(doc.body(), scope);
 		doc.append(scope, holder);
 		doc.append(holder, blend);
+		(doc, [scope, holder, blend])
+	}
+
+	#[test]
+	fn adding_and_removing_a_blend_updates_the_nearest_isolation_group() {
+		let (mut doc, [scope, holder, blend]) = blend_tree();
+		let mut plan = Plan::default();
+		doc.update(0.0);
+		plan.build(&doc);
+		assert!(plan.push(scope).is_none());
+		doc.add_class(blend, "blend");
+		doc.update(1.0);
+		plan.patch(&doc, &[blend]);
+		assert!(plan.push(scope).is_some(), "a normal parent passes the blend through");
+		doc.add_class(holder, "scope");
+		doc.update(2.0);
+		plan.patch(&doc, &[holder]);
+		assert!(plan.push(holder).is_some());
+		assert!(plan.push(scope).is_none(), "the inner group isolates its own blend");
+		doc.remove_class(blend, "blend");
+		doc.update(3.0);
+		plan.patch(&doc, &[blend]);
+		assert!(plan.push(holder).is_none());
+	}
+
+	#[test]
+	fn a_boxless_parent_passes_blends_through_unless_hidden() {
+		let (mut doc, [scope, holder, blend]) = blend_tree();
+		doc.add_class(holder, "scope");
+		doc.add_class(holder, "contents");
+		doc.add_class(blend, "blend");
+		doc.update(0.0);
+		let mut plan = Plan::default();
+		plan.build(&doc);
+		assert!(plan.push(scope).is_some(), "display: contents has no isolating box");
+		assert!(!boxes(&plan).contains(&holder));
+		doc.add_class(holder, "hidden");
+		doc.update(1.0);
+		plan.patch(&doc, &[holder]);
+		assert!(plan.push(scope).is_none());
+		assert!(!boxes(&plan).contains(&blend));
+		doc.remove_class(holder, "hidden");
+		doc.update(2.0);
+		plan.patch(&doc, &[holder]);
+		assert!(plan.push(scope).is_some());
+	}
+
+	#[test]
+	fn nested_blends_need_both_the_inner_and_outer_backdrops() {
+		use crate::retention::Recording;
+
+		let (mut doc, [scope, holder, blend]) = blend_tree();
+		doc.add_class(holder, "blend");
+		doc.add_class(blend, "blend");
+		doc.set_recording(holder, Recording::Fragment);
+		doc.update(0.0);
+		let mut plan = Plan::default();
+		plan.build(&doc);
+		assert!(plan.push(scope).is_some());
+		assert!(!plan.records_subtree(&doc, holder), "the inner blend needs the holder");
+		doc.remove_class(blend, "blend");
+		doc.update(1.0);
+		plan.patch(&doc, &[blend]);
+		assert!(plan.records_subtree(&doc, holder), "its own blend does not prevent recording");
+		assert!(plan.push(scope).is_some(), "the holder still blends into the scope");
+	}
+
+	#[test]
+	fn descendant_blend_boundary_changes_patch_the_isolating_ancestor() {
+		let (mut doc, [scope, holder, blend]) = blend_tree();
+		doc.add_class(holder, "translated");
+		doc.add_class(blend, "blend");
 		doc.update(0.0);
 		let mut plan = Plan::default();
 		plan.build(&doc);
