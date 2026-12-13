@@ -245,6 +245,7 @@ pub enum SessionError {
 - **Colors**: typed colors from `stencil-color` (`Rgb8`, `Rgba8`, `Oklab`); no raw integer triples or hand-parsed hex. Stylesheets use semantic `light-dark()` tokens.
 - **Vertical alignment (native CSS)**: no pixel nudges (`top: ±1px`, one- or two-pixel `translate`, 1–3px `margin-top`/`padding-top`, `vertical-align: ±1px`, `height` = `line-height` centering). Trim the text instead (`text-box: trim-both cap alphabetic` on the text's own element, then center), and center text in a fixed-height box with `align-content: center`. Boxes and baselines snap to device pixels like Chrome; a pixel still off is an engine bug to fix in `crates/ui`/`crates/text`. The native-app-design skill (§3) has the details.
 - **Time in the UI**: animations and timers read the document clock (`ui.now`), never `Instant::now`.
+- **Floating chrome (native CSS)**: floating surfaces use the built-in `glass()` material through the tokens (`--pop-fill`/`--pop-filter`, `--modal-fill`/`--modal-filter`, or `glass(clear|frosted)`), never a hand-rolled `blur()`/`saturate()` stack or rim; see the `native-app-design` skill (`references/glass.md`).
 
 ### Logging & Diagnostics
 

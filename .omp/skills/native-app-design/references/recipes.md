@@ -17,6 +17,8 @@ For *solid* raised surfaces (the panel, lifted cards); glass lights its own rim,
 A raised surface's rim is white all the way round (apple-craft §2): the dark line belongs outside, in the shadow ladder, and an ink line inside it makes a 2px border. No masked `::after` rims, no `inset 0 1px 0` highlights.
 
 ## Glass popover (menus, palette, dialogs, ghosts)
+
+See `references/glass.md` for where glass goes, variant selection, dynamic rules, and banned patterns.
 ```css
 .float{border-radius:12px;background:var(--pop-fill);backdrop-filter:var(--pop-filter);   /* transparent + glass(); no rim, the kernel lights its edge */
   box-shadow:var(--pop-shadow);-stencil-backdrop-sense:auto;

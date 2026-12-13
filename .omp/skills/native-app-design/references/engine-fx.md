@@ -38,6 +38,8 @@ These declarations use the gallery's actual grammar; selectors are illustrative.
 
 ### Shape + glass
 
+For glass placement, token choice, and dynamic behaviors, see `references/glass.md`.
+
 ```css
 .glass-bud {
   -stencil-shape: shape-union(12px,
