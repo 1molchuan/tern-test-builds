@@ -449,6 +449,10 @@ pub struct Env<'a, A: 'static> {
 	/// composer bar ([`sync_place`], `.sf-place`) that asks to move the
 	/// session elsewhere ([`Output::MoveSession`]).
 	pub place:             Place<'a>,
+	/// Where the program works, absolute; empty when the host doesn't know.
+	/// The review of a run's recorded changes reads the paths below it
+	/// relative to it ([`crate::work_changes`]).
+	pub dir:               &'a str,
 	/// What else the host knows of the program (its omp profile, its
 	/// branch's pull request): chips in the composer bar after the place
 	/// ([`sync_tags`], `.sf-tags`).

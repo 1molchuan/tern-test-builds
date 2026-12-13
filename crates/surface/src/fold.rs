@@ -290,9 +290,9 @@ impl Head {
 	}
 
 	/// Draws the shallowest 12 tree entries, in path order, with per-file
-	/// totals.
-	pub(crate) fn preview<A: 'static>(&self, ui: &mut Ui<A>, el: NodeId, doc: &Document) {
-		let changes = Changes::summary(doc, self.calls());
+	/// totals; paths below `dir` relative to it.
+	pub(crate) fn preview<A: 'static>(&self, ui: &mut Ui<A>, el: NodeId, doc: &Document, dir: &str) {
+		let changes = Changes::summary(doc, self.calls(), dir);
 		let (rows, omitted) = changes.tree(12);
 		ui.clear_children(el);
 		if changes.files.is_empty() {
@@ -1760,7 +1760,7 @@ pub(crate) fn review<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let Some(head) = cx.st.transcript.folds.get(&key) else {
 		return false;
 	};
-	let changes = Changes::capture(cx.doc(), head.calls());
+	let changes = Changes::capture(cx.doc(), head.calls(), cx.env.dir);
 	let anchor = head.counter;
 	crate::work_review::open(cx, changes, anchor);
 	true

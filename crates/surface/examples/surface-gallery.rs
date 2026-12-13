@@ -132,6 +132,7 @@ fn main() {
 				compact: false,
 				caption: "",
 				place: Place::default(),
+				dir: "",
 				tags: Tags::default(),
 				chat_width: ChatWidth::Standard,
 				intro: Intro::default(),

@@ -505,7 +505,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		{
 			let stamp = head.change_stamp(doc);
 			if card.work_stamp != Some(stamp) {
-				head.preview(cx.ui, card.el, doc);
+				head.preview(cx.ui, card.el, doc, cx.env.dir);
 				card.work_stamp = Some(stamp);
 				changed = true;
 			}

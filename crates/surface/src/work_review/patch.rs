@@ -73,14 +73,13 @@ impl PatchPane {
 		let name = el(ui, path, Tag::Span, "nm");
 		let pill = el(ui, id, Tag::Span, "kd-stat");
 		let stat = ["a", "d"].map(|class| el(ui, pill, Tag::Span, class));
-		let bar = el(ui, head, Tag::Div, "kd-h2");
-		let layouts = el(ui, bar, Tag::Div, "kd-grp");
+		let layouts = el(ui, line, Tag::Div, "kd-grp");
 		ui.add_class(layouts, "sf-wr-layout");
 		let layout = [
 			button(ui, layouts, "kd-lay-u", Icon::Unified, &tr!("work_review_patch.unified")),
 			button(ui, layouts, "kd-lay-s", Icon::Split, &tr!("work_review_patch.split")),
 		];
-		let jumps = el(ui, bar, Tag::Div, "kd-grp");
+		let jumps = el(ui, line, Tag::Div, "kd-grp");
 		let prev =
 			button(ui, jumps, "sf-wr-prev", Icon::ChevUp, &tr!("work_review_patch.previous_change"));
 		let position = el(ui, jumps, Tag::Span, "kd-hn");

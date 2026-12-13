@@ -741,7 +741,7 @@ fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (Size, f32) {
 fn env<'a>(
 	surfaces: &'a stencil_term::Surfaces,
 	cx: &'a Cx,
-	pane: &PaneCx<'a>,
+	pane: &'a PaneCx<'a>,
 	(cell, advance): (Size, f32),
 	now: f64,
 ) -> Env<'a, Tern> {
@@ -778,6 +778,7 @@ fn env<'a>(
 			path:  &p.path,
 			icon:  p.icon,
 		}),
+		dir: pane.dir.to_str().unwrap_or_default(),
 		tags: stencil_surface::Tags {
 			profile: pane.profile,
 			pull:    pane.pull.map(|p| stencil_surface::Pull {

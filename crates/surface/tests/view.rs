@@ -7342,6 +7342,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		compact:           false,
 		caption:           "",
 		place:             Place::default(),
+		dir:               "",
 		tags:              Tags::default(),
 		chat_width:        ChatWidth::Standard,
 		intro:             Intro::default(),
@@ -13890,6 +13891,8 @@ fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 	use stencil_ui::Key;
 
 	let mut pane = Pane::new();
+	// Wide enough for the review to dock its file list beside the diff.
+	pane.app.ui.set_viewport(1280.0, 800.0, 1.0);
 	pane.work = true;
 	let edit = |id: &str, path: &str, after: &str| {
 		json!({"id": id, "k": "tool", "p": {"name": "edit", "title": "Edit",
@@ -14039,6 +14042,89 @@ fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 	pane.click(pane.child(heads[0], "sf-work-counter"));
 	draw_review(&mut pane);
 	assert!(selected_diff(&pane).contains("earlier turn"), "the completed run is still reviewable");
+}
+
+#[test]
+fn a_narrow_review_hides_its_file_list_until_pointed_at_or_docked() {
+	use stencil_ui::Key;
+
+	// 800px: narrower than a review docks its file list at.
+	let mut pane = Pane::new();
+	pane.work = true;
+	let edit = |id: &str, path: &str, after: &str| {
+		json!({"id": id, "k": "tool", "p": {"name": "edit", "title": "Edit",
+			"status": "done", "targetKind": "path", "target": path, "meta": ["+1 −1"]},
+			"c": [{"id": format!("{id}.patch"), "k": "diff", "p": {"path": path,
+				"text": format!("@@ -1 +1 @@\n-before\n+{after}")}}]})
+	};
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Change"}}),
+		edit("a", "src/a.rs", "first edit"),
+		edit("b", "src/b.rs", "second edit"),
+	]);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	pane.click(with_class(&pane, "sf-work-counter")[0]);
+	wait(&mut pane, 0.0);
+	pane.fit();
+	wait(&mut pane, 0.0);
+	let card = with_class(&pane, "sf-wr-card")[0];
+	let side = with_class(&pane, "sf-wr-side")[0];
+	let lip = with_class(&pane, "sf-wr-lip")[0];
+	let viewport = with_class(&pane, "sf-wr-viewport")[0];
+	let shown = |pane: &mut Pane| {
+		let (card, side) = (pane.app.ui.rect(card), pane.app.ui.rect(side));
+		side.x + side.w <= card.x + card.w + 0.5
+	};
+	assert!(!shown(&mut pane), "the list waits past the card's edge");
+	assert_eq!(pane.app.ui.focused(), Some(viewport), "the diff takes the keyboard");
+
+	point_at_el(&mut pane, lip);
+	wait(&mut pane, 500.0);
+	assert!(shown(&mut pane), "resting on the lip slides the list in");
+	let middle = pane.app.ui.rect(viewport).center();
+	pane.move_to(middle);
+	wait(&mut pane, 0.0);
+	wait(&mut pane, 800.0);
+	assert!(!shown(&mut pane), "leaving it lets the list go");
+
+	pane.key(Key::Right);
+	wait(&mut pane, 0.0);
+	wait(&mut pane, 500.0);
+	assert!(shown(&mut pane), "the keyboard in the list shows it");
+	pane.key(Key::Escape);
+	wait(&mut pane, 0.0);
+	wait(&mut pane, 800.0);
+	assert!(
+		!with_class(&pane, "sf-work-review").is_empty(),
+		"Escape leaves the list, not the review"
+	);
+	assert_eq!(pane.app.ui.focused(), Some(viewport));
+	assert!(!shown(&mut pane));
+
+	pane.click(with_class(&pane, "sf-wr-files")[0]);
+	wait(&mut pane, 0.0);
+	pane.fit();
+	wait(&mut pane, 0.0);
+	let (diff, list) = (pane.app.ui.rect(viewport), pane.app.ui.rect(side));
+	assert!(
+		shown(&mut pane) && diff.x + diff.w <= list.x + 0.5,
+		"Files docks the list beside the diff"
+	);
+	let second = with_class(&pane, "sf-wr-file")
+		.into_iter()
+		.find(|&row| attr(&pane, row, "title").as_deref() == Some("src/b.rs"))
+		.expect("listed");
+	pane.click(second);
+	wait(&mut pane, 0.0);
+	pane.fit();
+	assert!(
+		pane
+			.app
+			.ui
+			.text_content(with_class(&pane, "sf-wr-diff")[0])
+			.contains("second edit")
+	);
 }
 
 #[test]

@@ -26,18 +26,21 @@
 		box-shadow: inset 0 -1px 0 var(--l1);
 	}
 	.kd-h1,
-	.kd-h2,
 	.kd-id,
 	.kd-grp {
 		display: flex;
 		align-items: center;
 		min-width: 0;
 	}
-	.kd-h1 {
-		height: 34px;
+	/* One row: the file, then its layout and change controls. As tall as the file list's header, so their
+	   hairlines meet. */
+	.kd-head > .kd-h1 {
+		height: 36px;
+		gap: 8px;
 		padding: 0 6px 0 12px;
 	}
 	.kd-id {
+		flex: 1;
 		gap: 8px;
 		overflow: hidden;
 	}
@@ -87,17 +90,8 @@
 			color: var(--bad-ink);
 		}
 	}
-	.kd-h2 {
-		min-height: 30px;
-		padding: 0 6px 6px 12px;
-		gap: 6px;
-	}
 	.kd-grp {
 		flex: none;
-		margin-left: auto;
-	}
-	.kd-grp.sf-wr-layout {
-		margin-left: 0;
 	}
 	.kd-hn {
 		min-width: 28px;

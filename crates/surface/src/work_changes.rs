@@ -83,18 +83,32 @@ pub struct TreeRow<'a> {
 }
 
 impl Changes {
-	/// Freeze the selected tool calls, retaining their recorded lines.
-	pub(crate) fn capture<'a>(doc: &Document, ids: impl Iterator<Item = &'a str>) -> Self {
-		Self::collect(doc, ids, true)
+	/// Freeze the selected tool calls, retaining their recorded lines. Paths
+	/// below `dir` (where the program works, absolute) read relative to it.
+	pub(crate) fn capture<'a>(
+		doc: &Document,
+		ids: impl Iterator<Item = &'a str>,
+		dir: &str,
+	) -> Self {
+		Self::collect(doc, ids, dir, true)
 	}
 
 	/// The same paths and totals for a preview, without copying patch lines.
-	pub(crate) fn summary<'a>(doc: &Document, ids: impl Iterator<Item = &'a str>) -> Self {
-		Self::collect(doc, ids, false)
+	pub(crate) fn summary<'a>(
+		doc: &Document,
+		ids: impl Iterator<Item = &'a str>,
+		dir: &str,
+	) -> Self {
+		Self::collect(doc, ids, dir, false)
 	}
 
-	fn collect<'a>(doc: &Document, ids: impl Iterator<Item = &'a str>, full: bool) -> Self {
-		let mut capture = Capture { doc, full, files: BTreeMap::new() };
+	fn collect<'a>(
+		doc: &Document,
+		ids: impl Iterator<Item = &'a str>,
+		dir: &str,
+		full: bool,
+	) -> Self {
+		let mut capture = Capture { doc, dir, full, files: BTreeMap::new() };
 		for node in ids.filter_map(|id| doc.get(id)) {
 			if let Some(name) = tool(node) {
 				capture.call(node, name);
@@ -267,8 +281,19 @@ fn marked_stats<'a>(lines: impl Iterator<Item = &'a str>) -> Stat {
 
 struct Capture<'a> {
 	doc:   &'a Document,
+	dir:   &'a str,
 	full:  bool,
 	files: BTreeMap<String, (Stat, Vec<Hunk>, FileChange)>,
+}
+
+/// `path` relative to `dir` when it lies below it, else as recorded (a
+/// relative path is already relative to it).
+fn relative<'p>(path: &'p str, dir: &str) -> &'p str {
+	path
+		.strip_prefix(dir)
+		.and_then(|rest| rest.strip_prefix(['/', '\\']))
+		.filter(|rest| !dir.is_empty() && !rest.is_empty())
+		.unwrap_or(path)
 }
 
 impl Capture<'_> {
@@ -281,6 +306,7 @@ impl Capture<'_> {
 		change: FileChange,
 		hunks: impl FnOnce() -> Vec<Hunk>,
 	) {
+		let path = relative(path, self.dir);
 		let entry = if let Some(entry) = self.files.get_mut(path) {
 			entry.2 = entry.2.then(change);
 			entry
@@ -518,7 +544,7 @@ mod tests {
 		]));
 		let doc = screen.surfaces().iter().next().unwrap().doc();
 		let ids = ["shell", "read", "reply", "patch"];
-		let changes = Changes::capture(doc, ids.into_iter());
+		let changes = Changes::capture(doc, ids.into_iter(), "");
 		let stats = |c: &Changes| {
 			c.files
 				.iter()
@@ -544,7 +570,7 @@ mod tests {
 		assert_eq!(hunks[0].lines[1], (Op::Add, "second".into()));
 		assert_eq!(hunks[1].head, "change");
 		assert_eq!(hunks[1].lines[0], (Op::Del, "second".into()));
-		let summary = Changes::summary(doc, ids.into_iter());
+		let summary = Changes::summary(doc, ids.into_iter(), "");
 		assert_eq!(stats(&summary), stats(&changes));
 		assert!(summary.files.iter().all(|f| f.hunks.is_empty()));
 	}
@@ -560,7 +586,7 @@ mod tests {
 				{"id":"u","k":"code","p":{"text":"x\n\ny\n"}}]}
 		]));
 		let doc = screen.surfaces().iter().next().unwrap().doc();
-		let changes = Changes::capture(doc, ["created", "overwrite", "omp"].into_iter());
+		let changes = Changes::capture(doc, ["created", "overwrite", "omp"].into_iter(), "");
 		let add = |lines: &[&str]| -> Vec<(Op, String)> {
 			lines.iter().map(|l| (Op::Add, (*l).to_owned())).collect()
 		};
@@ -605,7 +631,7 @@ mod tests {
 		]));
 		let doc = screen.surfaces().iter().next().unwrap().doc();
 		let ids = ["grow", "change", "append", "create", "revise", "delete", "restore"];
-		let changes = Changes::capture(doc, ids.into_iter());
+		let changes = Changes::capture(doc, ids.into_iter(), "");
 		assert_eq!(
 			changes
 				.files
@@ -619,6 +645,37 @@ mod tests {
 				("new.rs", FileChange::Added),
 			]
 		);
+	}
+
+	#[test]
+	fn paths_below_the_programs_directory_read_relative_to_it() {
+		let edit = |id: &str, target: &str| {
+			json!({"id":id,"k":"tool","p":{"name":"edit","target":target},"c":[
+				{"id":format!("{id}.d"),"k":"diff","p":{"hunks":[{"oldStart":1,"newStart":1,"lines":["+a"]}]}}]})
+		};
+		let screen = screen(json!([
+			edit("abs", "/work/tern/src/a.rs"),
+			edit("rel", "src/a.rs"),
+			edit("sibling", "/work/ternary/b.rs"),
+			edit("outside", "/tmp/c.rs"),
+			edit("itself", "/work/tern/"),
+		]));
+		let doc = screen.surfaces().iter().next().unwrap().doc();
+		let ids = ["abs", "rel", "sibling", "outside", "itself"];
+		let paths = |dir: &str| {
+			Changes::capture(doc, ids.into_iter(), dir)
+				.files
+				.into_iter()
+				.map(|f| (f.path, f.added))
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(paths("/work/tern"), [
+			("/tmp/c.rs".into(), 1),
+			("/work/tern/".into(), 1),
+			("/work/ternary/b.rs".into(), 1),
+			("src/a.rs".into(), 2),
+		]);
+		assert_eq!(paths("").len(), 5, "no directory: every path as recorded");
 	}
 
 	#[test]

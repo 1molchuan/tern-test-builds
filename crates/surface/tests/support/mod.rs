@@ -316,6 +316,7 @@ impl Pane {
 				path:  &self.place.1,
 				icon:  Icon::Folder,
 			},
+			dir:               "",
 			tags:              Tags {
 				profile: &self.tags.0,
 				pull:    self.tags.1.as_ref().map(|(number, url)| Pull {

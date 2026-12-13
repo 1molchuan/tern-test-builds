@@ -16,6 +16,11 @@ use crate::{
 	work_changes::Changes,
 };
 
+/// The review's width (CSS px) from which its file list docks beside the diff
+/// unless toggled; narrower, the list hides past the right edge and the diff
+/// takes the whole card.
+const DOCK_WIDTH: f32 = 960.0;
+
 /// The two panels share a file selection, independent of the working tree.
 pub struct Review {
 	changes:   Changes,
@@ -23,16 +28,24 @@ pub struct Review {
 	restore:   Option<NodeId>,
 	root:      NodeId,
 	card:      NodeId,
+	files:     NodeId,
 	zoom:      NodeId,
 	close:     NodeId,
 	inspector: Inspector,
 	patch:     PatchPane,
 	selected:  Option<usize>,
+	/// The file list as its toggle left it: docked (`true`) or hidden;
+	/// `None` until toggled, docking by width ([`DOCK_WIDTH`]).
+	docked:    Option<bool>,
 }
 
-/// Opens the read-only review, giving the file inspector the keyboard.
+/// Opens the read-only review, giving the keyboard to the file list, or to
+/// the diff while the list hides.
 pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 	close(cx.st, cx.ui);
+	// Measured on the layer the review will cover before the review joins it:
+	// a measure lays out, and a list laid out docked would slide away.
+	let docked = docks(cx.st.css(cx.ui.client_size(cx.st.regions[2]).w), cx.env.phone);
 	let ui = &mut *cx.ui;
 	let restore = ui.focused();
 	let root = el(ui, cx.st.regions[2], Tag::Div, "sf-work-review");
@@ -41,13 +54,20 @@ pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 	ui.set_attr(card, "tabindex", "-1");
 	ui.set_attr(card, "role", "dialog");
 	ui.set_attr(card, "aria-modal", "true");
-	let title = tr!("work_review.title");
-	ui.set_attr(card, "aria-label", title.clone());
+	ui.set_attr(card, "aria-label", tr!("work_review.title"));
 	let head = el(ui, card, Tag::Div, "sf-wr-head");
 	chips::append_icon(ui, head, Icon::Diff);
 	let heading = el(ui, head, Tag::Span, "sf-wr-title");
-	let place = cx.env.place.label;
-	ui.append_text(heading, if place.is_empty() { &title } else { place });
+	ui.append_text(heading, &tr!("work_inspector.source"));
+	// The directory the paths read relative to.
+	let place = cx.env.place;
+	if !place.label.is_empty() {
+		let at = el(ui, head, Tag::Span, "sf-wr-place");
+		ui.append_text(at, place.label);
+		ui.set_attr(at, "title", place.path.to_owned());
+	}
+	let files = control(ui, head, "sf-wr-files", Icon::DockRight, &tr!("forms_phone.files"));
+	show_side(ui, root, files, docked);
 	let zoom = control(ui, head, "sf-wr-zoom", Icon::Expand, &tr!("tape.zoom"));
 	ui.set_attr(zoom, "aria-pressed", "false");
 	let done = control(ui, head, "sf-wr-close", Icon::X, &tr!("picker_render.close_esc"));
@@ -58,12 +78,10 @@ pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 	ui.add_class(body, "sf-wr-body");
 	let left = el(ui, body, Tag::Div, "gb-center");
 	ui.add_class(left, "sf-wr-patch");
+	// The hidden list's lip: the pointer resting on it slides the list in.
+	el(ui, body, Tag::Div, "sf-wr-lip");
 	let side = el(ui, body, Tag::Div, "gb-inspector");
 	ui.add_class(side, "sf-wr-side");
-	let foot = el(ui, card, Tag::Div, "sf-wr-foot");
-	let cap = el(ui, foot, Tag::Span, "kbd");
-	ui.append_text(cap, "esc");
-	ui.append_text(foot, &tr!("picker.close"));
 	let inspector = Inspector::new(cx, side, &changes);
 	let patch = PatchPane::new(cx, left);
 	let mut review = Review {
@@ -72,18 +90,24 @@ pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 		restore,
 		root,
 		card,
+		files,
 		zoom,
 		close: done,
 		inspector,
 		patch,
 		selected: None,
+		docked: None,
 	};
 	if review.changes.files.is_empty() {
 		review.patch.select(cx.ui, None);
 		cx.ui.focus(done);
 	} else {
 		review.select(cx.ui, 0);
-		cx.ui.focus(review.inspector.list);
+		cx.ui.focus(if docked {
+			review.inspector.list
+		} else {
+			review.patch.viewport
+		});
 	}
 	cx.st.chrome.work_review = Some(review);
 	cx.st.out.push(Output::Paged);
@@ -96,7 +120,11 @@ pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 			close(st, ui);
 			return;
 		}
-		if ui.inclusive_ancestors(ev.target).any(|n| n == review.zoom) {
+		if ui.inclusive_ancestors(ev.target).any(|n| n == review.files) {
+			let docked = ui.has_class(review.root, "side-hidden");
+			review.docked = Some(docked);
+			show_side(ui, review.root, review.files, docked);
+		} else if ui.inclusive_ancestors(ev.target).any(|n| n == review.zoom) {
 			let zoomed = !ui.has_class(review.root, "zoomed");
 			ui.toggle_class(review.root, "zoomed", zoomed);
 			ui.set_attr(review.zoom, "aria-pressed", if zoomed { "true" } else { "false" });
@@ -167,6 +195,20 @@ impl Review {
 	}
 }
 
+/// Whether a review `width` CSS px wide docks its file list until toggled:
+/// from [`DOCK_WIDTH`], and on a phone, which has no pointer to peek with.
+fn docks(width: f32, phone: bool) -> bool {
+	phone || width >= DOCK_WIDTH
+}
+
+/// Docks the review's file list beside the diff, or hides it past the right
+/// edge (`.side-hidden`), where it peeks over the diff on hover or keyboard
+/// focus; `files` is its toggle.
+fn show_side<A: 'static>(ui: &mut Ui<A>, root: NodeId, files: NodeId, docked: bool) {
+	ui.toggle_class(root, "side-hidden", !docked);
+	ui.set_attr(files, "aria-pressed", if docked { "true" } else { "false" });
+}
+
 fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 	ev.stop();
 	let Some(press) = ev.key_press() else { return };
@@ -201,7 +243,13 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 		return;
 	}
 	if press.key == Key::Escape {
-		close(st, ui);
+		// A peeking list goes back behind the edge first.
+		if focused == Some(review.inspector.list) && ui.has_class(review.root, "side-hidden") {
+			ui.focus(review.patch.viewport);
+			st.dirty = true;
+		} else {
+			close(st, ui);
+		}
 		return;
 	}
 	if let Some(i) = review.selected
@@ -238,6 +286,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let width = cx.st.css(cx.ui.client_size(review.root).w);
 	cx.ui.toggle_class(review.root, "narrow", width < 600.0);
 	cx.ui.toggle_class(review.root, "touch", cx.env.phone);
+	let docked = review.docked.unwrap_or_else(|| docks(width, cx.env.phone));
+	show_side(cx.ui, review.root, review.files, docked);
 	review.inspector.fit(cx.ui, &review.changes, cx.env.phone);
 	review.patch.fit(cx);
 	cx.st.chrome.work_review = Some(review);

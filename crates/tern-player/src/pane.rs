@@ -304,6 +304,7 @@ fn env<A: 'static>(
 		compact: false,
 		caption: "",
 		place: Place::default(),
+		dir: "",
 		tags: Tags::default(),
 		chat_width: ChatWidth::default(),
 		intro: Intro::default(),

@@ -120,10 +120,6 @@ impl Inspector {
 		let n = changes.files.len();
 		let r = ui!(cx.ui, side =>
 			<div class="ki gr sf-wr-inspector">
-				<div class="gr-srcs"><div class="sf-wr-source">
-					<span class="gr-src-ic"><i:diff/></span>
-					<span class="gr-src-l">{tr!("work_inspector.source")}</span>
-				</div></div>
 				<div class="ki-head">
 					<span class="gr-files">{files.clone()}<span class="gr-n sf-wr-count">{n.to_string()}</span></span>
 					<div class="ki-seg compact" role="group" aria-label={tr!("work_inspector.layout")}>

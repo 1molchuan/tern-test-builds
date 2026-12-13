@@ -1,6 +1,6 @@
 /* The recorded review uses the git glimpse's frame: a solid terminal surface
-   (in a glass window over the popovers' opaque face), compact pane header and
-   foot, with the diff and inspector edge to edge. */
+   (in a glass window over the popovers' opaque face) under a compact header,
+   with the diff and the file list edge to edge. */
 .sf-work-review {
 	position: absolute;
 	inset: 0;
@@ -13,6 +13,7 @@
 	backdrop-filter: var(--modal-dim-filter);
 	font: 13px/1.3 var(--sans);
 	color: var(--t2);
+	--wr-side: color-mix(in oklab, var(--tv-bg, var(--panel)), light-dark(black, white) 3%);
 
 	.sf-wr-card {
 		display: flex;
@@ -30,13 +31,10 @@
 			background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-face);
 		}
 	}
-	.sf-wr-head,
-	.sf-wr-foot {
+	.sf-wr-head {
 		display: flex;
 		flex: none;
 		align-items: center;
-	}
-	.sf-wr-head {
 		height: 30px;
 		gap: 8px;
 		padding: 0 5px 0 12px;
@@ -69,27 +67,25 @@
 			}
 		}
 	}
-	.sf-wr-title {
-		flex: 1;
+	.sf-wr-title,
+	.sf-wr-place {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.sf-wr-title {
+		flex: 0 1 auto;
 		font-weight: 550;
 		color: var(--t1);
 	}
-	.sf-wr-foot {
-		height: 26px;
-		justify-content: center;
-		gap: 5px;
-		font-size: 12px;
+	/* the directory the paths read relative to; it gives way before the title */
+	.sf-wr-place {
+		flex: 0 100 auto;
 		color: var(--t3);
-		box-shadow: inset 0 1px 0 var(--l1);
-		.kbd {
-			height: 16px;
-			padding: 0 4px;
-			font-size: 11px;
-		}
+	}
+	.sf-wr-files {
+		margin-left: auto;
 	}
 	.gb,
 	.sf-wr-body,
@@ -106,17 +102,25 @@
 	.sf-wr-side {
 		flex-direction: column;
 	}
+	/* its own stacking context: the git sheet lifts .gb-surface (the diff inside) to z-index 20, which would
+	   otherwise paint it over the file list peeking from the edge */
+	.sf-wr-patch {
+		z-index: 0;
+	}
 	.sf-wr-side {
 		flex: none;
 		width: min(360px, 36%);
-		background: color-mix(in oklab, var(--tv-bg, var(--panel)), light-dark(black, white) 3%);
+		background: var(--wr-side);
 		box-shadow: inset 1px 0 0 var(--l2);
 	}
-	&.narrow {
-		.sf-wr-card {
-			width: calc(100% - 12px);
-			height: calc(100% - 16px);
-		}
+	.sf-wr-lip {
+		display: none;
+	}
+	&.narrow .sf-wr-card {
+		width: calc(100% - 12px);
+		height: calc(100% - 16px);
+	}
+	&.narrow:not(.side-hidden) {
 		.sf-wr-body {
 			flex-direction: column;
 		}
@@ -124,6 +128,55 @@
 			width: 100%;
 			height: 37%;
 			box-shadow: inset 0 1px 0 var(--l2);
+		}
+	}
+	/* The file list hidden (a review too narrow to dock it, or its toggle, work_review.rs): it waits past the right
+	   edge behind a 6px lip and slides over the diff while the pointer rests on the lip or on it, or while the
+	   keyboard is in it. Left, it lingers a moment before it goes. Selectors name .sf-wr-body to outrank the git
+	   sheet's .gb.insp-open .gb-inspector, whose entrance would slide a hidden list in. */
+	&.side-hidden {
+		.sf-wr-body {
+			padding-right: 6px;
+		}
+		.sf-wr-lip {
+			display: block;
+			position: absolute;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			z-index: 1;
+			width: 6px;
+			background: var(--wr-side);
+			box-shadow: inset 1px 0 0 var(--l2);
+		}
+		.sf-wr-body > .sf-wr-side {
+			position: absolute;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			z-index: 2;
+			width: min(320px, 85%);
+			height: auto;
+			transform: translateX(100%);
+			animation: none;
+			transition:
+				transform 0.2s var(--ease) 0.25s,
+				box-shadow 0.2s var(--ease) 0.25s;
+			background: linear-gradient(var(--wr-side), var(--wr-side)), var(--tv-bg, var(--panel));
+			html.glass & {
+				background:
+					linear-gradient(var(--wr-side), var(--wr-side)),
+					linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-face);
+			}
+		}
+		.sf-wr-body > .sf-wr-lip:hover + .sf-wr-side,
+		.sf-wr-body > .sf-wr-side:hover,
+		.sf-wr-body > .sf-wr-side:has(:focus-visible) {
+			transform: none;
+			box-shadow:
+				inset 1px 0 0 var(--l2),
+				var(--pop-shadow);
+			transition-delay: 0.04s;
 		}
 	}
 	&.zoomed .sf-wr-card {
@@ -138,9 +191,6 @@
 		}
 		.sf-wr-head > button {
 			width: 44px;
-		}
-		.sf-wr-foot {
-			display: none;
 		}
 	}
 }

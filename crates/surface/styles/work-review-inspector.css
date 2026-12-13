@@ -9,33 +9,6 @@
 	min-height: 0;
 	font: 13px var(--sans);
 	color: var(--t1);
-	.gr-srcs {
-		flex: none;
-		padding: 6px 6px 0;
-	}
-	/* A single immutable source: not a switcher, so no hover plate or chevron. */
-	.sf-wr-source {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		height: 32px;
-		padding: 0 8px;
-		.gr-src-ic {
-			display: flex;
-			flex: none;
-			color: var(--t2);
-		}
-		.ico {
-			width: 14px;
-			height: 14px;
-		}
-		.gr-src-l {
-			font: 600 13px var(--sans);
-			white-space: nowrap;
-			overflow: hidden;
-			text-overflow: ellipsis;
-		}
-	}
 	.ki-head {
 		flex: none;
 		height: 36px;
@@ -142,13 +115,18 @@
 			color: var(--bad-ink, var(--bad));
 		}
 	}
+	/* Inset by padding, not margin (and over the git sheet's .ki .ki-list margin): the scroller reaches the sheet's
+	   edge, and its right padding is the lane of the engine's overlay thumb (6px wide, 2px off the padding edge),
+	   so the thumb never lands on a row's counts or review mark. */
+	.sf-wr-list.ki-list {
+		margin: 0;
+		padding: 4px 8px 4px 6px;
+	}
 	.sf-wr-list {
 		position: relative;
 		flex: 1;
 		min-height: 0;
 		min-width: 0;
-		margin: 0 6px;
-		padding: 4px 0;
 		overflow-y: auto;
 		overflow-x: hidden;
 		overscroll-behavior: contain;
