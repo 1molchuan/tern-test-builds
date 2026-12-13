@@ -367,7 +367,42 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 				.search
 				.matches
 				.iter()
-				.filter(|e| view.selected.contains(&e.path))
+				.take(MAX_RENDERED_ITEMS)
+				.map(|m| {
+					let full = stencil_files::proto::join(&root, &m.path);
+					let raw_name = m
+						.path
+						.rsplit(|&b| b == b'/')
+						.next()
+						.unwrap_or(&m.path)
+						.to_vec();
+					let name = String::from_utf8_lossy(&raw_name).into_owned();
+					let kind = if m.dir {
+						stencil_files::listing::Kind::Dir
+					} else {
+						stencil_files::listing::Kind::File
+					};
+					let (kind_label, kind_group, file_type) =
+						super::model::classify_kind(&raw_name, kind, false);
+					let icon = super::model::entry_icon(&name, m.dir, false);
+					EntryItem {
+						path: full,
+						rel: m.path.clone(),
+						name,
+						raw: raw_name,
+						kind,
+						flags: stencil_files::listing::Flags::default(),
+						size: 0,
+						mtime: 0,
+						mode: 0,
+						status: stencil_files::status::Status::Clean,
+						has_meta: false,
+						kind_label,
+						kind_group,
+						file_type,
+						icon,
+					}
+				})
 				.collect();
 			let l = if view.backend.search.answered {
 				Load::Loaded
