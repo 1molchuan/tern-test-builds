@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+stencil-filetype.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
 phf.workspace = true

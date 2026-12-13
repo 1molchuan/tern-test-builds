@@ -417,8 +417,8 @@ fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>
 		.join("&");
 	let mut response = http_agent(Some(HTTP_TIMEOUT))
 		.post(format!("{origin}{path}"))
-		.header("Content-Type", "application/x-www-form-urlencoded")
-		.header("Accept", "application/json")
+		.header("Content-Type", stencil_filetype::mime::APPLICATION_X_WWW_FORM_URLENCODED)
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
 		.send(body)
 		.map_err(|e| {
 			stencil_i18n::tr!(
@@ -991,7 +991,9 @@ fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, &str)], body:
 			.iter()
 			.any(|(n, _)| n.eq_ignore_ascii_case("Content-Type"))
 	{
-		out.push_str("Content-Type: text/plain; charset=utf-8\r\n");
+		out.push_str("Content-Type: ");
+		out.push_str(stencil_filetype::mime::HTTP_TEXT_PLAIN);
+		out.push_str("\r\n");
 	}
 	out.push_str("\r\n");
 	out.push_str(body);

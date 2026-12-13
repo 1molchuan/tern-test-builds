@@ -553,7 +553,7 @@ fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 	let mut response = account::http_agent(Some(API_TIMEOUT))
 		.get(url)
 		.header("Authorization", &format!("Bearer {token}"))
-		.header("Accept", "application/json")
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
 		.call()
 		.map_err(|e| {
 			stencil_i18n::tr!(

@@ -31,3 +31,19 @@ pub(crate) mod lsp;
 #[cfg(all(test, native))]
 mod tests;
 pub mod wire;
+
+/// Whether a viewer can consume the hub's decoded rope rather than the file's
+/// original bytes. Some text models, documents, archives and fact cards have
+/// both representations.
+pub(crate) const fn accepts_text(kind: stencil_code::Kind) -> bool {
+	use stencil_code::Kind;
+	kind.is_text()
+		|| matches!(kind, Kind::Model | Kind::Document | Kind::Archive | Kind::Unsupported)
+}
+
+/// Decide on the raw prefix, before a text decoder can change a signature or
+/// corrupt a binary that contains no NUL in its first block.
+pub(crate) fn requires_bytes(path: &std::path::Path, head: &[u8]) -> bool {
+	let head = &head[..head.len().min(stencil_editor::SNIFF_LEN)];
+	stencil_filetype::sniff_binary(head) || !accepts_text(stencil_editor::sniff(path, head))
+}

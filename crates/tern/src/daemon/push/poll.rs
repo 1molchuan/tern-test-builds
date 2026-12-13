@@ -225,7 +225,7 @@ fn poll(agent: &ureq::Agent, url: &str, secret: &str) -> Heard {
 	let answer = agent
 		.get(url)
 		.header("Authorization", &format!("Bearer {secret}"))
-		.header("Accept", "application/json")
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
 		.call();
 	match answer {
 		Ok(mut response) => {

@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use stencil_code::{Kind, Mode};
 use stencil_encoding::hex;
+use stencil_filetype::{Class, FileType};
 
 use super::{
 	Body, Pane, Session,
@@ -553,13 +554,6 @@ impl FileBlock {
 		if self.is_note() {
 			return FileGlyph::Note;
 		}
-		let ext = self
-			.file
-			.path
-			.extension()
-			.and_then(|e| e.to_str())
-			.map(str::to_ascii_lowercase);
-		let ext = ext.as_deref().unwrap_or("");
 		match self.kind {
 			Kind::Markdown => FileGlyph::Markdown,
 			Kind::Image => FileGlyph::Image,
@@ -575,8 +569,8 @@ impl FileBlock {
 			Kind::Slides => FileGlyph::Slides,
 			Kind::Font => FileGlyph::Font,
 			Kind::BinaryData => FileGlyph::Data,
-			Kind::External => match ext {
-				"mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "oga" | "opus" => FileGlyph::Audio,
+			Kind::External => match FileType::from_path(&self.file.path).map(FileType::class) {
+				Some(Class::Audio) => FileGlyph::Audio,
 				_ => FileGlyph::Video,
 			},
 			Kind::Unsupported
@@ -587,11 +581,12 @@ impl FileBlock {
 			| Kind::Tasks
 			| Kind::Rules => {
 				use stencil_files::kind::FileKind;
-				match FileKind::of(self.file.name().as_bytes(), false, false) {
-					FileKind::Code => match ext {
-						"py" | "pyi" | "pyw" => FileGlyph::Python,
-						"go" => FileGlyph::Go,
-						"js" | "mjs" | "cjs" | "jsx" => FileGlyph::Node,
+				let ty = FileType::from_path(&self.file.path);
+				match ty.map_or(FileKind::Other, FileKind::from) {
+					FileKind::Code => match ty {
+						Some(FileType::Python) => FileGlyph::Python,
+						Some(FileType::Go) => FileGlyph::Go,
+						Some(FileType::JavaScript | FileType::Jsx) => FileGlyph::Node,
 						_ => FileGlyph::Code,
 					},
 					FileKind::Markdown => FileGlyph::Markdown,
@@ -812,6 +807,15 @@ pub struct Opened {
 }
 
 impl Session {
+	/// Publishes the specialized viewer chosen by the host's file header,
+	/// preserving the block ID handed to the opener and its placement.
+	pub(crate) fn bind_file_body(&mut self, id: u64, body: super::Body) {
+		if let Some(pane) = self.pane_mut(id) {
+			pane.body = body;
+			self.touch();
+		}
+	}
+
 	/// Opens `open.file` per `open.how` (see [`Where`]); `None` when the
 	/// file's host is not attached.
 	pub fn open_file(&mut self, open: &Open) -> Option<Opened> {

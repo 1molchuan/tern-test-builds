@@ -3171,6 +3171,10 @@ fn restore_pane(
 	let found = old.iter().position(|p| p.id == id);
 	let mut pane = match found {
 		None => saved.pane(host, id),
+		Some(at) if old[at].file().is_some() && saved.file.is_none() => {
+			old.swap_remove(at);
+			saved.pane(host, id)
+		},
 		Some(at) => {
 			let mut pane = old.swap_remove(at);
 			// Another window opened, closed, moved or showed its browser

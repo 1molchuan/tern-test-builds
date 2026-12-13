@@ -767,7 +767,7 @@ pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> b
 		let mut bundle = MimeBundle::default();
 		bundle
 			.0
-			.insert(String::from("image/png"), Value::String(data));
+			.insert(String::from(stencil_filetype::mime::IMAGE_PNG), Value::String(data));
 		attachments.insert(name.clone(), bundle);
 		let text = format!("![{name}](attachment:{name})");
 		let tx = code.insert_text(ui, &mut cell.doc, &text);

@@ -474,7 +474,7 @@ fn on_disk(path: &Path, op: &Operation) -> Result<Prepared, String> {
 		Err(e) => return Err(format!("{}: {e}", path.display())),
 	};
 	let bytes = original.as_deref().unwrap_or_default();
-	if stencil_textbuf::encoding::sniff_binary(bytes) {
+	if stencil_filetype::sniff_binary(bytes) {
 		return Err(
 			stencil_i18n::tr!("cli.plugins_cx_docs.document_is_binary_not_text").into_owned(),
 		);

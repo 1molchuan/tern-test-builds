@@ -46,12 +46,10 @@
 use std::sync::Arc;
 
 use stencil_code::{DocMut, Document, FileMeta, Kind, Mode, OpenTarget, work};
-use stencil_editor::{
-	EditorMut, Failure, FileView, Load, Status, human_size as human, markdown::Parsed,
-};
+use stencil_editor::{EditorMut, FileView, Load, Status, human_size as human, markdown::Parsed};
 use stencil_i18n::tr;
 use stencil_kit::browser::{BrowserMut, BrowserView, Page, Tabs};
-use stencil_textbuf::{Rope, encoding};
+use stencil_textbuf::Rope;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, NodeId, TimerId, Ui, css::Property as P,
 	gfx::Rect, ui,
@@ -59,18 +57,12 @@ use stencil_ui::{
 
 use super::{
 	Tern,
-	file::{self, FileRef, Open, Where},
+	file::{self, FileRef, Open, TEXT_BYTES, Where},
 };
 
 /// The id the peek's file view and web page are hosted under (no block
 /// has it).
 pub const BLOCK: u64 = u64::MAX - 1;
-/// Most text a peek reads (bytes, cut back to the last whole line).
-const TEXT_BYTES: u64 = 1 << 20;
-/// Most bytes of an image a peek decodes; larger ones show their card.
-const MEDIA_BYTES: u64 = 64 << 20;
-/// Bytes of a binary the peek's hex view shows.
-const HEX_BYTES: u64 = 64 << 10;
 /// Shared shell and slot classes for both peek variants.
 const CARD_SKIN: super::card::Skin<'static> =
 	super::card::Skin { root: &["pop", "tn-ql"], body: "tn-ql-body", foot: "tn-ql-note" };
@@ -151,11 +143,13 @@ struct Pop {
 	/// The line (and column) to center, once the view has a size (0-based).
 	goto:    Option<(u32, u32)>,
 	/// The bytes read for it being made ready off the UI thread
-	/// ([`fetched`]); dropping it calls the work off.
+	/// ([`present_preview`]); dropping it calls the work off.
 	ready:   Option<work::Handle<Ready>>,
 	/// Its Markdown text being parsed off the UI thread before it shows
 	/// rendered ([`show_text`]).
 	reading: Option<Reading>,
+	/// Keeps a streamed remote audio/video file alive for its player.
+	copy:    Option<file::LocalCopy>,
 }
 
 /// A Markdown text waiting for its tree ([`Preparse`]) to show rendered.
@@ -303,24 +297,14 @@ impl work::Task for Prepare {
 /// a binary's bytes shared.
 fn ready(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {
 	let cut = (bytes.len() as u64) < size;
-	let text_bytes =
-		kind != Kind::Markup || !bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)].contains(&0);
-	if kind.is_text() && text_bytes {
-		// A cut text ends at its last whole line: never inside a
-		// character, so the encoding reads as the file's.
-		let end = if cut {
-			memchr_last_newline(&bytes).map_or(bytes.len(), |i| i + 1)
-		} else {
-			bytes.len()
-		};
-		let decoded = encoding::decode(&bytes[..end]);
+	if let Some(decoded) = file::preview_text(kind, &bytes, cut) {
 		let meta = FileMeta::new(path, kind, size, decoded.meta, decoded.lossy);
 		Ready::Text { text: decoded.rope, meta, size, cut }
 	} else {
 		let note = cut.then(|| {
 			tr!(
 				"stage.quicklook.the_first_of",
-				human_hex_bytes = human(HEX_BYTES),
+				human_hex_bytes = human(bytes.len() as u64),
 				human_size = human(size),
 			)
 		});
@@ -509,6 +493,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		goto: None,
 		ready: None,
 		reading: None,
+		copy: None,
 	});
 	match &target {
 		Target::Url(url) => {
@@ -737,6 +722,7 @@ fn show_row(
 		goto: None,
 		ready: None,
 		reading: None,
+		copy: None,
 	});
 	status(app, Load::Opening, None);
 	// The pane's card coming from another row reads this one's file once
@@ -756,7 +742,7 @@ fn show_row(
 			}
 		}
 	} else {
-		load_row(app, n, file, kind);
+		load(app, n, file);
 	}
 	// A card moved over closed and opened no peek, and reads nothing yet:
 	// its render comes with its read ([`rested`]).
@@ -766,14 +752,6 @@ fn show_row(
 	true
 }
 
-/// Starts reading a row's card's file: text comes from the document the
-/// window holds for it, with its git versions; anything else as the
-/// force-click peek reads it.
-fn load_row(app: &mut Tern, n: u64, file: &FileRef, kind: Kind) {
-	if !(kind.is_text() && file::hold_peek(app, Some(file))) {
-		load(app, n, file);
-	}
-}
 
 /// The pointer rested on the row peek `n`'s card moved to ([`hover_row`]):
 /// its file is read now, the skeleton's delay counting from here.
@@ -786,11 +764,11 @@ fn rested(app: &mut Tern, n: u64) {
 		return;
 	};
 	row.rest = None;
-	let (file, kind) = (file.clone(), pop.kind);
+	let file = file.clone();
 	if let Some(view) = pop.view.as_mut() {
 		view.loading_from(now);
 	}
-	load_row(app, n, &file, kind);
+	load(app, n, &file);
 	app.render();
 }
 
@@ -928,108 +906,86 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 fn load(app: &mut Tern, n: u64, file: &FileRef) {
 	let _span = tracing::debug_span!("quicklook_load", path = %file.path.display()).entered();
 	if let Some((text, meta)) = file::open_text(app, file) {
+		if wants_held(app) && file::hold_peek(app, Some(file)) {
+			follow_held(app);
+			return;
+		}
 		let size = meta.size;
 		show_text(app, text, meta, size, false);
 		return;
 	}
-	let kind = app.quicklook.pop.as_ref().map_or(Kind::Code, |p| p.kind);
-	let local = crate::session::hosts::on_this_machine(file.host);
-	match kind {
-		// The platform's reader plays it from disk; another host's file
-		// would have to be copied here first: its card says so.
-		Kind::External => {
-			let reason = &tr!("stage.quicklook.remote_media");
-			let path = file.path.clone();
-			let Tern { ui, quicklook, .. } = app;
-			if let Some(view) = quicklook.pop.as_mut().and_then(|p| p.view.as_mut()) {
-				view.show_external(ui, local.then_some(path.as_path()), reason);
+	let target = file.clone();
+	file::preview_file(
+		app,
+		BLOCK,
+		file,
+		move |app, kind, size| {
+			if !app.quicklook.pop.as_ref().is_some_and(|p| p.n == n) {
+				return false;
 			}
-			status(app, Load::Ready, None);
+			set_kind(app, kind);
+			!(kind.is_text()
+				&& size <= TEXT_BYTES
+				&& wants_held(app)
+				&& file::hold_peek(app, Some(&target)))
 		},
-		Kind::Audio | Kind::Video if local => {
-			let path = file.path.clone();
-			let headless = app.session.ephemeral();
-			let Tern { ui, quicklook, .. } = app;
-			if let Some(view) = quicklook.pop.as_mut().and_then(|p| p.view.as_mut()) {
-				view.set_headless(headless);
-				view.show_media_path(ui, &path);
+		move |app, result| {
+			if app.quicklook.pop.as_ref().is_some_and(|p| p.n == n) {
+				if let Some(row) = app.quicklook.pop.as_mut().and_then(|p| p.row.as_mut()) {
+					(row.text, row.git) = (true, true);
+				}
+				match result {
+					Ok((kind, size, data)) => present_preview(app, kind, size, data),
+					Err(err) => status(app, Load::Failed(err), None),
+				}
 			}
-			status(app, Load::Ready, None);
 		},
-		Kind::Audio
-		| Kind::Video
-		| Kind::Image
-		| Kind::Model
-		| Kind::Unsupported
-		| Kind::Document
-		| Kind::Pdf
-		| Kind::Archive
-		| Kind::Slides
-		| Kind::Font
-		| Kind::BinaryData => {
-			file::fetch_peek(app, n, file, 0..MEDIA_BYTES);
-		},
-		Kind::Hex => file::fetch_peek(app, n, file, 0..HEX_BYTES),
-		Kind::Code
-		| Kind::Markdown
-		| Kind::Vector
-		| Kind::Markup
-		| Kind::Diagram
-		| Kind::Data
-		| Kind::Manifest
-		| Kind::Lockfile
-		| Kind::Tasks
-		| Kind::Rules => file::fetch_peek(app, n, file, 0..TEXT_BYTES),
-	}
+	);
 }
 
-/// Peek `n`'s bytes arrived (`size`: the whole file's).
-///
-/// Their head says at once what the file is; decoding them, or sharing a
-/// binary's with its view, is left to the workers ([`Prepare`]), and
-/// [`tick`] shows what comes back unless the peek closed meanwhile.
-pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
-	let Some(pop) = app.quicklook.pop.as_ref().filter(|p| p.n == n) else {
+fn wants_held(app: &Tern) -> bool {
+	app.quicklook
+		.pop
+		.as_ref()
+		.and_then(|p| p.row.as_ref())
+		.is_some_and(|r| !r.text)
+}
+
+/// The inspected file is ready for its player or decoder.
+fn present_preview(app: &mut Tern, kind: Kind, size: u64, data: file::PreviewData) {
+	let Some(pop) = app.quicklook.pop.as_mut() else {
 		return;
 	};
 	let Target::File(file, ..) = &pop.target else {
 		return;
 	};
-	let local = crate::session::hosts::on_this_machine(file.host);
-	let path = file.path.clone();
-	let kind = stencil_editor::sniff(&path, &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)]);
-	set_kind(app, kind);
-	if local && matches!(kind, Kind::Audio | Kind::Video) {
-		let headless = app.session.ephemeral();
-		let Tern { ui, quicklook, .. } = app;
-		if let Some(view) = quicklook.pop.as_mut().and_then(|p| p.view.as_mut()) {
-			view.set_headless(headless);
-			view.show_media_path(ui, &path);
-		}
-		status(app, Load::Ready, None);
-		return;
-	}
-	let cut = (bytes.len() as u64) < size;
-	if cut
-		&& matches!(
-			kind,
-			Kind::Audio
-				| Kind::Video
-				| Kind::Image
-				| Kind::Model
-				| Kind::Unsupported
-				| Kind::Document
-				| Kind::Pdf
-				| Kind::Archive
-				| Kind::Slides
-				| Kind::Font
-				| Kind::BinaryData
-		) {
-		let reason = tr!("stage.quicklook.is_too_large_to_peek_at", human_size = human(size));
-		status(app, Load::Ready, Some(reason));
-		return;
-	}
-	let task = Prepare { bytes, path: path.to_string_lossy().into_owned(), kind, size };
+	let bytes = match data {
+		file::PreviewData::Bytes(bytes) => bytes,
+		file::PreviewData::Player(copy) => {
+			pop.copy = copy;
+			let path = pop
+				.copy
+				.as_ref()
+				.map_or(file.path.as_path(), file::LocalCopy::path);
+			if let Some(view) = pop.view.as_mut() {
+				view.show_media_path(&mut app.ui, path);
+			}
+			return status(app, Load::Ready, None);
+		},
+		file::PreviewData::External => {
+			let path =
+				crate::session::hosts::on_this_machine(file.host).then_some(file.path.as_path());
+			if let Some(view) = pop.view.as_mut() {
+				view.show_external(&mut app.ui, path, &tr!("stage.quicklook.remote_media"));
+			}
+			return status(app, Load::Ready, None);
+		},
+		file::PreviewData::TooLarge => {
+			let reason = tr!("stage.quicklook.is_too_large_to_peek_at", human_size = human(size));
+			return status(app, Load::Ready, Some(reason));
+		},
+	};
+	let task = Prepare { bytes, path: file.path.to_string_lossy().into_owned(), kind, size };
 	let handle = work::spawn(task, stencil_editor::EditorHost::waker(app));
 	// Where workers are the UI thread's own turns, the first is asked for.
 	work::drive(&mut app.ui);
@@ -1039,7 +995,7 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 }
 
 /// Shows what peek's read came to once the workers made it ready
-/// ([`fetched`]).
+/// ([`present_preview`]).
 fn take_ready(app: &mut Tern) {
 	let Some(pop) = app.quicklook.pop.as_mut() else {
 		return;
@@ -1064,12 +1020,6 @@ fn take_ready(app: &mut Tern) {
 	}
 }
 
-/// Peek `n`'s file could not be read: the error card says why.
-pub fn failed(app: &mut Tern, n: u64, failure: Failure) {
-	if app.quicklook.pop.as_ref().is_some_and(|p| p.n == n) {
-		status(app, Load::Failed(failure), None);
-	}
-}
 
 /// The file turned out to be `kind` (its bytes say): the view follows.
 fn set_kind(app: &mut Tern, kind: Kind) {
@@ -1398,6 +1348,7 @@ fn shut(app: &mut Tern) -> bool {
 	let Some(mut pop) = app.quicklook.pop.take() else {
 		return false;
 	};
+	file::cancel_fetches(app, BLOCK);
 	let row = pop.row.take();
 	if let Some(rest) = row.as_ref().and_then(|r| r.rest) {
 		app.ui.cancel_timer(rest);
@@ -1501,11 +1452,6 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"lines": text,
 		"mode": pop.view.as_ref().map(|v| v.mode().name()),
 	})
-}
-
-/// The last `\n` in `bytes`.
-fn memchr_last_newline(bytes: &[u8]) -> Option<usize> {
-	bytes.iter().rposition(|&b| b == b'\n')
 }
 
 #[cfg(test)]

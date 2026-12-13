@@ -1,6 +1,8 @@
 //! What an entry is, for its icon: [`FileKind::of`] classifies by name
 //! (and the executable bit), never by reading the file.
 
+use stencil_filetype::{Class, FileType};
+
 /// The icon family of an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileKind {
@@ -46,114 +48,55 @@ impl FileKind {
 		if dir {
 			return Self::Folder;
 		}
-		let mut lower = [0_u8; 32];
-		let Some(name) = lowercase(name, &mut lower) else {
-			return if exec { Self::Script } else { Self::Other };
-		};
-		if let Some(kind) = by_name(name) {
-			return kind;
+		let kind = FileType::from_name(name).map_or(Self::Other, Self::from);
+		if kind == Self::Other && exec {
+			Self::Script
+		} else {
+			kind
 		}
-		let ext = name
-			.rsplit_once('.')
-			.map_or_default(|(stem, ext)| if stem.is_empty() { "" } else { ext });
-		by_ext(ext).unwrap_or(if exec { Self::Script } else { Self::Other })
 	}
 }
 
-/// `name` lowercased into `buf`, when it is short ASCII-compatible UTF-8
-/// (every name that decides a kind is).
-fn lowercase<'a>(name: &[u8], buf: &'a mut [u8; 32]) -> Option<&'a str> {
-	let tail = name.len().saturating_sub(buf.len());
-	// Long names classify by their last 32 bytes (the extension), cut at a
-	// character boundary.
-	let start = (tail..name.len()).find(|&i| name[i] & 0xc0 != 0x80)?;
-	let part = &name[start..];
-	let out = &mut buf[..part.len()];
-	out.copy_from_slice(part);
-	out.make_ascii_lowercase();
-	std::str::from_utf8(out).ok()
-}
+impl From<FileType> for FileKind {
+	fn from(file: FileType) -> Self {
+		use FileType as F;
 
-/// Kinds decided by the whole name.
-fn by_name(name: &str) -> Option<FileKind> {
-	Some(match name {
-		"dockerfile"
-		| "containerfile"
-		| "compose.yaml"
-		| "compose.yml"
-		| "docker-compose.yml"
-		| "docker-compose.yaml"
-		| ".dockerignore" => FileKind::Docker,
-		"makefile" | "gnumakefile" | "justfile" | ".justfile" | "cmakelists.txt" | "rakefile" => {
-			FileKind::Build
-		},
-		"package.json" => FileKind::Node,
-		"package-lock.json" | "cargo.lock" | "yarn.lock" | "pnpm-lock.yaml" | "bun.lockb"
-		| "bun.lock" | "gemfile.lock" | "poetry.lock" | "flake.lock" | "go.sum" => FileKind::Lock,
-		".gitignore" | ".gitattributes" | ".gitmodules" | ".git-blame-ignore-revs" | ".mailmap" => {
-			FileKind::Git
-		},
-		"readme" | "license" | "licence" | "copying" | "authors" | "notice" | "changelog"
-		| "contributing" => FileKind::Text,
-		".env" | ".editorconfig" | ".npmrc" | ".prettierrc" | ".eslintrc" | "rust-toolchain" => {
-			FileKind::Data
-		},
-		_ if name.starts_with("dockerfile.") || name.ends_with(".dockerfile") => FileKind::Docker,
-		_ if name.starts_with(".env.") => FileKind::Data,
-		_ if name.starts_with("readme.") || name.starts_with("license.") => {
-			if std::path::Path::new(name)
-				.extension()
-				.is_some_and(|e| e.eq_ignore_ascii_case("md"))
-			{
-				FileKind::Markdown
-			} else {
-				FileKind::Text
-			}
-		},
-		_ => return None,
-	})
-}
-
-/// Kinds decided by the extension.
-fn by_ext(ext: &str) -> Option<FileKind> {
-	Some(match ext {
-		"rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "go" | "py" | "pyi" | "c" | "h"
-		| "cc" | "cpp" | "cxx" | "hpp" | "hh" | "m" | "mm" | "swift" | "zig" | "java" | "kt"
-		| "kts" | "scala" | "rb" | "php" | "cs" | "fs" | "lua" | "luau" | "dart" | "ex" | "exs"
-		| "erl" | "hs" | "ml" | "mli" | "clj" | "elm" | "vue" | "svelte" | "astro" | "css"
-		| "scss" | "sass" | "less" | "html" | "htm" | "xml" | "sql" | "wgsl" | "glsl" | "hlsl"
-		| "metal" | "cu" | "cuh" | "proto" | "graphql" | "gql" | "nix" | "r" | "jl" | "v" | "sv"
-		| "vhd" | "tf" | "wat" | "asm" | "s" | "ll" | "d" | "nim" | "cr" | "gleam" | "odin"
-		| "pl" | "pm" | "ptx" | "tla" => FileKind::Code,
-		"md" | "mdx" | "markdown" => FileKind::Markdown,
-		"json" | "jsonc" | "json5" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf" | "env"
-		| "properties" | "plist" | "entitlements" | "csv" | "tsv" | "ron" | "kdl"
-		| "editorconfig" | "mtl" | "ics" | "vcf" | "pem" | "crt" | "cer" | "der" | "csr" | "p12"
-		| "pfx" | "pub" | "mobileprovision" | "gpg" | "pgp" | "rsa" | "dsa" | "ec" | "torrent"
-		| "lnk" | "safetensors" | "npy" | "npz" | "onnx" | "gguf" | "pt" | "pth" | "pkl"
-		| "pickle" | "pcap" | "pcapng" | "cap" | "xls" | "itdb" | "s3db" | "srt" | "vtt" => {
-			FileKind::Data
-		},
-		"lock" | "lockb" => FileKind::Lock,
-		"svg" | "svgz" | "icns" | "heic" | "heif" | "hif" | "mmd" | "mermaid" | "dot" | "gv"
-		| "ai" | "thumb" => FileKind::Image,
-		"obj" | "ply" | "wrl" | "vrml" | "wrz" | "x3dv" | "x3dvz" | "stl" | "gltf" | "glb"
-		| "fbx" | "usd" | "usda" | "usdc" | "usdz" | "3ds" | "dae" | "3mf" | "amf" | "x3d"
-		| "x3dz" | "off" | "xyz" | "pts" | "pcd" | "las" => FileKind::Model,
-		"zip" | "jar" | "war" | "ear" | "whl" | "apk" | "ipa" | "crate" | "nupkg" | "vsix"
-		| "xpi" | "cbz" | "crx" | "aar" | "egg" | "kmz" | "tar" | "tgz" | "tbz2" | "tbz" | "txz"
-		| "tzst" | "rar" | "cbr" | "7z" | "asar" | "iso" | "cab" | "cpio" | "rpm" | "ar" | "a"
-		| "lib" | "deb" | "lzh" | "lha" | "arj" | "xar" | "pkg" | "car" | "gz" | "bz2" | "xz"
-		| "zst" | "z" | "lzma" | "dmg" => FileKind::Archive,
-		"sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "command" | "exe" | "dll" | "so"
-		| "dylib" | "wasm" | "o" | "elf" | "sys" | "node" | "cubin" | "com" => FileKind::Script,
-		"txt" | "text" | "log" | "rst" | "rest" | "adoc" | "asciidoc" | "org" | "mediawiki"
-		| "wiki" | "tex" | "rtf" | "eml" | "mbox" | "odt" | "epub" | "pptx" | "1" | "2" | "3"
-		| "4" | "5" | "6" | "7" | "8" | "9" | "1p" | "3p" | "3pm" | "man" | "mdoc" => FileKind::Text,
-		"ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => FileKind::Font,
-		_ if stencil_image::Format::from_extension(ext).is_some() => FileKind::Image,
-		_ => return None,
-	})
+		match file {
+			F::Dockerfile | F::Compose | F::DockerIgnore => Self::Docker,
+			F::Makefile | F::Justfile | F::CMakeLists | F::Rakefile => Self::Build,
+			F::PackageJson => Self::Node,
+			F::CargoLock
+			| F::NpmLock
+			| F::PnpmLock
+			| F::YarnLock
+			| F::BunLock
+			| F::BunLockb
+			| F::GemLock
+			| F::PoetryLock
+			| F::FlakeLock
+			| F::GoSum
+			| F::Lockfile
+			| F::Lockb => Self::Lock,
+			F::GitIgnore | F::GitAttributes | F::GitModules | F::GitBlameIgnoreRevs | F::Mailmap => {
+				Self::Git
+			},
+			F::Markdown | F::Mdx => Self::Markdown,
+			F::Xml => Self::Code,
+			F::PprofGz => Self::Archive,
+			F::PerfText => Self::Text,
+			_ => match file.class() {
+				Class::Code => Self::Code,
+				Class::Script | Class::Executable => Self::Script,
+				Class::Text | Class::Document | Class::Presentation => Self::Text,
+				Class::Config | Class::Data | Class::Table | Class::Database => Self::Data,
+				Class::Image | Class::Diagram => Self::Image,
+				Class::Model => Self::Model,
+				Class::Archive => Self::Archive,
+				Class::Font => Self::Font,
+				Class::Audio | Class::Video => Self::Other,
+			},
+		}
+	}
 }
 
 #[cfg(test)]
@@ -169,7 +112,8 @@ mod tests {
 		assert_eq!(FileKind::of(b"Dockerfile.dev", false, false), FileKind::Docker);
 		assert_eq!(FileKind::of(b"build", false, true), FileKind::Script);
 		assert_eq!(FileKind::of(b"build", false, false), FileKind::Other);
-		assert_eq!(FileKind::of(b".bashrc", false, false), FileKind::Other);
+		assert_eq!(FileKind::of(b".bashrc", false, false), FileKind::Script);
+		assert_eq!(FileKind::of(b".private", false, false), FileKind::Other);
 		assert_eq!(FileKind::of(b"src", true, false), FileKind::Folder);
 		assert_eq!(FileKind::of(b"house.OBJ", false, false), FileKind::Model);
 		assert_eq!(FileKind::of(b"scan.ply", false, false), FileKind::Model);

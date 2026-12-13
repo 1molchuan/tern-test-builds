@@ -855,7 +855,8 @@ fn dropped(app: &mut Tern, ev: &mut Event) {
 		.blobs
 		.iter()
 		.filter_map(|b| {
-			super::super::attach::mime_of(&b.bytes).map(|mime| (String::from(mime), b.bytes.to_vec()))
+			stencil_filetype::clipboard::sniff_picture(&b.bytes)
+				.map(|kind| (kind.mime().to_owned(), b.bytes.to_vec()))
 		})
 		.collect();
 	if files.is_empty() && pictures.is_empty() {

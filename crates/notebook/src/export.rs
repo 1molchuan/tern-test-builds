@@ -15,6 +15,10 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 use serde_json::{Map, Value};
 use stencil_encoding::base64::{Engine as _, STANDARD, decode_lenient};
+use stencil_filetype::{
+	FileType,
+	notebook::{self, Destination, Export, Kind},
+};
 use stencil_markdown::{Block, Options};
 
 use crate::{
@@ -48,14 +52,13 @@ fn removes_source(cell: &Cell) -> bool {
 		.is_some_and(truthy)
 }
 
-/// A raw cell's `raw_mimetype`, lowercased (`""` when unset).
-fn raw_mimetype(cell: &Cell) -> String {
+/// A raw cell's `raw_mimetype` (`""` when unset).
+fn raw_mimetype(cell: &Cell) -> &str {
 	cell
 		.metadata
 		.get("raw_mimetype")
 		.and_then(Value::as_str)
 		.unwrap_or_default()
-		.to_lowercase()
 }
 
 /// Python's `str.isspace` for one character.
@@ -156,7 +159,7 @@ pub fn python(nb: &Notebook) -> String {
 				out.push('\n');
 			},
 			CellKind::Raw => {
-				if matches!(raw_mimetype(cell).as_str(), "text/x-python" | "") {
+				if Export::Python.includes_raw(raw_mimetype(cell)) {
 					out.push_str(&cell.source);
 				}
 			},
@@ -615,27 +618,6 @@ fn help_call(target: &str, esc: &str) -> String {
 // ---------------------------------------------------------------------------
 // Markdown
 
-/// MIME types the Markdown export shows, best first (`MarkdownExporter`'s
-/// `display_data_priority`).
-const MARKDOWN_PRIORITY: &[&str] = &[
-	"text/html",
-	"text/markdown",
-	"image/svg+xml",
-	"text/latex",
-	"image/png",
-	"image/jpeg",
-	"text/plain",
-];
-
-/// Outputs saved as files beside the document, with their extensions
-/// (`ExtractOutputPreprocessor`).
-const EXTRACTED: &[(&str, &str)] = &[
-	("image/png", ".png"),
-	("image/jpeg", ".jpg"),
-	("image/svg+xml", ".svg"),
-	("application/pdf", ".pdf"),
-];
-
 /// `%%magic` languages fences are labeled with (`HighlightMagicsPreprocessor`).
 const MAGIC_LANGUAGES: &[(&str, &str)] = &[
 	("%%R", "r"),
@@ -697,9 +679,7 @@ pub fn markdown(nb: &Notebook, stem: &str) -> (String, Vec<(String, Vec<u8>)>) {
 				}
 			},
 			CellKind::Raw => {
-				if !removes_source(cell)
-					&& matches!(raw_mimetype(cell).as_str(), "text/markdown" | "text/html" | "")
-				{
+				if !removes_source(cell) && Export::Markdown.includes_raw(raw_mimetype(cell)) {
 					out.push_str(&source);
 				}
 			},
@@ -716,6 +696,11 @@ fn add_file(files: &mut Vec<(String, Vec<u8>)>, path: String, bytes: Vec<u8>) {
 	}
 }
 
+/// The offered representation to use for an exported attachment.
+fn attachment(bundle: &MimeBundle) -> Option<&str> {
+	notebook::attachment(bundle.0.keys().map(String::as_str))
+}
+
 /// Saves a cell's attachments under `dir` and points its `attachment:`
 /// references at them (`ExtractAttachmentsPreprocessor`).
 fn extract_attachments(cell: &Cell, dir: &str, files: &mut Vec<(String, Vec<u8>)>) -> String {
@@ -725,7 +710,7 @@ fn extract_attachments(cell: &Cell, dir: &str, files: &mut Vec<(String, Vec<u8>)
 		if file.is_empty() {
 			continue;
 		}
-		let Some(data) = bundle.0.keys().next().and_then(|mime| bundle.text(mime)) else {
+		let Some(data) = attachment(bundle).and_then(|key| bundle.text(key)) else {
 			continue;
 		};
 		let path = format!("{dir}/{file}");
@@ -786,21 +771,19 @@ fn markdown_output(
 }
 
 /// Saves an output's images as files; returns their paths by MIME type.
-fn extract_output(
-	data: &MimeBundle,
+fn extract_output<'a>(
+	data: &'a MimeBundle,
 	metadata: &Map<String, Value>,
 	cell: usize,
 	index: usize,
 	dir: &str,
 	files: &mut Vec<(String, Vec<u8>)>,
-) -> BTreeMap<&'static str, String> {
+) -> BTreeMap<&'a str, String> {
 	let mut names = BTreeMap::new();
-	for (mime, ext) in EXTRACTED {
-		let Some(value) = data.get(mime) else {
-			continue;
-		};
-		let bytes = match value {
-			Value::String(text) if *mime == "image/svg+xml" => text.clone().into_bytes(),
+	for (mime, file) in notebook::extracted(data.0.keys().map(String::as_str)) {
+		let ext = file.extension().expect("extracted formats have extensions");
+		let bytes = match &data.0[mime] {
+			Value::String(text) if file == FileType::Svg => text.as_bytes().to_vec(),
 			Value::String(text) => decode_lenient(text.as_bytes()),
 			other => other.to_string().into_bytes(),
 		};
@@ -809,36 +792,42 @@ fn extract_output(
 			.and_then(Value::as_str)
 			.filter(|n| !n.is_empty())
 		{
-			Some(name) if name.ends_with(ext) => name.to_owned(),
-			Some(name) => format!("{name}{ext}"),
-			None => format!("output_{cell}_{index}{ext}"),
+			Some(name)
+				if name
+					.strip_suffix(ext)
+					.is_some_and(|stem| stem.ends_with('.')) =>
+			{
+				name.to_owned()
+			},
+			Some(name) => format!("{name}.{ext}"),
+			None => format!("output_{cell}_{index}.{ext}"),
 		};
 		let path = format!("{dir}/{name}");
 		add_file(files, path.clone(), bytes);
-		names.insert(*mime, path);
+		names.insert(mime, path);
 	}
 	names
 }
 
 /// The best representation of an output's data in the Markdown export.
-fn markdown_data(out: &mut String, data: &MimeBundle, names: &BTreeMap<&'static str, String>) {
-	let Some(mime) = data.best(MARKDOWN_PRIORITY) else {
+fn markdown_data(out: &mut String, data: &MimeBundle, names: &BTreeMap<&str, String>) {
+	let choice = notebook::choose(data.0.keys().map(String::as_str), Destination::Markdown);
+	let Some((mime, kind)) = choice.show else {
 		return;
 	};
 	let image = |out: &mut String, alt: &str| {
 		let url = names.get(mime).map_or_default(|path| path_url(path));
 		let _ = write!(out, "\n    \n![{alt}]({url})\n    \n");
 	};
-	match mime {
-		"image/svg+xml" => image(out, "svg"),
-		"image/png" => image(out, "png"),
-		"image/jpeg" => image(out, "jpeg"),
+	match kind {
+		Kind::Image(FileType::Jpeg) => image(out, "jpeg"),
+		Kind::Image(file) => image(out, file.extension().expect("exported images have extensions")),
 		_ => {
 			let text = data_text(data, mime).unwrap_or_default();
 			out.push('\n');
-			match mime {
-				"text/html" => out.push_str(&dedent(&text)),
-				"text/plain" => out.push_str(&indent(&text)),
+			match kind {
+				Kind::Html => out.push_str(&dedent(&text)),
+				Kind::Plain => out.push_str(&indent(&text)),
 				_ => out.push_str(&text),
 			}
 			out.push('\n');
@@ -928,20 +917,6 @@ fn path_url(path: &str) -> String {
 
 // ---------------------------------------------------------------------------
 // HTML
-
-/// MIME types the HTML export shows, best first (scripts and widgets need a
-/// live kernel and page, so a static page falls back past them).
-const HTML_PRIORITY: &[&str] = &[
-	"text/html",
-	"image/svg+xml",
-	"image/png",
-	"image/jpeg",
-	"image/gif",
-	"text/markdown",
-	"text/latex",
-	"application/json",
-	"text/plain",
-];
 
 /// The page's style sheet.
 const CSS: &str = "\
@@ -1040,7 +1015,7 @@ fn html_cell(out: &mut String, cell: &Cell) {
 		},
 		CellKind::Raw => {
 			if !removes_source(cell) {
-				if raw_mimetype(cell) == "text/html" {
+				if Export::Html.includes_raw(raw_mimetype(cell)) {
 					out.push_str("<div class=\"raw\">");
 					out.push_str(&cell.source);
 					out.push_str("</div>\n");
@@ -1079,7 +1054,7 @@ fn markdown_html(
 ) {
 	let mut source = source.to_owned();
 	for (name, bundle) in attachments.into_iter().flatten() {
-		let Some((mime, _)) = bundle.0.iter().next() else {
+		let Some(mime) = attachment(bundle) else {
 			continue;
 		};
 		let Some(data) = bundle.text(mime) else {
@@ -1129,19 +1104,20 @@ fn html_output(out: &mut String, output: &Output) {
 
 /// The best static representation of an output's data.
 fn html_data(out: &mut String, data: &MimeBundle, metadata: &Map<String, Value>) {
-	let Some(mime) = data.best(HTML_PRIORITY) else {
+	let choice = notebook::choose(data.0.keys().map(String::as_str), Destination::Html);
+	let Some((mime, kind)) = choice.show else {
 		return;
 	};
-	match mime {
-		"text/html" => out.push_str(&data.text(mime).unwrap_or_default()),
-		"image/svg+xml" | "image/png" | "image/jpeg" | "image/gif" => {
+	match kind {
+		Kind::Html => out.push_str(&data.text(mime).unwrap_or_default()),
+		Kind::Image(file) => {
 			let text = data.text(mime).unwrap_or_default();
-			let encoded = if mime == "image/svg+xml" {
+			let encoded = if file == FileType::Svg {
 				STANDARD.encode(text.as_bytes())
 			} else {
 				text.chars().filter(|c| !c.is_ascii_whitespace()).collect()
 			};
-			let _ = write!(out, "<img src=\"data:{mime};base64,{encoded}\"");
+			let _ = write!(out, "<img src=\"data:{};base64,{encoded}\"", file.mime());
 			if let Some(size) = metadata.get(mime) {
 				for key in ["width", "height"] {
 					if let Some(n) = size.get(key).and_then(Value::as_f64) {
@@ -1151,12 +1127,12 @@ fn html_data(out: &mut String, data: &MimeBundle, metadata: &Map<String, Value>)
 			}
 			out.push_str(" alt=\"\">");
 		},
-		"text/markdown" => {
+		Kind::Markdown => {
 			out.push_str("<div class=\"markdown\">");
 			markdown_html(out, &data.text(mime).unwrap_or_default(), None);
 			out.push_str("</div>");
 		},
-		"application/json" => {
+		Kind::Json => {
 			out.push_str("<pre>");
 			let json = data
 				.get(mime)

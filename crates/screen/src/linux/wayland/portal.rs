@@ -75,10 +75,6 @@ const CURSOR_METADATA: u32 = 4;
 /// Persist modes: until the person revokes it.
 const PERSIST_UNTIL_REVOKED: u32 = 2;
 
-/// The text types the clipboard offers, preferred first.
-pub const TEXT_TYPES: [&str; 5] =
-	["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
-
 /// A [`Response`] code no portal sends: the session closed instead.
 const SESSION_CLOSED: u32 = u32::MAX;
 
@@ -383,7 +379,10 @@ impl Portal {
 	/// Offers text on the host's clipboard (the chores thread hands it over
 	/// when an application asks).
 	pub fn set_selection(&self, session: &OwnedObjectPath) -> Result<(), Failure> {
-		let options = HashMap::from([("mime_types", Variant::from(TEXT_TYPES.to_vec()))]);
+		let options = HashMap::from([(
+			"mime_types",
+			Variant::from(stencil_filetype::clipboard::LINUX_TEXT.to_vec()),
+		)]);
 		self
 			.call(PATH, CLIPBOARD, "SetSelection", &(session, options))
 			.map(drop)

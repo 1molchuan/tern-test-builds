@@ -38,9 +38,6 @@ pub const MAX_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 const LFS_POINTER_MAX_BYTES: usize = 1024;
 /// The first line of every LFS pointer.
 const LFS_VERSION: &str = "version https://git-lfs.github.com/spec/v1";
-/// Leading bytes scanned for a NUL (binary) or an `<svg` tag.
-const SNIFF_BYTES: usize = 8000;
-
 /// A parsed Git LFS pointer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LfsPointer {
@@ -441,7 +438,7 @@ fn lfs_object(store: Option<&Path>, pointer: &LfsPointer) -> Option<Vec<u8>> {
 /// rest text.
 fn content(bytes: &[u8], lfs: Option<String>) -> Side {
 	let size = bytes.len() as u64;
-	if picture(bytes) || bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) {
+	if picture(bytes) || bytes[..bytes.len().min(stencil_filetype::BINARY_HEAD_BYTES)].contains(&0) {
 		Side::Media { size, lfs, bytes: Arc::from(bytes) }
 	} else {
 		Side::Text { size, lfs }

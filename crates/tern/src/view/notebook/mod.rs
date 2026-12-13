@@ -1639,13 +1639,6 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 	true
 }
 
-/// Whether `path` is a notebook Tern opens in a notebook block (`.ipynb`).
-pub fn opens(path: &Path) -> bool {
-	path
-		.extension()
-		.is_some_and(|e| e.eq_ignore_ascii_case("ipynb"))
-}
-
 /// Opens notebook `file` in a notebook block on its host where `how` says.
 ///
 /// A block already showing it takes focus; returns the block, `None`
@@ -1741,8 +1734,9 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 						},
 						Output::DisplayData { data, .. } | Output::ExecuteResult { data, .. } => {
 							output["mime"] = json!(data.0.keys().collect::<Vec<_>>());
-							if let Some(text) =
-								data.0.get("text/plain").and_then(serde_json::Value::as_str)
+							if let Some(text) = data
+								.get(stencil_filetype::mime::TEXT_PLAIN)
+								.and_then(serde_json::Value::as_str)
 							{
 								output["chars_clipped"] =
 									json!(super::read::prefix(text, caps.chars).len() < text.len());

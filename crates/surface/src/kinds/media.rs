@@ -45,6 +45,7 @@ use std::{
 
 use stencil_cache::Lru;
 use stencil_diagram_view::figure::{self, Palette, PaletteVars};
+use stencil_filetype::FileType;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits};
@@ -652,8 +653,11 @@ fn picture<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		s.vector = false;
 		clear_picture(ui, el, s);
 		let blob = cx.env.surfaces.blob(&shown.blob);
-		let svg = builtin(&shown.builtin)
-			.or_else(|| blob.filter(|blob| blob.mime() == SVG_MIME).map(Blob::bytes));
+		let svg = builtin(&shown.builtin).or_else(|| {
+			blob
+				.filter(|blob| blob.file_type() == Some(FileType::Svg))
+				.map(Blob::bytes)
+		});
 		let missing = match (svg, blob) {
 			(Some(svg), _) => match mount_svg(ui, el, s.over, svg, &format!("sf{}", node.id())) {
 				None => Some(Missing::Undecodable),
@@ -994,9 +998,6 @@ fn painted<A: 'static>(
 	frame
 }
 
-/// The MIME type of blobs mounted as inline SVG.
-const SVG_MIME: &str = "image/svg+xml";
-
 /// What zooming image blob `blob`, drawn in element `el`, shows
 /// ([`crate::Output::Zoom`]): an SVG drawn in its host's colors as `el`
 /// shows it ([`standalone_svg`] in the palette `el` holds), any other blob as
@@ -1004,9 +1005,12 @@ const SVG_MIME: &str = "image/svg+xml";
 /// the viewer would draw them black.
 pub(crate) fn zoomed<A: 'static>(ui: &Ui<A>, el: NodeId, blob: &Blob) -> Arc<[u8]> {
 	let themed = || {
+		if blob.file_type() != Some(FileType::Svg) {
+			return None;
+		}
 		let source = std::str::from_utf8(blob.bytes())
 			.ok()
-			.filter(|source| blob.mime() == SVG_MIME && host_colored(source))?;
+			.filter(|s| host_colored(s))?;
 		let palette = PaletteVars::default().read(&ui.node(el).style().computed);
 		standalone_svg(ui, el, source, &palette)
 	};

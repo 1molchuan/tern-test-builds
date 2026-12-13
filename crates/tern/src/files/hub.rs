@@ -403,7 +403,7 @@ fn replace_one_disk_file(
 	let mut first = true;
 	loop {
 		let (block, last) = blocks.next().map_err(|e| e.to_string())?;
-		if first && encoding::sniff_binary(&block[..block.len().min(encoding::SNIFF_BYTES)]) {
+		if first && stencil_filetype::sniff_binary(&block) {
 			return Ok(0);
 		}
 		first = false;
@@ -3158,7 +3158,7 @@ fn load(path: &Path, public: &str, handle: u64, opener: &Opener) -> Result<Loade
 	let (mut offset, mut read, mut first, mut announced) = (0u64, 0u64, true, false);
 	loop {
 		let (block, last) = blocks.next()?;
-		if first && encoding::sniff_binary(&block[..block.len().min(encoding::SNIFF_BYTES)]) {
+		if first && super::requires_bytes(path, block) {
 			return Err(Error::Binary(stat.size));
 		}
 		first = false;
@@ -3423,7 +3423,7 @@ fn read_text(
 	let mut first = true;
 	loop {
 		let (block, last) = blocks.next()?;
-		if std::mem::take(&mut first) && encoding::sniff_binary(block) {
+		if std::mem::take(&mut first) && super::requires_bytes(path, block) {
 			return Err(Error::Binary(stat.size));
 		}
 		// An explicit encoding never asks to restart.

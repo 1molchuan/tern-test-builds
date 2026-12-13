@@ -27,6 +27,7 @@ serde = ["dep:serde", "slotmap/serde", "stencil-css/serde", "stencil-input/serde
 strip-css = []
 
 [dependencies]
+stencil-filetype.workspace = true
 stencil-hash.workspace = true
 accesskit.workspace = true
 bytemuck.workspace = true

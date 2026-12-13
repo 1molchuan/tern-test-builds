@@ -447,8 +447,8 @@ impl Cloud {
 				.method(method)
 				.uri(format!("{}{path}", self.base))
 				.header("Authorization", format!("Bearer {token}"))
-				.header("Accept", "application/json")
-				.header("Content-Type", "application/json")
+				.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
+				.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON)
 				.body(body)
 				.map_err(|e| EnvError::Http(e.to_string()))?;
 			let mut response = self

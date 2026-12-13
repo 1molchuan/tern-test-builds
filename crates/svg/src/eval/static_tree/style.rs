@@ -148,7 +148,7 @@ impl StyleIndex {
 		if !(namespace == Some(SVG_NS) || bare_svg && namespace.is_none())
 			|| node.attribute("type").is_some_and(|s| {
 				let s = s.trim();
-				!s.is_empty() && !s.eq_ignore_ascii_case("text/css")
+				!s.is_empty() && !s.eq_ignore_ascii_case(stencil_filetype::mime::TEXT_CSS)
 			}) {
 			return;
 		}

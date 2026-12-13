@@ -32,6 +32,8 @@ pub mod zip;
 
 use std::borrow::Cow;
 
+use stencil_filetype::FileType;
+
 use crate::{
 	arj::ArjArchive,
 	asar::AsarArchive,
@@ -143,41 +145,75 @@ impl Format {
 		Self::Lzma,
 	];
 
-	/// Lowercase file extensions (without leading dot) recognized for this
-	/// format.
-	pub const fn extensions(self) -> &'static [&'static str] {
+	/// Catalog identities backed by this container, container itself first.
+	const fn types(self) -> &'static [FileType] {
+		use FileType as F;
 		match self {
 			Self::Zip => &[
-				"zip", "jar", "war", "ear", "apk", "aar", "egg", "whl", "ipa", "xpi", "vsix", "nupkg",
-				"cbz", "crx", "docx", "xlsx", "xlsm", "pptx", "odt", "ods", "odp", "epub", "3mf",
-				"usdz", "kmz",
+				F::Zip,
+				F::Jar,
+				F::War,
+				F::Ear,
+				F::Apk,
+				F::Aar,
+				F::Egg,
+				F::Wheel,
+				F::Ipa,
+				F::Xpi,
+				F::Vsix,
+				F::NuPkg,
+				F::Cbz,
+				F::Crx,
+				F::Docx,
+				F::Xlsx,
+				F::Xlsm,
+				F::Pptx,
+				F::Odt,
+				F::Ods,
+				F::Odp,
+				F::Epub,
+				F::ThreeMf,
+				F::Usdz,
+				F::Kmz,
 			],
-			Self::Tar => &["tar"],
-			Self::TarGz => &["tar.gz", "tgz", "crate"],
-			Self::TarBz2 => &["tar.bz2", "tbz2", "tbz"],
-			Self::TarXz => &["tar.xz", "txz"],
-			Self::TarZst => &["tar.zst", "tzst"],
-			Self::TarZ => &["tar.z"],
-			Self::Asar => &["asar"],
-			Self::Rar => &["rar", "cbr"],
-			Self::SevenZ => &["7z"],
-			Self::Iso => &["iso"],
-			Self::Cab => &["cab"],
-			Self::Cpio => &["cpio"],
-			Self::Rpm => &["rpm"],
-			Self::UnixAr => &["ar", "a", "lib"],
-			Self::Deb => &["deb"],
-			Self::Lzh => &["lzh", "lha"],
-			Self::Arj => &["arj"],
-			Self::Xar => &["xar", "pkg"],
-			Self::Car => &["car"],
-			Self::Gzip => &["gz", "gzip", "svgz", "wrz", "x3dvz"],
-			Self::Bzip2 => &["bz2"],
-			Self::Xz => &["xz"],
-			Self::Zstd => &["zst"],
-			Self::CompressZ => &["z"],
-			Self::Lzma => &["lzma"],
+			Self::Tar => &[F::Tar],
+			Self::TarGz => &[F::TarGz],
+			Self::TarBz2 => &[F::TarBz2],
+			Self::TarXz => &[F::TarXz],
+			Self::TarZst => &[F::TarZst],
+			Self::TarZ => &[F::TarZ],
+			Self::Asar => &[F::Asar],
+			Self::Rar => &[F::Rar],
+			Self::SevenZ => &[F::SevenZ],
+			Self::Iso => &[F::Iso],
+			Self::Cab => &[F::Cab],
+			Self::Cpio => &[F::Cpio],
+			Self::Rpm => &[F::Rpm],
+			Self::UnixAr => &[F::UnixAr],
+			Self::Deb => &[F::Deb],
+			Self::Lzh => &[F::Lzh],
+			Self::Arj => &[F::Arj],
+			Self::Xar => &[F::Xar],
+			Self::Car => &[F::Car],
+			Self::Gzip => &[F::Gzip, F::Svgz, F::VrmlGz, F::X3dvGz, F::X3dGz],
+			Self::Bzip2 => &[F::Bzip2],
+			Self::Xz => &[F::Xz],
+			Self::Zstd => &[F::Zstd],
+			Self::CompressZ => &[F::CompressZ],
+			Self::Lzma => &[F::Lzma],
 		}
+	}
+
+	/// Lowercase extensions of this container and its named package formats.
+	pub fn extensions(self) -> impl Iterator<Item = &'static str> {
+		self
+			.types()
+			.iter()
+			.flat_map(|ty| ty.extensions().iter().copied())
+	}
+
+	fn for_type(ty: FileType) -> Option<Self> {
+		Self::ALL.iter().copied().find(|f| f.types().contains(&ty))
 	}
 
 	/// Detects a container or compression format from the contents of `bytes`.
@@ -269,24 +305,20 @@ impl Format {
 	/// [`Format`], preferring the longest matching suffix (so `.tar.gz` beats
 	/// `.gz`).
 	pub fn from_name(name: &str) -> Option<Self> {
-		let has_sep = name.contains(['/', '\\']);
-		let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-		if file.is_empty() || file == "." {
-			return None;
-		}
-		let lower = file.to_ascii_lowercase();
-		let mut best: Option<(usize, Self)> = None;
-		for &format in Self::ALL {
-			for &ext in format.extensions() {
-				let matched = lower
-					.strip_suffix(ext)
-					.is_some_and(|prefix| prefix.ends_with('.') || (prefix.is_empty() && !has_sep));
-				if matched && best.is_none_or(|(len, _)| ext.len() > len) {
-					best = Some((ext.len(), format));
-				}
+		let file = if let Some((_, file)) = name.rsplit_once(['/', '\\']) {
+			file
+		} else {
+			if let Some(format) = FileType::from_extension(name).and_then(Self::for_type) {
+				return Some(format);
 			}
-		}
-		best.map(|(_, format)| format)
+			name
+		};
+		let (_, outer) = file.rsplit_once('.')?;
+		FileType::from_name(file.as_bytes())
+			.and_then(Self::for_type)
+			// A specific identity such as a gzipped profile still has an outer
+			// compression stream we can open, independently of its payload.
+			.or_else(|| FileType::from_extension(outer).and_then(Self::for_type))
 	}
 
 	/// Short display label for this format (`"ZIP"`, `"TAR.GZ"`, `"7z"`, …).
@@ -318,33 +350,6 @@ impl Format {
 			Self::Zstd => "Zstd",
 			Self::CompressZ => "compress (.Z)",
 			Self::Lzma => "LZMA",
-		}
-	}
-
-	/// Canonical MIME media type for this format.
-	pub const fn mime(self) -> &'static str {
-		match self {
-			Self::Zip => "application/zip",
-			Self::Tar => "application/x-tar",
-			Self::TarGz | Self::Gzip => "application/gzip",
-			Self::TarBz2 | Self::Bzip2 => "application/x-bzip2",
-			Self::TarXz | Self::Xz => "application/x-xz",
-			Self::TarZst | Self::Zstd => "application/zstd",
-			Self::TarZ | Self::CompressZ => "application/x-compress",
-			Self::Asar => "application/x-asar",
-			Self::Rar => "application/vnd.rar",
-			Self::SevenZ => "application/x-7z-compressed",
-			Self::Iso => "application/x-iso9660-image",
-			Self::Cab => "application/vnd.ms-cab-compressed",
-			Self::Cpio => "application/x-cpio",
-			Self::Rpm => "application/x-rpm",
-			Self::UnixAr => "application/x-archive",
-			Self::Deb => "application/vnd.debian.binary-package",
-			Self::Lzh => "application/x-lzh-compressed",
-			Self::Arj => "application/x-arj",
-			Self::Xar => "application/x-xar",
-			Self::Car => "application/octet-stream",
-			Self::Lzma => "application/x-lzma",
 		}
 	}
 }

@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+stencil-filetype.workspace = true
 flate2.workspace = true
 miniz_oxide.workspace = true
 parking_lot.workspace = true

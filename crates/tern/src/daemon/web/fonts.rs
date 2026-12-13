@@ -236,7 +236,13 @@ pub(super) fn serve(server: &Server, head: &Head, peer: SocketAddr, local: IpAdd
 			return respond("404 Not Found", &cors, "no such font\n");
 		};
 		let headers = format!("Cache-Control: private, max-age=31536000, immutable\r\n{cors}");
-		return send("font/sfnt", &headers, data.len() as u64, Body::Font(data), head);
+		return send(
+			stencil_filetype::mime::FONT_SFNT,
+			&headers,
+			data.len() as u64,
+			Body::Font(data),
+			head,
+		);
 	}
 	let Some(chars) = head.param("chars").and_then(parse_chars) else {
 		let usage = format!("chars=HEX,HEX… (1 to {MAX_CHARS} codepoints)\n");
@@ -251,7 +257,13 @@ pub(super) fn serve(server: &Server, head: &Head, peer: SocketAddr, local: IpAdd
 		.collect();
 	let body = serde_json::json!({ "fonts": fonts }).to_string();
 	let headers = format!("Cache-Control: no-store\r\n{cors}");
-	send("application/json", &headers, body.len() as u64, Body::Bytes(body.into()), head)
+	send(
+		stencil_filetype::mime::APPLICATION_JSON,
+		&headers,
+		body.len() as u64,
+		Body::Bytes(body.into()),
+		head,
+	)
 }
 
 #[cfg(test)]

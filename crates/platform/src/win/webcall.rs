@@ -1816,7 +1816,12 @@ fn decoded(answer: &Value, what: &str) -> Result<Vec<u8>, String> {
 fn image(answer: &Value, format: ImageEncoding) -> Result<WebAnswer, String> {
 	let data = decoded(answer, "capture")?;
 	let info = stencil_image::info(&data).map_err(|e| format!("capture: {e}"))?;
-	Ok(WebAnswer::Image { data, mime: format.mime(), width: info.width, height: info.height })
+	Ok(WebAnswer::Image {
+		data,
+		mime: format.file_type().mime(),
+		width: info.width,
+		height: info.height,
+	})
 }
 
 /// The `Page.captureScreenshot` clip (document CSS px, and its scale over

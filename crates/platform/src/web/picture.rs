@@ -109,7 +109,7 @@ pub(super) fn draw(
 #[expect(clippy::future_not_send, reason = "DOM objects belong to the page's thread")]
 pub(super) async fn load(svg: &str) -> Option<HtmlImageElement> {
 	let options = BlobPropertyBag::new();
-	options.set_type("image/svg+xml");
+	options.set_type(stencil_filetype::mime::IMAGE_SVG_XML);
 	let parts = Array::of1(&JsValue::from_str(svg));
 	let blob = Blob::new_with_str_sequence_and_options(&parts, &options).ok()?;
 	let url = Url::create_object_url_with_blob(&blob).ok()?;

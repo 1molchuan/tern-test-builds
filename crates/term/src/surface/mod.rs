@@ -26,10 +26,12 @@ use std::{
 	collections::{HashMap, HashSet},
 	mem,
 	num::NonZeroU32,
+	path::Path,
 	sync::Arc,
 };
 
 use stencil_encoding::hex;
+use stencil_filetype::FileType;
 
 pub use self::doc::{Document, Kind, Node, Reveal, RevealAt, ScrollBy, ScrollRequest};
 
@@ -402,6 +404,13 @@ impl Blob {
 	#[must_use]
 	pub fn mime(&self) -> &str {
 		&self.mime
+	}
+
+	/// The format to display, from the bounded header of the bytes already
+	/// present, or their declared type if the header isn't identifying.
+	#[must_use]
+	pub fn file_type(&self) -> Option<FileType> {
+		FileType::detect(Path::new(""), Some(&self.mime), &self.bytes)
 	}
 
 	/// The bytes.

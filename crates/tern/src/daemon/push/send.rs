@@ -512,7 +512,7 @@ fn post(agent: &ureq::Agent, message: &Message, now: Instant) -> Option<(Verdict
 	let answer = agent
 		.post(&message.url)
 		.header("Authorization", &format!("Bearer {}", message.secret))
-		.header("Content-Type", "application/json")
+		.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON)
 		.send(body(message, left).as_bytes());
 	Some(match answer {
 		Ok(response) => {

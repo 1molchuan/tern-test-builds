@@ -371,7 +371,8 @@ fn described(id: u64, area: geom::DRect, met: usize, scale: f64, png: &[u8]) -> 
 		round(area.w),
 		round(area.h),
 	);
-	let image = Image { mime: String::from("image/png"), data: STANDARD.encode(png) };
+	let image =
+		Image { mime: String::from(stencil_filetype::mime::IMAGE_PNG), data: STANDARD.encode(png) };
 	Answer::ok(text).with_image(image)
 }
 

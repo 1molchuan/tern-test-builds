@@ -113,6 +113,7 @@ pub use jpeg::{Reduced, decode_reduced, thumbnail};
 pub use mips::{halve, halve_premul, mips};
 pub use orient::{Orientation, orient};
 use stencil_color::{PremulRgba8, Rgba8};
+use stencil_filetype::FileType;
 pub use tile::{Tile, tile};
 
 /// A raster image: rows of pixels of type `P`, straight-alpha [`Rgba8`] by
@@ -228,6 +229,13 @@ impl PixelRect {
 	}
 }
 
+/// A picture identified by the raster decoders or an SVG root element.
+pub fn picture_type(bytes: &[u8]) -> Option<FileType> {
+	Format::sniff(bytes)
+		.map(Format::file_type)
+		.or_else(|| FileType::from_xml_root(bytes).filter(|kind| *kind == FileType::Svg))
+}
+
 /// The raster formats [`decode`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -303,63 +311,50 @@ pub enum Format {
 	Exr,
 }
 
-impl Format {
-	/// Every raster format this build decodes.
-	pub const ALL: &[Self] = &[
-		Self::Png,
-		Self::Jpeg,
-		Self::Gif,
-		Self::Webp,
-		Self::Bmp,
-		Self::Ico,
-		Self::Tiff,
-		Self::Tga,
-		Self::Dds,
-		Self::Ktx,
-		Self::Ktx2,
-		Self::Basis,
-		Self::Avif,
-		Self::Psd,
-		Self::Hdr,
-		#[cfg(target_vendor = "apple")]
-		Self::Heif,
-		Self::Jp2,
-		Self::Cur,
-		Self::Icns,
-		Self::Ani,
-		Self::Pcx,
-		Self::Sgi,
-		Self::SunRas,
-		Self::Xbm,
-		Self::Xpm,
-		Self::Wbmp,
-		Self::Netpbm,
-		Self::Pfm,
-		Self::Qoi,
-		Self::Farbfeld,
-		Self::Raw,
-		Self::Jxl,
-		Self::Exr,
-	];
+// Identities exist on every target; the optional cfg gates decoder availability
+// only.
+macro_rules! raster_formats {
+	($( $(#[cfg($cfg:meta)])? $format:ident ),+ $(,)?) => {
+		impl Format {
+			/// Every raster format this build decodes.
+			pub const ALL: &[Self] = &[$($(#[cfg($cfg)])? Self::$format),+];
 
+			/// The catalog identity of this raster format, independent of decoder availability.
+			pub const fn file_type(self) -> FileType {
+				match self {
+					$(Self::$format => FileType::$format,)+
+				}
+			}
+
+			/// The decoder for a file type, if it is a raster supported by this build.
+			pub const fn from_file_type(file_type: FileType) -> Option<Self> {
+				match file_type {
+					$($(#[cfg($cfg)])? FileType::$format => Some(Self::$format),)+
+					_ => None,
+				}
+			}
+		}
+	};
+}
+
+raster_formats! {
+	Png, Jpeg, Gif, Webp, Bmp, Ico, Tiff, Tga, Dds, Ktx, Ktx2, Basis, Avif, Psd, Hdr,
+	#[cfg(target_vendor = "apple")] Heif,
+	Jp2, Cur, Icns, Ani, Pcx, Sgi, SunRas, Xbm, Xpm, Wbmp, Netpbm, Pfm, Qoi, Farbfeld, Raw, Jxl, Exr,
+}
+
+impl Format {
 	/// Whether this build has a decoder for `self` ([`Self::Heif`] decodes
 	/// through `ImageIO` on Apple targets only).
 	pub const fn is_supported(self) -> bool {
-		match self {
-			Self::Heif => cfg!(target_vendor = "apple"),
-			_ => true,
-		}
+		Self::from_file_type(self.file_type()).is_some()
 	}
 
 	/// Whether `bytes` start with an `ftyp` box naming a HEIC/HEIF brand
 	/// (`heic`, `heix`, `hevc`, `hevx`, `heim`, `heis`, `hevm`, `hevs`,
 	/// `mif1`, `msf1`) and not an AVIF brand.
 	pub fn is_heif(bytes: &[u8]) -> bool {
-		!avif::sniff(bytes)
-			&& avif::ftyp_has(bytes, &[
-				b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1",
-				b"msf1",
-			])
+		FileType::from_ftyp(bytes) == Some(FileType::Heif)
 	}
 
 	/// Whether files of this format may lack a magic number and therefore
@@ -372,16 +367,8 @@ impl Format {
 	/// The format `bytes` start with, by magic number (among the formats this
 	/// build decodes).
 	pub fn sniff(bytes: &[u8]) -> Option<Self> {
-		if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-			Some(Self::Png)
-		} else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-			Some(Self::Jpeg)
-		} else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-			Some(Self::Gif)
-		} else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-			Some(Self::Webp)
-		} else if bmp::sniff(bytes) {
-			Some(Self::Bmp)
+		if let Some(format) = FileType::from_signature(bytes).and_then(Self::from_file_type) {
+			Some(format)
 		} else if ico::sniff(bytes) {
 			Some(Self::Ico)
 		} else if ico::sniff_cur(bytes) {
@@ -402,10 +389,10 @@ impl Format {
 			Some(Self::Ktx2)
 		} else if basis::sniff(bytes) {
 			Some(Self::Basis)
-		} else if avif::sniff(bytes) {
-			Some(Self::Avif)
-		} else if Self::Heif.is_supported() && Self::is_heif(bytes) {
-			Some(Self::Heif)
+		} else if let Some(format @ (Self::Avif | Self::Heif)) =
+			FileType::from_ftyp(bytes).and_then(Self::from_file_type)
+		{
+			Some(format)
 		} else if jp2::sniff(bytes) {
 			Some(Self::Jp2)
 		} else if jxl::sniff(bytes) {
@@ -444,41 +431,7 @@ impl Format {
 	/// Every file extension (lowercase, without the dot) naming `self`, the
 	/// primary extension first.
 	pub const fn extensions(self) -> &'static [&'static str] {
-		match self {
-			Self::Png => &["png", "apng"],
-			Self::Jpeg => &["jpg", "jpeg", "jpe", "jfif"],
-			Self::Gif => &["gif"],
-			Self::Webp => &["webp"],
-			Self::Bmp => &["bmp", "dib"],
-			Self::Ico => &["ico"],
-			Self::Tiff => &["tiff", "tif"],
-			Self::Tga => &["tga", "targa"],
-			Self::Dds => &["dds"],
-			Self::Ktx => &["ktx"],
-			Self::Ktx2 => &["ktx2"],
-			Self::Basis => &["basis"],
-			Self::Avif => &["avif"],
-			Self::Psd => &["psd", "psb"],
-			Self::Hdr => &["hdr"],
-			Self::Heif => &["heic", "heif", "hif"],
-			Self::Jp2 => &["jp2", "j2k", "j2c", "jpf", "jpx"],
-			Self::Cur => &["cur"],
-			Self::Icns => &["icns"],
-			Self::Ani => &["ani"],
-			Self::Pcx => &["pcx"],
-			Self::Sgi => &["sgi", "rgb", "rgba", "bw", "int", "inta"],
-			Self::SunRas => &["ras", "sun"],
-			Self::Xbm => &["xbm"],
-			Self::Xpm => &["xpm"],
-			Self::Wbmp => &["wbmp"],
-			Self::Netpbm => &["pnm", "pbm", "pgm", "ppm", "pam"],
-			Self::Pfm => &["pfm"],
-			Self::Qoi => &["qoi"],
-			Self::Farbfeld => &["ff"],
-			Self::Raw => &["dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "pef", "srw", "raf"],
-			Self::Jxl => &["jxl"],
-			Self::Exr => &["exr"],
-		}
+		self.file_type().extensions()
 	}
 
 	/// The primary file extension (without the dot), for saving or exporting.
@@ -499,197 +452,7 @@ impl Format {
 	/// [`sniff`](Self::sniff) finds no magic number, as for TGA files, which
 	/// have none unless they carry a TGA 2.0 footer.
 	pub fn from_extension(ext: &str) -> Option<Self> {
-		Self::ALL
-			.iter()
-			.copied()
-			.find(|f| f.extensions().iter().any(|e| e.eq_ignore_ascii_case(ext)))
-	}
-
-	/// The format a media type (any case, optional parameters like `; …`
-	/// ignored) names among the formats this build decodes ([`Self::ALL`]).
-	pub fn from_mime(mime: &str) -> Option<Self> {
-		let essence = mime.split(';').next().unwrap_or(mime).trim();
-		let format = if essence.eq_ignore_ascii_case("image/png")
-			|| essence.eq_ignore_ascii_case("image/apng")
-		{
-			Self::Png
-		} else if essence.eq_ignore_ascii_case("image/jpeg")
-			|| essence.eq_ignore_ascii_case("image/jpg")
-			|| essence.eq_ignore_ascii_case("image/pjpeg")
-		{
-			Self::Jpeg
-		} else if essence.eq_ignore_ascii_case("image/gif") {
-			Self::Gif
-		} else if essence.eq_ignore_ascii_case("image/webp") {
-			Self::Webp
-		} else if essence.eq_ignore_ascii_case("image/bmp")
-			|| essence.eq_ignore_ascii_case("image/x-ms-bmp")
-			|| essence.eq_ignore_ascii_case("image/x-bmp")
-		{
-			Self::Bmp
-		} else if essence.eq_ignore_ascii_case("image/x-icon")
-			|| essence.eq_ignore_ascii_case("image/vnd.microsoft.icon")
-		{
-			Self::Ico
-		} else if essence.eq_ignore_ascii_case("image/tiff")
-			|| essence.eq_ignore_ascii_case("image/tif")
-		{
-			Self::Tiff
-		} else if essence.eq_ignore_ascii_case("image/x-tga")
-			|| essence.eq_ignore_ascii_case("image/tga")
-			|| essence.eq_ignore_ascii_case("image/x-targa")
-		{
-			Self::Tga
-		} else if essence.eq_ignore_ascii_case("image/vnd-ms.dds")
-			|| essence.eq_ignore_ascii_case("image/vnd.ms-dds")
-			|| essence.eq_ignore_ascii_case("image/x-dds")
-		{
-			Self::Dds
-		} else if essence.eq_ignore_ascii_case("image/ktx") {
-			Self::Ktx
-		} else if essence.eq_ignore_ascii_case("image/ktx2") {
-			Self::Ktx2
-		} else if essence.eq_ignore_ascii_case("image/x-basis") {
-			Self::Basis
-		} else if essence.eq_ignore_ascii_case("image/avif") {
-			Self::Avif
-		} else if essence.eq_ignore_ascii_case("image/vnd.adobe.photoshop")
-			|| essence.eq_ignore_ascii_case("application/x-photoshop")
-			|| essence.eq_ignore_ascii_case("image/x-photoshop")
-		{
-			Self::Psd
-		} else if essence.eq_ignore_ascii_case("image/vnd.radiance")
-			|| essence.eq_ignore_ascii_case("image/x-hdr")
-		{
-			Self::Hdr
-		} else if essence.eq_ignore_ascii_case("image/heif")
-			|| essence.eq_ignore_ascii_case("image/heic")
-			|| essence.eq_ignore_ascii_case("image/heif-sequence")
-			|| essence.eq_ignore_ascii_case("image/heic-sequence")
-		{
-			Self::Heif
-		} else if essence.eq_ignore_ascii_case("image/jp2")
-			|| essence.eq_ignore_ascii_case("image/jpx")
-			|| essence.eq_ignore_ascii_case("image/jpm")
-			|| essence.eq_ignore_ascii_case("image/x-jp2")
-		{
-			Self::Jp2
-		} else if essence.eq_ignore_ascii_case("image/x-win-bitmap")
-			|| essence.eq_ignore_ascii_case("image/x-cursor")
-		{
-			Self::Cur
-		} else if essence.eq_ignore_ascii_case("image/x-icns")
-			|| essence.eq_ignore_ascii_case("image/icns")
-		{
-			Self::Icns
-		} else if essence.eq_ignore_ascii_case("application/x-navi-animation")
-			|| essence.eq_ignore_ascii_case("image/x-ani")
-		{
-			Self::Ani
-		} else if essence.eq_ignore_ascii_case("image/vnd.zbrush.pcx")
-			|| essence.eq_ignore_ascii_case("image/x-pcx")
-			|| essence.eq_ignore_ascii_case("image/pcx")
-		{
-			Self::Pcx
-		} else if essence.eq_ignore_ascii_case("image/x-sgi")
-			|| essence.eq_ignore_ascii_case("image/sgi")
-			|| essence.eq_ignore_ascii_case("image/x-rgb")
-		{
-			Self::Sgi
-		} else if essence.eq_ignore_ascii_case("image/x-cmu-raster")
-			|| essence.eq_ignore_ascii_case("image/x-sun-raster")
-		{
-			Self::SunRas
-		} else if essence.eq_ignore_ascii_case("image/x-xbitmap")
-			|| essence.eq_ignore_ascii_case("image/xbm")
-		{
-			Self::Xbm
-		} else if essence.eq_ignore_ascii_case("image/x-xpixmap")
-			|| essence.eq_ignore_ascii_case("image/xpm")
-		{
-			Self::Xpm
-		} else if essence.eq_ignore_ascii_case("image/vnd.wap.wbmp")
-			|| essence.eq_ignore_ascii_case("image/wbmp")
-		{
-			Self::Wbmp
-		} else if essence.eq_ignore_ascii_case("image/x-portable-anymap")
-			|| essence.eq_ignore_ascii_case("image/x-portable-bitmap")
-			|| essence.eq_ignore_ascii_case("image/x-portable-graymap")
-			|| essence.eq_ignore_ascii_case("image/x-portable-pixmap")
-			|| essence.eq_ignore_ascii_case("image/x-portable-arbitrarymap")
-		{
-			Self::Netpbm
-		} else if essence.eq_ignore_ascii_case("image/x-portable-floatmap") {
-			Self::Pfm
-		} else if essence.eq_ignore_ascii_case("image/qoi")
-			|| essence.eq_ignore_ascii_case("image/x-qoi")
-		{
-			Self::Qoi
-		} else if essence.eq_ignore_ascii_case("image/x-farbfeld") {
-			Self::Farbfeld
-		} else if essence.eq_ignore_ascii_case("image/x-raw")
-			|| essence.eq_ignore_ascii_case("image/x-adobe-dng")
-			|| essence.eq_ignore_ascii_case("image/x-canon-cr2")
-			|| essence.eq_ignore_ascii_case("image/x-canon-cr3")
-			|| essence.eq_ignore_ascii_case("image/x-nikon-nef")
-			|| essence.eq_ignore_ascii_case("image/x-sony-arw")
-			|| essence.eq_ignore_ascii_case("image/x-olympus-orf")
-			|| essence.eq_ignore_ascii_case("image/x-panasonic-rw2")
-			|| essence.eq_ignore_ascii_case("image/x-pentax-pef")
-			|| essence.eq_ignore_ascii_case("image/x-samsung-srw")
-			|| essence.eq_ignore_ascii_case("image/x-fuji-raf")
-		{
-			Self::Raw
-		} else if essence.eq_ignore_ascii_case("image/jxl") {
-			Self::Jxl
-		} else if essence.eq_ignore_ascii_case("image/x-exr")
-			|| essence.eq_ignore_ascii_case("image/exr")
-		{
-			Self::Exr
-		} else {
-			return None;
-		};
-		format.is_supported().then_some(format)
-	}
-
-	/// The format's media type (`image/png`, …; ICO is `image/x-icon`, the
-	/// texture formats their registered or customary names).
-	pub const fn mime(self) -> &'static str {
-		match self {
-			Self::Png => "image/png",
-			Self::Jpeg => "image/jpeg",
-			Self::Gif => "image/gif",
-			Self::Webp => "image/webp",
-			Self::Bmp => "image/bmp",
-			Self::Ico => "image/x-icon",
-			Self::Tiff => "image/tiff",
-			Self::Tga => "image/x-tga",
-			Self::Dds => "image/vnd-ms.dds",
-			Self::Ktx => "image/ktx",
-			Self::Ktx2 => "image/ktx2",
-			Self::Basis => "image/x-basis",
-			Self::Avif => "image/avif",
-			Self::Psd => "image/vnd.adobe.photoshop",
-			Self::Hdr => "image/vnd.radiance",
-			Self::Heif => "image/heif",
-			Self::Jp2 => "image/jp2",
-			Self::Cur => "image/x-win-bitmap",
-			Self::Icns => "image/x-icns",
-			Self::Ani => "application/x-navi-animation",
-			Self::Pcx => "image/vnd.zbrush.pcx",
-			Self::Sgi => "image/x-sgi",
-			Self::SunRas => "image/x-cmu-raster",
-			Self::Xbm => "image/x-xbitmap",
-			Self::Xpm => "image/x-xpixmap",
-			Self::Wbmp => "image/vnd.wap.wbmp",
-			Self::Netpbm => "image/x-portable-anymap",
-			Self::Pfm => "image/x-portable-floatmap",
-			Self::Qoi => "image/qoi",
-			Self::Farbfeld => "image/x-farbfeld",
-			Self::Raw => "image/x-raw",
-			Self::Jxl => "image/jxl",
-			Self::Exr => "image/x-exr",
-		}
+		Self::from_file_type(FileType::from_extension(ext)?)
 	}
 
 	/// The format's display name (`PNG`, `JPEG`, `GIF`, `WebP`, `BMP`, `ICO`,
@@ -906,6 +669,7 @@ mod tests {
 		for (ext, format) in cases {
 			assert_eq!(Format::from_extension(ext), Some(format), "{ext}");
 		}
+		assert_eq!(Format::from_extension("svg"), None);
 		for ext in ["", ".png", "pngx", "jp"] {
 			assert_eq!(Format::from_extension(ext), None, "{ext}");
 		}
@@ -921,16 +685,11 @@ mod tests {
 		for &format in Format::ALL {
 			assert!(format.is_supported(), "{format:?}");
 			assert_eq!(format.extensions()[0], format.extension(), "{format:?}");
-			assert_eq!(Format::from_mime(format.mime()), Some(format), "{format:?}");
 			for &ext in format.extensions() {
 				assert_eq!(Format::from_extension(ext), Some(format), "{ext}");
 				assert!(all_exts.contains(&ext), "{ext}");
 			}
 		}
-		assert_eq!(Format::from_mime("IMAGE/JPEG; charset=binary"), Some(Format::Jpeg));
-		assert_eq!(Format::from_mime("image/apng"), Some(Format::Png));
-		assert_eq!(Format::from_mime("image/vnd.microsoft.icon"), Some(Format::Ico));
-		assert_eq!(Format::from_mime("image/svg+xml"), None);
 		assert!(Format::Tga.extension_only());
 		assert!(!Format::Png.extension_only());
 		assert!(Format::is_heif(b"\0\0\0\x18ftypheic"));

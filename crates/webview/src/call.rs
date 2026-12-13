@@ -272,7 +272,9 @@ pub fn answer_json(answer: WebAnswer) -> Json {
 		WebAnswer::Image { data, mime, width, height } => {
 			json!({ "data": STANDARD.encode(data), "mime": mime, "width": width, "height": height })
 		},
-		WebAnswer::Pdf(data) => json!({ "data": STANDARD.encode(data), "mime": "application/pdf" }),
+		WebAnswer::Pdf(data) => {
+			json!({ "data": STANDARD.encode(data), "mime": stencil_filetype::mime::APPLICATION_PDF })
+		},
 		WebAnswer::Cookies(cookies) => {
 			json!({ "cookies": cookies.iter().map(cookie_json).collect::<Vec<_>>() })
 		},

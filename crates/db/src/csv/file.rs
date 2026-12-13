@@ -45,6 +45,7 @@ use arrow_array::{
 use arrow_schema::{DataType, Field, Fields};
 use parking_lot::Mutex;
 use rayon::prelude::*;
+use stencil_filetype::FileType;
 use stencil_thread::Qos;
 
 use super::{ParseOptions, Row, parse};
@@ -196,12 +197,9 @@ impl File {
 		} else {
 			0
 		};
-		let tabbed = path
-			.extension()
-			.and_then(|e| e.to_str())
-			.is_some_and(|e| e.eq_ignore_ascii_case("tsv") || e.eq_ignore_ascii_case("tab"));
 		let cut = input.len > head.len() as u64;
-		let separator = separator.or_else(|| tabbed.then_some(b'\t'));
+		let separator =
+			separator.or_else(|| (FileType::from_path(path) == Some(FileType::Tsv)).then_some(b'\t'));
 		let (separator, first) = sniff(&head[start..], separator, cut);
 		let first = first.ok_or_else(|| unreadable(&stencil_i18n::tr!("csv.empty")))?;
 		let options = ParseOptions {

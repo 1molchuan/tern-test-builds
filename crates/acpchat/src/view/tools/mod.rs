@@ -40,6 +40,7 @@ use std::{
 
 use serde_json::Value;
 use stencil_acp::acp;
+use stencil_filetype::FileType;
 use tern_sdk::ui::{self, BadgeSpec, CodeMark, Hunk, Node, Span, Text, ToolPreview};
 pub use todo::{plan, plan_doc};
 
@@ -621,29 +622,37 @@ fn line_href(href: String, line: Option<impl std::fmt::Display>) -> String {
 	}
 }
 
-/// The highlight grammar of a file, by extension.
+/// The highlight grammar used by tool previews for this file.
 pub fn lang_of(path: &Path) -> Option<&'static str> {
-	let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-	Some(match ext.as_str() {
-		"c" | "h" => "c",
-		"cc" | "cpp" | "hpp" => "cpp",
-		"css" => "css",
-		"go" => "go",
-		"html" => "html",
-		"java" => "java",
-		"js" | "mjs" | "cjs" => "javascript",
-		"json" => "json",
-		"jsx" => "jsx",
-		"md" => "markdown",
-		"py" => "python",
-		"rb" => "ruby",
-		"rs" => "rust",
-		"sh" | "bash" | "zsh" => "bash",
-		"swift" => "swift",
-		"toml" => "toml",
-		"ts" | "mts" => "typescript",
-		"tsx" => "tsx",
-		"yaml" | "yml" => "yaml",
+	use FileType as F;
+	Some(match F::from_path(path)? {
+		F::C => "c",
+		F::Cpp => "cpp",
+		F::Css => "css",
+		F::Go => "go",
+		F::Html | F::Xhtml => "html",
+		F::Java => "java",
+		F::JavaScript => "javascript",
+		F::Json
+		| F::Jsonc
+		| F::Json5
+		| F::PackageJson
+		| F::NpmLock
+		| F::GeoJson
+		| F::WebManifest
+		| F::Har
+		| F::Ipynb => "json",
+		F::Jsx => "jsx",
+		F::Markdown | F::Mdx => "markdown",
+		F::Python => "python",
+		F::Ruby => "ruby",
+		F::Rust => "rust",
+		F::Shell | F::Bash | F::Zsh => "bash",
+		F::Swift => "swift",
+		F::Toml | F::CargoToml | F::CargoLock => "toml",
+		F::TypeScript => "typescript",
+		F::Tsx => "tsx",
+		F::Yaml | F::Compose | F::GitHubWorkflow | F::PnpmLock => "yaml",
 		_ => return None,
 	})
 }

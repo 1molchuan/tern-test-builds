@@ -13,6 +13,8 @@ use stencil_acp::acp::{
 	TextContent, TextResourceContents,
 };
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_filetype::FileType;
+use stencil_image::Format;
 
 use crate::composer::Attachment;
 
@@ -37,7 +39,7 @@ pub struct Prompt {
 ///   `caps.embedded_context` and it is a UTF-8 file of at most 256 KiB, a
 ///   text `resource` `{uri, text, mimeType}`; else a `resource_link`
 ///   `{uri: "file://<abs>", name: <rel>}`.
-/// - Each existing absolute path to an image file (`stencil_image::Format`) —
+/// - Each existing absolute path to a raster image supported by this build —
 ///   bare, backslash-escaped as Tern types dropped files, or quoted — and each
 ///   attachment: an `image` when `caps.image`, else counted in
 ///   [`Prompt::dropped`].
@@ -86,14 +88,14 @@ pub fn build(
 				ContentBlock::ResourceLink(ResourceLink::new(name, uri))
 			};
 			prompt.blocks.push(block);
-		} else if let Some(path) = image_path(&word)
-			&& !paths.contains(&path)
+		} else if let Some(image) = image_path(&word)
+			&& !paths.contains(&image)
 		{
-			paths.push(path);
+			paths.push(image);
 		}
 	}
-	let typed = paths.iter().filter_map(|path| {
-		let mime = image_mime(path)?;
+	let typed = paths.iter().filter_map(|(path, kind)| {
+		let mime = kind.mime();
 		if !images_ok {
 			return Some(Attachment { data: Vec::new(), mime: mime.to_owned() });
 		}
@@ -133,30 +135,14 @@ fn embeddable(path: &Path) -> Option<String> {
 	}
 }
 
-/// The MIME type of a text file, by extension; `text/plain` when unsure.
+/// The MIME type of embedded UTF-8 text; don't advertise a binary format
+/// merely because a text file has its extension.
 fn text_mime(path: &Path) -> String {
-	let ext = path
-		.extension()
-		.and_then(|ext| ext.to_str())
-		.map_or_default(str::to_ascii_lowercase);
-	match ext.as_str() {
-		"rs" => "text/x-rust",
-		"md" | "markdown" => "text/markdown",
-		"html" | "htm" => "text/html",
-		"css" => "text/css",
-		"csv" => "text/csv",
-		"js" | "mjs" | "cjs" => "text/javascript",
-		"ts" | "tsx" => "text/x-typescript",
-		"py" => "text/x-python",
-		"json" => "application/json",
-		"toml" => "application/toml",
-		"yaml" | "yml" => "application/yaml",
-		"xml" => "application/xml",
-		"svg" => "image/svg+xml",
-		"sh" => "application/x-sh",
-		_ => "text/plain",
-	}
-	.to_owned()
+	FileType::from_path(path)
+		.filter(|kind| kind.is_text())
+		.unwrap_or(FileType::PlainText)
+		.mime()
+		.to_owned()
 }
 
 /// The candidate words of `text`: `@` mentions and absolute paths, starting
@@ -231,17 +217,18 @@ fn word(s: &str) -> Option<(String, usize)> {
 }
 
 /// `word` as an existing absolute image file, trailing punctuation allowed.
-fn image_path(word: &str) -> Option<PathBuf> {
-	[word, word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')'])]
-		.into_iter()
-		.map(PathBuf::from)
-		.find(|path| path.is_absolute() && image_mime(path).is_some() && path.is_file())
-}
-
-/// The MIME type of an image path, by extension.
-fn image_mime(path: &Path) -> Option<&'static str> {
-	let ext = path.extension()?.to_str()?;
-	stencil_image::Format::from_extension(ext).map(stencil_image::Format::mime)
+fn image_path(word: &str) -> Option<(PathBuf, FileType)> {
+	let trimmed = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+	std::iter::once(word)
+		.chain((trimmed != word).then_some(trimmed))
+		.map(Path::new)
+		.find_map(|path| {
+			if !path.is_absolute() {
+				return None;
+			}
+			let kind = FileType::from_path(path)?;
+			(Format::from_file_type(kind).is_some() && path.is_file()).then(|| (path.to_owned(), kind))
+		})
 }
 
 #[cfg(test)]
@@ -262,6 +249,8 @@ mod tests {
 		fs::create_dir(root.join("my shots")).unwrap();
 		fs::write(root.join("my shots/a b.png"), b"png").unwrap();
 		fs::write(root.join("c.JPG"), b"jpg").unwrap();
+		fs::write(root.join("vector.svg"), b"<svg/>").unwrap();
+		fs::write(root.join("photo.tiff"), b"tiff").unwrap();
 		fs::create_dir(root.join("src")).unwrap();
 		fs::write(root.join("src/main.rs"), b"fn main() {}").unwrap();
 		let escaped = root
@@ -272,9 +261,11 @@ mod tests {
 		let quoted = format!("'{}'", root.join("c.JPG").display());
 		let missing = root.join("gone.png").display().to_string();
 		let text = format!(
-			"don't look at {escaped} and \"{}\", {quoted}. {missing} @src/main.rs @nope.rs \
+			"don't look at {escaped} and \"{}\", {quoted}. {missing} '{}' '{}' @src/main.rs @nope.rs \
 			 @../outside",
-			root.join("c.JPG").display()
+			root.join("c.JPG").display(),
+			root.join("vector.svg").display(),
+			root.join("photo.tiff").display()
 		);
 		let pasted = Attachment { data: b"gif".to_vec(), mime: "image/gif".into() };
 		let caps = acp::PromptCapabilities::new().image(true);
@@ -298,13 +289,14 @@ mod tests {
 		assert_eq!(images, [
 			(STANDARD.encode(b"png").as_str(), "image/png"),
 			(STANDARD.encode(b"jpg").as_str(), "image/jpeg"),
+			(STANDARD.encode(b"tiff").as_str(), "image/tiff"),
 			(STANDARD.encode(b"gif").as_str(), "image/gif"),
 		]);
-		assert_eq!((prompt.images, prompt.dropped), (3, 0));
+		assert_eq!((prompt.images, prompt.dropped), (4, 0));
 
 		let without = build(&text, &root, vec![pasted], &acp::PromptCapabilities::new());
 		assert_eq!(without.blocks.iter().filter_map(image).count(), 0);
-		assert_eq!((without.images, without.dropped), (0, 3));
+		assert_eq!((without.images, without.dropped), (0, 4));
 	}
 
 	#[test]

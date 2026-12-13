@@ -112,7 +112,10 @@ impl Texture {
 	pub fn decode(bytes: &[u8], name: &str, max_px: u32) -> Result<Self, String> {
 		let _span = tracing::debug_span!("model_texture", bytes = bytes.len()).entered();
 		let format = stencil_image::Format::sniff(bytes)
-			.or_else(|| hint(name).and_then(|ext| stencil_image::Format::from_extension(&ext)))
+			.or_else(|| {
+				stencil_filetype::FileType::from_resource_name(name)
+					.and_then(stencil_image::Format::from_file_type)
+			})
 			.ok_or_else(|| stencil_i18n::tr!("texture.unrecognized_image").into_owned())?;
 		let bitmap =
 			stencil_image::decode(format, bytes, DECODE_LIMITS).map_err(|e| e.to_string())?;
@@ -131,18 +134,6 @@ impl Texture {
 			None => Self::new(image),
 		})
 	}
-}
-
-/// The format `name` suggests, lowercase without the dot: a MIME subtype
-/// (`data:image/x-tga;base64,…`, `image/ktx2`) or a file extension.
-fn hint(name: &str) -> Option<String> {
-	let mime = name.strip_prefix("data:").unwrap_or(name);
-	if let Some(sub) = mime.strip_prefix("image/") {
-		let sub = sub.split([';', ',']).next().unwrap_or(sub);
-		return Some(sub.strip_prefix("x-").unwrap_or(sub).to_ascii_lowercase());
-	}
-	let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-	Some(file.rsplit_once('.')?.1.to_ascii_lowercase())
 }
 
 /// The decoded images of a mesh's maps for [`build`], by material and slot
@@ -1296,10 +1287,11 @@ mod tests {
 
 	#[test]
 	fn names_hint_formats_without_a_signature() {
-		assert_eq!(hint("tex\\wood.TGA").as_deref(), Some("tga"));
-		assert_eq!(hint("data:image/x-tga;base64,AAAA").as_deref(), Some("tga"));
-		assert_eq!(hint("image/ktx2").as_deref(), Some("ktx2"));
-		assert_eq!(hint("maps.d/noext"), None);
+		use stencil_filetype::FileType;
+		assert_eq!(FileType::from_resource_name("tex\\wood.TGA"), Some(FileType::Tga));
+		assert_eq!(FileType::from_resource_name("data:image/x-tga;base64,AAAA"), Some(FileType::Tga));
+		assert_eq!(FileType::from_resource_name("image/ktx2"), Some(FileType::Ktx2));
+		assert_eq!(FileType::from_resource_name("maps.d/noext"), None);
 		assert!(Texture::decode(b"not an image", "x.bin", 64).is_err());
 	}
 

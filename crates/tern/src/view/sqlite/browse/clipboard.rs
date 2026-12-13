@@ -253,7 +253,7 @@ pub fn copy(picked: &Picked, source: &dyn Source, mode: Copy, table: Option<&Obj
 					// nothing (DB4S).
 					let bytes = v.bytes();
 					if let Some(format) = stencil_image::Format::sniff(&bytes) {
-						let mime = format.mime();
+						let mime = format.file_type().mime();
 						let _ = write!(
 							html,
 							"<img src=\"data:{mime};base64,{}\" alt=\"{}\">",

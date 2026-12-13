@@ -76,6 +76,7 @@ locale = []
 
 [dependencies]
 stencil-xml.workspace = true
+stencil-filetype.workspace = true
 stencil-hash.workspace = true
 accesskit.workspace = true
 bytemuck.workspace = true

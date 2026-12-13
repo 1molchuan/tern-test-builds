@@ -147,7 +147,10 @@ fn agent(proxy: Option<&WebProxy>) -> ureq::Agent {
 
 /// The icon at `url` as a `data:` image, `None` when it is no image.
 fn load(agent: &ureq::Agent, url: &str) -> Result<Option<String>, ureq::Error> {
-	let mut response = agent.get(url).header("Accept", "image/*").call()?;
+	let mut response = agent
+		.get(url)
+		.header("Accept", stencil_filetype::mime::IMAGE_ANY)
+		.call()?;
 	let bytes = response
 		.body_mut()
 		.with_config()
@@ -159,20 +162,8 @@ fn load(agent: &ureq::Agent, url: &str) -> Result<Option<String>, ureq::Error> {
 /// `bytes` as a `data:` image when they read as one: a raster the image
 /// decoders know, or SVG.
 fn data_image(bytes: &[u8]) -> Option<String> {
-	let mime = match stencil_image::Format::sniff(bytes) {
-		Some(format) => format.mime(),
-		None if svg(bytes) => "image/svg+xml",
-		None => return None,
-	};
+	let mime = stencil_image::picture_type(bytes)?.mime();
 	Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
-}
-
-/// Whether `bytes` read as an SVG document.
-fn svg(bytes: &[u8]) -> bool {
-	let head = &bytes[..bytes.len().min(1024)];
-	let head = String::from_utf8_lossy(head);
-	let head = head.trim_start_matches('\u{feff}').trim_start();
-	(head.starts_with("<svg") || head.starts_with("<?xml")) && head.contains("<svg")
 }
 
 /// `text` percent-encoded for a URL's user information.
@@ -202,6 +193,8 @@ mod tests {
 			"an SVG behind a byte-order mark and an XML declaration"
 		);
 		assert_eq!(data_image(b"<!doctype html><title>404</title>"), None, "an error page");
+		assert_eq!(data_image(b"<svgjunk/>"), None, "not the SVG root tag");
+		assert_eq!(data_image(b"<?xml version=\"1.0\"?><html><svg/></html>"), None, "nested SVG");
 		assert_eq!(data_image(b""), None);
 	}
 

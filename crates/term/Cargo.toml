@@ -16,6 +16,7 @@ name = "bench"
 required-features = ["bench"]
 
 [dependencies]
+stencil-filetype.workspace = true
 stencil-i18n.workspace = true
 stencil-hash.workspace = true
 flume.workspace = true

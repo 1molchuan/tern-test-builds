@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use crate::{base64, percent};
 
-const DEFAULT_MEDIA_TYPE: &str = "text/plain";
+const DEFAULT_MEDIA_TYPE: &str = stencil_filetype::mime::TEXT_PLAIN;
 
 /// The text after an ASCII-case-insensitive `data:` scheme, if present.
 pub fn strip_scheme(url: &str) -> Option<&str> {

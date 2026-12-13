@@ -26,6 +26,7 @@
 
 use std::{fmt::Write as _, sync::Arc};
 
+use stencil_filetype::FileType;
 use stencil_hash::{HashMap, HashSet};
 use stencil_textbuf::encoding::{Encoding, UTF_8, WINDOWS_1252};
 
@@ -76,10 +77,9 @@ pub fn is_rtf(head: &[u8]) -> bool {
 
 /// Document importer registration for Rich Text Format (`.rtf`) files.
 pub const IMPORTER: DocImporter = DocImporter {
-	name:       "rtf",
-	extensions: &["rtf"],
-	matches:    |_path, head| is_rtf(head),
-	import:     |bytes| parse(bytes).map_err(|e| e.to_string()),
+	kind:    FileType::Rtf,
+	matches: |_path, head| is_rtf(head),
+	import:  |bytes| parse(bytes).map_err(|e| e.to_string()),
 };
 
 /// Parses an RTF 1.x byte slice into an [`ImportedDoc`].
@@ -1488,9 +1488,11 @@ impl<'a> Parser<'a> {
 			return;
 		}
 		let ext = match pict.kind {
-			PictKind::Png => Some("png"),
-			PictKind::Jpeg => Some("jpg"),
-			PictKind::Unknown => sniff_image_ext(&pict.bytes),
+			PictKind::Png => FileType::Png.extension(),
+			PictKind::Jpeg => FileType::Jpeg.extension(),
+			PictKind::Unknown => FileType::from_signature(&pict.bytes)
+				.filter(|kind| matches!(kind, FileType::Png | FileType::Jpeg))
+				.and_then(FileType::extension),
 			PictKind::Unsupported => None,
 		};
 		let Some(ext) = ext else {
@@ -1895,18 +1897,6 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
 		end -= 1;
 	}
 	&s[..end]
-}
-
-/// Infers a file extension from raw picture magic bytes when `\pngblip` /
-/// `\jpegblip` was omitted.
-fn sniff_image_ext(bytes: &[u8]) -> Option<&'static str> {
-	if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-		Some("png")
-	} else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-		Some("jpg")
-	} else {
-		None
-	}
 }
 
 /// Classifies captured `\pntext` / `\listtext` marker text into an ordered or

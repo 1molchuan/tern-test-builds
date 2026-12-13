@@ -362,7 +362,7 @@ fn deliver(agent: &ureq::Agent, url: &str, token: Option<&str>, dir: &Path) -> S
 	let mut request = agent
 		.post(url)
 		.header("Content-Type", &content_type)
-		.header("Accept", "application/json");
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON);
 	if let Some(token) = token {
 		request = request.header("Authorization", &format!("Bearer {token}"));
 	}
@@ -385,14 +385,14 @@ fn deliver(agent: &ureq::Agent, url: &str, token: Option<&str>, dir: &Path) -> S
 /// profile and screenshot when it has them.
 fn form(dir: &Path) -> io::Result<Form> {
 	let mut form = Form::new()?;
-	if !form.file("report", "application/json", &dir.join(REPORT))? {
+	if !form.file("report", stencil_filetype::mime::APPLICATION_JSON, &dir.join(REPORT))? {
 		return Err(io::Error::new(
 			io::ErrorKind::NotFound,
 			stencil_i18n::tr!("cli.report.the_report_has_no_fields").into_owned(),
 		));
 	}
-	form.file("trace", "application/gzip", &dir.join(TRACE))?;
-	form.file("screenshot", "image/png", &dir.join(SCREENSHOT))?;
+	form.file("trace", stencil_filetype::mime::APPLICATION_GZIP, &dir.join(TRACE))?;
+	form.file("screenshot", stencil_filetype::mime::IMAGE_PNG, &dir.join(SCREENSHOT))?;
 	Ok(form)
 }
 

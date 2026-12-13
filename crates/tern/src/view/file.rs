@@ -60,7 +60,7 @@ use crate::{
 	},
 	plugins::{self, Decision, OpenRequest},
 	session::{Pane, hosts::HostId},
-	settings::{AutoSave, sqlite::is_text_table},
+	settings::AutoSave,
 };
 
 mod actions;
@@ -91,6 +91,7 @@ mod paste;
 mod paths;
 pub mod phone;
 pub mod predict;
+mod preview;
 mod quick;
 mod record;
 mod saves;
@@ -126,10 +127,12 @@ pub use events::{hold_loads, poll};
 #[cfg(desktop)]
 pub(crate) use fetch::fetch_download;
 use fetch::*;
-pub(crate) use fetch::{cancel_fetches, fetch_asset, fetch_media, stream_copy};
+pub(crate) use fetch::{
+	cancel_fetches, fetch_asset, inspect, read_through, stream_copy, worker_io,
+};
 pub(super) use fetch::{
-	end_search, end_workspace_symbols, fetch_peek, read_profile, replace, search,
-	search_with_options, workspace_symbols,
+	end_search, end_workspace_symbols, read_profile, replace, search, search_with_options,
+	workspace_symbols,
 };
 pub use fetch::{fetch_bytes, fetch_range, fetched_bytes, fetched_bytes_under, stat};
 pub use format::{format_document, format_selection};
@@ -144,15 +147,17 @@ pub(crate) use lsp::request_format;
 pub(in crate::view) use lsp::supports as supports_lsp;
 use notes::*;
 pub use notes::{new_note, note_undo_pending, reopen_last_note, seeded_note};
+pub(in crate::view) use opening::open_link;
 pub(super) use opening::open_source;
 use opening::*;
-pub use opening::{associations, goto, moved, open, open_files, open_from, open_web_page, removed};
+pub use opening::{associations, goto, moved, open, open_files, open_from, removed};
 use paste::*;
 pub use paste::{paste_markdown_image, pasted_markdown};
 pub(super) use paths::linked_file;
 pub use paths::{file_url, link_path, pane_dir};
 pub(crate) use paths::{normalize, resolve, resolve_at};
 pub use phone::{Return, keep_as_tab, open_page, phone_crumbs, phone_pop};
+pub(super) use preview::{PreviewData, TEXT_BYTES, preview_file, preview_text};
 pub use quick::quick_look;
 use saves::*;
 pub use saves::{auto_save_pending, save, saving, window_blurred};
@@ -193,8 +198,15 @@ pub struct Files {
 	told:                 Vec<u64>,
 	/// The window's waker, for the documents' highlighters.
 	waker:                stencil_thread::Wake,
+	/// Blocks awaiting a host-owned format probe before binding a document.
+	routes:               HashMap<u64, opening::Route>,
+	/// A deliberate mode choice for a block's current file epoch. Unlike a
+	/// provisional default, it survives compatible content detection.
+	choices:              HashMap<u64, (u64, bool)>,
 	/// Byte fetches for other things than a document's own bytes.
 	fetches:              Vec<Fetch>,
+	/// Disk work whose result is delivered on the next file service wake.
+	io:                   Vec<(ReadOwner, IoPoll)>,
 	/// Downloads of the web images rendered Markdown shows.
 	web:                  web::Downloads,
 	/// On-demand Tree-sitter WebAssembly grammar downloads.
@@ -468,14 +480,8 @@ enum Fetching {
 	/// The disk version of block `id`'s file, for the phone's
 	/// changed-on-disk card ([`disk::fetched`]).
 	Note(u64),
-	/// A local copy of owner `id`'s remote file for the platform's reader
-	/// or player (External kinds), streamed to disk as it arrives: a
-	/// document's, or a surface media viewer's ([`super::surface_media`]).
-	Copy(u64, std::fs::File, LocalCopy),
-	/// The file surface media viewer `id` shows ([`super::surface_media`]).
-	Media(u64),
-	/// The file force-click peek `n` shows ([`super::quicklook`]).
-	Peek(u64),
+	/// A bounded read for a viewer; the callback receives the file's whole size.
+	Read(ReadOwner, ReadReply),
 	/// Bytes block `block` asked for under a key ([`fetch_bytes`]).
 	Block(u64, String),
 	/// Profile block `block`'s file, parsed as its pieces come
@@ -489,6 +495,17 @@ enum Fetching {
 	/// come ([`served`]).
 	#[cfg(native)]
 	Page(crate::daemon::remote::FileAsk),
+}
+
+type ReadReply = Box<dyn FnOnce(&mut Tern, Result<(Vec<u8>, u64), wire::Error>)>;
+type IoDone = Box<dyn FnOnce(&mut Tern)>;
+type IoPoll = Box<dyn FnMut() -> Option<IoDone>>;
+
+/// Document ids are hub tickets, not viewer/block ids.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadOwner {
+	Document(u64),
+	Viewer(u64),
 }
 
 /// Where the platform's reader or player (`stencil_editor::Media::External`:
@@ -723,6 +740,9 @@ struct Doc {
 	kind:        Kind,
 	/// Its text, for text kinds once the hub sent its metadata.
 	text:        Option<Rc<RefCell<Document>>>,
+	/// Inspected prefix when the native reader or hex pager holds the file,
+	/// not its bytes. Sibling blocks can route immediately from the same head.
+	head:        Option<Arc<[u8]>>,
 	/// Its bytes, for binary kinds once they arrived.
 	bytes:       Option<Arc<[u8]>>,
 	/// Its file paged from disk for the hex view (a binary or a text past
@@ -825,6 +845,7 @@ impl Doc {
 			file,
 			kind,
 			text: None,
+			head: None,
 			bytes: None,
 			pages: None,
 			fetch: None,
@@ -977,6 +998,7 @@ impl Files {
 		self.docs.retain(f);
 		if self.docs.len() != before {
 			self.rebuild_doc_index();
+			self.drop_closed_reads();
 		}
 	}
 
@@ -1110,7 +1132,19 @@ impl Files {
 			}
 			blame.retain(docs);
 			editorconfigs.retain(|id, _| doc_index.contains_key(id));
+			self.drop_closed_reads();
 		}
+	}
+
+	/// Stop pulling or writing a file when its last block or handle closed.
+	fn drop_closed_reads(&mut self) {
+		let docs = &self.doc_index;
+		let live =
+			|owner: ReadOwner| !matches!(owner, ReadOwner::Document(id) if !docs.contains_key(&id));
+		self
+			.fetches
+			.retain(|f| !matches!(f.what, Fetching::Read(owner, _) if !live(owner)));
+		self.io.retain(|(owner, _)| live(*owner));
 	}
 
 	/// Handle `h`'s binding, unless it was closed.

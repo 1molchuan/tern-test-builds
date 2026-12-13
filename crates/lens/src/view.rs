@@ -28,14 +28,6 @@ const IDS: [&str; 64] = [
 	"c54", "c55", "c56", "c57", "c58", "c59", "c60", "c61", "c62", "c63",
 ];
 
-/// Extensions of files that aren't text (raster formats come from
-/// `stencil_image::Format`).
-const BINARY: &[&str] = &[
-	"svgz", "icns", "heic", "heif", "hif", "pdf", "zip", "gz", "tgz", "bz2", "xz", "zst", "7z",
-	"rar", "tar", "jar", "class", "o", "a", "so", "dylib", "dll", "exe", "bin", "wasm", "woff",
-	"woff2", "ttf", "otf", "mp3", "mp4", "mov", "avi", "mkv", "wav", "flac", "sqlite", "db", "pyc",
-];
-
 /// Long `diff` options that keep unified output unified.
 const DIFF_LONG: &[&str] = &[
 	"recursive",
@@ -334,8 +326,8 @@ impl<'a> Show<'a> {
 			return None;
 		}
 		if show.files.iter().any(|f| {
-			let ext = lang_of(f);
-			BINARY.contains(&ext.as_str()) || stencil_image::Format::from_extension(&ext).is_some()
+			stencil_filetype::FileType::from_path(f.as_ref())
+				.is_some_and(stencil_filetype::FileType::is_binary)
 		}) {
 			return None;
 		}
@@ -407,13 +399,16 @@ fn body_view(name: &str, lines: &[&str], show: &Show<'_>) -> Node {
 		.lang
 		.map_or_else(|| lang_of(name), str::to_ascii_lowercase);
 	let joined = lines.join("\n");
-	match lang.as_str() {
-		"json" => {
+	use stencil_filetype::FileType;
+	match FileType::from_extension(&lang) {
+		Some(FileType::Json) => {
 			parse::json_tree(&joined).unwrap_or_else(|| numbered(&lines, Some("json"), show.start))
 		},
-		"csv" | "tsv" if show.start == Some(1) => delimited(&joined, lang == "csv")
-			.unwrap_or_else(|| numbered(&lines, Some(lang.as_str()), show.start)),
-		"md" | "markdown" => md(joined),
+		Some(kind @ (FileType::Csv | FileType::Tsv)) if show.start == Some(1) => {
+			delimited(&joined, kind == FileType::Csv)
+				.unwrap_or_else(|| numbered(&lines, Some(lang.as_str()), show.start))
+		},
+		Some(FileType::Markdown) => md(joined),
 		_ => numbered(&lines, Some(lang.as_str()), show.start),
 	}
 }

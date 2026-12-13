@@ -22,6 +22,7 @@
 
 use serde_json::{Map, Value};
 use stencil_code::{CodeView, Document, Layout, WrapMode};
+use stencil_filetype::notebook::RawFormat;
 use stencil_i18n::tr;
 use stencil_kit::{Select, SelectHandle, SelectOption};
 use stencil_notebook::CellKind;
@@ -36,17 +37,17 @@ const CELL_KEY: u32 = CODE_KEYS - 1;
 /// The editor key of the notebook metadata editor.
 const NOTEBOOK_KEY: u32 = CODE_KEYS - 2;
 
-/// The raw cell formats `JupyterLab` offers (`raw_mimetype`; "" none).
-fn raw_formats() -> [(&'static str, std::borrow::Cow<'static, str>); 7] {
-	[
-		("", tr!("blocks.notebook.none")),
-		("text/latex", tr!("blocks.notebook.latex")),
-		("text/restructuredtext", tr!("blocks.notebook.rest")),
-		("text/html", tr!("blocks.notebook.html")),
-		("text/markdown", tr!("blocks.notebook.markdown")),
-		("text/x-python", tr!("blocks.notebook.python")),
-		("text/asciidoc", tr!("blocks.notebook.asciidoc")),
-	]
+/// The localized name of a raw-cell format.
+fn raw_label(format: RawFormat) -> std::borrow::Cow<'static, str> {
+	match format {
+		RawFormat::Unspecified => tr!("blocks.notebook.none"),
+		RawFormat::Latex => tr!("blocks.notebook.latex"),
+		RawFormat::Rest => tr!("blocks.notebook.rest"),
+		RawFormat::Html => tr!("blocks.notebook.html"),
+		RawFormat::Markdown => tr!("blocks.notebook.markdown"),
+		RawFormat::Python => tr!("blocks.notebook.python"),
+		RawFormat::AsciiDoc => tr!("blocks.notebook.asciidoc"),
+	}
 }
 
 /// Whether editor key `key` is one of the sheet's JSON editors.
@@ -279,9 +280,9 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, waker: &stencil_thread:
 	);
 	let raw = Select::default()
 		.options(
-			raw_formats()
+			RawFormat::ALL
 				.into_iter()
-				.map(|(mime, label)| SelectOption::new(mime.to_owned(), label))
+				.map(|format| SelectOption::new(format.key().to_owned(), raw_label(format)))
 				.collect(),
 		)
 		.value(String::new())

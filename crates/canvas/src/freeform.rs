@@ -749,7 +749,7 @@ impl Cx<'_> {
 			.unwrap_or_else(|| {
 				self.assets.push(Asset {
 					id,
-					mime: info.format.mime().into(),
+					mime: info.format.file_type().mime().into(),
 					width: info.width,
 					height: info.height,
 					bytes: Arc::from(bytes),

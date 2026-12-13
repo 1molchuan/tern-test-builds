@@ -581,7 +581,7 @@ fn download(url: &str, token: Option<&str>) -> Result<Vec<u8>, NetError> {
 	});
 	let mut request = AGENT
 		.get(url)
-		.header("Accept", "application/vnd.github+json")
+		.header("Accept", stencil_filetype::mime::APPLICATION_VND_GITHUB_JSON)
 		.header("X-GitHub-Api-Version", "2022-11-28");
 	if let Some(token) = token {
 		request = request.header("Authorization", format!("Bearer {token}"));

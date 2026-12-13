@@ -329,10 +329,11 @@ async fn post(
 	body: &str,
 ) -> Result<Response, PortmapError> {
 	let headers = format!(
-		"POST {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: text/xml; \
+		"POST {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: {}; \
 		 charset=\"utf-8\"\r\nSOAPAction: \"{service}#{action}\"\r\nContent-Length: {}\r\n\r\n",
 		endpoint.target(),
 		endpoint.address,
+		stencil_filetype::mime::TEXT_XML,
 		body.len()
 	);
 	request(endpoint, &headers, body, SOAP_LIMIT).await

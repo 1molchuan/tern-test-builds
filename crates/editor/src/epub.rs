@@ -37,10 +37,9 @@ const MAX_TOTAL_MEDIA_BYTES: usize = 128 << 20;
 
 /// The EPUB (`.epub`) importer for [`crate::doc_import::IMPORTERS`].
 pub const IMPORTER: DocImporter = DocImporter {
-	name:       "epub",
-	extensions: &["epub"],
-	matches:    |_path, head| head.starts_with(ZIP),
-	import:     |bytes| parse(bytes).map_err(|e| e.to_string()),
+	kind:    stencil_filetype::FileType::Epub,
+	matches: |_path, head| head.starts_with(ZIP),
+	import:  |bytes| parse(bytes).map_err(|e| e.to_string()),
 };
 
 /// Why an EPUB document could not be read.
@@ -291,7 +290,8 @@ fn parse_opf(tree: &Tree, opf_dir: &str) -> OpfPackage {
 			if pkg.nav_path.is_none() && has_token(properties, "nav") {
 				pkg.nav_path = Some(path.clone());
 			}
-			if pkg.ncx_by_mime.is_none() && media_type.eq_ignore_ascii_case("application/x-dtbncx+xml")
+			if pkg.ncx_by_mime.is_none()
+				&& media_type.eq_ignore_ascii_case(stencil_filetype::mime::APPLICATION_X_DTBNCX_XML)
 			{
 				pkg.ncx_by_mime = Some(path.clone());
 			}
@@ -2729,7 +2729,6 @@ mod tests {
 
 	#[test]
 	fn importer_registration_and_dispatch() {
-		assert_eq!(IMPORTER.extensions, &["epub"]);
 		assert!((IMPORTER.matches)(Path::new("book.epub"), b"PK\x03\x04rest"));
 		assert!(!(IMPORTER.matches)(Path::new("book.epub"), b"plain text"));
 

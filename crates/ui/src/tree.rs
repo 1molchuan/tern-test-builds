@@ -1686,7 +1686,7 @@ impl Document {
 					.and_then(AttrValue::text)
 					.is_none_or(|kind| {
 						let kind = kind.trim();
-						kind.is_empty() || kind.eq_ignore_ascii_case("text/css")
+						kind.is_empty() || kind.eq_ignore_ascii_case(stencil_filetype::mime::TEXT_CSS)
 					}) {
 				let source = self.text_content(id);
 				if !source.is_empty() {

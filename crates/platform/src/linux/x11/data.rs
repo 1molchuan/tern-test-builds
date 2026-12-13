@@ -25,6 +25,7 @@ use std::{
 };
 
 use stencil_color::Rgba8;
+use stencil_filetype::clipboard::{LINUX_TEXT, preferred};
 use stencil_input::Held;
 use x11rb::{
 	CURRENT_TIME, NONE,
@@ -50,7 +51,7 @@ use crate::{
 	ClipboardData, DVec2, DragData, DragKinds, DragOps, DropOp, Event as AppEvent, Image, Keymap,
 	linux::{
 		fail,
-		payload::{self, Payload, TEXT},
+		payload::{self, Payload},
 		shared::Shared,
 		window::Win,
 	},
@@ -464,7 +465,7 @@ impl Data {
 			return own.payload.clip.text.clone();
 		}
 		let targets = self.targets(x, selection, CURRENT_TIME);
-		let mime = payload::first(targets.iter().map(String::as_str), &TEXT)?;
+		let mime = preferred(targets.iter().map(String::as_str), &LINUX_TEXT)?;
 		let bytes = self.fetch(x, selection, mime, CURRENT_TIME)?;
 		Some(payload::text_of(&bytes))
 	}

@@ -23,11 +23,12 @@ use jni::{
 	jni_sig, jni_str,
 	objects::{JByteArray, JObject, JString, JValue},
 };
+use stencil_filetype::{
+	clipboard::{Text, picture_from_mime},
+	mime,
+};
 
 use crate::{ClipboardData, Image};
-
-/// The picture types [`flavors`] answers with the bytes as copied.
-const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// A picture the primary clip holds.
 struct Picture {
@@ -135,13 +136,13 @@ pub(super) fn types(app: &AndroidApp) -> Vec<String> {
 
 /// Requested, advertised flavors, in clipboard MIME order: text and HTML
 /// as UTF-8, and the clip's first picture as its provider gives it, under
-/// its own type when that is one of [`PICTURE_TYPES`] (last when the
+/// its own type when that is a supported picture (last when the
 /// description does not name that type). Unsupported types and absent
 /// values are omitted rather than returned as empty bytes.
 pub(super) fn flavors(app: &AndroidApp, requested: &[&str]) -> Vec<(String, Vec<u8>)> {
 	if !requested
 		.iter()
-		.any(|kind| matches!(*kind, "text/plain" | "text/html") || PICTURE_TYPES.contains(kind))
+		.any(|kind| Text::from_mime(kind).is_some() || picture_from_mime(kind).is_some())
 	{
 		return Vec::new();
 	}
@@ -163,7 +164,7 @@ pub(super) fn flavors(app: &AndroidApp, requested: &[&str]) -> Vec<(String, Vec<
 		let mut copied = picture
 			.filter(|picture| {
 				let mime = picture.mime.as_str();
-				PICTURE_TYPES.contains(&mime) && requested.contains(&mime)
+				picture_from_mime(mime).is_some() && requested.contains(&mime)
 			})
 			.and_then(|picture| {
 				let bytes = picture_bytes(env, activity, &clip, &picture)?;
@@ -174,10 +175,10 @@ pub(super) fn flavors(app: &AndroidApp, requested: &[&str]) -> Vec<(String, Vec<
 			if !requested.contains(&kind.as_str()) {
 				continue;
 			}
-			let value = match kind.as_str() {
-				"text/plain" => item_text(env, activity, &item, first)?.map(String::into_bytes),
-				"text/html" => item_html(env, &item)?.map(String::into_bytes),
-				_ => copied
+			let value = match Text::from_mime(&kind) {
+				Some(Text::Plain) => item_text(env, activity, &item, first)?.map(String::into_bytes),
+				Some(Text::Html) => item_html(env, &item)?.map(String::into_bytes),
+				None => copied
 					.take_if(|(mime, _)| *mime == kind)
 					.map(|(_, bytes)| bytes),
 			};
@@ -205,15 +206,15 @@ pub(super) fn write(app: &AndroidApp, data: &ClipboardData) {
 	let text = data
 		.text
 		.as_deref()
-		.or_else(|| custom_text(data, "text/plain"));
+		.or_else(|| custom_text(data, Text::Plain));
 	let html = data
 		.html
 		.as_deref()
-		.or_else(|| custom_text(data, "text/html"));
+		.or_else(|| custom_text(data, Text::Html));
 	if data.image.is_some()
 		|| !data.files.is_empty()
 		|| data.custom.iter().any(|(kind, bytes)| {
-			!matches!(kind.as_str(), "text/plain" | "text/html") || std::str::from_utf8(bytes).is_err()
+			Text::from_mime(kind).is_none() || std::str::from_utf8(bytes).is_err()
 		}) {
 		tracing::warn!("Android clipboard writes support only UTF-8 text/plain and text/html");
 	}
@@ -224,9 +225,9 @@ pub(super) fn write(app: &AndroidApp, data: &ClipboardData) {
 }
 
 /// The first readable UTF-8 custom representation of `kind`.
-fn custom_text<'a>(data: &'a ClipboardData, kind: &str) -> Option<&'a str> {
+fn custom_text(data: &ClipboardData, kind: Text) -> Option<&str> {
 	data.custom.iter().find_map(|(name, bytes)| {
-		if name == kind {
+		if Text::from_mime(name) == Some(kind) {
 			std::str::from_utf8(bytes).ok()
 		} else {
 			None
@@ -349,9 +350,9 @@ fn picture_type(
 			.l()?;
 		description_types(env, &description)?
 			.into_iter()
-			.find(|kind| kind.starts_with("image/"))
+			.find(|kind| mime::is_family(kind, "image"))
 	};
-	Ok(kind.filter(|kind| kind.starts_with("image/")))
+	Ok(kind.filter(|kind| mime::is_family(kind, "image")))
 }
 
 /// The clip's first picture, items in order.

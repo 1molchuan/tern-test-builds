@@ -17,6 +17,7 @@ use std::{
 };
 
 use bytes::Bytes;
+use stencil_filetype::FileType;
 use stencil_hash::stable_hash;
 use stencil_sys::user::Env;
 
@@ -38,7 +39,7 @@ impl Daemon {
 		let reads = p.shadow.is_none() && p.term.screen().paste_events();
 		let image = flavors
 			.iter()
-			.find(|(mime, _)| mime == "image/png")
+			.find(|(mime, _)| FileType::from_mime(mime) == Some(FileType::Png))
 			.map(|(_, png)| png);
 		if !reads
 			&& text.is_empty()

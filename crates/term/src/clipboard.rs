@@ -237,7 +237,7 @@ impl ReadRequest {
 	pub(crate) fn text(target: ClipboardTarget) -> Self {
 		Self {
 			target,
-			mimes: vec!["text/plain".to_owned()],
+			mimes: vec![stencil_filetype::mime::TEXT_PLAIN.to_owned()],
 			protocol: Protocol::Osc52,
 			id: String::new(),
 			app_name: String::new(),
@@ -652,7 +652,7 @@ impl Clipboard {
 				.osc52_writes
 				.entry(target)
 				.or_insert_with(|| WriteState::new(target));
-			state.add_base64("text/plain", data, self.policy.max_write_bytes);
+			state.add_base64(stencil_filetype::mime::TEXT_PLAIN, data, self.policy.max_write_bytes);
 			if more {
 				// kitty stops at the first target for a partial chunk, so the
 				// others neither accumulate nor finish.

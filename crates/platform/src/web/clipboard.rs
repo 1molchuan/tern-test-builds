@@ -11,6 +11,7 @@ use std::{
 
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, Uint8ClampedArray};
 use stencil_color::Rgba8;
+use stencil_filetype::{clipboard::preferred, mime};
 use stencil_image::PixelRect;
 use stencil_input::{SVG_FLAVOR, SvgImage};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -59,11 +60,14 @@ impl Clipboard {
 	/// `text/html` when present, then the custom ones.
 	fn types(&self) -> Vec<String> {
 		let data = self.data.borrow();
-		let mut types: Vec<String> = [("text/plain", &data.text), ("text/html", &data.html)]
-			.into_iter()
-			.filter(|(_, text)| text.is_some())
-			.map(|(kind, _)| kind.to_owned())
-			.collect();
+		let mut types: Vec<String> = [
+			(stencil_filetype::mime::TEXT_PLAIN, &data.text),
+			(stencil_filetype::mime::TEXT_HTML, &data.html),
+		]
+		.into_iter()
+		.filter(|(_, text)| text.is_some())
+		.map(|(kind, _)| kind.to_owned())
+		.collect();
 		for kind in data.custom_types() {
 			if !types.contains(&kind) {
 				types.push(kind);
@@ -76,14 +80,14 @@ impl Clipboard {
 	/// [`Self::types`] order (the first of each).
 	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
 		let data = self.data.borrow();
-		let mut found: Vec<(String, Vec<u8>)> =
-			[("text/plain", &data.text), ("text/html", &data.html)]
-				.into_iter()
-				.filter(|(kind, _)| types.contains(kind))
-				.filter_map(|(kind, text)| {
-					Some((kind.to_owned(), text.as_deref()?.as_bytes().to_vec()))
-				})
-				.collect();
+		let mut found: Vec<(String, Vec<u8>)> = [
+			(stencil_filetype::mime::TEXT_PLAIN, &data.text),
+			(stencil_filetype::mime::TEXT_HTML, &data.html),
+		]
+		.into_iter()
+		.filter(|(kind, _)| types.contains(kind))
+		.filter_map(|(kind, text)| Some((kind.to_owned(), text.as_deref()?.as_bytes().to_vec())))
+		.collect();
 		for (kind, bytes) in data.flavors(types) {
 			if !found.iter().any(|(k, _)| *k == kind) {
 				found.push((kind, bytes));
@@ -203,31 +207,35 @@ pub fn paste(shared: &Shared, transfer: Option<DataTransfer>) {
 			.and_then(|data| data.get_data(kind).ok())
 			.filter(|text| !text.is_empty())
 	};
-	let custom: Vec<(String, Vec<u8>)> = transfer.as_ref().map_or_default(|data| {
+	let keys: Vec<_> = transfer.as_ref().map_or_default(|data| {
 		data
 			.types()
 			.iter()
 			.filter_map(|kind| kind.as_string())
-			.filter(|kind| !matches!(kind.as_str(), "text/plain" | "text/html" | "Files"))
-			.filter_map(|kind| {
-				let text = flavor(&kind)?;
-				Some((kind, text.into_bytes()))
-			})
 			.collect()
 	});
-	let data = ClipboardData {
-		text: flavor("text/plain"),
-		html: flavor("text/html"),
-		custom,
-		..ClipboardData::default()
-	};
+	let standard =
+		|kind| flavor(preferred(keys.iter().map(String::as_str), &[kind]).unwrap_or(kind));
+	let text = standard(mime::TEXT_PLAIN);
+	let html = standard(mime::TEXT_HTML);
+	let custom = keys
+		.into_iter()
+		// The standard fields re-offer canonical keys. Keep other exact
+		// spellings, including parameterized text, available as raw flavors.
+		.filter(|key| !matches!(key.as_str(), "Files" | mime::TEXT_PLAIN | mime::TEXT_HTML))
+		.filter_map(|key| {
+			let bytes = flavor(&key)?.into_bytes();
+			Some((key, bytes))
+		})
+		.collect();
+	let data = ClipboardData { text, html, custom, ..ClipboardData::default() };
 	let image = transfer
 		.as_ref()
 		.and_then(DataTransfer::files)
 		.and_then(|files| {
 			(0..files.length())
 				.filter_map(|index| files.get(index))
-				.find(|file| file.type_().starts_with("image/"))
+				.find(|file| mime::is_family(&file.type_(), "image"))
 		});
 	let paste = shared.clipboard.set(data);
 	let Some(file) = image else {
@@ -350,7 +358,10 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 			.and_then(web_sys::ClipboardEvent::clipboard_data);
 		if let Some(transfer) = transfer {
 			let _ = transfer.clear_data();
-			let flavors = [("text/plain", &data.text), ("text/html", &data.html)];
+			let flavors = [
+				(stencil_filetype::mime::TEXT_PLAIN, &data.text),
+				(stencil_filetype::mime::TEXT_HTML, &data.html),
+			];
 			let written = flavors.into_iter().all(|(kind, text)| {
 				text
 					.as_deref()
@@ -405,7 +416,10 @@ fn item(data: &ClipboardData, svg_png: Option<Promise>) -> Option<ClipboardItem>
 		return None;
 	}
 	let record = Object::new();
-	for (kind, text) in [("text/plain", &data.text), ("text/html", &data.html)] {
+	for (kind, text) in [
+		(stencil_filetype::mime::TEXT_PLAIN, &data.text),
+		(stencil_filetype::mime::TEXT_HTML, &data.html),
+	] {
 		let Some(text) = text else {
 			continue;
 		};
@@ -419,7 +433,7 @@ fn item(data: &ClipboardData, svg_png: Option<Promise>) -> Option<ClipboardItem>
 	}
 	let png = svg_png.or_else(|| data.image.as_ref().map(png));
 	if let Some(png) = png {
-		let _ = Reflect::set(&record, &JsValue::from_str("image/png"), &png);
+		let _ = Reflect::set(&record, &JsValue::from_str(stencil_filetype::mime::IMAGE_PNG), &png);
 		if let Some((kind, bytes)) = data.custom.iter().find(|(kind, _)| kind == SVG_FLAVOR) {
 			let key = JsValue::from_str(kind);
 			if let Some(blob) = svg_blob(&constructor, &key, bytes) {
@@ -459,7 +473,7 @@ fn png(image: &Image) -> Promise {
 	let image = image.clone();
 	wasm_bindgen_futures::future_to_promise(async move {
 		crate::clipboard_png::encode(&image)
-			.and_then(|bytes| blob("image/png", &bytes))
+			.and_then(|bytes| blob(stencil_filetype::mime::IMAGE_PNG, &bytes))
 			.map(JsValue::from)
 			.ok_or_else(|| JsValue::from_str("PNG encoding failed"))
 	})

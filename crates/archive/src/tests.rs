@@ -1115,16 +1115,6 @@ fn format_from_name_longest_suffix_wins() {
 	assert_eq!(Format::from_name("readme.md"), None);
 	assert_eq!(Format::from_name(""), None);
 	assert_eq!(Format::from_name("."), None);
-	assert_eq!(Format::ALL.len(), 26);
-	assert_eq!(Format::Xar.label(), "XAR");
-	assert_eq!(Format::Xar.mime(), "application/x-xar");
-	assert_eq!(Format::Car.label(), "CAR");
-	assert_eq!(Format::Car.mime(), "application/octet-stream");
-	for &fmt in Format::ALL {
-		assert!(!fmt.extensions().is_empty());
-		assert!(!fmt.label().is_empty());
-		assert!(!fmt.mime().is_empty());
-	}
 }
 
 #[test]

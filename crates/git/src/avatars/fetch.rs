@@ -304,7 +304,7 @@ fn lookup_github(
 		percent_encode(email)
 	);
 	let token = github_token().map(|token| format!("Bearer {token}"));
-	let mut headers = vec![("Accept", "application/vnd.github+json")];
+	let mut headers = vec![("Accept", stencil_filetype::mime::APPLICATION_VND_GITHUB_JSON)];
 	if let Some(token) = &token {
 		headers.push(("Authorization", token));
 	}

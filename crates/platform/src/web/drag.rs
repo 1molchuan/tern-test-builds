@@ -33,6 +33,7 @@ use std::{
 
 use js_sys::{Promise, Uint8Array};
 use stencil_color::Rgba8;
+use stencil_filetype::{clipboard::preferred, mime};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -44,7 +45,7 @@ use crate::{Blob, DVec2, DragData, DragKinds, DragOps, DropOp, Event, Image, Mod
 
 /// `DataTransfer` type marking this page's own drags; its value is the
 /// drag's token.
-const MARKER: &str = "application/x-stencil-drag";
+const MARKER: &str = stencil_filetype::mime::APPLICATION_X_STENCIL_DRAG;
 /// Side of the drag image used when the app gives none, in CSS px.
 const DEFAULT_IMAGE: f64 = 24.0;
 /// Fill of the default drag image (gray at 35%).
@@ -216,10 +217,10 @@ pub fn drag_start(shared: &Shared, event: &web_sys::Event) {
 		return;
 	};
 	if let Some(text) = &data.text {
-		let _ = transfer.set_data("text/plain", text);
+		let _ = transfer.set_data(stencil_filetype::mime::TEXT_PLAIN, text);
 	}
 	if !data.urls.is_empty() {
-		let _ = transfer.set_data("text/uri-list", &data.urls.join("\r\n"));
+		let _ = transfer.set_data(stencil_filetype::mime::TEXT_URI_LIST, &data.urls.join("\r\n"));
 	}
 	// Also keeps Firefox, which drags nothing without data, dragging.
 	let token = js_sys::Math::random().to_string();
@@ -386,13 +387,17 @@ pub fn drop(shared: &Shared, event: &web_sys::Event) {
 		shared.dispatch(Event::Drop { pos, data, op });
 		return;
 	}
-	let text = transfer
-		.get_data("text/plain")
-		.ok()
-		.filter(|text| !text.is_empty());
-	let urls = transfer
-		.get_data("text/uri-list")
-		.map_or_default(|list| uri_list(&list));
+	let keys: Vec<_> = transfer
+		.types()
+		.iter()
+		.filter_map(|k| k.as_string())
+		.collect();
+	let data = |kind| {
+		let key = preferred(keys.iter().map(String::as_str), &[kind]).unwrap_or(kind);
+		transfer.get_data(key)
+	};
+	let text = data(mime::TEXT_PLAIN).ok().filter(|text| !text.is_empty());
+	let urls = data(mime::TEXT_URI_LIST).map_or_default(|list| uri_list(&list));
 	let mut data = DragData { text, urls, ..DragData::default() };
 	// Reads start now, while the files are the event's.
 	let reads: Vec<(File, Promise)> = transfer.files().map_or_default(|files| {
@@ -467,11 +472,22 @@ fn kinds(transfer: &DataTransfer) -> DragKinds {
 	let files = (0..items.length())
 		.filter(|&index| items.get(index).is_some_and(|item| item.kind() == "file"))
 		.count();
+	let mut text = has(mime::TEXT_PLAIN);
+	let mut urls = has(mime::TEXT_URI_LIST);
+	if !text || !urls {
+		for key in types.iter().filter_map(|k| k.as_string()) {
+			text |= mime::is(&key, mime::TEXT_PLAIN);
+			urls |= mime::is(&key, mime::TEXT_URI_LIST);
+			if text && urls {
+				break;
+			}
+		}
+	}
 	DragKinds {
 		// Browsers that list no items still type the drag as `Files`.
 		files: if files == 0 && has("Files") { 1 } else { files },
-		text:  has("text/plain"),
-		urls:  has("text/uri-list"),
+		text,
+		urls,
 	}
 }
 

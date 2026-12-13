@@ -8,7 +8,6 @@
 
 use crate::{
 	Bitmap, Error, Format, Info, Limits, Orientation,
-	avif::ftyp_has,
 	decode::{admit, jpeg as decode_jpeg},
 	exif::{self, Entry, Exif, Tiff},
 	info::jpeg as info_jpeg,
@@ -79,7 +78,7 @@ pub fn sniff(bytes: &[u8]) -> bool {
 	if bytes.starts_with(RAF_MAGIC) {
 		return true;
 	}
-	if ftyp_has(bytes, &[b"crx "]) {
+	if stencil_filetype::FileType::from_ftyp(bytes) == Some(stencil_filetype::FileType::Raw) {
 		return true;
 	}
 	if is_orf(bytes) || is_rw2(bytes) {
@@ -156,7 +155,7 @@ fn extract(bytes: &[u8]) -> Result<Preview<'_>, Error> {
 	if bytes.starts_with(RAF_MAGIC) {
 		return extract_raf(bytes);
 	}
-	if ftyp_has(bytes, &[b"crx "]) {
+	if stencil_filetype::FileType::from_ftyp(bytes) == Some(stencil_filetype::FileType::Raw) {
 		return extract_cr3(bytes);
 	}
 	if let Some(little) = tiff_byte_order(bytes) {

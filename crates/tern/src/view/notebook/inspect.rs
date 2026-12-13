@@ -170,7 +170,9 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 /// The kernel answered `asked`: the card shows its help when the caret is
 /// still where it asked and something was found.
 fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
-	let text = data.text("text/plain").unwrap_or_default();
+	let text = data
+		.text(stencil_filetype::mime::TEXT_PLAIN)
+		.unwrap_or_default();
 	if !found || text.trim().is_empty() || caret(app, id).as_ref() != Some(&asked.at) {
 		tracing::debug!(id, found, "notebook inspection: nothing to show");
 		return;

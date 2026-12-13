@@ -24,8 +24,9 @@ use jni::{
 	errors::ThrowRuntimeExAndDefault,
 	jni_sig, jni_str,
 	objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue},
-	sys::jlong,
+	sys::{jlong, jstring},
 };
+use stencil_filetype::clipboard::{PICTURE_HEAD, sniff_picture};
 
 use super::ime::on_ui_thread;
 use crate::{Blob, DialogId, OpenDialog, PickSource};
@@ -54,15 +55,21 @@ impl Picker {
 			// borrow neither deletes it nor escapes the attachment.
 			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
 			let class = env.get_object_class(&object)?;
-			// SAFETY: nativePicked is a static method of that class whose
-			// Java signature exactly matches native_picked's JNI arguments
-			// and void return.
+			// SAFETY: these static StencilActivity methods have the declared
+			// JNI argument and return types.
 			unsafe {
-				env.register_native_methods(class, &[NativeMethod::from_raw_parts(
-					jni_str!("nativePicked"),
-					jni_str!("(J[Ljava/lang/String;[Ljava/lang/String;[[B)V"),
-					native_picked as *mut c_void,
-				)])?;
+				env.register_native_methods(class, &[
+					NativeMethod::from_raw_parts(
+						jni_str!("nativePicked"),
+						jni_str!("(J[Ljava/lang/String;[Ljava/lang/String;[[B)V"),
+						native_picked as *mut c_void,
+					),
+					NativeMethod::from_raw_parts(
+						jni_str!("nativePictureType"),
+						jni_str!("([B)Ljava/lang/String;"),
+						native_picture_type as *mut c_void,
+					),
+				])?;
 			}
 			Ok(())
 		})?;
@@ -147,6 +154,24 @@ pub(super) fn open(activity: &AndroidApp, id: DialogId, dialog: &OpenDialog) {
 			});
 		},
 	}
+}
+
+/// The picked picture's original encoding when chat can take it as-is.
+extern "system" fn native_picture_type<'local>(
+	mut env: EnvUnowned<'local>,
+	_class: JClass<'local>,
+	bytes: JByteArray<'local>,
+) -> jstring {
+	env.with_env(|env| -> jni::errors::Result<jstring> {
+		let mut head = [0u8; PICTURE_HEAD];
+		let n = bytes.len(env)?.min(PICTURE_HEAD);
+		bytes.get_region(env, 0, bytemuck::cast_slice_mut(&mut head[..n]))?;
+		match sniff_picture(&head[..n]) {
+			Some(kind) => Ok(env.new_string(kind.mime())?.into_raw()),
+			None => Ok(std::ptr::null_mut()),
+		}
+	})
+	.resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Called only by StencilActivity.nativePicked, on the thread that read

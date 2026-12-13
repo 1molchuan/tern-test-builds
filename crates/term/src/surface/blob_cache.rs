@@ -14,7 +14,7 @@
 
 use std::{fs, path::Path, sync::Arc, time::SystemTime};
 
-use stencil_image::Format;
+use stencil_image::picture_type;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
 
@@ -69,9 +69,9 @@ fn write(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 	})
 }
 
-/// Blob `id` from `dir` with the MIME type its bytes show ([`sniff_mime`]),
-/// when the file is there, at most [`MAX_BLOB`] bytes and still hashes to
-/// `id`. Reading marks it used for [`prune`].
+/// Blob `id` from `dir` with the MIME type its bytes show
+/// ([`picture_type`]), when the file is there, at most [`MAX_BLOB`] bytes
+/// and still hashes to `id`. Reading marks it used for [`prune`].
 pub(crate) fn load(dir: &Path, id: &str) -> Option<(String, Vec<u8>)> {
 	let _span = tracing::debug_span!("blob_load").entered();
 	if !is_id(id) {
@@ -106,7 +106,12 @@ pub(crate) fn load(dir: &Path, id: &str) -> Option<(String, Vec<u8>)> {
 	if let Err(e) = file.set_modified(SystemTime::now()) {
 		tracing::debug!(path = %path.display(), error = %e, "cannot refresh cached surface blob");
 	}
-	Some((sniff_mime(&bytes).to_owned(), bytes))
+	Some((
+		picture_type(&bytes)
+			.map_or("", stencil_filetype::FileType::mime)
+			.to_owned(),
+		bytes,
+	))
 }
 
 /// Deletes the least recently used blobs in `dir` until the rest fit in
@@ -153,20 +158,4 @@ pub fn prune(dir: &Path, max_bytes: u64) -> std::io::Result<()> {
 		}
 	}
 	Ok(())
-}
-
-/// The MIME type of blob bytes read back from disk: the raster formats by
-/// magic number, SVG by its root element, else empty.
-fn sniff_mime(bytes: &[u8]) -> &'static str {
-	if let Some(format) = Format::sniff(bytes) {
-		format.mime()
-	} else {
-		let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
-		let head = head.trim_start_matches('\u{feff}').trim_start();
-		if head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg")) {
-			"image/svg+xml"
-		} else {
-			""
-		}
-	}
 }

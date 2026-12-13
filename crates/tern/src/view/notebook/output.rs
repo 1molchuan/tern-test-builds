@@ -41,6 +41,7 @@ use std::{
 
 use serde_json::{Map, Value};
 use stencil_encoding::base64::decode_forgiving;
+use stencil_filetype::{FileType, notebook::Kind};
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_markdown_view::{Hold, MarkdownHandle, MarkdownView, Picture};
@@ -56,7 +57,6 @@ use stencil_ui::{
 pub use self::images::Images;
 use self::{
 	images::{Key, Src},
-	mime::{Choice, Kind},
 	stream::StreamView,
 	web::Content,
 };
@@ -188,8 +188,8 @@ struct Copyable {
 	text: CopyText,
 	/// Its HTML, for Copy's rich flavor.
 	html: Option<String>,
-	/// Its image or PDF: payload and MIME type.
-	file: Option<(Payload, String)>,
+	/// Its image or PDF: payload and format.
+	file: Option<(Payload, FileType)>,
 	/// The address of its web view page.
 	url:  Option<String>,
 }
@@ -514,8 +514,7 @@ fn rich(
 	web_dark: &mut Option<bool>,
 ) -> (Body, Copyable) {
 	let plain = data
-		.0
-		.get(mime::PLAIN)
+		.get(stencil_filetype::mime::TEXT_PLAIN)
 		.and_then(Value::as_str)
 		.map(ansi::strip);
 	let fixed = |text: Option<String>| Copyable {
@@ -524,25 +523,29 @@ fn rich(
 		file: None,
 		url:  None,
 	};
-	let (mime, kind, widget) = match mime::choose(data, cx.interactive_html) {
-		Choice::Show { mime, kind, widget } => (mime, kind, widget),
-		Choice::Unsupported(mimes) => {
-			let note = if mimes.iter().any(|m| m == mime::WIDGET) {
-				tr!("blocks.notebook.widgets_need_ipython_s_widget_comms").into_owned()
-			} else {
-				tr!("blocks.notebook.no_renderer_for_formats", formats = mimes.join(", "))
-			};
-			notice(ui, body, &note);
-			return (Body::Static, fixed(plain));
-		},
+	let choice = mime::choose(data, cx.interactive_html);
+	let Some((mime, kind)) = choice.show else {
+		let note = if choice.widget {
+			tr!("blocks.notebook.widgets_need_ipython_s_widget_comms").into_owned()
+		} else {
+			let formats = data
+				.0
+				.keys()
+				.map(String::as_str)
+				.collect::<Vec<_>>()
+				.join(", ");
+			tr!("blocks.notebook.no_renderer_for_formats", formats = formats)
+		};
+		notice(ui, body, &note);
+		return (Body::Static, fixed(plain));
 	};
-	if widget {
+	if choice.widget {
 		notice(ui, body, &tr!("blocks.notebook.widgets_need_ipython_s_widget_comms_showing_text"));
 	}
 	ui.add_class(row, kind_class(kind));
-	let value = data.0.get(&mime);
+	let value = data.0.get(mime);
 	let text = value.and_then(Value::as_str).unwrap_or_default();
-	let meta = metadata.get(&mime).and_then(Value::as_object);
+	let meta = metadata.get(mime).and_then(Value::as_object);
 	match kind {
 		Kind::Plain => {
 			let (view, shared) = text_body(ui, body, text);
@@ -595,7 +598,7 @@ fn rich(
 			ui.add_class(handle.root, "nbo-md");
 			(Body::Markdown(Box::new(handle)), fixed(Some(text.to_owned())))
 		},
-		Kind::Svg | Kind::Raster => {
+		Kind::Image(file) => {
 			let el = ui.create(Tag::Img);
 			ui.add_class(el, "nbo-img");
 			let unconfined = meta
@@ -620,7 +623,7 @@ fn rich(
 					.filter(|v| v.is_finite() && *v > 0.0)
 					.map(|v| v as f32)
 			});
-			let src = if kind == Kind::Svg {
+			let src = if file == FileType::Svg {
 				Src::Bytes(text.as_bytes())
 			} else {
 				Src::Base64(text)
@@ -629,7 +632,7 @@ fn rich(
 			let slot = ImageSlot { el, key, want, hold };
 			slot.show(ui, picture);
 			images.push(slot);
-			let payload = if kind == Kind::Svg {
+			let payload = if file == FileType::Svg {
 				Payload::Text(Rc::from(text))
 			} else {
 				Payload::Base64(Rc::from(text))
@@ -637,7 +640,7 @@ fn rich(
 			let copy = Copyable {
 				text: CopyText::Fixed(plain.unwrap_or_default()),
 				html: None,
-				file: Some((payload, mime)),
+				file: Some((payload, file)),
 				url:  None,
 			};
 			(Body::Static, copy)
@@ -653,7 +656,7 @@ fn rich(
 			let copy = Copyable {
 				text: CopyText::Fixed(plain.unwrap_or_default()),
 				html: None,
-				file: Some((Payload::Base64(Rc::from(text)), mime)),
+				file: Some((Payload::Base64(Rc::from(text)), FileType::Pdf)),
 				url:  None,
 			};
 			(Body::Static, copy)
@@ -668,7 +671,7 @@ const fn kind_class(kind: Kind) -> &'static str {
 		Kind::Html => "k-html",
 		Kind::Markdown => "k-md",
 		Kind::Latex => "k-latex",
-		Kind::Svg | Kind::Raster => "k-img",
+		Kind::Image(_) => "k-img",
 		Kind::Json => "k-json",
 		Kind::Pdf => "k-pdf",
 		Kind::Plain => "k-text",
@@ -803,7 +806,7 @@ fn pdf_chip(ui: &mut Ui<Tern>, body: NodeId, data: &str, dir: &Path) {
 	let dir = dir.to_owned();
 	ui.on(save, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
-		ask_save(app, &payload, mime::PDF, &dir);
+		ask_save(app, &payload, FileType::Pdf, &dir);
 	});
 	ui.append(body, chip);
 }
@@ -876,17 +879,18 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 				});
 			}),
 	);
-	if let Some((payload, mime)) = &copy.file {
-		let is_pdf = mime == mime::PDF;
+	if let Some((payload, file)) = &copy.file {
+		let file = *file;
+		let is_pdf = file == FileType::Pdf;
 		if !is_pdf {
-			let (p, m) = (payload.clone(), mime.clone());
+			let p = payload.clone();
 			items.push(
 				MenuItem::new(tr!("blocks.notebook.copy_image"))
 					.lead(Icon::Image)
-					.on_click(move |app: &mut Tern| copy_image(app, &p, &m)),
+					.on_click(move |app: &mut Tern| copy_image(app, &p, file)),
 			);
 		}
-		let (p, m, dir) = (payload.clone(), mime.clone(), dir.to_owned());
+		let (p, dir) = (payload.clone(), dir.to_owned());
 		items.push(
 			MenuItem::new(if is_pdf {
 				tr!("blocks.notebook.save_pdf_as")
@@ -894,7 +898,7 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 				tr!("blocks.notebook.save_image_as")
 			})
 			.lead(Icon::Download)
-			.on_click(move |app: &mut Tern| ask_save(app, &p, &m, &dir)),
+			.on_click(move |app: &mut Tern| ask_save(app, &p, file, &dir)),
 		);
 	}
 	if let Some(url) = copy.url.clone() {
@@ -914,11 +918,11 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 
 /// Copy image: the picture on the clipboard (SVG drawn at 2× on the GPU,
 /// as the screen draws it).
-fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
+fn copy_image(app: &mut Tern, payload: &Payload, file: FileType) {
 	let Some(bytes) = payload.bytes() else {
 		return;
 	};
-	if mime == mime::SVG {
+	if file == FileType::Svg {
 		let fonts = SvgFonts::of(&mut app.ui.fonts);
 		let picture = Svg::parse(&bytes, Some(&fonts))
 			.map_err(|e| e.to_string())
@@ -992,24 +996,24 @@ fn copy_failed(app: &mut Tern, reason: &str) {
 	);
 }
 
-/// The file extension and filter name for `mime`.
-fn extension(mime: &str) -> (&'static str, std::borrow::Cow<'static, str>) {
-	match mime {
-		mime::PNG => ("png", tr!("blocks.notebook.png_image")),
-		mime::JPEG => ("jpg", tr!("blocks.notebook.jpeg_image")),
-		mime::GIF => ("gif", tr!("blocks.notebook.gif_image")),
-		mime::WEBP => ("webp", tr!("blocks.notebook.webp_image")),
-		mime::BMP => ("bmp", tr!("blocks.notebook.bmp_image")),
-		mime::SVG => ("svg", tr!("blocks.notebook.svg_image")),
-		mime::PDF => ("pdf", tr!("blocks.notebook.pdf_document")),
-		_ => ("bin", tr!("blocks.notebook.file")),
+/// The localized filter name in the Save dialog.
+fn filter_name(file: FileType) -> std::borrow::Cow<'static, str> {
+	match file {
+		FileType::Png => tr!("blocks.notebook.png_image"),
+		FileType::Jpeg => tr!("blocks.notebook.jpeg_image"),
+		FileType::Gif => tr!("blocks.notebook.gif_image"),
+		FileType::Webp => tr!("blocks.notebook.webp_image"),
+		FileType::Bmp => tr!("blocks.notebook.bmp_image"),
+		FileType::Svg => tr!("blocks.notebook.svg_image"),
+		FileType::Pdf => tr!("blocks.notebook.pdf_document"),
+		_ => tr!("blocks.notebook.file"),
 	}
 }
 
 /// Save image as… / Save PDF as…: the system writes it where the user
 /// says (a download in a browser tab, the share sheet on iOS); [`saved`]
 /// reports how it went.
-fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
+fn ask_save(app: &mut Tern, payload: &Payload, file: FileType, dir: &Path) {
 	let Some(bytes) = payload.bytes() else {
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -1019,8 +1023,10 @@ fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 		);
 		return;
 	};
-	let (ext, name) = extension(mime);
-	let pdf = mime == mime::PDF;
+	let ext = file
+		.extension()
+		.expect("images and PDFs have file extensions");
+	let pdf = file == FileType::Pdf;
 	// A remote notebook's folder is no path here.
 	let directory = Some(dir.to_owned()).filter(|d| d.is_dir());
 	let noun = if pdf { "PDF" } else { "image" };
@@ -1038,7 +1044,7 @@ fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 			directory,
 			name: Some(format!("output.{ext}")),
 			filters: vec![FileFilter {
-				name:       name.into_owned(),
+				name:       filter_name(file).into_owned(),
 				extensions: vec![ext.to_owned()],
 			}],
 			..SaveDialog::default()

@@ -725,7 +725,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 
 /// The task-manager block focused now, which a profile opened next was
 /// recorded from.
-fn origin(app: &Tern) -> Option<u64> {
+pub(in crate::view) fn origin(app: &Tern) -> Option<u64> {
 	app.session
 		.focus_id()
 		.filter(|&f| app.session.pane(f).and_then(Pane::procs).is_some())
@@ -733,7 +733,7 @@ fn origin(app: &Tern) -> Option<u64> {
 
 /// Remembers that profile block `id` was opened from task-manager block
 /// `origin`.
-fn remember(app: &mut Tern, origin: Option<u64>, id: u64) {
+pub(in crate::view) fn remember(app: &mut Tern, origin: Option<u64>, id: u64) {
 	if let Some(origin) = origin {
 		app.profiles.origins.insert(id, origin);
 	}
@@ -919,26 +919,17 @@ fn open_report(app: &mut Tern, id: u64) {
 		return;
 	};
 	let file = FileRef { host: hosts::host_of(id), path };
-	if opens_file(&file, false) {
-		super::file::open_source(app, Open::new(file, Where::Tab));
-	} else {
+	// A generated HTML report is a page, not another recording. Other
+	// profile formats show their source without recursively reopening them.
+	if matches!(
+		stencil_filetype::FileType::from_path(&file.path),
+		Some(stencil_filetype::FileType::Html | stencil_filetype::FileType::Xhtml)
+	) {
 		super::file::open_from(app, Open::new(file, Where::Tab), crate::plugins::Origin::System);
+	} else {
+		super::file::open_source(app, Open::new(file, Where::Tab));
 	}
 	app.render();
-}
-
-/// Whether `path` names a profile by extension or compound suffix.
-pub fn opens(path: &std::path::Path) -> bool {
-	crate::session::place::is_profile(path)
-}
-
-/// Whether `file` opens in a profiler block: by extension on any host, or by
-/// content-sniffing local `.json` profiles when no line jump was requested.
-pub fn opens_file(file: &FileRef, has_line: bool) -> bool {
-	if opens(&file.path) {
-		return true;
-	}
-	!has_line && file.host == hosts::LOCAL && crate::session::place::is_profile_file(&file.path)
 }
 
 /// Opens a profile beside the focused pane on its host.
@@ -948,21 +939,7 @@ pub fn open_path(app: &mut Tern, file: FileRef) -> u64 {
 
 /// Opens a profile on its host at the requested placement.
 pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
-	let process = file
-		.path
-		.file_name()
-		.and_then(|n| n.to_str())
-		.and_then(|n| n.split(['.', '-']).next())
-		.unwrap_or(crate::session::profiler::TITLE)
-		.to_owned();
-	let block = ProfileBlock {
-		path: file.path,
-		process,
-		pid: 0,
-		take: Take::Recorded { ms: 0 },
-		inverted: false,
-		show_idle: false,
-	};
+	let block = ProfileBlock::recorded(file.path);
 	let from = origin(app);
 	let id = app.session.place_profile(file.host, block, how)?;
 	remember(app, from, id);

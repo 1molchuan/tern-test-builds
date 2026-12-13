@@ -427,8 +427,7 @@ pub fn default_file_types() -> Vec<FileType> {
 	vec![FileType {
 		description: String::from("SQLite database files"),
 		patterns:    format::SQLITE
-			.extensions
-			.iter()
+			.extensions()
 			.map(|e| format!("*.{e}"))
 			.collect(),
 	}]
@@ -506,7 +505,7 @@ impl Default for SqliteSettings {
 pub const MAX_RECENT: u8 = 30;
 
 /// The extension of DB4S project files.
-pub const PROJECT_EXTENSION: &str = "sqbpro";
+pub const PROJECT_EXTENSION: &str = stencil_filetype::FileType::Sqbpro.extensions()[0];
 
 impl SqliteSettings {
 	/// Records `path` as opened (DB4S `addToRecentFilesMenu`): the same file
@@ -551,7 +550,7 @@ impl SqliteSettings {
 	}
 
 	/// Whether the configured database file types explicitly claim `path`.
-	fn configured_name(&self, path: &Path) -> bool {
+	pub(crate) fn configured_name(&self, path: &Path) -> bool {
 		path
 			.extension()
 			.and_then(|e| e.to_str())
@@ -562,29 +561,6 @@ impl SqliteSettings {
 					.flat_map(FileType::extensions)
 					.any(|e| e.eq_ignore_ascii_case(ext))
 			})
-	}
-
-	/// Whether a plain open by name belongs in a SQLite block. JSON Lines
-	/// offers Table but defaults to its outline unless explicitly configured.
-	pub fn is_database_name(&self, path: &Path) -> bool {
-		(!format::JSONL.names(path) && format::by_name(path).is_some()) || self.configured_name(path)
-	}
-
-	/// Whether `path` (a local file) is a database, data file or project
-	/// Tern opens in a SQLite block: a `.sqbpro`, a name
-	/// [`Self::is_database_name`] takes, or a file starting like a format
-	/// (SQLite's header, Parquet's `PAR1`) whatever its name. A CSV file not
-	/// written yet is a new text file instead. The window's opens (Finder,
-	/// the Files pane, a drop) and the daemon's (`tern open`) ask the same.
-	pub fn opens(&self, path: &Path) -> bool {
-		if format::JSONL.names(path) {
-			return self.configured_name(path) && path.is_file();
-		}
-		if is_text_table(path) {
-			return path.is_file();
-		}
-		!path.is_dir()
-			&& (is_project(path) || self.is_database_name(path) || format::detect(path).is_some())
 	}
 
 	/// Clamps values a hand-edited file may have put out of range.
@@ -600,20 +576,7 @@ impl SqliteSettings {
 
 /// Whether `path` names a DB4S project file (`.sqbpro`).
 pub fn is_project(path: &Path) -> bool {
-	path
-		.extension()
-		.is_some_and(|e| e.eq_ignore_ascii_case(PROJECT_EXTENSION))
-}
-
-/// Whether `path` names a text format a SQLite block can show as a table
-/// (CSV, TSV, JSONL, HAR, or a JSON array of objects;
-/// [`format::Format::text`]).
-///
-/// Its SQLite block can switch to a file block in its place, and a link
-/// to one of its lines opens the text. Table support alone does not choose
-/// the default block (see [`SqliteSettings::opens`]).
-pub fn is_text_table(path: &Path) -> bool {
-	format::is_text_table(path)
+	stencil_filetype::FileType::from_path(path) == Some(stencil_filetype::FileType::Sqbpro)
 }
 
 #[cfg(test)]
@@ -681,8 +644,16 @@ mod tests {
 		assert_eq!(s.dialog_dir(None).as_deref(), Some("/fixed"));
 	}
 
+	#[cfg(native)]
 	#[test]
 	fn files_open_as_databases_by_project_extension_name_or_header() {
+		use crate::session::place::{TargetKind, classify_target};
+		let opens = |s: &SqliteSettings, path: &std::path::Path| {
+			matches!(
+				classify_target(path, false, s),
+				TargetKind::Sqlite | TargetKind::TextTable | TargetKind::Project
+			)
+		};
 		let dir = tempfile::tempdir().expect("tempdir");
 		let s = SqliteSettings::default();
 		let sniffed = dir.path().join("data.bin");
@@ -691,45 +662,47 @@ mod tests {
 		std::fs::write(&parquet, b"PAR1\x15\x04\x15").expect("write");
 		let text = dir.path().join("notes.bin");
 		std::fs::write(&text, b"just some text here").expect("write");
-		assert!(s.opens(&sniffed), "SQLite's header opens whatever the name");
-		assert!(s.opens(&parquet), "so does Parquet's");
-		assert!(!s.opens(&text));
-		assert!(s.opens(&dir.path().join("app.SQLITE3")), "databases open by name");
-		assert!(s.opens(&dir.path().join("part-0.snappy.Parquet")));
+		assert!(opens(&s, &sniffed), "SQLite's header opens whatever the name");
+		assert!(opens(&s, &parquet), "so does Parquet's");
+		assert!(!opens(&s, &text));
+		assert!(opens(&s, &dir.path().join("app.SQLITE3")), "databases open by name");
+		assert!(opens(&s, &dir.path().join("part-0.snappy.Parquet")));
 		let csv = dir.path().join("table.csv");
-		assert!(!s.opens(&csv), "a CSV file not written yet is new text");
+		assert!(!opens(&s, &csv), "a CSV file not written yet is new text");
 		std::fs::write(&csv, b"a,b\n1,2\n").expect("write");
-		assert!(s.opens(&csv), "one on disk opens as its table");
-		assert!(s.opens(&dir.path().join("shop.SQBPRO")), "projects open by name");
-		assert!(!s.opens(dir.path()), "a folder never does");
+		assert!(opens(&s, &csv), "one on disk opens as its table");
+		assert!(opens(&s, &dir.path().join("shop.SQBPRO")), "projects open by name");
+		assert!(!opens(&s, dir.path()), "a folder never does");
 
 		// Plain JSON config objects stay code; JSON arrays of objects and HAR
 		// open as tables. JSON Lines offers Table without opening in it.
 		let pkg = dir.path().join("package.json");
 		std::fs::write(&pkg, br#"{"name":"tern"}"#).expect("write");
-		assert!(!s.opens(&pkg), "plain JSON object opens as code");
-		assert!(!super::is_text_table(&pkg));
+		assert!(!opens(&s, &pkg), "plain JSON object opens as code");
+		assert!(!stencil_db::format::is_text_table(&pkg));
 		let users = dir.path().join("users.json");
 		std::fs::write(&users, br#"[{"id":1,"name":"Ada"}]"#).expect("write");
-		assert!(s.opens(&users), "JSON array of objects opens as a table");
-		assert!(super::is_text_table(&users));
+		assert!(opens(&s, &users), "JSON array of objects opens as a table");
+		assert!(stencil_db::format::is_text_table(&users));
 		for name in ["events.jsonl", "events.NDJSON"] {
 			let path = dir.path().join(name);
-			assert!(!s.opens(&path), "missing JSON Lines opens in a file block");
+			assert!(!opens(&s, &path), "missing JSON Lines opens in a file block");
 			std::fs::write(&path, b"{\"id\":1}\n").expect("write");
-			assert!(!s.opens(&path), "existing JSON Lines also opens in a file block");
-			assert!(!s.is_database_name(&path), "remote opens use the same default");
-			assert!(super::is_text_table(&path), "an explicit Table selection still works");
+			assert!(!opens(&s, &path), "existing JSON Lines also opens in a file block");
+			assert!(
+				stencil_db::format::is_text_table(&path),
+				"an explicit Table selection still works"
+			);
 		}
 		let mut configured = s.clone();
 		configured.file_types[0]
 			.patterns
 			.push(String::from("*.ndjson"));
 		let path = dir.path().join("events.NDJSON");
-		assert!(configured.opens(&path) && configured.is_database_name(&path));
+		assert!(opens(&configured, &path));
 		let har = dir.path().join("trace.har");
 		std::fs::write(&har, br#"{"log":{"entries":[]}}"#).expect("write");
-		assert!(s.opens(&har), "existing HAR opens as a table");
-		assert!(super::is_text_table(&har));
+		assert!(opens(&s, &har), "existing HAR opens as a table");
+		assert!(stencil_db::format::is_text_table(&har));
 	}
 }

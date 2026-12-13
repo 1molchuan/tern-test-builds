@@ -84,7 +84,7 @@ impl Answer {
 			Self::Page(html) => {
 				// SAFETY: copies the bytes into a new stream.
 				let body = unsafe { SHCreateMemStream(Some(html.as_bytes())) };
-				(200, "OK", String::from("Content-Type: text/html; charset=utf-8"), body)
+				(200, "OK", format!("Content-Type: {}", stencil_filetype::mime::HTTP_TEXT_HTML), body)
 			},
 			Self::Whole { stream, size, mime } => (
 				200,
@@ -273,24 +273,13 @@ fn parse_range(header: &str, size: u64) -> Range {
 	}
 }
 
-/// The content type of a file named `name`.
+/// Serve only playable media and PDF inline; other files must not become active
+/// web content.
 fn mime(name: &str) -> &'static str {
-	let ext = name
-		.rsplit_once('.')
-		.map_or_default(|(_, e)| e.to_ascii_lowercase());
-	match ext.as_str() {
-		"pdf" => "application/pdf",
-		"mp4" | "m4v" => "video/mp4",
-		"mov" => "video/quicktime",
-		"webm" => "video/webm",
-		"mp3" => "audio/mpeg",
-		"m4a" | "aac" => "audio/mp4",
-		"wav" => "audio/wav",
-		"aif" | "aiff" => "audio/aiff",
-		"flac" => "audio/flac",
-		"oga" | "ogg" | "opus" => "audio/ogg",
-		_ => "application/octet-stream",
-	}
+	use stencil_filetype::FileType;
+	FileType::from_name(name.as_bytes())
+		.filter(|&kind| kind == FileType::Pdf || crate::webview::media_tag(kind).is_some())
+		.map_or(stencil_filetype::mime::APPLICATION_OCTET_STREAM, FileType::mime)
 }
 
 /// The local path a `file:` URL names: `file:///C:/a%20b.pdf` →

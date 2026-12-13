@@ -18,6 +18,7 @@ use objc2::{
 };
 use objc2_foundation::{NSArray, NSData, NSError, NSString};
 use parking_lot::Mutex;
+use stencil_filetype::clipboard::CHAT_PICTURES;
 
 use super::{app::StencilViewController, text::ns, view::StencilView};
 use crate::{Blob, DialogId, DialogResult, Event, OpenDialog};
@@ -28,17 +29,6 @@ unsafe extern "C" {}
 /// `PHPickerConfigurationAssetRepresentationModeCompatible`: the picker
 /// transcodes what other apps may not read (HEIC photos to JPEG).
 const COMPATIBLE: isize = 2;
-
-/// The types asked for, most preferred first: their identifiers, MIME types
-/// and file extensions. `public.image` last takes any other picture as it
-/// is.
-const TYPES: [(&str, &str, &str); 5] = [
-	("public.png", "image/png", "png"),
-	("public.jpeg", "image/jpeg", "jpg"),
-	("com.compuserve.gif", "image/gif", "gif"),
-	("org.webmproject.webp", "image/webp", "webp"),
-	("public.image", "", ""),
-];
 
 extern_protocol!(
 	/// `PHPickerViewControllerDelegate`.
@@ -165,18 +155,14 @@ fn load(
 		// SAFETY: an `NSString` property, possibly nil.
 		let suggested: Option<Retained<NSString>> = unsafe { msg_send![&*provider, suggestedName] };
 		let stem = suggested.map_or_else(|| String::from("Photo"), |s| s.to_string());
-		let (uti, mime, ext) = TYPES
-			.iter()
-			.copied()
-			.find(|(uti, ..)| {
-				// SAFETY: takes a type identifier, answers a BOOL.
-				unsafe { msg_send![&*provider, hasItemConformingToTypeIdentifier: &*ns(uti)] }
-			})
-			.unwrap_or(TYPES[TYPES.len() - 1]);
-		let name = if ext.is_empty() {
-			stem
-		} else {
-			format!("{stem}.{ext}")
+		let picture = CHAT_PICTURES.iter().find(|picture| {
+			// SAFETY: takes a type identifier, answers a BOOL.
+			unsafe { msg_send![&*provider, hasItemConformingToTypeIdentifier: &*ns(picture.apple)] }
+		});
+		let (uti, mime) = picture.map_or(("public.image", ""), |p| (p.apple, p.kind.mime()));
+		let name = match picture.and_then(|p| p.kind.extension()) {
+			Some(ext) => format!("{stem}.{ext}"),
+			None => stem,
 		};
 		let (loading, target) = (Arc::clone(&loading), Arc::clone(&target));
 		let handler = RcBlock::new(move |data: *mut NSData, _error: *mut NSError| {

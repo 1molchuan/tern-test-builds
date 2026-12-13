@@ -162,9 +162,11 @@ fn cpu_profiles_open_as_profiles_and_source_opens_as_a_file() {
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.session.set_wake(stencil_thread::Wake::Noop);
 	let path = dir.path().join("capture.CPUPROFILE");
 	let file = FileRef::local(&path);
 	let id = open(&mut app, Open::new(file.clone(), Where::Tab)).expect("profile");
+	until(&mut app, "profile block", |app| app.session.pane(id).and_then(Pane::profile).is_some());
 	assert_eq!(
 		app.session
 			.pane(id)
@@ -194,10 +196,12 @@ fn a_local_page_from_the_files_pane_opens_in_a_browser_block() {
 	let path = dir.path().canonicalize().expect("dir").join("index.html");
 	std::fs::write(&path, "<h1>hi</h1>").expect("write");
 	let url = stencil_os::path::file_url(&path).expect("url");
+	app.session.set_wake(stencil_thread::Wake::Noop);
 	let file = FileRef::local(&path);
 	let page = open_from(&mut app, Open::new(file.clone(), Where::Tab), plugins::Origin::Files)
 		.block()
 		.expect("page");
+	until(&mut app, "browser block", |app| app.session.browser_showing(&url) == Some(page));
 	assert_eq!(app.session.browser_showing(&url), Some(page));
 	assert!(app.session.pane(page).and_then(Pane::file).is_none());
 	// A line asks for the source.
@@ -207,6 +211,46 @@ fn a_local_page_from_the_files_pane_opens_in_a_browser_block() {
 		.block()
 		.expect("source");
 	assert!(app.session.pane(source).and_then(Pane::file).is_some());
+}
+
+#[test]
+fn owning_hub_routes_the_contents_not_the_suffix_and_never_promotes_markup() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(
+		dir.path(),
+		"report.sqlite",
+		r#"{"cells":[],"nbformat":4,"nbformat_minor":5,"metadata":{}}"#,
+	);
+	let nb = open(&mut app, Open::new(file, Where::Tab)).expect("block");
+	until(&mut app, "renamed notebook", |app| app.stage.notebook(nb).is_some());
+
+	let database = dir.path().join("report.ipynb");
+	stencil_db::sqlite::conn::Conn::new()
+		.open(stencil_db::sqlite::conn::Target::Create(database.clone()), &Default::default())
+		.expect("create database");
+	let file = FileRef::local(database.canonicalize().expect("canonical"));
+	let db = open(&mut app, Open::new(file.clone(), Where::Tab)).expect("block");
+	until(&mut app, "renamed database", |app| {
+		app.stage.sqlite(db).is_some()
+			&& app
+				.session
+				.pane(db)
+				.and_then(Pane::sqlite)
+				.is_some_and(|b| b.target.path() == Some(&file.path))
+	});
+
+	for (name, text) in [
+		("plain.txt", "<html><title>not a page</title></html>"),
+		("vector.html", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+	] {
+		let file = file_in(dir.path(), name, text);
+		let id = open_from(&mut app, Open::new(file, Where::Tab), plugins::Origin::Files)
+			.block()
+			.expect("block");
+		until(&mut app, "markup stays in a file block", |app| app.files.doc_of_block(id).is_some());
+		assert!(app.session.pane(id).and_then(Pane::file).is_some());
+	}
 }
 
 /// A file dropped on a document links relative to the document's folder
@@ -463,6 +507,178 @@ fn a_block_opened_on_an_open_file_shows_its_settled_kind() {
 	assert_eq!(shown(&app, second), Some((Kind::Hex, Mode::Hex)));
 }
 
+#[test]
+fn a_text_named_mesh_uses_the_model_renderer_unless_source_was_chosen() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let ply = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float \
+	           y\nproperty float z\nend_header\n0 0 0\n";
+	for (name, source) in [("model.txt", false), ("source.txt", true)] {
+		let file = file_in(dir.path(), name, ply);
+		let req = Open::new(file, Where::Beside);
+		let id = if source {
+			open_source(&mut app, req)
+		} else {
+			open(&mut app, req)
+		}
+		.expect("block");
+		until(&mut app, "mesh detection", |app| {
+			app.session
+				.pane(id)
+				.and_then(Pane::file)
+				.is_some_and(|b| b.kind == Kind::Model)
+		});
+		let view = app.stage.file_mut(id).expect("file view");
+		assert_eq!(view.mode(), if source { Mode::Text } else { Mode::Model });
+	}
+}
+
+/// An image without any NUL is still bytes, not the Markdown buffer its
+/// name and a text decoder might suggest.
+#[test]
+fn a_text_named_image_reaches_the_file_blocks_image_renderer() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "notes.md", "P3\n2 1\n255\n255 0 0 0 0 255\n");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("image block");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		poll(&mut app);
+		app.render();
+		views::tick(&mut app, &[id], true);
+		if let Some(view) = app.stage.file_mut(id)
+			&& view.mode() == Mode::Image
+			&& view
+				.image_facts()
+				.is_some_and(|f| (f.width, f.height) == (2, 1))
+		{
+			break;
+		}
+		assert!(Instant::now() < deadline, "the image renderer did not receive the pixels");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+/// The mounted peek reads past the signature window only after inspecting
+/// it: even a local movie name or a remote text name can hold a picture.
+#[test]
+fn a_peek_renders_the_inspected_image_on_its_own_host() {
+	use stencil_ui::gfx::Rect;
+
+	use crate::view::quicklook;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	let remote = 7;
+	app.files.client.in_process(remote, &hub);
+	let row = Rect::new(20.0, 120.0, 200.0, 22.0);
+	let side = Rect::new(0.0, 0.0, 240.0, 800.0);
+	let mut pixels = b"P6\n128 64\n255\n".to_vec();
+	pixels.resize(pixels.len() + 128 * 64 * 3, 0x7f);
+	for (host, name) in [(LOCAL, "movie.mp4"), (remote, "report.md")] {
+		let path = dir.path().join(name);
+		std::fs::write(&path, &pixels).expect("picture");
+		let file = FileRef { host, path };
+		assert!(quicklook::open_row(&mut app, &file, row, side, false));
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			poll(&mut app);
+			quicklook::tick(&mut app, true);
+			if quicklook::editor(&mut app).is_some_and(|e| {
+				e.view.mode() == Mode::Image
+					&& e
+						.view
+						.image_facts()
+						.is_some_and(|f| (f.width, f.height, f.bytes) == (128, 64, pixels.len() as u64))
+			}) {
+				break;
+			}
+			assert!(Instant::now() < deadline, "{name} did not render as the complete image");
+			thread::sleep(Duration::from_millis(5));
+		}
+	}
+}
+
+#[test]
+fn a_utf16_peek_shows_decoded_text_instead_of_hex() {
+	use stencil_ui::gfx::Rect;
+
+	use crate::view::quicklook;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	let host = 7;
+	app.files.client.in_process(host, &hub);
+	let path = dir.path().join("notes.txt");
+	let text = "雪と𐐷\r\nété";
+	let mut bytes = vec![0xff, 0xfe];
+	bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+	std::fs::write(&path, bytes).expect("UTF-16LE fixture");
+	assert!(quicklook::open_row(
+		&mut app,
+		&FileRef { host, path },
+		Rect::new(20.0, 120.0, 200.0, 22.0),
+		Rect::new(0.0, 0.0, 240.0, 800.0),
+		false,
+	));
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		poll(&mut app);
+		quicklook::tick(&mut app, true);
+		if let Some(editor) = quicklook::editor(&mut app)
+			&& let Some(doc) = editor.doc
+		{
+			assert_eq!(editor.view.mode(), Mode::Text);
+			assert_eq!(doc.text.text(0..doc.text.len()).as_ref(), text);
+			break;
+		}
+		assert!(Instant::now() < deadline, "the preview never decoded UTF-16 text");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+#[test]
+fn the_explorer_inspector_reads_a_text_named_picture_beyond_the_text_limit() {
+	use crate::view::explorer;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let gallery = dir.path().join("gallery");
+	std::fs::create_dir(&gallery).expect("fixture directory");
+	let path = gallery.join("drawing.txt");
+	let mut bytes = b"P6\n640 600\n255\n".to_vec();
+	bytes.resize(bytes.len() + 640 * 600 * 3, 0x7f);
+	std::fs::write(&path, &bytes).expect("picture");
+
+	let id = app.session.open_explorer(Some(gallery), Where::Beside);
+	app.session
+		.update_explorer(id, |block| block.preview_open = true);
+	app.render();
+	app.stage
+		.explorer_mut(id)
+		.expect("Files pane")
+		.pending_select = Some(path);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		poll(&mut app);
+		explorer::poll(&mut app);
+		explorer::sync(&mut app, id);
+		if explorer::editor(&mut app, id).is_some_and(|e| {
+			e.view.mode() == Mode::Image
+				&& e
+					.view
+					.image_facts()
+					.is_some_and(|f| (f.width, f.height, f.bytes) == (640, 600, bytes.len() as u64))
+		}) {
+			break;
+		}
+		assert!(Instant::now() < deadline, "the inspector did not render the complete picture");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
 /// A file `name` holding `text` in `dir`, by its canonical path.
 fn file_in(dir: &Path, name: &str, text: &str) -> FileRef {
 	let path = dir.join(name);
@@ -483,7 +699,7 @@ fn window_on(hub: &Arc<crate::files::hub::Hub>, dir: &Path) -> (Tern, u64) {
 	app.render();
 	let file = file_in(dir, "block.md", "");
 	let block = open(&mut app, Open::new(file, Where::Default)).expect("a block");
-	app.render();
+	until(&mut app, "bound document", |app| app.files.doc_of_block(block).is_some());
 	(app, block)
 }
 

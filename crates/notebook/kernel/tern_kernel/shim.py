@@ -14,7 +14,6 @@ import importlib.machinery
 import importlib.util
 import io
 import json
-import mimetypes
 import os
 import struct
 import sys
@@ -23,6 +22,7 @@ import wave
 from copy import deepcopy
 
 from tern_kernel import display as _display
+from tern_kernel import media
 
 display = _display.display
 update_display = _display.update_display
@@ -275,7 +275,7 @@ class Javascript(TextDisplayObject):
     def _repr_javascript_(self):
         result = ""
         for css in self.css:
-            result += 'var link = document.createElement("link"); link.rel = "stylesheet"; link.type = "text/css"; link.href = "%s"; document.head.appendChild(link);\n' % css
+            result += 'var link = document.createElement("link"); link.rel = "stylesheet"; link.type = "%s"; link.href = "%s"; document.head.appendChild(link);\n' % (media.TEXT_CSS, css)
         if self.lib:
             loads = ""
             for lib in self.lib:
@@ -317,12 +317,6 @@ class Image(DisplayObject):
     """An image: PNG, JPEG, GIF or WebP, embedded or by URL."""
 
     _read_flags = "rb"
-    _FMT_JPEG = "jpeg"
-    _FMT_PNG = "png"
-    _FMT_GIF = "gif"
-    _FMT_WEBP = "webp"
-    _ACCEPTABLE_EMBEDDINGS = ("jpeg", "png", "gif", "webp")
-    _MIMETYPES = {"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 
     def __init__(self, data=None, url=None, filename=None, format=None, embed=None, width=None, height=None, retina=False, unconfined=False, metadata=None, alt=None):
         if isinstance(data, os.PathLike):
@@ -337,25 +331,12 @@ class Image(DisplayObject):
             ext = self._find_ext(data)
         else:
             ext = None
-        if format is None:
-            if ext in ("jpg", "jpeg"):
-                format = self._FMT_JPEG
-            elif ext in ("png", "gif", "webp"):
-                format = ext
-            elif isinstance(data, bytes):
-                format = self._sniff(data)
-            else:
-                format = self._FMT_PNG
-        elif isinstance(format, str):
-            format = format.lower()
-            if format == "jpg":
-                format = self._FMT_JPEG
-        self.format = format
+        self._format_hint = format
+        self._ext_hint = ext
+        self.format = media.image_format(None, ext, format)
         self.embed = embed if embed is not None else (url is None and not (isinstance(data, str) and data.startswith("http")))
-        if self.embed and self.format not in self._ACCEPTABLE_EMBEDDINGS:
+        if self.embed and self.format not in media.EMBEDDED_IMAGES:
             raise ValueError("Cannot embed the '%s' image format" % self.format)
-        if self.embed:
-            self._mimetype = self._MIMETYPES.get(self.format)
         self.width = width
         self.height = height
         self.retina = retina
@@ -376,18 +357,6 @@ class Image(DisplayObject):
         base, ext = os.path.splitext(path)
         return ext[1:].lower() if ext else base.lower()
 
-    @staticmethod
-    def _sniff(data):
-        if data[:8] == b"\x89PNG\r\n\x1a\n":
-            return "png"
-        if data[:2] == b"\xff\xd8":
-            return "jpeg"
-        if data[:6] in (b"GIF87a", b"GIF89a"):
-            return "gif"
-        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-            return "webp"
-        return "png"
-
     def _retina_shape(self):
         if not isinstance(self.data, bytes):
             return
@@ -399,6 +368,8 @@ class Image(DisplayObject):
     def reload(self):
         if self.embed:
             super().reload()
+            self.format = media.image_format(self.data, self._ext_hint, self._format_hint)
+            self._mimetype = media.EMBEDDED_IMAGES[self.format]
             if self.retina:
                 self._retina_shape()
 
@@ -413,7 +384,7 @@ class Image(DisplayObject):
 
     def _repr_mimebundle_(self, include=None, exclude=None):
         if not self.embed:
-            return {"text/html": self._repr_html_()}
+            return {media.TEXT_HTML: self._repr_html_()}
         data = self.data
         # Text data is taken to be base64 already.
         encoded = data if isinstance(data, str) else base64.b64encode(data).decode("ascii")
@@ -426,18 +397,18 @@ class Image(DisplayObject):
             metadata["unconfined"] = self.unconfined
         if self.alt:
             metadata["alt"] = self.alt
-        bundle = {self._mimetype: encoded, "text/plain": "<IPython.core.display.Image object>"}
+        bundle = {self._mimetype: encoded, media.TEXT_PLAIN: "<IPython.core.display.Image object>"}
         if metadata:
             return bundle, {self._mimetype: metadata}
         return bundle
 
     def _repr_png_(self):
-        if self.embed and self.format == self._FMT_PNG:
+        if self.embed and self.format == "png":
             return self.data
         return None
 
     def _repr_jpeg_(self):
-        if self.embed and self.format == self._FMT_JPEG:
+        if self.embed and self.format == "jpeg":
             return self.data
         return None
 
@@ -603,11 +574,7 @@ class Audio(DisplayObject):
             if rate is None:
                 raise ValueError("rate must be specified when data is a numpy array or list of audio samples.")
             self.data = _wav(data, rate, normalize)
-        self.mimetype = "audio/wav"
-        if self.filename is not None:
-            self.mimetype = mimetypes.guess_type(self.filename)[0] or "audio/wav"
-        elif self.url is not None and not self.embed:
-            self.mimetype = mimetypes.guess_type(self.url)[0] or "audio/wav"
+        self.mimetype = media.audio_type(self.filename or (self.url if not self.embed else None))
 
     def reload(self):
         if self.embed:
@@ -658,9 +625,8 @@ class Video(DisplayObject):
             return '<video src="%s" %s%s%s>\n      Your browser does not support the <code>video</code> element.\n    </video>' % (
                 html.escape(src or ""), self.html_attributes, width, height
             )
-        mimetype = self.mimetype
+        mimetype = media.video_type(self.mimetype, self.filename)
         if self.filename is not None:
-            mimetype = mimetype or mimetypes.guess_type(self.filename)[0]
             with open(self.filename, "rb") as f:
                 video = f.read()
         else:
@@ -670,7 +636,7 @@ class Video(DisplayObject):
         else:
             b64 = base64.b64encode(video).decode("ascii")
         return '<video %s%s%s>\n <source src="data:%s;base64,%s" type="%s">\n Your browser does not support the video tag.\n </video>' % (
-            self.html_attributes, width, height, mimetype or "video/mp4", b64, mimetype or "video/mp4"
+            self.html_attributes, width, height, mimetype, b64, mimetype
         )
 
 
@@ -704,52 +670,52 @@ def _display_mime(mime, objs, raw=False, metadata=None):
 
 def display_pretty(*objs, **kwargs):
     """Displays the ``text/plain`` representation."""
-    _display_mime("text/plain", objs, **kwargs)
+    _display_mime(media.TEXT_PLAIN, objs, **kwargs)
 
 
 def display_html(*objs, **kwargs):
     """Displays the HTML representation (``raw=True``: objs are HTML)."""
-    _display_mime("text/html", objs, **kwargs)
+    _display_mime(media.TEXT_HTML, objs, **kwargs)
 
 
 def display_markdown(*objs, **kwargs):
     """Displays the Markdown representation."""
-    _display_mime("text/markdown", objs, **kwargs)
+    _display_mime(media.TEXT_MARKDOWN, objs, **kwargs)
 
 
 def display_svg(*objs, **kwargs):
     """Displays the SVG representation."""
-    _display_mime("image/svg+xml", objs, **kwargs)
+    _display_mime(media.IMAGE_SVG_XML, objs, **kwargs)
 
 
 def display_png(*objs, **kwargs):
     """Displays the PNG representation."""
-    _display_mime("image/png", objs, **kwargs)
+    _display_mime(media.IMAGE_PNG, objs, **kwargs)
 
 
 def display_jpeg(*objs, **kwargs):
     """Displays the JPEG representation."""
-    _display_mime("image/jpeg", objs, **kwargs)
+    _display_mime(media.IMAGE_JPEG, objs, **kwargs)
 
 
 def display_latex(*objs, **kwargs):
     """Displays the LaTeX representation."""
-    _display_mime("text/latex", objs, **kwargs)
+    _display_mime(media.TEXT_LATEX, objs, **kwargs)
 
 
 def display_json(*objs, **kwargs):
     """Displays the JSON representation."""
-    _display_mime("application/json", objs, **kwargs)
+    _display_mime(media.APPLICATION_JSON, objs, **kwargs)
 
 
 def display_javascript(*objs, **kwargs):
     """Displays the JavaScript representation."""
-    _display_mime("application/javascript", objs, **kwargs)
+    _display_mime(media.APPLICATION_JAVASCRIPT, objs, **kwargs)
 
 
 def display_pdf(*objs, **kwargs):
     """Displays the PDF representation."""
-    _display_mime("application/pdf", objs, **kwargs)
+    _display_mime(media.APPLICATION_PDF, objs, **kwargs)
 
 
 def set_matplotlib_formats(*formats, **kwargs):

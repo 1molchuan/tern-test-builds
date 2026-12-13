@@ -28,6 +28,7 @@
 //! action). Inert surfaces draw but send nothing.
 
 use serde_json::Value;
+use stencil_filetype::{Class, FileType, mime};
 use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui};
@@ -212,25 +213,18 @@ impl Look {
 		};
 		let name = p.str("name").unwrap_or_default().to_owned();
 		let mime = p.str("mime").unwrap_or_default();
-		let ext = p
-			.str("ext")
-			.map(|e| e.trim_start_matches('.').to_owned())
+		let hint = p.str("ext").map(|e| e.trim_start_matches('.'));
+		let kind = file_kind(&name, hint, mime);
+		let ext = hint
 			.or_else(|| {
 				name
 					.rsplit_once('.')
 					.filter(|(stem, e)| !stem.is_empty() && !e.is_empty() && e.len() <= 5)
-					.map(|(_, e)| e.to_owned())
+					.map(|(_, e)| e)
 			})
-			.or_else(|| {
-				mime
-					.rsplit('/')
-					.next()
-					.filter(|e| e.len() <= 5)
-					.map(str::to_owned)
-			})
+			.or_else(|| mime::subtype(mime).filter(|e| e.len() <= 5))
 			.unwrap_or_default()
 			.to_ascii_lowercase();
-		let kind = file_kind(&ext, mime);
 		let meta = p.str("meta").map_or_else(
 			|| {
 				let mut parts = Vec::new();
@@ -311,30 +305,24 @@ fn label(act: &str) -> String {
 		.map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
-/// The file family of extension `ext` (or `mime`), which tints its tile.
-fn file_kind(ext: &str, mime: &str) -> &'static str {
-	if stencil_image::Format::from_extension(ext).is_some() {
-		return "image";
-	}
-	match ext {
-		"svg" | "svgz" | "heic" | "heif" | "hif" | "icns" => "image",
-		"pdf" => "pdf",
-		"csv" | "tsv" | "xls" | "xlsx" | "numbers" | "parquet" | "sqlite" | "db" => "sheet",
-		"rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "c" | "h" | "cpp" | "swift" | "rb"
-		| "java" | "kt" | "json" | "toml" | "yaml" | "yml" | "sh" | "html" | "css" | "lua"
-		| "sql" | "xml" => "code",
-		"zip" | "tar" | "gz" | "tgz" | "7z" | "rar" | "xz" | "zst" | "dmg" => "archive",
-		"mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => "audio",
-		"mp4" | "mov" | "webm" | "mkv" | "avi" => "video",
-		"txt" | "md" | "doc" | "docx" | "rtf" | "pages" | "odt" | "key" | "ppt" | "pptx" => "doc",
-		_ => match mime.split('/').next() {
-			Some("image") => "image",
-			Some("audio") => "audio",
-			Some("video") => "video",
-			Some("text") => "doc",
-			_ if mime == "application/pdf" => "pdf",
-			_ => "file",
-		},
+/// The attachment family which tints the tile, independent of its short
+/// extension badge.
+fn file_kind(name: &str, hint: Option<&str>, mime: &str) -> &'static str {
+	let kind = hint
+		.and_then(FileType::from_extension)
+		.or_else(|| FileType::from_name(name.as_bytes()))
+		.or_else(|| FileType::from_mime(mime));
+	match kind.map(FileType::class).or_else(|| mime::class(mime)) {
+		Some(Class::Image) => "image",
+		Some(Class::Audio) => "audio",
+		Some(Class::Video) => "video",
+		Some(Class::Table | Class::Database) => "sheet",
+		Some(Class::Code | Class::Script) => "code",
+		Some(Class::Data | Class::Config) if kind.is_some_and(FileType::is_text) => "code",
+		Some(Class::Archive) => "archive",
+		Some(Class::Document) if kind == Some(FileType::Pdf) => "pdf",
+		Some(Class::Document | Class::Text | Class::Presentation) => "doc",
+		_ => "file",
 	}
 }
 
@@ -574,6 +562,13 @@ fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn tile_family_is_independent_of_badge_length_and_covers_unknown_image_mimes() {
+		assert_eq!(file_kind("data.parquet", None, ""), "sheet");
+		assert_eq!(file_kind("source", None, "Image/x-private"), "image");
+		assert_eq!(file_kind("download", None, "application/pdf; name=a"), "pdf");
+	}
 
 	#[test]
 	fn sizes_read_as_people_say_them() {

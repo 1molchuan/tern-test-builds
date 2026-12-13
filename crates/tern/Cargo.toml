@@ -56,6 +56,7 @@ regex.workspace = true
 rqrr.workspace = true
 stencil-encoding.workspace = true
 stencil-files.workspace = true
+stencil-filetype.workspace = true
 # Git blocks: the repository model, views' state and AI help on every target;
 # the engine (it runs the `git` executable) on process targets.
 stencil-git.workspace = true

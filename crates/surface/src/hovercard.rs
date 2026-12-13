@@ -54,6 +54,7 @@
 
 use std::{borrow::Cow, rc::Rc};
 
+use stencil_filetype::FileType;
 use stencil_hash::HashMap;
 use stencil_highlight::Grammar;
 use stencil_markdown_view::{Hooks, Images, OnImage};
@@ -246,10 +247,8 @@ impl Hover {
 fn names_picture(href: &str) -> bool {
 	let path = href.split(['?', '#']).next().unwrap_or(href);
 	let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-	name.rsplit_once('.').is_some_and(|(stem, ext)| {
-		!stem.is_empty()
-			&& (ext.eq_ignore_ascii_case("svg")
-				|| stencil_image::Format::from_extension(ext).is_some())
+	FileType::from_name(name.as_bytes()).is_some_and(|kind| {
+		kind == FileType::Svg || stencil_image::Format::from_file_type(kind).is_some()
 	})
 }
 

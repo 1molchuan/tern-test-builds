@@ -427,13 +427,13 @@ fn parse_data_element(
 	let offset = offset.unwrap_or(0);
 	let size = size.unwrap_or(length);
 	let (encoding, method) = match encoding_style.as_deref() {
-		None | Some("" | "application/octet-stream" | "none") => {
+		None | Some("" | stencil_filetype::mime::APPLICATION_OCTET_STREAM | "none") => {
 			(XarEncoding::Stored, Method::Stored)
 		},
-		Some("application/x-gzip") => (XarEncoding::Gzip, Method::Gzip),
-		Some("application/x-bzip2") => (XarEncoding::Bzip2, Method::Bzip2),
-		Some("application/x-xz") => (XarEncoding::Xz, Method::Xz),
-		Some("application/x-lzma") => (XarEncoding::Lzma, Method::Lzma),
+		Some(stencil_filetype::mime::APPLICATION_X_GZIP) => (XarEncoding::Gzip, Method::Gzip),
+		Some(stencil_filetype::mime::APPLICATION_X_BZIP2) => (XarEncoding::Bzip2, Method::Bzip2),
+		Some(stencil_filetype::mime::APPLICATION_X_XZ) => (XarEncoding::Xz, Method::Xz),
+		Some(stencil_filetype::mime::APPLICATION_X_LZMA) => (XarEncoding::Lzma, Method::Lzma),
 		Some(other) => (XarEncoding::Unsupported(other.to_owned()), Method::Other(0)),
 	};
 	Ok((offset, length, size, encoding, method))

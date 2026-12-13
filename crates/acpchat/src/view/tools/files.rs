@@ -11,6 +11,7 @@ use std::{
 
 use serde_json::Value;
 use stencil_acp::acp;
+use stencil_filetype::FileType;
 use tern_sdk::ui::{self, Hunk, Node, Span};
 
 use super::{
@@ -219,11 +220,7 @@ impl ReadFile {
 
 	/// Whether omp shows the file as Markdown (`text/markdown`).
 	fn markdown(&self) -> bool {
-		let path = self.abs.as_deref().unwrap_or_else(|| Path::new(&self.path));
-		path
-			.extension()
-			.and_then(|e| e.to_str())
-			.is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
+		self.lang() == Some("markdown")
 	}
 }
 
@@ -1008,21 +1005,15 @@ fn write_source(tool: &Tool) -> (Option<PathBuf>, Option<String>) {
 
 /// The fence a written file draws as (omp's `FIGURE_FENCES`).
 fn figure_lang(path: &Path) -> Option<&'static str> {
-	let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-	Some(match ext.as_str() {
-		"svg" => "svg",
-		"mmd" | "mermaid" => "mermaid",
-		"obj" => "obj",
-		"ply" => "ply",
-		"wrl" => "wrl",
-		"vrml" => "vrml",
-		"x3dv" => "x3dv",
-		"stl" => "stl",
-		"gltf" => "gltf",
-		"usda" => "usda",
-		"usd" => "usd",
-		_ => return None,
-	})
+	use FileType as F;
+	let kind = F::from_path(path)?;
+	match kind {
+		F::Mermaid => Some("mermaid"),
+		F::Svg | F::Obj | F::Ply | F::Vrml | F::X3dv | F::Stl | F::Gltf | F::Usda | F::Usd => {
+			kind.extension()
+		},
+		_ => None,
+	}
 }
 
 /// omp's `fencedCode`: `source` in a fence longer than any backtick run in

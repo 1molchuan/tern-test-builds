@@ -46,8 +46,10 @@ EOF
 
 # Compile the unchanged production activity against the real SDK, with Java 8
 # language/API compatibility like the APK build; the host JDK supplies java.*.
+tools/android/file-media.sh "$work"
 "$javac" --release 8 -classpath "$android_jar" -d "$work" \
-	$(find crates/platform/src/android/java -name '*.java') \
+	$(find crates/platform/src/android/java crates/filetype/android -name '*.java') \
+	"$work/so/stencil/platform/FileMediaCatalog.java" \
 	"$work/so/stencil/platform/R.java" tools/android/tests/StencilActivityDispatchTest.java \
 	tools/android/tests/ReceivedShareTest.java
 "$java" -Xss512k -classpath "$work:$android_jar" \

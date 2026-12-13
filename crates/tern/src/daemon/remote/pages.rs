@@ -360,8 +360,9 @@ impl Refusal {
 /// The response saying the host could not connect, and `why`.
 pub(super) fn bad_gateway(why: &str) -> String {
 	format!(
-		"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \
-		 {}\r\nConnection: close\r\n\r\n{why}",
+		"HTTP/1.1 502 Bad Gateway\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: \
+		 close\r\n\r\n{why}",
+		stencil_filetype::mime::HTTP_TEXT_PLAIN,
 		why.len()
 	)
 }

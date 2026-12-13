@@ -216,7 +216,7 @@ fn encode(
 	let data = unsafe { rep.representationUsingType_properties(kind, &properties) }?;
 	Some(WebAnswer::Image {
 		data:   data.to_vec(),
-		mime:   format.mime(),
+		mime:   format.file_type().mime(),
 		width:  u32::try_from(width).ok()?,
 		height: u32::try_from(height).ok()?,
 	})

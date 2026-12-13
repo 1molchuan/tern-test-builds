@@ -634,41 +634,9 @@ fn byte_range(value: &str) -> Option<(u64, Option<u64>)> {
 	Some((first, last))
 }
 
-/// The media type of the file at `path`, by its extension.
+/// The HTTP type of a file requested from the remote origin.
 fn content_type(path: &str) -> &'static str {
-	let name = path.rsplit('/').next().unwrap_or(path);
-	let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
-	if let Some(format) = stencil_image::Format::from_extension(ext) {
-		return format.mime();
-	}
-	match ext.to_ascii_lowercase().as_str() {
-		"html" | "htm" | "xhtml" => "text/html; charset=utf-8",
-		"js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
-		"css" => "text/css; charset=utf-8",
-		"json" | "map" => "application/json",
-		"webmanifest" => "application/manifest+json",
-		"wasm" => "application/wasm",
-		"xml" => "application/xml",
-		"svg" | "svgz" => "image/svg+xml",
-		"heic" | "heif" | "hif" => "image/heif",
-		"woff" => "font/woff",
-		"woff2" => "font/woff2",
-		"ttf" => "font/ttf",
-		"otf" => "font/otf",
-		"txt" | "md" | "log" => "text/plain; charset=utf-8",
-		"csv" => "text/csv; charset=utf-8",
-		"pdf" => "application/pdf",
-		"mp4" | "m4v" => "video/mp4",
-		"webm" => "video/webm",
-		"mov" => "video/quicktime",
-		"mp3" => "audio/mpeg",
-		"m4a" => "audio/mp4",
-		"wav" => "audio/wav",
-		"ogg" | "oga" => "audio/ogg",
-		"glb" => "model/gltf-binary",
-		"gltf" => "model/gltf+json",
-		_ => "application/octet-stream",
-	}
+	stencil_filetype::http_content_type(path.as_ref())
 }
 
 /// What a forwarded port does with a connection, by its first request.

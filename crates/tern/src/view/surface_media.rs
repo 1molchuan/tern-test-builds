@@ -640,14 +640,12 @@ fn snap_stated(app: &mut Tern, id: u64, stat: &Result<wire::Stat, wire::Error>) 
 	let Some(snap) = app.surface_media.snaps.iter().find(|s| s.id == id) else {
 		return;
 	};
-	let whole = matches!(stat, Ok(s) if s.kind == wire::EntryKind::File && s.size <= FULL)
-		&& !from_disk(Kind::guess(&snap.file.path));
-	if !whole {
+	if !matches!(stat, Ok(s) if s.kind == wire::EntryKind::File && s.size <= FULL) {
 		drop_snaps(app, |s| s.id == id);
 		return;
 	}
 	let file = snap.file.clone();
-	file::fetch_media(app, id, &file);
+	inspect(app, id, &file);
 }
 
 /// Drops the snapshots `which` picks and their reads under way; whether
@@ -746,8 +744,8 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 	let Some(file) = h.file.clone() else {
 		return;
 	};
-	let stat = match stat {
-		Ok(stat) if stat.kind == wire::EntryKind::File => stat,
+	match stat {
+		Ok(stat) if stat.kind == wire::EntryKind::File => {},
 		Ok(stat) => {
 			let why = if stat.kind == wire::EntryKind::Dir {
 				wire::Error::Directory
@@ -762,26 +760,48 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 			return;
 		},
 	};
-	let kind = Kind::guess(&file.path);
-	if from_disk(kind) {
-		match ReadFrom::here(file.host, false) {
-			ReadFrom::Disk => show(app, id, Media::on_disk(kind, &file.path)),
-			ReadFrom::Nowhere => not_in_browser(app, id),
-			ReadFrom::Copy => {
-				h.load = Load::Read;
-				if let Err(error) = file::stream_copy(app, id, &file) {
-					unread(app, id, &wire::Error::Io(error.to_string()));
-				}
-			},
-		}
-		return;
-	}
-	if stat.size > FULL {
-		too_large(app, id, stat.size);
-		return;
-	}
 	h.load = Load::Read;
-	file::fetch_media(app, id, &file);
+	inspect(app, id, &file);
+}
+
+/// Both snapshots and mounted slots inspect the same bounded prefix before
+/// deciding whether the file belongs in memory or in a native player.
+fn inspect(app: &mut Tern, id: u64, file: &FileRef) {
+	let target = file.clone();
+	let owner = file::ReadOwner::Viewer(id);
+	file::inspect(app, owner, file, move |app, read| {
+		let (head, size) = match read {
+			Ok(read) => read,
+			Err(err) => return unread(app, id, &err),
+		};
+		let kind = stencil_editor::sniff(&target.path, &head);
+		if from_disk(kind) {
+			if drop_snaps(app, |s| s.id == id) {
+				return;
+			}
+			match ReadFrom::here(target.host, false) {
+				ReadFrom::Disk => show(app, id, Media::on_disk(kind, &target.path)),
+				ReadFrom::Nowhere => not_in_browser(app, id),
+				ReadFrom::Copy => {
+					file::stream_copy(app, owner, &target, head, size, move |app, copy| match copy {
+						Ok(copy) => copied(app, id, kind, copy),
+						Err(err) => unread(app, id, &err),
+					})
+				},
+			}
+		} else if size > FULL {
+			if !drop_snaps(app, |s| s.id == id) {
+				too_large(app, id, size);
+			}
+		} else if head.len() as u64 >= size {
+			fetched(app, id, Arc::from(head));
+		} else {
+			file::read_through(app, owner, &target, head, size, move |app, read| match read {
+				Ok((bytes, _)) => fetched(app, id, Arc::from(bytes)),
+				Err(err) => unread(app, id, &err),
+			});
+		}
+	});
 }
 
 /// Whether a file of `kind` shows from a path on this machine and is never
@@ -846,8 +866,8 @@ pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
 	}
 }
 
-/// Viewer or snapshot `id`'s file arrived whole ([`file::fetch_media`]).
-pub fn fetched(app: &mut Tern, id: u64, bytes: Arc<[u8]>) {
+/// Viewer or snapshot `id`'s file arrived whole.
+fn fetched(app: &mut Tern, id: u64, bytes: Arc<[u8]>) {
 	if let Some(at) = app.surface_media.snaps.iter().position(|s| s.id == id) {
 		let Snap { pane, key, node, asked, file, .. } = app.surface_media.snaps.swap_remove(at);
 		app.surface_media
@@ -860,13 +880,13 @@ pub fn fetched(app: &mut Tern, id: u64, bytes: Arc<[u8]>) {
 }
 
 /// Viewer `id`'s remote external file finished streaming to `copy`.
-pub(crate) fn copied(app: &mut Tern, id: u64, copy: LocalCopy) {
+fn copied(app: &mut Tern, id: u64, kind: Kind, copy: LocalCopy) {
 	let Some(at) = find(app, id) else {
 		return;
 	};
 	let path = copy.path().to_path_buf();
 	app.surface_media.hosted[at].copy = Some(copy);
-	show(app, id, Media::on_disk(Kind::guess(&path), &path));
+	show(app, id, Media::on_disk(kind, &path));
 }
 
 /// Shows `bytes`, viewer `id`'s file (or revision), as its content says: an
@@ -901,15 +921,18 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 		.file_name()
 		.map_or_else(|| std::ffi::OsString::from("file"), ToOwned::to_owned);
 	h.copy = None;
-	match LocalCopy::write(id, &name, bytes) {
-		Ok(copy) => {
-			let path = copy.path().to_path_buf();
-			h.copy = Some(copy);
-			h.shot = Some(Arc::clone(bytes));
-			show(app, id, Media::on_disk(kind, &path));
+	h.load = Load::Read;
+	h.shot = Some(Arc::clone(bytes));
+	let bytes = Arc::clone(bytes);
+	file::worker_io(
+		app,
+		file::ReadOwner::Viewer(id),
+		move || LocalCopy::write(id, &name, &bytes),
+		move |app, result| match result {
+			Ok(copy) => copied(app, id, kind, copy),
+			Err(error) => unread(app, id, &wire::Error::Io(error.to_string())),
 		},
-		Err(error) => unread(app, id, &wire::Error::Io(error.to_string())),
-	}
+	);
 }
 
 /// Opens the repository holding `dir` for viewer `id`'s `rev`: reads the

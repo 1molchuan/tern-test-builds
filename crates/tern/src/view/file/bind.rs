@@ -11,6 +11,7 @@ pub fn sync(app: &mut Tern) {
 	phone::sweep(app);
 	phone::follow_saving(app);
 	link_hosts(app);
+	opening::inspect_routes(app);
 	lsp::sync_config(app);
 	bind_blocks(app);
 	grammars::maybe_auto_download(app);
@@ -53,7 +54,7 @@ pub fn sync(app: &mut Tern) {
 		let table = if block.kind == Kind::Data {
 			stencil_db::format::JSONL.names(&block.file.path)
 		} else {
-			is_text_table(&block.file.path)
+			record::offers_table(doc)
 		};
 		view.set_table(ui, table);
 		let trail = if block.is_note() {
@@ -323,9 +324,16 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 	let blocks: Vec<(u64, u64, FileRef, Kind)> = session
 		.panes
 		.iter()
+		.filter(|p| !files.routes.contains_key(&p.id))
 		.filter_map(|p| p.file().map(|b| (p.id, b.epoch, b.file.clone(), b.kind)))
 		.collect();
 	files.retain_blocks(|s| blocks.iter().any(|(id, ..)| *id == s.id));
+	files.choices.retain(|id, (epoch, _)| {
+		session
+			.pane(*id)
+			.and_then(Pane::file)
+			.is_some_and(|b| b.epoch == *epoch)
+	});
 	files.retain_handles(|b| session.pane(b.block).is_some());
 	files.arrived.retain(|(b, ..)| session.pane(*b).is_some());
 	for (id, epoch, file, kind) in blocks {
@@ -386,18 +394,43 @@ pub const fn shown_kind(settings: &crate::settings::Settings, kind: Kind) -> Kin
 /// stands.
 pub(super) fn follow_kinds(app: &mut Tern) {
 	let Tern { session, files, .. } = app;
-	let Files { blocks, docs, doc_index, .. } = files;
+	let Files { blocks, docs, doc_index, choices, .. } = files;
 	for shown in blocks {
-		let Some(kind) = doc_index
-			.get(&shown.doc)
-			.and_then(|&i| docs.get(i))
-			.map(|d| shown_kind(&session.settings, d.kind))
-		else {
+		let Some(doc) = doc_index.get(&shown.doc).and_then(|&i| docs.get(i)) else {
 			continue;
+		};
+		let choice = choices
+			.get(&shown.id)
+			.filter(|(epoch, _)| *epoch == shown.epoch);
+		let kind = if doc.text.is_some() && choice.is_some_and(|(_, as_text)| *as_text) {
+			Kind::Code
+		} else {
+			shown_kind(&session.settings, doc.kind)
 		};
 		if shown.kind != Some(kind) {
 			shown.kind = Some(kind);
+			let rendered = session.settings.files.markdown_rendered;
+			let default = session.pane(shown.id).and_then(Pane::file).and_then(|b| {
+				let opening =
+					|k| crate::session::file::opening_mode(k, &b.file.path, rendered, b.goto.is_some());
+				(b.kind != kind
+					&& choice.is_none()
+					&& !b.saved_view
+					&& b.goto.is_none()
+					&& b.mode == opening(b.kind))
+				.then(|| opening(kind))
+			});
 			session.set_file_kind(shown.id, kind);
+			if let Some(mode) = default {
+				session.set_file_mode(shown.id, mode);
+			}
 		}
+	}
+}
+
+/// Mark a user selection (including Text Anyway) before content settlement.
+pub(super) fn choose_mode(app: &mut Tern, id: u64, as_text: bool) {
+	if let Some(b) = app.session.pane(id).and_then(Pane::file) {
+		app.files.choices.insert(id, (b.epoch, as_text));
 	}
 }

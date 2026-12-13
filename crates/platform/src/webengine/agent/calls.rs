@@ -59,7 +59,7 @@ pub fn op(call: WebCall) -> Result<Op, String> {
 			if let Some(rect) = rect {
 				fields["rect"] = json!({ "x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h });
 			}
-			Ok(("capture", fields, Answers::Image(format.mime())))
+			Ok(("capture", fields, Answers::Image(format.file_type().mime())))
 		},
 		WebCall::Pdf => done("pdf", json!({})),
 		WebCall::Input(steps) => {

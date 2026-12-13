@@ -24,6 +24,7 @@
 use std::{fmt::Write as _, path::Path};
 
 use stencil_code::Document;
+use stencil_filetype::FileType;
 use stencil_markdown::edit::{
 	Cx, Fragment, MarkSet, Node, NodeType, Slice,
 	commands::{
@@ -374,10 +375,9 @@ fn dropped<A: EditorHost>(app: &A, id: u64, data: &DragData) -> Option<Dropped> 
 
 /// Whether `path` names an image a drop shows as one.
 fn is_image(path: &Path) -> bool {
-	path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-		stencil_image::Format::from_extension(e).is_some()
-			|| e.eq_ignore_ascii_case("svg")
-			|| e.eq_ignore_ascii_case("svgz")
+	FileType::from_path(path).is_some_and(|kind| {
+		matches!(kind, FileType::Svg | FileType::Svgz)
+			|| stencil_image::Format::from_file_type(kind).is_some()
 	})
 }
 

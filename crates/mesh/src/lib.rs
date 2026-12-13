@@ -54,6 +54,7 @@ pub use mesh::{
 	Viewpoint, WorldInfo, Wrap, resolve,
 };
 pub use orbit::{Matrices, Orbit};
+use stencil_filetype::FileType;
 
 /// A 3D model file format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -104,36 +105,30 @@ impl Format {
 	/// "usdc", "usdz", "3ds"; ASCII case-insensitive); markdown fences and
 	/// the file viewer pick the parser with it.
 	pub fn from_name(name: &str) -> Option<Self> {
-		const NAMES: [(&str, Format); 24] = [
-			("obj", Format::Obj),
-			("ply", Format::Ply),
-			("wrl", Format::Vrml),
-			("vrml", Format::Vrml),
-			("x3dv", Format::Vrml),
-			("stl", Format::Stl),
-			("gltf", Format::Gltf),
-			("glb", Format::Gltf),
-			("fbx", Format::Fbx),
-			("usd", Format::Usd),
-			("usda", Format::Usd),
-			("usdc", Format::Usd),
-			("usdz", Format::Usdz),
-			("3ds", Format::ThreeDs),
-			("dae", Format::Collada),
-			("3mf", Format::ThreeMf),
-			("amf", Format::Amf),
-			("x3d", Format::X3dXml),
-			("x3dz", Format::X3dXml),
-			("off", Format::Off),
-			("xyz", Format::Xyz),
-			("pts", Format::Xyz),
-			("pcd", Format::Pcd),
-			("las", Format::Las),
-		];
-		NAMES
-			.iter()
-			.find(|(n, _)| n.eq_ignore_ascii_case(name))
-			.map(|&(_, format)| format)
+		// Fence languages are bare tokens, not dotted filename suffixes.
+		if name.contains('.') {
+			return None;
+		}
+		Some(match FileType::from_extension(name)? {
+			FileType::Obj => Self::Obj,
+			FileType::Ply => Self::Ply,
+			FileType::Vrml | FileType::X3dv => Self::Vrml,
+			FileType::Stl => Self::Stl,
+			FileType::Gltf | FileType::Glb => Self::Gltf,
+			FileType::Fbx => Self::Fbx,
+			FileType::Usd | FileType::Usda | FileType::Usdc => Self::Usd,
+			FileType::Usdz => Self::Usdz,
+			FileType::ThreeDs => Self::ThreeDs,
+			FileType::Collada => Self::Collada,
+			FileType::ThreeMf => Self::ThreeMf,
+			FileType::Amf => Self::Amf,
+			FileType::X3d | FileType::X3dGz => Self::X3dXml,
+			FileType::Off => Self::Off,
+			FileType::Xyz | FileType::Pts => Self::Xyz,
+			FileType::Pcd => Self::Pcd,
+			FileType::Las => Self::Las,
+			_ => return None,
+		})
 	}
 
 	/// The format first bytes prove: `ply` then `\n` or `\r\n` → Ply; a

@@ -18,10 +18,11 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_filetype::clipboard::{LINUX_TEXT, preferred};
 use stencil_thread::{Builder, Qos};
 use zbus::{Connection, OwnedObjectPath, Variant};
 
-use super::portal::{self, TEXT_TYPES};
+use super::portal;
 
 /// How long a clipboard transfer may take.
 const TRANSFER_DEADLINE: Duration = Duration::from_secs(2);
@@ -195,10 +196,7 @@ fn read_selection(
 	clipboard: &Clipboard,
 	types: &[String],
 ) {
-	let Some(mime) = TEXT_TYPES
-		.into_iter()
-		.find(|text| types.iter().any(|offered| offered == text))
-	else {
+	let Some(mime) = preferred(types.iter().map(String::as_str), &LINUX_TEXT) else {
 		return;
 	};
 	let _span = tracing::debug_span!("clipboard_read", mime).entered();

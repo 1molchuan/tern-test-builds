@@ -255,9 +255,9 @@ impl Picture {
 			_ => 1.0,
 		};
 		let size = DVec2::new(f64::from(info.width), f64::from(info.height)) / per_point;
-		let shown = matches!(format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp);
+		let shown = stencil_filetype::clipboard::supports_picture(format.file_type());
 		if shown && info.width.max(info.height) <= MAX_PICTURE_SIDE {
-			let mime = format.mime().to_owned();
+			let mime = format.file_type().mime().to_owned();
 			return Some(Self { bytes, mime, width: info.width, height: info.height, size });
 		}
 		let bitmap = stencil_image::decode(format, &bytes, DECODE_LIMITS)
@@ -296,7 +296,10 @@ fn encode(width: u32, height: u32, pixels: &[Rgba8], size: DVec2, jpeg: bool) ->
 	written
 		.inspect_err(|error| tracing::debug!(%error, "pasted image not encoded"))
 		.ok()?;
-	let mime = if jpeg { "image/jpeg" } else { "image/png" }.to_owned();
+	let mime = if jpeg { Format::Jpeg } else { Format::Png }
+		.file_type()
+		.mime()
+		.to_owned();
 	Some(Picture { bytes, mime, width, height, size })
 }
 

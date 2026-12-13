@@ -9,6 +9,8 @@ import os
 import tokenize
 import types
 
+from tern_kernel import media
+
 RED = "\x1b[31m"
 RESET = "\x1b[0m"
 
@@ -234,4 +236,4 @@ def inspect_code(code, cursor, namespace, detail):
         text = info(obj, name, detail)
     except Exception:
         return False, {}
-    return True, {"text/plain": text}
+    return True, {media.TEXT_PLAIN: text}

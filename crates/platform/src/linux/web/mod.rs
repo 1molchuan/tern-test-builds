@@ -53,11 +53,14 @@ use std::{
 use engine::{Buttons, Caps, Display, Engine, Input, Page, Sink, TouchPhase, WheelStep};
 use present::Presenter;
 pub use present::{BufferData, Slot, WebFrame, WebSurface};
+use stencil_filetype::{
+	clipboard::preferred,
+	mime::{IMAGE_PNG, TEXT_HTML},
+};
 use stencil_input::Held;
 use wayland_client::{Proxy, protocol::wl_buffer::WlBuffer};
 
 use super::{
-	payload::{HTML, PNG},
 	shared::{Shared, Touch},
 	window::Win,
 };
@@ -1051,19 +1054,27 @@ fn clipboard(win: &Win, web: &Web, command: EditCommand, plain: bool) -> bool {
 		EditCommand::Paste => {
 			let text = shared.server.clipboard_text(shared).unwrap_or_default();
 			// WPE WebKit's clipboard takes no image.
-			let kinds: &[&str] = match (plain, wpe) {
-				(true, _) => &[],
-				(false, true) => &[HTML],
-				(false, false) => &[HTML, PNG],
+			let offered = if plain {
+				Vec::new()
+			} else {
+				shared.server.clipboard_types()
 			};
-			let flavors = shared.server.clipboard_flavors(kinds);
-			let flavor = |kind: &str| {
+			let key = |kind| preferred(offered.iter().map(String::as_str), &[kind]);
+			let html_key = key(TEXT_HTML);
+			let png_key = (!wpe).then(|| key(IMAGE_PNG)).flatten();
+			let flavors = match (html_key, png_key) {
+				(Some(html), Some(png)) => shared.server.clipboard_flavors(&[html, png]),
+				(Some(key), None) | (None, Some(key)) => shared.server.clipboard_flavors(&[key]),
+				(None, None) => Vec::new(),
+			};
+			let flavor = |key: Option<&str>| {
+				let key = key?;
 				flavors
 					.iter()
-					.find(|(k, _)| k == kind)
+					.find(|(k, _)| k == key)
 					.map(|(_, bytes)| bytes.as_slice())
 			};
-			let html = flavor(HTML).and_then(|bytes| std::str::from_utf8(bytes).ok());
+			let html = flavor(html_key).and_then(|bytes| std::str::from_utf8(bytes).ok());
 			tracing::debug!(
 				bytes = text.len(),
 				html = html.is_some(),
@@ -1072,7 +1083,7 @@ fn clipboard(win: &Win, web: &Web, command: EditCommand, plain: bool) -> bool {
 				"system clipboard pasted into a page"
 			);
 			if !wpe {
-				view.paste(&text, html, flavor(PNG));
+				view.paste(&text, html, flavor(png_key));
 				return true;
 			}
 			if let Some(engine) = Engine::loaded() {

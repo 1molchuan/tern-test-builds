@@ -2234,6 +2234,19 @@ mod tests {
 	}
 
 	#[test]
+	fn workbook_signature_overrides_a_csv_filename_when_opening_tables() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("export.csv");
+		std::fs::write(&path, sample_multi_sheet_xlsx()).unwrap();
+
+		let mut conn = Conn::new();
+		conn
+			.open(Target::File { path, read_only: true }, &OpenOptions::default())
+			.unwrap();
+		assert_eq!(conn.query_value("SELECT COUNT(*) FROM People").unwrap(), DbValue::Integer(3));
+	}
+
+	#[test]
 	fn xlsx_opens_multi_sheet_workbook_into_one_table_per_sheet() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join("company.xlsx");

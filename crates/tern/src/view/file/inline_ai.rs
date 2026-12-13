@@ -551,13 +551,13 @@ mod native_stream {
 		let agent = http_agent(STREAM_TIMEOUT);
 		let mut builder = agent
 			.post(&target_url)
-			.header("Content-Type", "application/json")
+			.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON)
 			.header(
 				"Accept",
 				if is_ollama {
-					"application/x-ndjson"
+					stencil_filetype::mime::APPLICATION_X_NDJSON
 				} else {
-					"text/event-stream"
+					stencil_filetype::mime::TEXT_EVENT_STREAM
 				},
 			);
 		if let Some(key) = api_key {
@@ -607,8 +607,8 @@ mod native_stream {
 		let payload = body.to_string();
 		let mut response = agent
 			.post("https://api.anthropic.com/v1/messages")
-			.header("Content-Type", "application/json")
-			.header("Accept", "text/event-stream")
+			.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON)
+			.header("Accept", stencil_filetype::mime::TEXT_EVENT_STREAM)
 			.header("x-api-key", api_key)
 			.header("anthropic-version", "2023-06-01")
 			.send(payload)

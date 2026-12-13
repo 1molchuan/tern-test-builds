@@ -16,6 +16,7 @@
 use std::{borrow::Cow, fmt::Write as _, path::Path, sync::Arc};
 
 use stencil_encoding::base64;
+use stencil_filetype::FileType;
 use stencil_hash::{HashMap, HashSet};
 use stencil_markdown::anchor::{Slugger, headings, slug};
 use stencil_textbuf::encoding::{Encoding, WINDOWS_1252};
@@ -42,20 +43,12 @@ const MAX_HTML_DEPTH: usize = 128;
 const SNIFF_MAX_LINES: usize = 64;
 
 /// The single-message email (`.eml`) document importer.
-pub const EML_IMPORTER: DocImporter = DocImporter {
-	name:       "eml",
-	extensions: &["eml"],
-	matches:    matches_eml,
-	import:     parse_eml,
-};
+pub const EML_IMPORTER: DocImporter =
+	DocImporter { kind: FileType::Eml, matches: matches_eml, import: parse_eml };
 
 /// The Unix mailbox (`.mbox`) document importer.
-pub const MBOX_IMPORTER: DocImporter = DocImporter {
-	name:       "mbox",
-	extensions: &["mbox"],
-	matches:    matches_mbox,
-	import:     parse_mbox,
-};
+pub const MBOX_IMPORTER: DocImporter =
+	DocImporter { kind: FileType::Mbox, matches: matches_mbox, import: parse_mbox };
 
 /// Whether `head` looks like an RFC 5322 email message (`.eml`).
 fn matches_eml(_path: &Path, head: &[u8]) -> bool {
@@ -355,7 +348,8 @@ fn parse_message(bytes: &[u8], media_prefix: Option<&str>) -> Result<ParsedMessa
 	};
 
 	let body_bytes = &bytes[body_start..];
-	let collected = parse_entity(&headers, body_bytes, "text/plain", 0, &mut state);
+	let collected =
+		parse_entity(&headers, body_bytes, stencil_filetype::mime::TEXT_PLAIN, 0, &mut state);
 
 	// Resolve HTML vs plain text at the message root.
 	let mut body = finalize_body(collected, &mut state);
@@ -509,16 +503,16 @@ fn parse_entity(
 		ct.value.clone()
 	};
 
-	if mime.starts_with("multipart/")
+	if stencil_filetype::mime::is_family(&mime, "multipart")
 		&& let Some(boundary) = ct.params.get("boundary").filter(|b| !b.is_empty())
 	{
-		let child_default = if mime == "multipart/digest" {
-			"message/rfc822"
+		let child_default = if mime == stencil_filetype::mime::MULTIPART_DIGEST {
+			stencil_filetype::mime::MESSAGE_RFC822
 		} else {
-			"text/plain"
+			stencil_filetype::mime::TEXT_PLAIN
 		};
 		let parts = split_multipart(body, boundary.as_bytes());
-		if mime == "multipart/alternative" {
+		if mime == stencil_filetype::mime::MULTIPART_ALTERNATIVE {
 			return parse_alternative(&parts, child_default, depth + 1, state);
 		}
 		let mut out = PartContent::default();
@@ -550,7 +544,7 @@ fn parse_entity(
 	};
 
 	// Embedded forwarded RFC 822 message.
-	if mime == "message/rfc822"
+	if mime == stencil_filetype::mime::MESSAGE_RFC822
 		&& disp_type != "attachment"
 		&& let Ok(inner) = parse_message(&decoded, Some(state.media_prefix))
 	{
@@ -574,7 +568,7 @@ fn parse_entity(
 		return PartContent { embedded: vec![md], ..PartContent::default() };
 	}
 
-	let is_image = mime.starts_with("image/");
+	let is_image = stencil_filetype::mime::is_family(&mime, "image");
 	let is_explicit_attachment = disp_type == "attachment";
 
 	// Inline image with Content-ID (`cid:`).
@@ -607,10 +601,12 @@ fn parse_entity(
 	}
 
 	// Body text parts (when not explicitly marked as an attachment).
-	if !is_explicit_attachment && (mime == "text/plain" || mime == "text/html") {
+	if !is_explicit_attachment
+		&& (mime == stencil_filetype::mime::TEXT_PLAIN || mime == stencil_filetype::mime::TEXT_HTML)
+	{
 		let charset = ct.params.get("charset").map(String::as_str);
 		let text = decode_charset(&decoded, charset, true);
-		if mime == "text/html" {
+		if mime == stencil_filetype::mime::TEXT_HTML {
 			let has_cid = contains_ascii_case_insensitive(text.as_bytes(), b"cid:");
 			return PartContent { html: vec![text], html_has_cid: has_cid, ..PartContent::default() };
 		}
@@ -619,7 +615,10 @@ fn parse_entity(
 
 	// Any other part (explicit attachment, named file, non-text payload):
 	// collect as attachment.
-	if is_explicit_attachment || filename.is_some() || !mime.starts_with("text/") {
+	if is_explicit_attachment
+		|| filename.is_some()
+		|| !stencil_filetype::mime::is_family(&mime, "text")
+	{
 		if state.attachments.len() < MAX_ATTACHMENTS && !decoded.is_empty() {
 			state.att_seq += 1;
 			let name = filename
@@ -1911,24 +1910,10 @@ fn sanitize_filename(name: &str) -> String {
 /// Generates a fallback attachment filename with an extension guessed from
 /// MIME.
 fn default_attachment_name(seq: usize, mime: &str) -> String {
-	let ext = match mime {
-		"application/pdf" => ".pdf",
-		"image/png" => ".png",
-		"image/jpeg" => ".jpg",
-		"image/gif" => ".gif",
-		"image/webp" => ".webp",
-		"image/svg+xml" => ".svg",
-		"text/plain" => ".txt",
-		"text/html" => ".html",
-		"text/csv" => ".csv",
-		"text/calendar" => ".ics",
-		"text/vcard" | "text/x-vcard" => ".vcf",
-		"application/zip" => ".zip",
-		"application/json" => ".json",
-		"message/rfc822" => ".eml",
-		_ => ".bin",
-	};
-	format!("attachment-{seq}{ext}")
+	let ext = FileType::from_mime(mime)
+		.and_then(FileType::extension)
+		.unwrap_or("bin");
+	format!("attachment-{seq}.{ext}")
 }
 
 // --------------------------------------------------------------- byte helpers

@@ -42,7 +42,7 @@ use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG}
 
 /// The media type of folders.
 #[cfg(feature = "associations")]
-const FOLDER_MIME: &str = "inode/directory";
+const FOLDER_MIME: &str = stencil_filetype::mime::INODE_DIRECTORY;
 
 /// Sizes of the `hicolor` theme's fixed-size app icon directories the
 /// app's PNGs fill.

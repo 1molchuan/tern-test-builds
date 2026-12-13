@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - Phone sheets turn from glass to solid as you pull them to full height, and the knob of a switch, slider or segmented control turns to glass while you hold it
 - While Tern's window isn't focused, floating glass frosts over and working panes' glows pause
 - The palette's tabs fit on one row: Branches and Commits are one Git tab, and the Sessions tab lists your hosts too
+- File listings, editors and chat attachments recognize the same filename extensions, including aliases like `.jpe` for JPEG
 - Closing the open tab passes its highlight on to the tab you land on: its title fades toward that tab and + slides in behind, instead of the tab being cut off at once
 
 #### omp & agent chats

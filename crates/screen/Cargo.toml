@@ -53,6 +53,7 @@ windows.workspace = true
 
 # Linux hosts: X11, and Wayland through the desktop portal over PipeWire.
 [target.'cfg(target_os = "linux")'.dependencies]
+stencil-filetype.workspace = true
 futures-core.workspace = true
 # The Wayland portal's D-Bus calls run on the async I/O runtime.
 stencil-io.workspace = true

@@ -35,6 +35,7 @@ stencil-data.workspace = true
 stencil-deps.workspace = true
 stencil-diff.workspace = true
 stencil-encoding.workspace = true
+stencil-filetype.workspace = true
 stencil-gfx.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true

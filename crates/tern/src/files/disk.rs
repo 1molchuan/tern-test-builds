@@ -194,10 +194,20 @@ pub struct Blocks {
 	done: bool,
 }
 
+/// Opening a FIFO for inspection must never wait for a writer. Check the open
+/// descriptor (not a preceding path stat, which races a rename).
+pub(crate) fn open_read(path: &Path) -> io::Result<File> {
+	let mut options = OpenOptions::new();
+	options.read(true);
+	#[cfg(unix)]
+	options.custom_flags(libc::O_NONBLOCK);
+	options.open(path)
+}
+
 impl Blocks {
 	/// Opens `path` for reading; its stat is the open file's.
 	pub fn open(path: &Path) -> io::Result<(Self, Stat)> {
-		let file = File::open(path)?;
+		let file = open_read(path)?;
 		let stat = Stat::of(path, &file.metadata()?);
 		let blocks = Self { file, buf: Vec::new(), hash: ContentHash::new(), done: false };
 		Ok((blocks, stat))
@@ -259,8 +269,16 @@ pub fn read_range(
 ) -> io::Result<()> {
 	let _span =
 		tracing::debug_span!("file_read_range", path = %path.display(), bytes = len).entered();
-	let mut file = File::open(path)?;
-	let size = file.metadata()?.len();
+	let mut file = open_read(path)?;
+	let meta = file.metadata()?;
+	if !meta.is_file() {
+		return Err(io::Error::from(if meta.is_dir() {
+			io::ErrorKind::IsADirectory
+		} else {
+			io::ErrorKind::InvalidInput
+		}));
+	}
+	let size = meta.len();
 	let start = offset.min(size);
 	let end = start.saturating_add(len).min(size);
 	file.seek(SeekFrom::Start(start))?;

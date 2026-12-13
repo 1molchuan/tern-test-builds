@@ -6,6 +6,7 @@
 
 use std::{borrow::Cow, fmt::Write, path::Path};
 
+use stencil_filetype::{Class, FileType};
 use stencil_hash::HashMap;
 
 use crate::markup::MarkupConverter;
@@ -28,15 +29,6 @@ pub const RST_CONVERTER: MarkupConverter = MarkupConverter {
 	to_markdown: rst_to_markdown_bytes,
 };
 
-/// Returns whether `path`'s extension matches any entry in `exts`
-/// (ASCII case-insensitive).
-fn has_ext(path: &Path, exts: &[&str]) -> bool {
-	path
-		.extension()
-		.and_then(|e| e.to_str())
-		.is_some_and(|e| exts.iter().any(|want| e.eq_ignore_ascii_case(want)))
-}
-
 /// Returns whether `head` is non-binary valid UTF-8 (allowing a multibyte
 /// character to be cut at [`crate::SNIFF_LEN`] when `head` is a truncated
 /// prefix).
@@ -53,12 +45,12 @@ fn is_non_binary_utf8(head: &[u8]) -> bool {
 
 /// Matches `.org` files containing non-binary UTF-8.
 fn matches_org(path: &Path, head: &[u8]) -> bool {
-	has_ext(path, &["org"]) && is_non_binary_utf8(head)
+	FileType::from_path(path) == Some(FileType::Org) && is_non_binary_utf8(head)
 }
 
 /// Matches `.rst` and `.rest` files containing non-binary UTF-8.
 fn matches_rst(path: &Path, head: &[u8]) -> bool {
-	has_ext(path, &["rst", "rest"]) && is_non_binary_utf8(head)
+	FileType::from_path(path) == Some(FileType::Rst) && is_non_binary_utf8(head)
 }
 
 /// Rejects binary NUL bytes and decodes `bytes` as UTF-8 (lossily replacing any
@@ -320,13 +312,7 @@ fn sanitize_link_dest(url: &str) -> Cow<'_, str> {
 /// Returns whether `path` ends with a common raster/vector image extension.
 fn looks_like_image(path: &str) -> bool {
 	let without_query = path.split(['?', '#']).next().unwrap_or(path);
-	let Some((_, ext)) = without_query.rsplit_once('.') else {
-		return false;
-	};
-	matches!(
-		ext.to_ascii_lowercase().as_str(),
-		"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "avif"
-	)
+	FileType::from_path(Path::new(without_query)).is_some_and(|kind| kind.class() == Class::Image)
 }
 
 /// Returns the byte length of a `http://`, `https://`, or `mailto:` URL

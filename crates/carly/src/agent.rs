@@ -1771,7 +1771,10 @@ done
 	#[test]
 	fn attachments_ride_the_prompt_with_images_in_omps_images() {
 		let mut fake = Fake::new();
-		let image = Image { mime: String::from("image/png"), data: String::from("iVBO") };
+		let image = Image {
+			mime: String::from(stencil_filetype::mime::IMAGE_PNG),
+			data: String::from("iVBO"),
+		};
 		fake.carly.ask(
 			"what is #2?",
 			vec![(1, Attachment::Text(String::from("pasted"))), (2, Attachment::Image(image))],
@@ -1803,7 +1806,10 @@ done
 				origin: Origin::User,
 			})
 		);
-		let shot = Image { mime: String::from("image/png"), data: String::from("iVBO") };
+		let shot = Image {
+			mime: String::from(stencil_filetype::mime::IMAGE_PNG),
+			data: String::from("iVBO"),
+		};
 		fake
 			.carly
 			.answer("h-read_block", Answer::ok("Read block 3").with_image(shot));

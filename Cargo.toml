@@ -58,6 +58,7 @@ stencil-editor = { path = "crates/editor" }
 stencil-effects = { path = "crates/effects" }
 stencil-encoding = { path = "crates/encoding" }
 stencil-files = { path = "crates/files" }
+stencil-filetype = { path = "crates/filetype" }
 stencil-fonts-symbols = { path = "crates/fonts-symbols" }
 stencil-gfx = { path = "crates/gfx" }
 stencil-git = { path = "crates/git" }

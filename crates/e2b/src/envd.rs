@@ -36,7 +36,7 @@ impl Client {
 		let _span = tracing::debug_span!("e2b_write_file", path).entered();
 		let request = self
 			.file_request("POST", sandbox, path)
-			.header("Content-Type", "application/octet-stream")
+			.header("Content-Type", stencil_filetype::mime::APPLICATION_OCTET_STREAM)
 			.body(ureq::SendBody::from_reader(&mut body))
 			.map_err(|error| Error::Malformed(error.to_string()))?;
 		let response = self

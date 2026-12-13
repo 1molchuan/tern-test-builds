@@ -325,7 +325,9 @@ pub fn answer(app: &mut Tern, id: u64, request: RequestId, found: bool, data: Mi
 		return false;
 	}
 	view.help.asked = None;
-	let text = data.text("text/plain").unwrap_or_default();
+	let text = data
+		.text(stencil_filetype::mime::TEXT_PLAIN)
+		.unwrap_or_default();
 	let named = view.help.name.take();
 	let serial = view.help.found.as_ref().map_or_default(|f| f.serial) + 1;
 	if found && !text.trim().is_empty() {

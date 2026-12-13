@@ -6,20 +6,15 @@
 
 use std::{borrow::Cow, fmt::Write as _, path::PathBuf, sync::Arc};
 
-use crate::{ClipboardData, DragData, Image};
+use stencil_filetype::{
+	clipboard::{LINUX_TEXT as TEXT, preferred},
+	mime::{
+		IMAGE_PNG as PNG, TEXT_HTML as HTML, TEXT_URI_LIST as URI_LIST,
+		X_SPECIAL_GNOME_COPIED_FILES as GNOME_FILES,
+	},
+};
 
-/// Media types of plain text, preferred first (X11's `UTF8_STRING`,
-/// `STRING` and `TEXT` targets among them).
-pub const TEXT: [&str; 5] =
-	["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
-/// HTML.
-pub const HTML: &str = "text/html";
-/// Bitmaps.
-pub const PNG: &str = "image/png";
-/// Files and links.
-pub const URI_LIST: &str = "text/uri-list";
-/// Copied files for GNOME's and KDE's file managers.
-pub const GNOME_FILES: &str = "x-special/gnome-copied-files";
+use crate::{ClipboardData, DragData, Image};
 
 /// Data this process offers, by media type.
 #[derive(Debug, Default)]
@@ -172,24 +167,13 @@ pub fn flavors_of<'a>(
 	found
 }
 
-/// The first of `wanted` among the media types `offered`.
-pub fn first<'a>(
-	offered: impl IntoIterator<Item = &'a str> + Clone,
-	wanted: &[&'static str],
-) -> Option<&'static str> {
-	wanted
-		.iter()
-		.copied()
-		.find(|want| offered.clone().into_iter().any(|m| m == *want))
-}
-
 /// Clipboard contents from its flavors: `fetch` reads the bytes of a media
 /// type the owner offers, `offered` lists them.
 pub fn clipboard_of<'a>(
 	offered: impl IntoIterator<Item = &'a str> + Clone,
-	mut fetch: impl FnMut(&'static str) -> Option<Vec<u8>>,
+	mut fetch: impl FnMut(&'a str) -> Option<Vec<u8>>,
 ) -> ClipboardData {
-	let mut read = |wanted: &[&'static str]| first(offered.clone(), wanted).and_then(&mut fetch);
+	let mut read = |wanted: &[&str]| preferred(offered.clone(), wanted).and_then(&mut fetch);
 	let text = read(&TEXT).map(|b| text_of(&b));
 	let html = read(&[HTML]).map(|b| text_of(&b));
 	let files = read(&[URI_LIST]).map_or_default(|list| parse_uris(&text_of(&list)).0);
@@ -206,9 +190,9 @@ pub fn clipboard_of<'a>(
 /// text from its text (see [`clipboard_of`] for `offered` and `fetch`).
 pub fn drag_of<'a>(
 	offered: impl IntoIterator<Item = &'a str> + Clone,
-	mut fetch: impl FnMut(&'static str) -> Option<Vec<u8>>,
+	mut fetch: impl FnMut(&'a str) -> Option<Vec<u8>>,
 ) -> DragData {
-	let mut read = |wanted: &[&'static str]| first(offered.clone(), wanted).and_then(&mut fetch);
+	let mut read = |wanted: &[&str]| preferred(offered.clone(), wanted).and_then(&mut fetch);
 	let (files, urls) = read(&[URI_LIST]).map_or_default(|list| parse_uris(&text_of(&list)));
 	let text = read(&TEXT).map(|bytes| text_of(&bytes));
 	DragData { files, blobs: Vec::new(), text, urls }

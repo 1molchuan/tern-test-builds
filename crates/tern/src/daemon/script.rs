@@ -63,7 +63,7 @@ use crate::{
 			PROFILE_SIZE, SCREEN_SIZE, SQLITE_SIZE, TERMINAL_SIZE,
 		},
 		place::{TargetKind, classify_target},
-		profiler::{ProfileBlock, Take as ProfileTake},
+		profiler::ProfileBlock,
 		sqlite::{SqliteBlock, Start, Startup, Target as SqliteTarget},
 	},
 };
@@ -1573,20 +1573,7 @@ impl Script {
 			let path = Path::new(&target.path);
 			match classify_target(path, target.goto().is_some(), &settings.sqlite) {
 				TargetKind::Profile => {
-					let process = path
-						.file_name()
-						.and_then(|n| n.to_str())
-						.and_then(|n| n.split(['.', '-']).next())
-						.unwrap_or(crate::session::profiler::TITLE)
-						.to_owned();
-					let block = ProfileBlock {
-						path: PathBuf::from(&target.path),
-						process,
-						pid: 0,
-						take: ProfileTake::Recorded { ms: 0 },
-						inverted: false,
-						show_idle: false,
-					};
+					let block = ProfileBlock::recorded(path.to_path_buf());
 					let (id, reused) = self.place_profile(block, place, anchor, last);
 					if !reused {
 						last = Some(id);
@@ -1594,8 +1581,9 @@ impl Script {
 					blocks.push(id);
 					continue;
 				},
-				TargetKind::Sqlite => {
-					let block = database_block(path, false, Startup::default())?;
+				kind @ (TargetKind::Sqlite | TargetKind::TextTable | TargetKind::Project) => {
+					let block =
+						database_block(path, kind == TargetKind::Project, false, Startup::default())?;
 					let (id, reused) = self.place_database(block, place, anchor, last);
 					if !reused {
 						last = Some(id);
@@ -1715,7 +1703,13 @@ impl Script {
 		place: open::Place,
 		near: Option<u64>,
 	) -> io::Result<u64> {
-		let block = database_block(Path::new(&db.path), db.read_only, db.startup.clone())?;
+		let path = Path::new(&db.path);
+		let block = database_block(
+			path,
+			crate::settings::sqlite::is_project(path),
+			db.read_only,
+			db.startup.clone(),
+		)?;
 		self.commit(&[], |script| {
 			let s = &script.structure;
 			let anchor = near
@@ -2172,8 +2166,13 @@ fn basename(path: &str) -> String {
 ///
 /// # Errors
 /// When a project doesn't read.
-fn database_block(path: &Path, read_only: bool, mut startup: Startup) -> io::Result<SqliteBlock> {
-	if crate::settings::sqlite::is_project(path) {
+fn database_block(
+	path: &Path,
+	project: bool,
+	read_only: bool,
+	mut startup: Startup,
+) -> io::Result<SqliteBlock> {
+	if project {
 		let xml = std::fs::read_to_string(path)?;
 		let head = stencil_db::sqlite::project::head(&xml, path)
 			.map_err(|e| invalid(format!("{}: {e}", path.display())))?;

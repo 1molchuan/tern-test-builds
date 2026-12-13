@@ -2600,7 +2600,19 @@ pub fn sync(app: &mut Tern) {
 			app.stage.motion = Some(motion);
 		}
 	}
-	let alive_set: HashSet<u64> = alive.iter().copied().collect();
+	let mut alive_set: HashSet<u64> = alive.iter().copied().collect();
+	// Retire a provisional file view once its host binds a more specific block.
+	// Its id stays in `alive` so the new body mounts in the same pane below.
+	for view in &app.stage.panes {
+		if view.body.file().is_some()
+			&& app
+				.session
+				.pane(view.id)
+				.is_some_and(|p| p.file().is_none())
+		{
+			alive_set.remove(&view.id);
+		}
+	}
 	// Reviews that end put back their repository's open file.
 	let ended: Vec<super::git::review::Ending> = app
 		.stage

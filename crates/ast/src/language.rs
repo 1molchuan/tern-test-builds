@@ -221,7 +221,77 @@ impl Lang {
 
 	/// Infers the language from a file path (filename or extension).
 	pub fn from_path(path: &Path) -> Option<Self> {
-		from_extension(path)
+		use stencil_filetype::FileType as F;
+
+		// In Unix source trees uppercase .C and .H specifically select the C++
+		// grammar.
+		if path.extension().is_some_and(|ext| ext == "C" || ext == "H") {
+			return Some(Self::Cpp);
+		}
+		Some(match F::from_path(path)? {
+			F::Astro => Self::Astro,
+			F::Bash | F::Zsh | F::Shell | F::Dotenv | F::Cgi | F::Tmux => Self::Bash,
+			F::C => Self::C,
+			F::CMakeLists => Self::Cmake,
+			F::Cpp | F::Cuda => Self::Cpp,
+			F::CSharp => Self::CSharp,
+			F::Dart => Self::Dart,
+			F::Clojure => Self::Clojure,
+			F::Css | F::Scss => Self::Css,
+			F::Patch => Self::Diff,
+			F::Dockerfile => Self::Dockerfile,
+			F::EmacsLisp => Self::EmacsLisp,
+			F::Elixir => Self::Elixir,
+			F::Erlang => Self::Erlang,
+			F::Fortran => Self::Fortran,
+			F::Go => Self::Go,
+			F::Graphql => Self::Graphql,
+			F::Haskell => Self::Haskell,
+			F::Hcl | F::Terraform => Self::Hcl,
+			F::Html | F::Xhtml => Self::Html,
+			F::Ini | F::Conf | F::Properties => Self::Ini,
+			F::Java => Self::Java,
+			F::JavaScript | F::Jsx => Self::JavaScript,
+			F::Json
+			| F::Jsonc
+			| F::PackageJson
+			| F::NpmLock
+			| F::TraceProfile
+			| F::SpeedscopeProfile => Self::Json,
+			F::Justfile => Self::Just,
+			F::Julia => Self::Julia,
+			F::Kotlin => Self::Kotlin,
+			F::Lua => Self::Lua,
+			F::Makefile => Self::Make,
+			F::Markdown | F::Mdx => Self::Markdown,
+			F::Nix => Self::Nix,
+			F::ObjectiveC => Self::ObjC,
+			F::OCaml => Self::Ocaml,
+			F::Odin => Self::Odin,
+			F::Php => Self::Php,
+			F::PowerShell => Self::Powershell,
+			F::Proto => Self::Proto,
+			F::Python => Self::Python,
+			F::R => Self::R,
+			F::Ruby => Self::Ruby,
+			F::Rust => Self::Rust,
+			F::Scala => Self::Scala,
+			F::Solidity => Self::Solidity,
+			F::Sql => Self::Sql,
+			F::Starlark => Self::Starlark,
+			F::Svelte => Self::Svelte,
+			F::Swift => Self::Swift,
+			F::Toml | F::CargoToml => Self::Toml,
+			F::Tla => Self::Tlaplus,
+			F::Tsx => Self::Tsx,
+			F::TypeScript => Self::TypeScript,
+			F::Verilog | F::SystemVerilog => Self::Verilog,
+			F::Vue => Self::Vue,
+			F::Xml | F::Xslt | F::Svg | F::Plist => Self::Xml,
+			F::Yaml | F::Compose | F::GitHubWorkflow | F::PnpmLock => Self::Yaml,
+			F::Zig => Self::Zig,
+			_ => return None,
+		})
 	}
 
 	/// All accepted aliases, sorted alphabetically.
@@ -348,128 +418,6 @@ impl<'de> Deserialize<'de> for Lang {
 		Self::from_alias(&alias)
 			.ok_or_else(|| serde::de::Error::custom(format!("unsupported language `{alias}`")))
 	}
-}
-
-const fn extensions(lang: Lang) -> &'static [&'static str] {
-	use Lang::*;
-	match lang {
-		Astro => &["astro"],
-		Bash => {
-			&["bash", "bats", "cgi", "command", "env", "fcgi", "ksh", "sh", "tmux", "tool", "zsh"]
-		},
-		C => &["c", "h"],
-		Cmake => &["cmake"],
-		Cpp => &["cc", "hpp", "cpp", "c++", "hh", "cxx", "cu", "cuh", "ino"],
-		CSharp => &["cs"],
-		Dart => &["dart"],
-		Clojure => &["clj", "cljs", "cljc", "edn"],
-		Css => &["css", "scss"],
-		Diff => &["diff", "patch"],
-		Dockerfile => &["dockerfile"],
-		EmacsLisp => &["el"],
-		Elixir => &["ex", "exs"],
-		Erlang => &["erl", "hrl"],
-		Fortran => &["f90", "f95", "f03", "f08"],
-		Go => &["go"],
-		Graphql => &["graphql", "gql"],
-		Haskell => &["hs"],
-		Hcl => &["hcl", "tf", "tfvars"],
-		Html => &["html", "htm", "xhtml"],
-		Ini => &["ini", "cfg", "conf", "properties"],
-		Java => &["java"],
-		JavaScript => &["cjs", "js", "mjs", "jsx"],
-		Json => &["json", "jsonc"],
-		Just => &[],
-		Julia => &["jl"],
-		Kotlin => &["kt", "ktm", "kts"],
-		Lua => &["lua"],
-		Make => &["mk", "mak"],
-		Markdown => &["md", "markdown", "mdx"],
-		Nix => &["nix"],
-		ObjC => &["m"],
-		Ocaml => &["ml"],
-		Odin => &["odin"],
-		Php => &["php"],
-		Powershell => &["ps1", "psm1"],
-		Proto => &["proto"],
-		Python => &["py", "py3", "pyi"],
-		R => &["r"],
-		Regex => &[],
-		Ruby => &["rb", "rbw", "gemspec"],
-		Rust => &["rs"],
-		Scala => &["scala", "sc", "sbt"],
-		Solidity => &["sol"],
-		Sql => &["sql"],
-		Starlark => &["star", "bzl"],
-		Svelte => &["svelte"],
-		Swift => &["swift"],
-		Toml => &["toml"],
-		Tlaplus => &["tla"],
-		Tsx => &["tsx"],
-		TypeScript => &["ts", "cts", "mts"],
-		Verilog => &["v", "sv", "svh", "vh"],
-		Vue => &["vue"],
-		Xml => &["xml", "xsl", "xslt", "svg", "plist"],
-		Yaml => &["yaml", "yml"],
-		Zig => &["zig"],
-	}
-}
-
-fn from_extension(path: &Path) -> Option<Lang> {
-	let name = path.file_name()?.to_str()?;
-	if name == "Makefile" || name == "makefile" || name == "GNUmakefile" {
-		return Some(Lang::Make);
-	}
-	if name == "Justfile" || name == "justfile" {
-		return Some(Lang::Just);
-	}
-	if name == "CMakeLists.txt" {
-		return Some(Lang::Cmake);
-	}
-	if name == "Dockerfile"
-		|| name == "dockerfile"
-		|| name.starts_with("Dockerfile.")
-		|| name.starts_with("dockerfile.")
-		|| name == "Containerfile"
-		|| name == "containerfile"
-	{
-		return Some(Lang::Dockerfile);
-	}
-	if name == ".emacs" {
-		return Some(Lang::EmacsLisp);
-	}
-
-	let stem = name.strip_prefix('.').unwrap_or(name);
-	if matches!(
-		stem,
-		"zshrc"
-			| "zshenv"
-			| "zprofile"
-			| "zlogin"
-			| "zlogout"
-			| "zsh_aliases"
-			| "bashrc"
-			| "bash_profile"
-			| "bash_login"
-			| "bash_logout"
-			| "bash_aliases"
-			| "profile"
-			| "kshrc"
-			| "mkshrc"
-			| "shrc"
-	) {
-		return Some(Lang::Bash);
-	}
-
-	let ext = path.extension()?.to_str()?;
-	if ext == "C" || ext == "H" {
-		return Some(Lang::Cpp);
-	}
-	Lang::all().iter().copied().find(|&l| {
-		extensions(l)
-			.iter()
-			.any(|known| known.eq_ignore_ascii_case(ext))
-	})
 }
 
 static LANG_ALIASES: phf::Map<&'static str, Lang> = phf_map! {

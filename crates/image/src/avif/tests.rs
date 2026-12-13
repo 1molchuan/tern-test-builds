@@ -3,10 +3,7 @@
 //! expected pixels) decoded end to end.
 #![expect(clippy::trivially_copy_pass_by_ref, reason = "box kinds are byte-string literals")]
 
-use super::{
-	container::{self, Clap, Coded, Image},
-	sniff,
-};
+use super::container::{self, Clap, Coded, Image};
 use crate::{ColorType, Error, Format, Limits, Orientation, PixelRect, decode, info};
 
 /// libavif lossless (identity matrix, no `colr`: the sequence header
@@ -208,15 +205,14 @@ fn parse(file: &[u8]) -> Image<'_> {
 #[test]
 fn sniff_requires_an_avif_brand() {
 	for sample in [LOSSLESS, GRID, SEQUENCE] {
-		assert!(sniff(sample));
 		assert_eq!(Format::sniff(sample), Some(Format::Avif));
 	}
 	// Major brand or any compatible brand; the minor version is no brand.
-	assert!(sniff(&atom(b"ftyp", b"mif1\0\0\0\0miafavis")));
-	assert!(!sniff(&atom(b"ftyp", b"mif1avifmiaf")));
-	assert!(!sniff(&atom(b"ftyp", b"heic\0\0\0\0mif1heic")));
-	assert!(!sniff(b"\0\0\0\x18ftypav"));
-	assert!(!sniff(&atom(b"free", b"avif\0\0\0\0avif")));
+	assert_eq!(Format::sniff(&atom(b"ftyp", b"mif1\0\0\0\0miafavis")), Some(Format::Avif));
+	assert_ne!(Format::sniff(&atom(b"ftyp", b"mif1avifmiaf")), Some(Format::Avif));
+	assert_ne!(Format::sniff(&atom(b"ftyp", b"heic\0\0\0\0mif1heic")), Some(Format::Avif));
+	assert_ne!(Format::sniff(b"\0\0\0\x18ftypav"), Some(Format::Avif));
+	assert_ne!(Format::sniff(&atom(b"free", b"avif\0\0\0\0avif")), Some(Format::Avif));
 }
 
 #[test]

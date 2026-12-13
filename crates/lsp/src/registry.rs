@@ -192,50 +192,37 @@ pub const BUILTIN_SERVERS: &[ServerSpec] = &[
 /// Maps a file path to its standard LSP `languageId`.
 #[must_use]
 pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
-	let file_name = path
-		.file_name()
-		.and_then(|n| n.to_str())
-		.unwrap_or_default();
-	match file_name {
-		"go.mod" => return Some("gomod"),
-		"go.work" => return Some("gowork"),
-		"Cargo.toml" | "pyproject.toml" => return Some("toml"),
-		"Makefile" | "makefile" | "GNUmakefile" => return Some("makefile"),
-		_ => {},
-	}
-	let ext = path.extension()?.to_str()?;
-	const LANGUAGES: &[(&str, &[&str])] = &[
-		("rust", &["rs"]),
-		("typescript", &["ts", "mts", "cts"]),
-		("typescriptreact", &["tsx"]),
-		("javascript", &["js", "mjs", "cjs"]),
-		("javascriptreact", &["jsx"]),
-		("python", &["py", "pyi", "pyw"]),
-		("go", &["go"]),
-		("c", &["c", "h"]),
-		("cpp", &["cc", "cpp", "cxx", "hh", "hpp", "hxx"]),
-		("objc", &["m"]),
-		("objcpp", &["mm"]),
-		("zig", &["zig", "zon"]),
-		("lua", &["lua"]),
-		("luau", &["luau"]),
-		("nix", &["nix"]),
-		("shellscript", &["sh", "bash", "zsh"]),
-		("html", &["html", "htm"]),
-		("css", &["css"]),
-		("scss", &["scss"]),
-		("less", &["less"]),
-		("json", &["json"]),
-		("jsonc", &["jsonc"]),
-		("yaml", &["yaml", "yml"]),
-		("toml", &["toml"]),
-		("markdown", &["md", "markdown", "mdx"]),
-	];
-	LANGUAGES.iter().find_map(|&(lang, extensions)| {
-		extensions
-			.iter()
-			.any(|e| e.eq_ignore_ascii_case(ext))
-			.then_some(lang)
+	use stencil_filetype::FileType as F;
+	Some(match F::from_path(path)? {
+		F::GoMod => "gomod",
+		F::GoWork => "gowork",
+		F::Makefile => "makefile",
+		F::Rust => "rust",
+		F::TypeScript => "typescript",
+		F::Tsx => "typescriptreact",
+		F::JavaScript => "javascript",
+		F::Jsx => "javascriptreact",
+		F::Python => "python",
+		F::Go => "go",
+		F::C => "c",
+		F::Cpp => "cpp",
+		F::ObjectiveC => "objc",
+		F::ObjectiveCpp => "objcpp",
+		F::Zig | F::Zon => "zig",
+		F::Lua => "lua",
+		F::Luau => "luau",
+		F::Nix => "nix",
+		F::Shell | F::Bash | F::Zsh => "shellscript",
+		F::Html => "html",
+		F::Css => "css",
+		F::Scss => "scss",
+		F::Less => "less",
+		F::Json | F::PackageJson | F::NpmLock | F::SpeedscopeProfile | F::TraceProfile => "json",
+		F::Jsonc => "jsonc",
+		F::Yaml | F::Compose | F::GitHubWorkflow | F::PnpmLock => "yaml",
+		F::Toml | F::CargoToml => "toml",
+		F::Markdown | F::Mdx => "markdown",
+		_ => return None,
 	})
 }
 

@@ -135,6 +135,7 @@ impl EditorHost for Tern {
 			}
 			return;
 		}
+		bind::choose_mode(self, id, false);
 		self.session.set_file_mode(id, mode);
 		self.render();
 	}

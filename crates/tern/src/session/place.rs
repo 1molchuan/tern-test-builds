@@ -22,6 +22,7 @@ use std::{
 	sync::LazyLock,
 };
 
+use stencil_filetype::FileType;
 use stencil_tern_icons::Icon;
 
 use super::tilde;
@@ -150,89 +151,113 @@ pub enum TargetKind {
 	/// `.trace.json`, `.chrome.json`, `.folded`, `.perf`, or a content-sniffed
 	/// JSON profile) opened in a profiler block.
 	Profile,
-	/// `SQLite` database, data file, or `DB4S` project opened in a `SQLite`
-	/// block.
+	/// Database or data file that opens in a SQLite block on every platform.
 	Sqlite,
+	/// Text table that can open inline on the phone.
+	TextTable,
+	/// DB4S project whose contents name the database.
+	Project,
 	/// Jupyter notebook (`.ipynb`) opened in a notebook block.
 	Notebook,
 	/// Plain, source, or Markdown file opened in a file block.
 	File,
 }
 
-/// Whether `path` names a profile by extension or compound suffix
-/// (`.cpuprofile`, `.pprof`, `.pb.gz`, `.speedscope.json`, `.trace.json`,
-/// `.chrome.json`, `.folded`, `.perf`, `.perf.txt`).
-pub fn is_profile(path: &Path) -> bool {
-	if path.extension().is_some_and(|ext| {
-		["cpuprofile", "pprof", "folded", "perf"]
-			.iter()
-			.any(|e| ext.eq_ignore_ascii_case(e))
-	}) {
-		return true;
-	}
-	let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-		return false;
-	};
-	let bytes = name.as_bytes();
-	[".pb.gz", ".speedscope.json", ".trace.json", ".chrome.json", ".perf.txt"]
-		.iter()
-		.any(|suffix| {
-			let s = suffix.as_bytes();
-			bytes.len() > s.len() && bytes[bytes.len() - s.len()..].eq_ignore_ascii_case(s)
-		})
+fn is_profile_type(ty: Option<FileType>) -> bool {
+	matches!(
+		ty,
+		Some(
+			FileType::CpuProfile
+				| FileType::FirefoxProfile
+				| FileType::Pprof
+				| FileType::PprofGz
+				| FileType::FoldedProfile
+				| FileType::PerfProfile
+				| FileType::PerfText
+				| FileType::SpeedscopeProfile
+				| FileType::TraceProfile
+		)
+	)
 }
 
-/// Whether `path` names a profile by extension ([`is_profile`]) or is an
-/// existing `.json` file whose prefix sniffs as a Chrome trace, Firefox
-/// profiler, speedscope, or V8 CPU profile.
-pub fn is_profile_file(path: &Path) -> bool {
-	if is_profile(path) {
-		return true;
-	}
-	#[cfg(native)]
-	if path
-		.extension()
-		.is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-		&& let Ok(file) = std::fs::File::open(path)
-	{
-		use std::io::Read as _;
-		let mut prefix = Vec::with_capacity(8192);
-		if file.take(8192).read_to_end(&mut prefix).is_ok() {
-			return crate::profiling::sniff_json_profile(&prefix);
+/// Default block policy for a file on its owning host. A missing file has
+/// no header; an empty regular file has an empty one.
+pub(crate) fn target_for_head(
+	path: &Path,
+	ty: Option<FileType>,
+	head: Option<&[u8]>,
+	has_line: bool,
+	sqlite: &crate::settings::sqlite::SqliteSettings,
+) -> TargetKind {
+	use stencil_db::format;
+
+	let named = FileType::from_path(path);
+	// A packet-capture or OLE workbook header can identify a table even
+	// when the generic catalog had only a misleading name to go on.
+	let format = format::for_head(ty, head.unwrap_or_default());
+	if let Some(format) = format {
+		let primary = format.types()[0];
+		if !primary.is_text() {
+			return TargetKind::Sqlite;
 		}
+		if has_line || head.is_none() {
+			return TargetKind::File;
+		}
+		return if primary != FileType::Jsonl {
+			TargetKind::TextTable
+		} else if sqlite.configured_name(path) {
+			TargetKind::Sqlite
+		} else {
+			TargetKind::File
+		};
 	}
-	false
+	if is_profile_type(ty) {
+		return if has_line && !is_profile_type(named) {
+			TargetKind::File
+		} else {
+			TargetKind::Profile
+		};
+	}
+	if ty == Some(FileType::Ipynb) {
+		return TargetKind::Notebook;
+	}
+	if ty == Some(FileType::Sqbpro) {
+		return TargetKind::Project;
+	}
+	if ty == named && sqlite.configured_name(path) {
+		return TargetKind::Sqlite;
+	}
+	TargetKind::File
 }
 
-/// Whether `path` names a Jupyter notebook (`.ipynb`).
-pub fn is_notebook(path: &Path) -> bool {
-	path
-		.extension()
-		.is_some_and(|ext| ext.eq_ignore_ascii_case("ipynb"))
-}
-
-/// Classifies `path` into the block kind it opens as (`Profile`, `Sqlite`,
-/// `Notebook`, or `File`).
-///
-/// When `has_line` is true (a jump to a line number, e.g. `data.csv:42`), text
-/// table files (CSV/TSV) and content-sniffed `.json` profiles open as text
-/// [`TargetKind::File`].
+/// Detached `tern open` runs on the file's machine, off the window thread.
+#[cfg(native)]
 pub fn classify_target(
 	path: &Path,
 	has_line: bool,
 	sqlite: &crate::settings::sqlite::SqliteSettings,
 ) -> TargetKind {
-	if is_profile(path) || (!has_line && is_profile_file(path)) {
-		return TargetKind::Profile;
-	}
-	let line = has_line && crate::settings::sqlite::is_text_table(path);
-	if !line && sqlite.opens(path) {
-		return TargetKind::Sqlite;
-	}
-	if is_notebook(path) {
-		return TargetKind::Notebook;
-	}
-	TargetKind::File
+	use std::io::{ErrorKind, Read as _};
+
+	let mut buf = [0; stencil_filetype::HEAD_BYTES];
+	let head = match crate::files::disk::open_read(path) {
+		Ok(mut file) if file.metadata().is_ok_and(|m| m.is_file()) => {
+			let mut n = 0;
+			while n < buf.len() {
+				match file.read(&mut buf[n..]) {
+					Ok(0) => break,
+					Ok(read) => n += read,
+					Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+					Err(_) => return TargetKind::File,
+				}
+			}
+			Some(&buf[..n])
+		},
+		Err(e) if e.kind() == ErrorKind::NotFound => None,
+		_ => return TargetKind::File,
+	};
+	let ty = FileType::detect(path, None, head.unwrap_or_default());
+	target_for_head(path, ty, head, has_line, sqlite)
 }
 
 /// The path `rest` below a root, `None` for the root itself.
@@ -332,7 +357,7 @@ mod tests {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, native))]
 mod target_tests {
 	use super::*;
 	use crate::settings::sqlite::SqliteSettings;
@@ -355,8 +380,6 @@ mod target_tests {
 			classify_target(Path::new("x.IPYNB"), false, &SqliteSettings::default()),
 			TargetKind::Notebook
 		);
-		assert!(is_profile(Path::new("x.cpuprofile")));
-		assert!(is_notebook(Path::new("x.ipynb")));
 	}
 
 	#[test]
@@ -371,7 +394,7 @@ mod target_tests {
 		);
 		assert_eq!(
 			classify_target(Path::new("x.sqbpro"), false, &SqliteSettings::default()),
-			TargetKind::Sqlite
+			TargetKind::Project
 		);
 	}
 
@@ -380,7 +403,7 @@ mod target_tests {
 		let dir = tempfile::tempdir().expect("temp dir");
 		let path = dir.path().join("data.csv");
 		std::fs::write(&path, "a,b\n1,2\n").expect("writes csv");
-		assert_eq!(classify_target(&path, false, &SqliteSettings::default()), TargetKind::Sqlite);
+		assert_eq!(classify_target(&path, false, &SqliteSettings::default()), TargetKind::TextTable);
 		assert_eq!(classify_target(&path, true, &SqliteSettings::default()), TargetKind::File);
 		let missing = dir.path().join("missing.csv");
 		assert_eq!(classify_target(&missing, false, &SqliteSettings::default()), TargetKind::File);
@@ -400,9 +423,10 @@ mod target_tests {
 			classify_target(Path::new("package.json"), false, &SqliteSettings::default()),
 			TargetKind::File
 		);
-		assert!(!is_profile(Path::new("package.json")));
-		assert!(!is_profile(Path::new("archive.gz")));
-		assert!(!is_profile(Path::new(".pb.gz")));
+		assert_eq!(
+			classify_target(Path::new("archive.gz"), false, &SqliteSettings::default()),
+			TargetKind::File
+		);
 	}
 
 	#[test]
@@ -422,7 +446,6 @@ mod target_tests {
 			"out.perf.txt",
 		] {
 			let p = Path::new(name);
-			assert!(is_profile(p), "{name} should be recognized by is_profile");
 			assert_eq!(classify_target(p, false, &settings), TargetKind::Profile, "{name}");
 		}
 	}
@@ -438,7 +461,7 @@ mod target_tests {
 
 		let plain_arr = dir.path().join("items.json");
 		std::fs::write(&plain_arr, r#"[{"id": 1, "name": "a"}]"#).expect("table array");
-		assert_eq!(classify_target(&plain_arr, false, &settings), TargetKind::Sqlite);
+		assert_eq!(classify_target(&plain_arr, false, &settings), TargetKind::TextTable);
 
 		let scalar_arr = dir.path().join("numbers.json");
 		std::fs::write(&scalar_arr, "[1, 2, 3]").expect("scalar array");
@@ -453,13 +476,18 @@ mod target_tests {
 		assert_eq!(classify_target(&chrome_obj, false, &settings), TargetKind::Profile);
 		assert_eq!(classify_target(&chrome_obj, true, &settings), TargetKind::File);
 
-		let chrome_arr = dir.path().join("events.json");
+		let chrome_arr = dir.path().join("events.csv");
 		std::fs::write(
 			&chrome_arr,
 			r#"[{"name": "a", "ph": "X", "ts": 10, "dur": 5, "pid": 1, "tid": 1}]"#,
 		)
 		.expect("chrome trace array");
 		assert_eq!(classify_target(&chrome_arr, false, &settings), TargetKind::Profile);
+		assert_eq!(classify_target(&chrome_arr, true, &settings), TargetKind::File);
+
+		let wrong_profile = dir.path().join("image.cpuprofile");
+		std::fs::write(&wrong_profile, b"\x89PNG\r\n\x1a\n").expect("image");
+		assert_eq!(classify_target(&wrong_profile, false, &settings), TargetKind::File);
 
 		let speedscope = dir.path().join("ss.json");
 		std::fs::write(

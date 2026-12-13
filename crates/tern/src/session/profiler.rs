@@ -69,6 +69,24 @@ pub struct ProfileBlock {
 }
 
 impl ProfileBlock {
+	/// Opens a recorded profile (rather than starting a recording).
+	pub fn recorded(path: PathBuf) -> Self {
+		let process = path
+			.file_name()
+			.and_then(|n| n.to_str())
+			.and_then(|n| n.split(['.', '-']).next())
+			.unwrap_or(TITLE)
+			.to_owned();
+		Self {
+			path,
+			process,
+			pid: 0,
+			take: Take::Recorded { ms: 0 },
+			inverted: false,
+			show_idle: false,
+		}
+	}
+
 	/// A block about to record `process` (`pid`) into `path` for up to
 	/// `secs`, starting at `since` (Unix ms); `hosted`: the host's daemon
 	/// records it.

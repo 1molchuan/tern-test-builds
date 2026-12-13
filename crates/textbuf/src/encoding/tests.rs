@@ -158,20 +158,6 @@ fn damaged_input_is_marked_lossy() {
 }
 
 #[test]
-fn nul_bytes_mean_binary_except_in_utf16() {
-	assert!(sniff_binary(b"ab\0cd"));
-	assert!(!sniff_binary(b"plain text\n"));
-	assert!(!sniff_binary(b"\xff\xfea\0b\0"));
-	let mut late = vec![b'a'; SNIFF_BYTES];
-	late.push(0);
-	assert!(!sniff_binary(&late), "only the first 8,000 bytes count");
-	// A PDF whose first stream is a long XMP packet has no NUL up front.
-	let mut pdf = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<</Type/Metadata>>stream\n".to_vec();
-	pdf.extend(b"<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?>\n".repeat(200));
-	assert!(sniff_binary(&pdf), "a PDF is binary without a NUL");
-}
-
-#[test]
 fn eol_counts_pair_cr_lf_across_pieces() {
 	let mut c = EolCounts::default();
 	for piece in ["a\r", "\nb\r", "c\n", "\r"] {

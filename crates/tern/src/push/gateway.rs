@@ -376,7 +376,7 @@ impl Transport for Http {
 				} else {
 					self.0.put(request.url.as_str())
 				};
-				call = call.header("Content-Type", "application/json");
+				call = call.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON);
 				if let Some(bearer) = &bearer {
 					call = call.header("Authorization", bearer.as_str());
 				}

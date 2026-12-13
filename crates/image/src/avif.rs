@@ -30,31 +30,6 @@ use crate::{
 	icc, info::still, malformed,
 };
 
-/// Whether `bytes` start with an `ftyp` box naming any brand in `want` as its
-/// major or a compatible brand.
-pub fn ftyp_has(bytes: &[u8], want: &[&[u8; 4]]) -> bool {
-	let (Some(&size), Some(b"ftyp")) = (bytes.first_chunk(), bytes.get(4..8)) else {
-		return false;
-	};
-	let size = u32::from_be_bytes(size) as usize;
-	let Some(brands) = bytes.get(8..size.min(bytes.len())) else {
-		return false;
-	};
-	// The minor version (bytes 4..8) is no brand.
-	brands
-		.as_chunks::<4>()
-		.0
-		.iter()
-		.enumerate()
-		.any(|(i, brand)| i != 1 && want.contains(&brand))
-}
-
-/// Whether `bytes` start with an `ftyp` box naming the `avif` (still) or
-/// `avis` (sequence) brand, as major or compatible brand.
-pub fn sniff(bytes: &[u8]) -> bool {
-	ftyp_has(bytes, &[b"avif", b"avis"])
-}
-
 /// Decodes the primary image (or a sequence's first frame): the clean
 /// aperture of the stored image, and the orientation its rotation and
 /// mirroring amount to.

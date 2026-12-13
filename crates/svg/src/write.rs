@@ -3,6 +3,7 @@
 use std::{borrow::Cow, fmt::Write as _, sync::Arc};
 
 use stencil_color::Rgba8;
+use stencil_filetype::{Class, FileType};
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::{Affine2, Rect, Size};
 use stencil_path::{FillRule, LineCap, LineJoin};
@@ -672,14 +673,17 @@ impl Writer<'_, '_> {
 			ImageKind::Raster(raster) => {
 				let bytes = raster.bytes();
 				if !bytes.is_empty() {
-					self.data_href(raster_mime(bytes), bytes);
+					let mime = FileType::from_signature(bytes)
+						.filter(|kind| kind.class() == Class::Image)
+						.map_or(stencil_filetype::mime::APPLICATION_OCTET_STREAM, FileType::mime);
+					self.data_href(mime, bytes);
 				}
 			},
 			ImageKind::Svg(tree) => {
 				// Unlike an inline SVG node, feImage loads a standalone image
 				// document, but only the exported root gets the backdrop.
 				let svg = write_document(tree.as_ref(), self.opt, Indent::None, None);
-				self.data_href("image/svg+xml", svg.as_bytes());
+				self.data_href(stencil_filetype::mime::IMAGE_SVG_XML, svg.as_bytes());
 			},
 		}
 	}
@@ -1108,17 +1112,6 @@ impl Writer<'_, '_> {
 			self.xml.raw_mut().push_str(" slice");
 		}
 		self.xml.raw_mut().push('"');
-	}
-}
-
-const fn raster_mime(bytes: &[u8]) -> &'static str {
-	match bytes {
-		[b'\x89', b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => "image/png",
-		[0xff, 0xd8, 0xff, ..] => "image/jpeg",
-		[b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => "image/gif",
-		[b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
-		[b'B', b'M', ..] => "image/bmp",
-		_ => "application/octet-stream",
 	}
 }
 

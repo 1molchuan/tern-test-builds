@@ -893,7 +893,7 @@ impl Dnd {
 			.ok()
 			.and_then(|i| i.checked_sub(1))
 			.and_then(|i| self.drop.offered.get(i))
-			.is_some_and(|m| m == "text/uri-list");
+			.is_some_and(|m| stencil_filetype::mime::is(m, stencil_filetype::mime::TEXT_URI_LIST));
 		if !mime_ok {
 			self.error(req, Errno::Einval, Some("drop data mime index out of bounds"), out);
 			self.drop.queue.pop_front();
@@ -955,11 +955,12 @@ impl Dnd {
 			Err(e) => self.error(req, e, None, &mut out),
 			Ok(data) => {
 				let mut header = String::from("t=r");
-				if mime == "text/uri-list" && self.drop.is_remote_client {
+				let uri_list = stencil_filetype::mime::is(&mime, stencil_filetype::mime::TEXT_URI_LIST);
+				if uri_list && self.drop.is_remote_client {
 					header.push_str(":X=1");
 				}
 				header.push_str(&DropTarget::keys_of(req));
-				if mime == "text/uri-list" {
+				if uri_list {
 					self.drop.uri_list.extend_from_slice(&data);
 				}
 				out.push(DndAction::Reply(emit(&header, self.drop.client_id, &data, true, true)));

@@ -492,7 +492,7 @@ impl SvgExportContext {
 		if encode_png(img.width, img.height, &rgba8, &mut png_bytes).is_err() {
 			return;
 		}
-		let mut href = String::from("data:image/png;base64,");
+		let mut href = format!("data:{};base64,", stencil_filetype::mime::IMAGE_PNG);
 		STANDARD.encode_string(&png_bytes, &mut href);
 
 		// Map image (0..1, 0..1) y-down onto PDF unit square (0..1, 0..1) y-up.

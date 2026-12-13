@@ -36,7 +36,7 @@ use std::{
 use stencil_disasm::{
 	BackendId, DecompileOptions, DisasmEvent, DisasmOp, DisasmReply, ExportKind, FindNextKind,
 	InvalidationScope, LayoutMetrics, ListSort, OpenOptions, OperandRepr, PagedList, SearchKind,
-	analyze_static, is_supported_binary, layout_cfg, layout_proximity, static_linear_slice,
+	analyze_static, layout_cfg, layout_proximity, static_linear_slice,
 };
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
@@ -62,34 +62,6 @@ use crate::session::{
 	file::{FileRef, Open, Where},
 	hosts,
 };
-
-/// Leading bytes read when sniffing whether a file should route to
-/// `DisasmBlock`.
-const SNIFF_BYTES: usize = 512;
-
-/// Whether `file` on its host should open in a `DisasmBlock` (respecting user
-/// settings and keeping `Where::Glimpse` previews on the fast metadata card).
-pub fn opens_file(app: &Tern, file: &FileRef, how: Where, has_line: bool) -> bool {
-	if has_line
-		|| matches!(how, Where::Glimpse)
-		|| !app.session.settings.disasm.open_executables
-		|| file.host != hosts::LOCAL
-	{
-		return false;
-	}
-	if BackendId::database_owner(&file.path).is_some() {
-		return file.path.is_file();
-	}
-	let Ok(mut f) = fs::File::open(&file.path) else {
-		return false;
-	};
-	use std::io::Read as _;
-	let mut buf = [0u8; SNIFF_BYTES];
-	let Ok(n) = f.read(&mut buf) else {
-		return false;
-	};
-	is_supported_binary(&file.path, &buf[..n])
-}
 
 /// Opens `file` in a new (or reused) `DisasmBlock` pane at `how`.
 pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {

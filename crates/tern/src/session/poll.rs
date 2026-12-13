@@ -1,5 +1,7 @@
 //! The window's per-frame pass over its panes and hosts ([`Session::poll`]).
 
+use stencil_filetype::{clipboard::Text, mime};
+
 use super::*;
 
 /// What [`Session::poll`] changed.
@@ -310,16 +312,17 @@ impl Session {
 					{
 						let (mut text, mut html, mut custom) = (None, None, Vec::new());
 						for (mime, bytes) in data {
-							if mime.starts_with("text/plain") && text.is_none() {
-								text = String::from_utf8(bytes).ok();
-							} else if mime.starts_with("text/html") && html.is_none() {
-								html = String::from_utf8(bytes).ok();
-							} else if mime == stencil_surface::OMP_RICHTEXT_MIME
-								&& !custom
-									.iter()
-									.any(|(kind, _)| kind == stencil_surface::OMP_RICHTEXT_FLAVOR)
-							{
-								custom.push((stencil_surface::OMP_RICHTEXT_FLAVOR.to_owned(), bytes));
+							match Text::from_mime(&mime) {
+								Some(Text::Plain) if text.is_none() => text = String::from_utf8(bytes).ok(),
+								Some(Text::Html) if html.is_none() => html = String::from_utf8(bytes).ok(),
+								_ if mime::is(&mime, stencil_surface::OMP_RICHTEXT_MIME)
+									&& !custom
+										.iter()
+										.any(|(kind, _)| kind == stencil_surface::OMP_RICHTEXT_FLAVOR) =>
+								{
+									custom.push((stencil_surface::OMP_RICHTEXT_FLAVOR.to_owned(), bytes));
+								},
+								_ => {},
 							}
 						}
 						let clip = (text.is_some() || html.is_some() || !custom.is_empty())

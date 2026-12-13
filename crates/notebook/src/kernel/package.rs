@@ -18,6 +18,8 @@ pub const PACKAGE: &str = "tern_kernel";
 const FILES: &[(&str, &str)] = &[
 	("__init__.py", include_str!("../../kernel/tern_kernel/__init__.py")),
 	("__main__.py", include_str!("../../kernel/tern_kernel/__main__.py")),
+	("_wire.py", stencil_filetype::mime::PYTHON_CONSTANTS),
+	("media.py", include_str!("../../../filetype/src/notebook_kernel.py")),
 	("autoreload.py", include_str!("../../kernel/tern_kernel/autoreload.py")),
 	("complete.py", include_str!("../../kernel/tern_kernel/complete.py")),
 	("display.py", include_str!("../../kernel/tern_kernel/display.py")),

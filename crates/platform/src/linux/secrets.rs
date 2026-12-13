@@ -90,7 +90,7 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 /// collection by that alias.
 const NO_OBJECT: &str = "/";
 /// The content type of what this host stores.
-const CONTENT_TYPE: &str = "text/plain";
+const CONTENT_TYPE: &str = stencil_filetype::mime::TEXT_PLAIN;
 /// A call outlived [`TIMEOUT`]: the Secret Service does not answer, so
 /// later calls fail at once.
 static UNRESPONSIVE: AtomicBool = AtomicBool::new(false);

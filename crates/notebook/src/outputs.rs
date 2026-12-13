@@ -138,7 +138,7 @@ impl Outputs {
 			let text = match &item.output {
 				Output::Stream { text, .. } => ansi::strip(text),
 				Output::DisplayData { data, .. } | Output::ExecuteResult { data, .. } => {
-					match data.text("text/plain") {
+					match data.text(stencil_filetype::mime::TEXT_PLAIN) {
 						Some(text) => ansi::strip(&text),
 						None => continue,
 					}

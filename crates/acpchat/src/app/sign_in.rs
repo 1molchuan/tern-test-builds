@@ -121,7 +121,9 @@ impl App {
 		let on = self.draft.paste.start();
 		ui.raw(&on);
 		if let Some((bytes, id)) = &mut self.screen.logo
-			&& let Ok(blob) = ui.tern.blob(bytes.clone(), Some("image/svg+xml"))
+			&& let Ok(blob) = ui
+				.tern
+				.blob(bytes.clone(), Some(stencil_filetype::mime::IMAGE_SVG_XML))
 		{
 			*id = blob;
 		}

@@ -671,12 +671,12 @@ impl Engine {
 				let string =
 					|s: &str| PasteboardString { data: s.as_ptr().cast(), length: s.len() as u64 };
 				let mut pairs = vec![PasteboardPair {
-					kind:  string("text/plain;charset=utf-8"),
+					kind:  string(stencil_filetype::mime::TEXT_PLAIN_UTF8),
 					value: string(text),
 				}];
 				if let Some(html) = html {
 					pairs.push(PasteboardPair {
-						kind:  string("text/html;charset=utf-8"),
+						kind:  string(stencil_filetype::mime::TEXT_HTML_UTF8),
 						value: string(html),
 					});
 				}

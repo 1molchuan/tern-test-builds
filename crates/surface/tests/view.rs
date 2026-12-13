@@ -1192,7 +1192,9 @@ fn zoomed_svg_images_keep_the_colors_they_show_in() {
 	let themed = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4" fill="var(--surface)"/><rect width="2" height="2" fill="currentColor"/></svg>"#;
 	let plain = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4" fill="#123456"/></svg>"##;
 	let mut pane = Pane::new();
-	let (themed_blob, wire) = image_blob(themed, "image/svg+xml");
+	// A stale raster declaration must not keep the SVG from drawing or
+	// from resolving its host colors when zoomed.
+	let (themed_blob, wire) = image_blob(themed, stencil_filetype::FileType::Png.mime());
 	pane.screen.feed(&wire);
 	let (plain_blob, wire) = image_blob(plain, "image/svg+xml");
 	pane.screen.feed(&wire);

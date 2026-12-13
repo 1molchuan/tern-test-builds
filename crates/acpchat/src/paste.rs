@@ -20,13 +20,13 @@
 use std::fmt::Write as _;
 
 use stencil_encoding::base64::{self, Engine as _, STANDARD};
+use stencil_filetype::{
+	FileType,
+	clipboard::{chat_offer, sniff_picture},
+};
 
 use crate::composer::Attachment;
 
-/// The image types read, most preferred first.
-const IMAGES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-/// The text type read when there is no image.
-const TEXT: &str = "text/plain";
 /// The `mime` of kitty's type listing.
 const LISTING: &str = ".";
 /// `name=` of a read answering a paste event: base64 "Paste event".
@@ -61,7 +61,7 @@ enum State {
 		primary: bool,
 	},
 	/// Reading the chosen type.
-	Reading { mime: String, data: Vec<u8> },
+	Reading { key: String, kind: FileType, data: Vec<u8> },
 }
 
 /// The OSC 5522 paste-event state machine.
@@ -153,8 +153,8 @@ impl Paste {
 					);
 				}
 			},
-			State::Reading { mime: want, data } => {
-				if want != mime || body.is_empty() {
+			State::Reading { key, data, .. } => {
+				if key != mime || body.is_empty() {
 					return;
 				}
 				match base64::decode_forgiving(body) {
@@ -173,7 +173,7 @@ impl Paste {
 		match std::mem::take(&mut self.state) {
 			State::Idle => Vec::new(),
 			State::Listing { mimes, dot, pw, primary } => {
-				let Some(mime) = choose(&mimes) else {
+				let Some((key, kind)) = chat_offer(mimes.iter().map(String::as_str)) else {
 					tracing::debug!(?mimes, "the paste holds no text or image");
 					return Vec::new();
 				};
@@ -184,44 +184,31 @@ impl Paste {
 				if let Some(pw) = pw {
 					let _ = write!(head, ":pw={pw}:name={EVENT_NAME}");
 				}
-				let encoded = STANDARD.encode(mime);
+				let encoded = STANDARD.encode(key);
 				let packet = if dot {
 					format!("\x1b]5522;{head};{encoded}\x07")
 				} else {
 					format!("\x1b]5522;{head}:mime={encoded}\x07")
 				};
-				self.state = State::Reading { mime: mime.to_owned(), data: Vec::new() };
+				self.state = State::Reading { key: key.to_owned(), kind, data: Vec::new() };
 				vec![PasteStep::Write(packet.into_bytes())]
 			},
-			State::Reading { mime, data } => {
+			State::Reading { key, kind, data } => {
 				if data.is_empty() {
-					tracing::debug!(mime, "the paste was empty");
+					tracing::debug!(key, "the paste was empty");
 					return Vec::new();
 				}
-				if mime.starts_with(TEXT) {
+				if kind == FileType::PlainText {
 					let text = String::from_utf8_lossy(&data)
 						.replace("\r\n", "\n")
 						.replace('\r', "\n");
 					return vec![PasteStep::Text(text)];
 				}
+				let mime = sniff_picture(&data).unwrap_or(kind).mime().to_owned();
 				vec![PasteStep::Image(Attachment { data, mime })]
 			},
 		}
 	}
-}
-
-/// The type to read: an image by preference, else plain text.
-fn choose(mimes: &[String]) -> Option<&str> {
-	IMAGES
-		.iter()
-		.find(|image| mimes.iter().any(|m| m == *image))
-		.copied()
-		.or_else(|| {
-			let text = mimes.iter().find(|m| *m == TEXT);
-			text
-				.or_else(|| mimes.iter().find(|m| m.starts_with("text/plain;")))
-				.map(String::as_str)
-		})
 }
 
 /// Base64 text (a `mime` field, a listing) decoded to UTF-8.
@@ -233,6 +220,23 @@ fn decode_text(encoded: impl AsRef<[u8]>) -> Option<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn an_offered_alias_is_read_verbatim_but_pasted_bytes_determine_the_encoding() {
+		let mut paste = Paste::new();
+		let key = STANDARD.encode("IMAGE/PJPEG;name=photo");
+		paste.feed(b"type=read:status=OK");
+		paste.feed(format!("type=read:status=DATA:mime={key}").as_bytes());
+		assert_eq!(paste.feed(b"type=read:status=DONE"), [PasteStep::Write(
+			format!("\x1b]5522;type=read:mime={key}\x07").into_bytes(),
+		)]);
+		let gif = b"GIF89a\x01\0\x01\0";
+		paste.feed(format!("type=read:status=DATA:mime={key};{}", STANDARD.encode(gif)).as_bytes());
+		assert_eq!(paste.feed(b"type=read:status=DONE"), [PasteStep::Image(Attachment {
+			data: gif.to_vec(),
+			mime: FileType::Gif.mime().to_owned(),
+		})]);
+	}
 
 	/// The packets Tern sends for a paste offering text and a PNG.
 	const ANNOUNCE: [&str; 3] = [

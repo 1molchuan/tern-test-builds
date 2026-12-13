@@ -7,34 +7,119 @@ use stencil_editor::file::encoding_name;
 
 use super::*;
 
-/// Opens local `file` for paging, with its first [`stencil_editor::SNIFF_LEN`]
-/// bytes (to tell what it is).
-pub(super) fn open_pages(
-	file: &FileRef,
-) -> std::io::Result<(Arc<dyn stencil_editor::ByteSource>, Vec<u8>)> {
-	let pages = stencil_editor::DiskBytes::open(&file.path)?;
-	let mut head = vec![0; stencil_editor::SNIFF_LEN];
-	let n = stencil_editor::ByteSource::read_at(&pages, 0, &mut head)?;
-	head.truncate(n);
-	Ok((Arc::new(pages), head))
-}
-
-/// Fetches `file`'s `size` bytes whole (an image to decode, a remote
-/// binary).
-pub(super) fn fetch_whole(app: &mut Tern, file: &FileRef, size: u64) {
-	let ticket = app.files.client.bytes(file, 0..size);
-	if let Some(d) = app.files.doc_mut(ticket_owner(&app.files.docs, file)) {
-		d.fetch = Some((ticket, Vec::new()));
-		d.load = Load::Loading { done: 0, total: size };
+pub(super) fn browser_player_failure() -> Failure {
+	Failure {
+		kind:   FailureKind::Unsupported,
+		detail: stencil_i18n::tr!(
+			"files_carly.file_bind.files_on_the_host_don_t_open_in_the_browser"
+		)
+		.into_owned(),
 	}
 }
 
-/// The id of the document showing `file`.
-pub(super) fn ticket_owner(docs: &[Doc], file: &FileRef) -> u64 {
-	docs
-		.iter()
-		.find(|d| &d.file == file)
-		.map_or_default(|d| d.id)
+/// Opens the page source off the UI thread, without reading the whole file.
+pub(super) fn open_pages(app: &mut Tern, id: u64, path: std::path::PathBuf) {
+	if let Some(d) = app.files.doc_mut(id) {
+		d.load = Load::Loading { done: 0, total: d.size };
+	}
+	worker_io(
+		app,
+		ReadOwner::Document(id),
+		move || stencil_editor::DiskBytes::open(&path),
+		move |app, result| {
+			if let Some(d) = app.files.doc_mut(id) {
+				match result {
+					Ok(pages) => {
+						d.pages = Some(Arc::new(pages));
+						d.load = Load::Ready;
+					},
+					Err(err) => d.load = Load::Failed(failure(&wire::Error::Io(err.to_string()))),
+				}
+			}
+		},
+	);
+}
+
+/// Settles a file the hub cannot deliver as text. Asking the owning hub for
+/// its prefix works for every host; guessing never starts a whole-file read.
+pub(super) fn inspect_document(app: &mut Tern, id: u64, size: u64, large: bool, changed: bool) {
+	let Some(d) = app.files.doc_mut(id) else {
+		return;
+	};
+	d.size = size;
+	d.head = None;
+	d.load = Load::Loading { done: 0, total: size };
+	let file = d.file.clone();
+	let owner = ReadOwner::Document(id);
+	cancel_reads(app, owner);
+	inspect(app, owner, &file, move |app, read| {
+		let Some(d) = app.files.doc_mut(id) else {
+			return;
+		};
+		let (head, size) = match read {
+			Ok(read) => read,
+			Err(err) => {
+				d.load = Load::Failed(failure(&err));
+				return;
+			},
+		};
+		let file = d.file.clone();
+		if changed && !large && !crate::files::requires_bytes(&file.path, &head) {
+			// A watched binary was replaced by editable text: let its hub own
+			// the buffer and deliver normalized chunks and git versions.
+			app.files.reopen(id);
+			return;
+		}
+		let kind = stencil_editor::sniff(&file.path, &head);
+		let from = ReadFrom::here(file.host, false);
+		d.size = size;
+		d.bytes = None;
+		d.pages = None;
+		d.local = None;
+		if matches!(kind, Kind::External | Kind::Audio | Kind::Video) {
+			d.kind = kind;
+			let head: Arc<[u8]> = head.into();
+			d.head = Some(Arc::clone(&head));
+			match from {
+				ReadFrom::Copy => copy_external(app, id, &file, head, size),
+				ReadFrom::Nowhere if kind != Kind::External => {
+					d.load = Load::Failed(browser_player_failure());
+				},
+				ReadFrom::Disk | ReadFrom::Nowhere => d.load = Load::Ready,
+			}
+			return;
+		}
+		if large && from != ReadFrom::Disk {
+			d.load = Load::Failed(failure(&wire::Error::TooLarge(size)));
+			return;
+		}
+		d.kind = if large || (kind.is_text() && kind != Kind::Markup) {
+			Kind::Hex
+		} else {
+			kind
+		};
+		if from == ReadFrom::Disk && matches!(d.kind, Kind::Hex | Kind::Unsupported) {
+			// A fact card / hex view reads individual pages, not the file.
+			d.head = Some(head.into());
+			open_pages(app, id, file.path);
+		} else if head.len() as u64 >= size {
+			d.bytes = Some(Arc::from(head));
+			d.load = Load::Ready;
+		} else {
+			read_through(app, owner, &file, head, size, move |app, read| {
+				if let Some(d) = app.files.doc_mut(id) {
+					match read {
+						Ok((bytes, size)) => {
+							d.bytes = Some(Arc::from(bytes));
+							d.size = size;
+							d.load = Load::Ready;
+						},
+						Err(err) => d.load = Load::Failed(failure(&err)),
+					}
+				}
+			});
+		}
+	});
 }
 
 /// The hub's watch told what binary document `doc`'s file is now
@@ -89,44 +174,13 @@ pub(super) fn reread(app: &mut Tern, doc: u64, stat: &Result<wire::Stat, wire::E
 	d.bar = Bar::None;
 	d.size = stat.size;
 	d.updated = Some(now);
-	let file = d.file.clone();
-	let local = crate::session::hosts::on_this_machine(file.host);
-	if d.pages.is_some() {
-		match open_pages(&file) {
-			Ok((pages, _)) => d.pages = Some(pages),
-			Err(error) => {
-				tracing::warn!(path = %file.path.display(), error = %error, "cannot open file pages");
-			},
-		}
-	}
-	let (bytes, copy, external, media) = (
-		d.bytes.is_some(),
-		d.local.is_some(),
-		d.kind == Kind::External,
-		matches!(d.kind, Kind::Audio | Kind::Video),
-	);
-	if bytes {
-		fetch_whole(app, &file, stat.size);
-	}
-	if copy {
-		// A fresh copy at a new address: the reader loads it there.
-		copy_external(app, doc, &file);
-	} else if external && local {
-		// The reader shows the file itself: it loads it again.
-		let Tern { ui, stage, files, .. } = app;
-		for shown in files.blocks.iter().filter(|s| s.doc == doc) {
-			if let Some(page) = stage.file_mut(shown.id).and_then(FileView::external_mut) {
-				page.reload(ui);
-			}
-		}
-	} else if media && local {
-		// Reset the view so the next sync reopens the updated media file from
-		// disk.
-		let Tern { ui, stage, files, .. } = app;
-		for shown in files.blocks.iter().filter(|s| s.doc == doc) {
-			if let Some(view) = stage.file_mut(shown.id) {
-				view.reset(ui);
-			}
+	let large = stat.size > stencil_code::limits::TEXT;
+	inspect_document(app, doc, stat.size, large, true);
+	// A player/reader showing the same local path must reopen it.
+	let Tern { ui, stage, files, .. } = app;
+	for shown in files.blocks.iter().filter(|s| s.doc == doc) {
+		if let Some(view) = stage.file_mut(shown.id) {
+			view.reset(ui);
 		}
 	}
 	app.render();

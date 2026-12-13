@@ -14,7 +14,7 @@ import sys
 import types
 import warnings
 
-from tern_kernel import autoreload, display, inspection, protocol, shim, tracebacks, transform
+from tern_kernel import autoreload, display, inspection, media, protocol, shim, tracebacks, transform
 
 _AWAIT = getattr(ast, "PyCF_ALLOW_TOP_LEVEL_AWAIT", 0)
 _CO_COROUTINE = inspect.CO_COROUTINE
@@ -276,7 +276,7 @@ class Shell:
             display.capture.append({"data": data, "metadata": metadata, "transient": {}})
             return
         display.flush_streams()
-        protocol.send({"type": "result", "id": protocol.parent, "count": count, "data": display.normalize(data), "metadata": metadata})
+        protocol.send({"type": "result", "id": protocol.parent, "count": count, "data": media.normalize(data), "metadata": metadata})
 
     def send_error(self, ename, evalue, entries):
         display.flush_streams()
@@ -433,7 +433,7 @@ class Shell:
                 print("Object `%s` not found." % name)
                 return
             text = inspection.info(obj, name, detail)
-        display.publish({"text/plain": text})
+        display.publish({media.TEXT_PLAIN: text})
 
     # Input ----------------------------------------------------------------
 

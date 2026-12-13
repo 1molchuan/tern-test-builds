@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The MIME type of a structured omp clipboard payload.
-pub const OMP_RICHTEXT_MIME: &str = "application/x-omp-richtext";
+pub const OMP_RICHTEXT_MIME: &str = stencil_filetype::mime::APPLICATION_X_OMP_RICHTEXT;
 
 /// The same flavor under the platform's clipboard type name.
 pub const OMP_RICHTEXT_FLAVOR: &str = if cfg!(target_vendor = "apple") {
@@ -198,8 +198,8 @@ struct Shown<'a> {
 /// Blob `id` of `surfaces` as an image HTML can carry.
 fn picture<'a>(surfaces: &'a Surfaces, id: &str) -> Option<Shown<'a>> {
 	let bytes = surfaces.blob(id)?.bytes();
-	let format = Format::sniff(bytes)?;
-	Some(Shown { mime: mime(format)?, format, bytes })
+	let kind = stencil_filetype::clipboard::sniff_picture(bytes)?;
+	Some(Shown { mime: kind.mime(), format: Format::from_file_type(kind)?, bytes })
 }
 
 /// The text the pasted text labeled `label` among `attachments` stands for,
@@ -210,17 +210,6 @@ fn pasted<'a>(attachments: &'a [Attachment], label: &str) -> Option<&'a str> {
 		.find(|a| a.kind == AttachmentKind::Text && a.label == label)?
 		.expansion
 		.as_deref()
-}
-
-/// The MIME type of `format` when HTML can carry it.
-const fn mime(format: Format) -> Option<&'static str> {
-	match format {
-		Format::Png => Some("image/png"),
-		Format::Jpeg => Some("image/jpeg"),
-		Format::Gif => Some("image/gif"),
-		Format::Webp => Some("image/webp"),
-		_ => None,
-	}
 }
 
 /// `text` with its decoration labels replaced by their plain projections.

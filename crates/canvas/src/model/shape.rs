@@ -521,7 +521,7 @@ impl Asset {
 		let info = stencil_image::info(&bytes).ok()?;
 		Some(Self {
 			id:     AssetId::of(&bytes),
-			mime:   info.format.mime().to_owned(),
+			mime:   info.format.file_type().mime().to_owned(),
 			width:  info.width,
 			height: info.height,
 			bytes:  Arc::from(bytes),

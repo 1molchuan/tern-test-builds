@@ -9,12 +9,12 @@ use std::{
 
 use jiff::{Timestamp, tz::TimeZone};
 use stencil_files::{
-	kind::FileKind,
 	listing::{Flags, Kind as EntryKind},
 	model::{NodeIx, Tree},
 	sort as natural_sort,
 	status::Status as GitStatus,
 };
+use stencil_filetype::{Class, FileType};
 use stencil_icons::Entry as IconEntry;
 use stencil_tern_icons::Icon;
 
@@ -53,6 +53,8 @@ pub struct EntryItem {
 	pub kind_label: &'static str,
 	/// Coarse kind category used for Group By Kind.
 	pub kind_group: &'static str,
+	/// Known identity of the file, shared by its kind column and thumbnail.
+	pub file_type:  Option<FileType>,
 	/// Material file icon for this entry.
 	pub icon:       Icon,
 }
@@ -76,7 +78,7 @@ impl EntryItem {
 		};
 		let path = stencil_files::proto::join(root, &rel);
 		let exec = flags.has(Flags::EXEC);
-		let (kind_label, kind_group) = classify_kind(&name, &raw, kind, exec);
+		let (kind_label, kind_group, file_type) = classify_kind(&raw, kind, exec);
 		let icon = entry_icon(&name, kind.is_dir(), exec);
 		Self {
 			path,
@@ -92,6 +94,7 @@ impl EntryItem {
 			has_meta,
 			kind_label,
 			kind_group,
+			file_type,
 			icon,
 		}
 	}
@@ -118,14 +121,10 @@ impl EntryItem {
 
 	/// Whether this entry is a raster image that can be thumbnailed.
 	pub fn is_thumbnailable(&self) -> bool {
-		if self.is_dir() {
-			return false;
-		}
-		let Some(ext) = self.path.extension().and_then(|e| e.to_str()) else {
-			return false;
-		};
-		let lower = ext.to_ascii_lowercase();
-		stencil_image::Format::from_extension(&lower).is_some()
+		self
+			.file_type
+			.and_then(stencil_image::Format::from_file_type)
+			.is_some()
 	}
 }
 
@@ -139,126 +138,43 @@ pub fn entry_icon(name: &str, dir: bool, exec: bool) -> Icon {
 	Icon::from(stencil_icons::Icon::for_entry(name, entry))
 }
 
-/// Classifies an entry into `(kind_label, group_label)` in Finder style.
+/// The Finder-style kind label, its group and the identity of a known file.
 pub fn classify_kind(
-	name: &str,
 	raw: &[u8],
 	kind: EntryKind,
 	exec: bool,
-) -> (&'static str, &'static str) {
+) -> (&'static str, &'static str, Option<FileType>) {
 	if kind.is_dir() {
 		return if kind == EntryKind::SymlinkDir {
-			("Folder Alias", "Folders")
+			("Folder Alias", "Folders", None)
 		} else {
-			("Folder", "Folders")
+			("Folder", "Folders", None)
 		};
 	}
 	if kind == EntryKind::Other {
-		return ("Special File", "Other");
+		return ("Special File", "Other", None);
 	}
-	let ext = Path::new(name)
-		.extension()
-		.and_then(|e| e.to_str())
-		.map(str::to_ascii_lowercase);
-	if let Some(ext) = ext.as_deref() {
-		match ext {
-			// Images
-			"png" => return ("PNG Image", "Images"),
-			"jpg" | "jpeg" => return ("JPEG Image", "Images"),
-			"gif" => return ("GIF Image", "Images"),
-			"webp" => return ("WebP Image", "Images"),
-			"svg" => return ("SVG Vector", "Images"),
-			"avif" => return ("AVIF Image", "Images"),
-			"heic" | "heif" => return ("HEIF Image", "Images"),
-			"tif" | "tiff" => return ("TIFF Image", "Images"),
-			"bmp" => return ("BMP Image", "Images"),
-			"ico" | "icns" => return ("Icon Image", "Images"),
-			"psd" => return ("Photoshop Document", "Images"),
-			"exr" | "hdr" => return ("HDR Image", "Images"),
-			// Audio & Video
-			"mp4" | "m4v" => return ("MP4 Video", "Video"),
-			"mov" => return ("QuickTime Movie", "Video"),
-			"mkv" => return ("Matroska Video", "Video"),
-			"webm" => return ("WebM Video", "Video"),
-			"avi" => return ("AVI Video", "Video"),
-			"mp3" => return ("MP3 Audio", "Audio"),
-			"wav" => return ("WAV Audio", "Audio"),
-			"flac" => return ("FLAC Audio", "Audio"),
-			"ogg" | "opus" => return ("Ogg Audio", "Audio"),
-			"m4a" | "aac" => return ("AAC Audio", "Audio"),
-			"mid" | "midi" => return ("MIDI Audio", "Audio"),
-			// Documents & Books & Slides
-			"pdf" => return ("PDF Document", "Documents"),
-			"docx" | "doc" => return ("Word Document", "Documents"),
-			"odt" => return ("OpenDocument Text", "Documents"),
-			"rtf" => return ("Rich Text Document", "Documents"),
-			"epub" => return ("EPUB Book", "Documents"),
-			"pptx" | "ppt" | "key" => return ("Presentation", "Documents"),
-			"xlsx" | "xls" | "ods" => return ("Spreadsheet", "Data"),
-			"eml" | "mbox" => return ("Mail Message", "Documents"),
-			// Databases & Data
-			"db" | "sqlite" | "sqlite3" => return ("SQLite Database", "Data"),
-			"csv" | "tsv" => return ("Delimited Table", "Data"),
-			"parquet" | "arrow" => return ("Columnar Data", "Data"),
-			"json" | "jsonc" | "jsonl" => return ("JSON", "Data"),
-			"yaml" | "yml" => return ("YAML", "Data"),
-			"toml" => return ("TOML", "Data"),
-			"xml" => return ("XML", "Data"),
-			"proto" => return ("Protocol Buffers", "Source Code"),
-			"sql" => return ("SQL Query", "Source Code"),
-			"ipynb" => return ("Jupyter Notebook", "Documents"),
-			// Source languages
-			"rs" => return ("Rust Source", "Source Code"),
-			"ts" | "tsx" => return ("TypeScript", "Source Code"),
-			"js" | "jsx" | "mjs" | "cjs" => return ("JavaScript", "Source Code"),
-			"py" | "pyi" => return ("Python Script", "Source Code"),
-			"go" => return ("Go Source", "Source Code"),
-			"c" | "h" => return ("C Source", "Source Code"),
-			"cc" | "cpp" | "cxx" | "hpp" => return ("C++ Source", "Source Code"),
-			"swift" => return ("Swift Source", "Source Code"),
-			"kt" | "kts" => return ("Kotlin Source", "Source Code"),
-			"java" => return ("Java Source", "Source Code"),
-			"rb" => return ("Ruby Script", "Source Code"),
-			"lua" | "luau" => return ("Luau / Lua", "Source Code"),
-			"zig" => return ("Zig Source", "Source Code"),
-			"css" | "scss" => return ("Stylesheet", "Source Code"),
-			"html" | "htm" => return ("HTML Document", "Source Code"),
-			"wgsl" | "glsl" | "hlsl" | "metal" => return ("Shader", "Source Code"),
-			"sh" | "bash" | "zsh" | "fish" => return ("Shell Script", "Scripts"),
-			// Archives
-			"zip" => return ("ZIP Archive", "Archives"),
-			"tar" | "tgz" | "gz" | "xz" | "bz2" | "zst" => return ("Compressed Archive", "Archives"),
-			"7z" | "rar" => return ("Archive", "Archives"),
-			"dmg" | "iso" => return ("Disk Image", "Archives"),
-			// Models & ML
-			"gguf" | "safetensors" | "onnx" => return ("ML Model", "Data"),
-			"mmd" | "mermaid" => return ("Mermaid Diagram", "Documents"),
-			_ => {},
-		}
-	}
-	match FileKind::of(raw, false, exec) {
-		FileKind::Folder => ("Folder", "Folders"),
-		FileKind::Code => ("Source Code", "Source Code"),
-		FileKind::Markdown => ("Markdown", "Documents"),
-		FileKind::Data => ("Config / Data", "Data"),
-		FileKind::Lock => ("Lockfile", "Data"),
-		FileKind::Image => ("Image", "Images"),
-		FileKind::Model => ("3D Model", "3D Models"),
-		FileKind::Archive => ("Archive", "Archives"),
-		FileKind::Script => ("Executable", "Scripts"),
-		FileKind::Docker => ("Docker File", "Config"),
-		FileKind::Build => ("Build File", "Config"),
-		FileKind::Node => ("Package Manifest", "Config"),
-		FileKind::Git => ("Git Config", "Config"),
-		FileKind::Text => ("Plain Text", "Documents"),
-		FileKind::Font => ("Font", "Fonts"),
-		FileKind::Other => {
-			if kind == EntryKind::SymlinkFile {
-				("Symbolic Link", "Other")
-			} else {
-				("Document", "Other")
-			}
-		},
+	if let Some(file) = FileType::from_name(raw) {
+		let group = match file.class() {
+			Class::Image => "Images",
+			Class::Audio => "Audio",
+			Class::Video => "Video",
+			Class::Document | Class::Text | Class::Presentation | Class::Diagram => "Documents",
+			Class::Table | Class::Database | Class::Data => "Data",
+			Class::Code => "Source Code",
+			Class::Script | Class::Executable => "Scripts",
+			Class::Config => "Config",
+			Class::Archive => "Archives",
+			Class::Model => "3D Models",
+			Class::Font => "Fonts",
+		};
+		(file.label(), group, Some(file))
+	} else if exec {
+		("Executable", "Scripts", None)
+	} else if kind == EntryKind::SymlinkFile {
+		("Symbolic Link", "Other", None)
+	} else {
+		("Document", "Other", None)
 	}
 }
 
@@ -663,6 +579,20 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn kind_uses_raw_names_but_does_not_type_directories_or_special_files_by_suffix() {
+		let name = b"\xff.PNG";
+		assert_eq!(
+			classify_kind(name, EntryKind::SymlinkFile, false),
+			("PNG Image", "Images", Some(FileType::Png))
+		);
+		assert_eq!(
+			classify_kind(name, EntryKind::SymlinkDir, false),
+			("Folder Alias", "Folders", None)
+		);
+		assert_eq!(classify_kind(name, EntryKind::Other, true), ("Special File", "Other", None));
+	}
+
+	#[test]
 	fn breadcrumbs_collapse_home_prefix() {
 		let home = Path::new("/Users/alice");
 		let crumbs = breadcrumbs(Path::new("/Users/alice/work/tern"), Some(home));
@@ -688,6 +618,7 @@ mod tests {
 			has_meta: true,
 			kind_label: if dir { "Folder" } else { "Rust Source" },
 			kind_group: if dir { "Folders" } else { "Source Code" },
+			file_type: (!dir).then_some(FileType::Rust),
 			icon: Icon::File,
 		};
 		let mut items =

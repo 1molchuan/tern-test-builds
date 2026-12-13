@@ -114,7 +114,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				app.files.client.reopen(doc, label);
 			}
 		},
-		FileAction::ViewAsHex => app.session.set_file_mode(id, Mode::Hex),
+		FileAction::ViewAsHex => EditorHost::mode(app, id, Mode::Hex),
 		FileAction::OpenInDisassembler => {
 			if app.session.glimpse().is_some_and(|g| g.pane == id) {
 				app.session.close_pane(id);
@@ -123,6 +123,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		},
 		FileAction::Show(mode) => EditorHost::mode(app, id, mode),
 		FileAction::ViewAsText => {
+			bind::choose_mode(app, id, true);
 			app.session.set_file_kind(id, Kind::Code);
 			app.session.set_file_mode(id, Mode::Text);
 		},

@@ -13,6 +13,7 @@
 
 use std::collections::VecDeque;
 
+use stencil_filetype::clipboard::{PictureAs, PictureBytes, chat_picture_keys, sniff_picture};
 #[cfg(native)]
 use stencil_math::DSize;
 use stencil_platform::{
@@ -603,22 +604,8 @@ fn paste_draft(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> boo
 	(!data.files.is_empty() || !text) && super::draft::paste(app, data)
 }
 
-/// Raw clipboard types a pane paste reads alongside the standard flavors:
-/// pictures in their copied formats and omp's structured `RichText`.
-const PANE_FLAVORS: [&str; 9] = [
-	stencil_surface::OMP_RICHTEXT_FLAVOR,
-	"public.png",
-	"public.jpeg",
-	"com.compuserve.gif",
-	"org.webmproject.webp",
-	"image/png",
-	"image/jpeg",
-	"image/gif",
-	"image/webp",
-];
-
-/// The clipboard's standard flavors, with [`PANE_FLAVORS`] as `custom`:
-/// what a pane's paste hands on ([`paste_pane`]). Read undecoded
+/// The clipboard's standard flavors, with pictures and omp's `RichText` as
+/// `custom`: what a pane's paste hands on ([`paste_pane`]). Read undecoded
 /// ([`stencil_window::Clipboard::data_undecoded`]): the image is decoded
 /// ([`stencil_window::Clipboard::data`]) only when no copied flavor is one
 /// programs read, so a paste that hands the copied picture on never pays
@@ -627,11 +614,14 @@ fn pane_data(clipboard: &dyn stencil_window::Clipboard) -> stencil_window::Clipb
 	let mut data = clipboard.data_undecoded();
 	// A copied file's icon is not a pasted image.
 	if data.files.is_empty() {
-		data.custom = clipboard.flavors(&PANE_FLAVORS);
+		let types = clipboard.types();
+		let mut keys = chat_picture_keys(types.iter().map(String::as_str));
+		keys.push(stencil_surface::OMP_RICHTEXT_FLAVOR);
+		data.custom = clipboard.flavors(&keys);
 		if !data
 			.custom
 			.iter()
-			.any(|(_, bytes)| super::attach::mime_of(bytes).is_some())
+			.any(|(_, bytes)| sniff_picture(bytes).is_some())
 		{
 			data.image = clipboard.data().image;
 		}
@@ -710,17 +700,6 @@ pub(super) fn paste_pane(app: &mut Tern, pane: u64, mut data: stencil_window::Cl
 	hand_on(app, pane, text.as_deref().unwrap_or_default(), rest, picture);
 }
 
-/// How a paste hands a picture on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PictureAs {
-	/// As it was copied where that is a type programs read, else encoded
-	/// anew ([`paste_picture`]): for a program that reads pastes.
-	Copied,
-	/// As a PNG: what the host of a program that reads none saves for it
-	/// (`daemon::server::paste`).
-	Png,
-}
-
 /// A paste's picture, as it is handed on: ready, or a job for a worker
 /// ([`hand_on`]).
 enum Picture {
@@ -783,7 +762,7 @@ fn flavors(
 ) -> (Vec<(String, Vec<u8>)>, Picture) {
 	let mut rest = Vec::new();
 	if let Some(html) = data.html.filter(|_| data.files.is_empty()) {
-		rest.push((String::from("text/html"), html.into_bytes()));
+		rest.push((String::from(stencil_filetype::mime::TEXT_HTML), html.into_bytes()));
 	}
 	if picture == PictureAs::Copied
 		&& data.files.is_empty()
@@ -811,7 +790,7 @@ fn flavors(
 			list.push_str(&url);
 			list.push_str("\r\n");
 		}
-		rest.push((String::from("text/uri-list"), list.into_bytes()));
+		rest.push((String::from(stencil_filetype::mime::TEXT_URI_LIST), list.into_bytes()));
 	}
 	(rest, picture)
 }
@@ -825,25 +804,11 @@ fn paste_picture(
 	decoded: Option<stencil_window::Image>,
 	target: PictureAs,
 ) -> Picture {
-	let mut first = None;
-	for (_, bytes) in copied {
-		let Some(mime) = super::attach::mime_of(&bytes) else {
-			continue;
-		};
-		if mime == "image/png"
-			|| (target == PictureAs::Copied && first.is_none() && mime != "image/jpeg")
-		{
-			return Picture::Ready(mime.to_owned(), bytes);
-		}
-		if first.is_none() {
-			first = Some((mime, bytes));
-		}
-	}
-	match (target, first, decoded) {
-		(PictureAs::Copied, Some((mime, bytes)), _) => Picture::Ready(mime.to_owned(), bytes),
-		(_, _, Some(image)) => Picture::Encode(Encode::Pixels(image)),
-		(PictureAs::Png, Some((_, bytes)), None) => Picture::Encode(Encode::Decode(bytes)),
-		(_, None, None) => Picture::None,
+	match (target.select(copied.into_iter().map(|(_, bytes)| bytes)), decoded) {
+		(Some(PictureBytes::Ready(kind, bytes)), _) => Picture::Ready(kind.mime().to_owned(), bytes),
+		(_, Some(image)) => Picture::Encode(Encode::Pixels(image)),
+		(Some(PictureBytes::Decode(bytes)), None) => Picture::Encode(Encode::Decode(bytes)),
+		(None, None) => Picture::None,
 	}
 }
 
@@ -864,7 +829,7 @@ pub(super) fn encoded(
 		tracing::warn!(%error, "the picture did not encode");
 		return None;
 	}
-	Some((String::from("image/png"), png))
+	Some((String::from(stencil_filetype::mime::IMAGE_PNG), png))
 }
 
 /// The largest picture a pasted one decodes at ([`Encode::Decode`]).

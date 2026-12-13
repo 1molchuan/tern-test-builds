@@ -20,6 +20,9 @@
 use std::{fs::File, io::Read as _, path::Path};
 use std::{io, path::PathBuf};
 
+#[cfg(native)]
+use stencil_filetype::clipboard::PICTURE_HEAD;
+use stencil_filetype::clipboard::{CHAT_PICTURES, sniff_picture};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 #[cfg(native)]
@@ -33,16 +36,6 @@ use super::{Tern, menus, touch::Haptic};
 #[cfg(native)]
 use crate::session::hosts;
 
-/// The pictures a program reading pastes takes, by the type it reads them
-/// as: omp reads PNG, JPEG, GIF and WebP.
-const TYPES: [(stencil_image::Format, &str, &[&str]); 4] = [
-	(stencil_image::Format::Png, "image/png", &["png"]),
-	(stencil_image::Format::Jpeg, "image/jpeg", &["jpg", "jpeg"]),
-	(stencil_image::Format::Gif, "image/gif", &["gif"]),
-	(stencil_image::Format::Webp, "image/webp", &["webp"]),
-];
-
-/// What a picker's choice that is no picture programs read is told.///
 /// Opens the + menu of pane `pane`'s composer over its button `anchor`
 /// (which toggles it): Photo Library, Take Photo and Choose Files, each
 /// asking its picker for what to attach ([`pick`]).
@@ -77,9 +70,9 @@ pub fn menu(app: &mut Tern, pane: u64, _anchor: NodeId) {
 fn pick(app: &mut Tern, pane: u64, source: PickSource) {
 	let pictures = || FileFilter {
 		name:       tr!("stage.attach.images").into_owned(),
-		extensions: TYPES
+		extensions: CHAT_PICTURES
 			.iter()
-			.flat_map(|(_, _, exts)| exts.iter().map(|&e| String::from(e)))
+			.flat_map(|picture| picture.kind.extensions().iter().map(|&e| String::from(e)))
 			.collect(),
 	};
 	let dialog = match source {
@@ -135,7 +128,7 @@ fn attach(app: &mut Tern, pane: u64, source: PickSource, paths: &[PathBuf], blob
 		// Canceled.
 		([], []) => return,
 		([blob], []) => {
-			let picture = mime_of(&blob.bytes).map(|mime| (mime, blob.bytes.to_vec()));
+			let picture = sniff_picture(&blob.bytes).map(|kind| (kind.mime(), blob.bytes.to_vec()));
 			Some((blob.name.clone(), Ok(picture)))
 		},
 		#[cfg(native)]
@@ -209,39 +202,20 @@ fn picture_at(path: &Path) -> io::Result<Option<(&'static str, Vec<u8>)>> {
 	let mut file = File::open(path)?;
 	let mut bytes = Vec::new();
 	// Enough for every type's signature.
-	file.by_ref().take(16).read_to_end(&mut bytes)?;
-	let Some(mime) = mime_of(&bytes) else {
+	file
+		.by_ref()
+		.take(PICTURE_HEAD as u64)
+		.read_to_end(&mut bytes)?;
+	let Some(kind) = sniff_picture(&bytes) else {
 		return Ok(None);
 	};
 	file.read_to_end(&mut bytes)?;
-	Ok(Some((mime, bytes)))
-}
-
-/// The type a program reads `bytes` as ([`TYPES`]), by its contents; `None`
-/// for any other picture or file.
-pub(super) fn mime_of(bytes: &[u8]) -> Option<&'static str> {
-	let format = stencil_image::Format::sniff(bytes)?;
-	TYPES
-		.iter()
-		.find(|(f, ..)| *f == format)
-		.map(|&(_, mime, _)| mime)
+	Ok(Some((kind.mime(), bytes)))
 }
 
 #[cfg(test)]
 mod tests {
-	use super::{mime_of, picture_at};
-
-	#[test]
-	fn pictures_go_by_their_contents_and_others_are_refused() {
-		let mut png = Vec::new();
-		stencil_image::encode_png(1, 1, &[stencil_color::Rgba8::new(1, 2, 3, 255)], &mut png)
-			.expect("a PNG");
-		assert_eq!(mime_of(&png), Some("image/png"));
-		assert_eq!(mime_of(&[0xff, 0xd8, 0xff, 0xe0, 0, 0x10]), Some("image/jpeg"));
-		assert_eq!(mime_of(b"GIF89a\x01\x00\x01\x00"), Some("image/gif"));
-		assert_eq!(mime_of(b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0"), None, "a BMP isn't read");
-		assert_eq!(mime_of(b"not a picture"), None);
-	}
+	use super::picture_at;
 
 	/// A chosen file is a picture by its first bytes, whatever it is named,
 	/// and read whole only then.

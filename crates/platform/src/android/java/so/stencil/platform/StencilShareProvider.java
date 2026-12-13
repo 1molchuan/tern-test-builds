@@ -9,10 +9,8 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
-import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.util.Locale;
 
 /**
  * Lends the app picked in the share sheet (StencilActivity.share) the files shared
@@ -36,19 +34,6 @@ public final class StencilShareProvider extends ContentProvider {
         return builder.build();
     }
 
-    /** The MIME type of the file at {@code path}, by its extension. */
-    static String type(String path) {
-        int dot = path.lastIndexOf('.');
-        if (dot >= 0 && dot > path.lastIndexOf('/')) {
-            String type = MimeTypeMap.getSingleton()
-                    .getMimeTypeFromExtension(path.substring(dot + 1).toLowerCase(Locale.ROOT));
-            if (type != null) {
-                return type;
-            }
-        }
-        return "application/octet-stream";
-    }
-
     /** The file {@code uri} names. */
     private static File file(Uri uri) {
         return new File(uri.getPath());
@@ -69,7 +54,7 @@ public final class StencilShareProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return type(uri.getPath());
+        return FileMedia.forPath(uri.getPath());
     }
 
     /** The file's name and size, what a target asks of the file it is handed. */

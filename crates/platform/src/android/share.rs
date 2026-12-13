@@ -13,6 +13,7 @@ use jni::{
 	errors::ThrowRuntimeExAndDefault,
 	jni_sig, jni_str,
 	objects::{JClass, JObject, JString, JValue},
+	sys::jstring,
 };
 
 use super::ime::on_ui_thread;
@@ -42,15 +43,21 @@ impl Shares {
 			// borrow neither deletes it nor escapes the attachment.
 			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
 			let class = env.get_object_class(&object)?;
-			// SAFETY: nativeShared is a static method of that class whose Java
-			// signature exactly matches native_shared's JNI arguments and void
-			// return.
+			// SAFETY: these static StencilActivity methods have the declared
+			// JNI argument and return types.
 			unsafe {
-				env.register_native_methods(class, &[NativeMethod::from_raw_parts(
-					jni_str!("nativeShared"),
-					jni_str!("(Ljava/lang/String;)V"),
-					native_shared as *mut c_void,
-				)])?;
+				env.register_native_methods(class, &[
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeShared"),
+						jni_str!("(Ljava/lang/String;)V"),
+						native_shared as *mut c_void,
+					),
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeShareType"),
+						jni_str!("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+						native_share_type as *mut c_void,
+					),
+				])?;
 			}
 			Ok(())
 		})?;
@@ -117,6 +124,24 @@ pub(super) fn share(activity: &AndroidApp, data: &ShareData) {
 		)?;
 		Ok(())
 	});
+}
+
+/// The share target for two types reported by Android's URI provider.
+extern "system" fn native_share_type<'local>(
+	mut env: EnvUnowned<'local>,
+	_class: JClass<'local>,
+	a: JString<'local>,
+	b: JString<'local>,
+) -> jstring {
+	env.with_env(|env| -> jni::errors::Result<jstring> {
+		let a = a.mutf8_chars(env)?;
+		let b = b.mutf8_chars(env)?;
+		let a = a.to_str();
+		let b = b.to_str();
+		let result = stencil_filetype::clipboard::share_type(&a, &b);
+		Ok(env.new_string(result.as_ref())?.into_raw())
+	})
+	.resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Called only by StencilActivity.nativeShared on the UI thread: a share

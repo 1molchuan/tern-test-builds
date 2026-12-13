@@ -58,7 +58,7 @@ public final class StencilCaptureProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return "image/jpeg";
+        return FileMediaCatalog.JPEG;
     }
 
     /** The file's name and size, what a camera app may ask of the file it writes. */

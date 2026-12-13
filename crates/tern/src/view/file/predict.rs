@@ -913,8 +913,8 @@ mod native_providers {
 			let agent = http_agent(PREDICT_TIMEOUT);
 			let mut builder = agent
 				.post(&self.url)
-				.header("Content-Type", "application/json")
-				.header("Accept", "application/json");
+				.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON)
+				.header("Accept", stencil_filetype::mime::APPLICATION_JSON);
 			if let Some(key) = &self.api_key {
 				builder = builder.header("Authorization", &format!("Bearer {key}"));
 			}
@@ -982,7 +982,7 @@ mod native_providers {
 			let payload = body.to_string();
 			let mut response = agent
 				.post("https://api.anthropic.com/v1/messages")
-				.header("Content-Type", "application/json")
+				.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON)
 				.header("x-api-key", &self.api_key)
 				.header("anthropic-version", "2023-06-01")
 				.send(payload)

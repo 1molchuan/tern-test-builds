@@ -11,10 +11,8 @@ HTML of their own, get their one-column frame's table.
 line would, the rest print as text.
 """
 
-import base64
 import builtins
 import functools
-import json
 import pprint
 import struct
 import sys
@@ -22,24 +20,7 @@ import traceback
 import uuid
 from io import BytesIO
 
-from tern_kernel import protocol
-
-# (MIME type, method) in IPython's formatter order.
-_METHODS = (
-    ("text/html", "_repr_html_"),
-    ("text/markdown", "_repr_markdown_"),
-    ("image/svg+xml", "_repr_svg_"),
-    ("image/png", "_repr_png_"),
-    ("image/jpeg", "_repr_jpeg_"),
-    ("text/latex", "_repr_latex_"),
-    ("application/json", "_repr_json_"),
-    ("application/javascript", "_repr_javascript_"),
-    ("application/pdf", "_repr_pdf_"),
-)
-
-BINARY = frozenset(
-    ("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "application/pdf")
-)
+from tern_kernel import media, protocol
 
 
 class InlineBackend:
@@ -55,10 +36,6 @@ class InlineBackend:
 capture = None
 
 
-def is_json_mime(mime):
-    return mime == "application/json" or (mime.startswith("application/") and mime.endswith("+json"))
-
-
 def flush_streams():
     for stream in (protocol.stdout, protocol.stderr):
         if stream is not None:
@@ -72,7 +49,7 @@ def new_id():
 def publish(data, metadata=None, transient=None, update=False):
     """Sends a formatted bundle (``publish_display_data``)."""
     display_id = (transient or {}).get("display_id")
-    data = normalize(data)
+    data = media.normalize(data)
     metadata = dict(metadata or {})
     if update:
         if not display_id:
@@ -88,37 +65,6 @@ def publish(data, metadata=None, transient=None, update=False):
     if display_id:
         msg["display_id"] = str(display_id)
     protocol.send(msg)
-
-
-def normalize(data):
-    """Text joined, binary base64, JSON types as values."""
-    out = {}
-    for mime, value in (data or {}).items():
-        mime = str(mime)
-        if value is None:
-            continue
-        if mime in BINARY or (mime.startswith("image/") and mime != "image/svg+xml"):
-            if isinstance(value, (bytes, bytearray, memoryview)):
-                value = base64.b64encode(bytes(value)).decode("ascii")
-            out[mime] = str(value)
-        elif is_json_mime(mime):
-            if isinstance(value, (bytes, bytearray)):
-                value = value.decode("utf-8", "replace")
-            if isinstance(value, str):
-                try:
-                    value = json.loads(value)
-                except ValueError:
-                    pass
-            out[mime] = value
-        elif isinstance(value, (bytes, bytearray)):
-            out[mime] = bytes(value).decode("utf-8", "replace")
-        elif isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
-            out[mime] = "".join(value)
-        elif isinstance(value, str):
-            out[mime] = value
-        else:
-            out[mime] = value
-    return out
 
 
 def _real_method(obj, name):
@@ -173,7 +119,7 @@ def format(obj, include=None, exclude=None):
             data.setdefault(mime, value)
         for key, value in figure[1].items():
             metadata.setdefault(key, value)
-    for mime, name in _METHODS:
+    for mime, name in media.FORMATTERS:
         if mime in data:
             continue
         method = _real_method(obj, name)
@@ -192,17 +138,17 @@ def format(obj, include=None, exclude=None):
                 metadata[mime] = md
         if value is not None:
             data[mime] = value
-    if "text/html" not in data:
+    if media.TEXT_HTML not in data:
         html = _series_html(obj)
         if html is not None:
-            data["text/html"] = html
-    if "text/plain" not in data:
-        data["text/plain"] = pretty(obj)
+            data[media.TEXT_HTML] = html
+    if media.TEXT_PLAIN not in data:
+        data[media.TEXT_PLAIN] = pretty(obj)
     if include:
         data = {k: v for k, v in data.items() if k in include}
     if exclude:
         data = {k: v for k, v in data.items() if k not in exclude}
-    return normalize(data), metadata
+    return media.normalize(data), metadata
 
 
 class _Printer:
@@ -299,7 +245,7 @@ def _series_html(obj):
     try:
         return obj.to_frame(name="" if obj.name is None else obj.name)._repr_html_()
     except Exception:
-        _formatter_failed("text/html")
+        _formatter_failed(media.TEXT_HTML)
         return None
 
 
@@ -354,26 +300,26 @@ def figure_data(fig, formats):
         if fmt == "png":
             png = print_figure(fig, "png")
             if png:
-                data["image/png"] = png
+                data[media.IMAGE_PNG] = png
         elif fmt in ("retina", "png2x"):
             png = print_figure(fig, "retina")
             if png:
-                data["image/png"] = png
+                data[media.IMAGE_PNG] = png
                 size = _png_size(png)
                 if size:
-                    metadata["image/png"] = {"width": size[0] // 2, "height": size[1] // 2}
+                    metadata[media.IMAGE_PNG] = {"width": size[0] // 2, "height": size[1] // 2}
         elif fmt == "svg":
             svg = print_figure(fig, "svg")
             if svg:
-                data["image/svg+xml"] = svg.decode("utf-8")
+                data[media.IMAGE_SVG_XML] = svg.decode("utf-8")
         elif fmt in ("jpg", "jpeg"):
             jpeg = print_figure(fig, "jpeg")
             if jpeg:
-                data["image/jpeg"] = jpeg
+                data[media.IMAGE_JPEG] = jpeg
         elif fmt == "pdf":
             pdf = print_figure(fig, "pdf")
             if pdf:
-                data["application/pdf"] = pdf
+                data[media.APPLICATION_PDF] = pdf
     if data:
         background = _needs_background(fig)
         if background:
@@ -439,7 +385,7 @@ _PLAIN = frozenset(
 )
 
 # Methods that may give an object a rich form.
-_RICH_METHODS = ("_ipython_display_", "_repr_mimebundle_") + tuple(name for _, name in _METHODS)
+_RICH_METHODS = ("_ipython_display_", "_repr_mimebundle_") + tuple(name for _, name in media.FORMATTERS)
 
 
 def _rich_candidate(obj):
@@ -491,7 +437,7 @@ def _print_rich(args, sep, end, flush):
     for arg in args:
         if _rich_candidate(arg):
             data, metadata = format(arg)
-            if not data or len(data) > 1 or "text/plain" not in data:
+            if not data or len(data) > 1 or media.TEXT_PLAIN not in data:
                 if data:
                     publish(data, metadata)
                     _printed_figure(arg)

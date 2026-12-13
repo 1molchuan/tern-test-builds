@@ -99,6 +99,7 @@ use stencil_acp::{
 	acp,
 	ext::{self, Quota, RateLimit, Subagent, SubagentState, cursor},
 };
+use stencil_filetype::FileType;
 use stencil_image::Format;
 
 use crate::model::{
@@ -1803,11 +1804,12 @@ fn local_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
 /// `stencil-image` decodes at most [`DRAWN_SIDE_MAX`] px a side, or an SVG
 /// of at most [`DRAWN_SVG_MAX`] bytes.
 fn drawable(bytes: &[u8], mime: &str) -> bool {
-	if mime == "image/svg+xml" {
+	if mime == FileType::Svg.mime() {
 		return bytes.len() <= DRAWN_SVG_MAX;
 	}
 	let info = stencil_image::info(bytes).or_else(|_| {
-		Format::from_mime(mime)
+		FileType::from_mime(mime)
+			.and_then(Format::from_file_type)
 			.ok_or(())
 			.and_then(|format| stencil_image::read_info(format, bytes).map_err(|_| ()))
 	});
@@ -1819,11 +1821,11 @@ fn image_mime(path: &Path) -> Option<&'static str> {
 	if !path.is_absolute() {
 		return None;
 	}
-	let ext = path.extension()?.to_str()?;
-	if ext.eq_ignore_ascii_case("svg") || ext.eq_ignore_ascii_case("svgz") {
-		return Some("image/svg+xml");
+	let kind = FileType::from_path(path)?;
+	if matches!(kind, FileType::Svg | FileType::Svgz) {
+		return Some(FileType::Svg.mime());
 	}
-	Format::from_extension(ext).map(Format::mime)
+	Format::from_file_type(kind).map(|_| kind.mime())
 }
 
 /// Ends a running thought at `now`.

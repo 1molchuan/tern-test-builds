@@ -779,7 +779,7 @@ fn boot_manifest(head: &Head) -> Option<Response> {
 		Bytes::from(manifest.to_string())
 	});
 	Some(send(
-		"application/manifest+json",
+		stencil_filetype::mime::APPLICATION_MANIFEST_JSON,
 		"Cache-Control: no-cache\r\n",
 		body.len() as u64,
 		Body::Bytes(body.clone()),
@@ -817,7 +817,13 @@ fn serve_file(root: &Path, head: &Head) -> io::Result<Response> {
 		return Ok(respond("404 Not Found", "", body));
 	};
 	let len = file.metadata()?.len();
-	Ok(send(content_type(&path), "Cache-Control: no-cache\r\n", len, Body::File(file), head))
+	Ok(send(
+		stencil_filetype::http_content_type(&path),
+		"Cache-Control: no-cache\r\n",
+		len,
+		Body::File(file),
+		head,
+	))
 }
 
 /// Serves the built-in shell's file `head` names: `index` at `/` and
@@ -831,7 +837,7 @@ fn serve_shell(index: &Bytes, head: &Head) -> Response {
 			None => return respond("404 Not Found", "", "Not found\n"),
 		},
 	};
-	let kind = content_type(Path::new(name));
+	let kind = stencil_filetype::http_content_type(Path::new(name));
 	send(kind, "Cache-Control: no-cache\r\n", body.len() as u64, Body::Bytes(body), head)
 }
 
@@ -846,25 +852,6 @@ fn send(kind: &str, headers: &str, len: u64, body: Body, head: &Head) -> Respons
 			 no-referrer\r\nConnection: close\r\n\r\n"
 		),
 		body: (head.method != "HEAD").then_some(body),
-	}
-}
-
-/// The media type of the file at `path`, by its extension.
-fn content_type(path: &Path) -> &'static str {
-	match path.extension().and_then(|e| e.to_str()) {
-		Some("html") => "text/html; charset=utf-8",
-		Some("js" | "mjs") => "text/javascript; charset=utf-8",
-		Some("wasm") => "application/wasm",
-		Some("css") => "text/css; charset=utf-8",
-		Some("json" | "map") => "application/json",
-		Some("webmanifest") => "application/manifest+json",
-		Some("svg") => "image/svg+xml",
-		Some("png") => "image/png",
-		Some("ico") => "image/x-icon",
-		Some("woff2") => "font/woff2",
-		Some("ttf") => "font/ttf",
-		Some("txt") => "text/plain; charset=utf-8",
-		_ => "application/octet-stream",
 	}
 }
 

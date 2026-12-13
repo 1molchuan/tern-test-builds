@@ -725,14 +725,8 @@ pub const fn scrollbars_script(shown: bool) -> &'static str {
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub fn media_page(file: &str) -> Option<String> {
 	let path = file.split(['?', '#']).next().unwrap_or(file);
-	let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
-	let tag = match ext.as_str() {
-		"mp4" | "m4v" | "mov" | "webm" => "video",
-		"mp3" | "m4a" | "aac" | "wav" | "aif" | "aiff" | "flac" | "oga" | "ogg" | "opus" | "caf" => {
-			"audio"
-		},
-		_ => return None,
-	};
+	let kind = stencil_filetype::FileType::from_name(path.rsplit('/').next()?.as_bytes())?;
+	let tag = media_tag(kind)?;
 	let src = file.replace('&', "&amp;").replace('"', "&quot;");
 	Some(format!(
 		"<!doctype html><meta charset=utf-8><style>html{{color-scheme:light \
@@ -742,6 +736,20 @@ pub fn media_page(file: &str) -> Option<String> {
 		 preload=auto></{tag}>",
 		bg = if tag == "video" { "#000" } else { "Canvas" },
 	))
+}
+
+/// Which media element the native web hosts use. A known format need not have
+/// browser playback.
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+pub(crate) const fn media_tag(kind: stencil_filetype::FileType) -> Option<&'static str> {
+	use stencil_filetype::FileType as F;
+	match kind {
+		F::Mp4 | F::Mov | F::Webm => Some("video"),
+		F::Mp3 | F::M4a | F::Aac | F::Wav | F::Aiff | F::Flac | F::Ogg | F::Opus | F::Caf => {
+			Some("audio")
+		},
+		_ => None,
+	}
 }
 
 /// The isolated script world the `WebKit` hosts (Apple's, Linux's) and the

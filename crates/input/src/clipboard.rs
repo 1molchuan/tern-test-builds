@@ -15,14 +15,14 @@ use crate::Image;
 pub const MARKDOWN_FLAVOR: &str = if cfg!(target_vendor = "apple") {
 	"net.daringfireball.markdown"
 } else {
-	"text/markdown"
+	stencil_filetype::mime::TEXT_MARKDOWN
 };
 
 /// The native clipboard type for an SVG image beside its bitmap fallback.
 pub const SVG_FLAVOR: &str = if cfg!(target_vendor = "apple") {
 	"public.svg-image"
 } else {
-	"image/svg+xml"
+	stencil_filetype::mime::IMAGE_SVG_XML
 };
 
 /// Clipboard contents in several flavors (Electron's `clipboard` read/write

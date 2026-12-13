@@ -21,6 +21,7 @@ stencil-diff.workspace = true
 stencil-image.workspace = true
 stencil-diagram-view.workspace = true
 stencil-encoding.workspace = true
+stencil-filetype.workspace = true
 stencil-highlight.workspace = true
 stencil-icons.workspace = true
 stencil-i18n.workspace = true

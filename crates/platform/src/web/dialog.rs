@@ -515,7 +515,11 @@ fn picker_options(name: Option<&str>, filters: &[FileFilter]) -> Object {
 			continue;
 		}
 		let accept = Object::new();
-		let _ = Reflect::set(&accept, &JsValue::from_str("application/octet-stream"), &extensions);
+		let _ = Reflect::set(
+			&accept,
+			&JsValue::from_str(stencil_filetype::mime::APPLICATION_OCTET_STREAM),
+			&extensions,
+		);
 		let kind = Object::new();
 		let _ =
 			Reflect::set(&kind, &JsValue::from_str("description"), &JsValue::from_str(&filter.name));
@@ -579,7 +583,7 @@ fn error_name(error: &JsValue) -> Option<String> {
 fn download(shared: &Shared, name: Option<&str>, contents: &[u8]) -> Result<(), String> {
 	let failed = |error: JsValue| message(&error);
 	let options = BlobPropertyBag::new();
-	options.set_type("application/octet-stream");
+	options.set_type(stencil_filetype::mime::APPLICATION_OCTET_STREAM);
 	// SAFETY: the view is only read by the `Blob` constructor, which copies
 	// it before returning; nothing allocates (and could move wasm memory)
 	// while it exists.

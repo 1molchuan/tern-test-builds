@@ -15,6 +15,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
+use stencil_filetype::{mime, notebook};
 use web_time::{SystemTime, UNIX_EPOCH};
 
 /// A whole notebook.
@@ -279,13 +280,16 @@ impl Stream {
 impl MimeBundle {
 	/// The raw value stored for `mime`.
 	pub fn get(&self, mime: &str) -> Option<&Value> {
-		self.0.get(mime)
+		self
+			.0
+			.get(mime)
+			.or_else(|| self.best(&[mime]).and_then(|key| self.0.get(key)))
 	}
 
 	/// The text stored for `mime`: a string, or a list of strings joined.
 	/// `None` when absent or not text.
 	pub fn text(&self, mime: &str) -> Option<String> {
-		match self.0.get(mime)? {
+		match self.get(mime)? {
 			Value::String(text) => Some(text.clone()),
 			Value::Array(lines) => lines.iter().map(Value::as_str).collect(),
 			_ => None,
@@ -294,9 +298,7 @@ impl MimeBundle {
 
 	/// The first MIME type of `order` this bundle holds.
 	pub fn best(&self, order: &[&str]) -> Option<&str> {
-		order
-			.iter()
-			.find_map(|mime| self.0.get_key_value(*mime).map(|(key, _)| key.as_str()))
+		notebook::preferred_key(self.0.keys().map(String::as_str), order)
 	}
 }
 
@@ -321,16 +323,6 @@ fn valid_id(id: &str) -> bool {
 		&& id
 			.bytes()
 			.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-/// Whether `mime` holds JSON data nbformat never joins or splits.
-pub(crate) fn is_json_mime(mime: &str) -> bool {
-	mime == "application/json" || (mime.starts_with("application/") && mime.ends_with("+json"))
-}
-
-/// Whether nbformat stores `mime`'s string data as a list of lines.
-fn splits_mime(mime: &str) -> bool {
-	mime.starts_with("text/") || mime == "application/javascript" || mime == "image/svg+xml"
 }
 
 /// `text` split as Python's `str.splitlines(True)`: each line keeps its
@@ -455,7 +447,7 @@ fn bundle(data: Map<String, Value>) -> MimeBundle {
 			.map(|(mime, value)| {
 				let value = match value {
 					Value::Array(lines)
-						if !is_json_mime(&mime) && lines.iter().all(Value::is_string) =>
+						if !mime::is_json(&mime) && lines.iter().all(Value::is_string) =>
 					{
 						Value::String(lines.iter().filter_map(Value::as_str).collect())
 					},
@@ -626,24 +618,12 @@ fn traceback(value: Option<Value>) -> Result<Vec<String>, Error> {
 	}
 }
 
-/// nbformat 3's short output keys and the MIME types they became.
-const V3_MIMES: &[(&str, &str)] = &[
-	("text", "text/plain"),
-	("html", "text/html"),
-	("svg", "image/svg+xml"),
-	("png", "image/png"),
-	("jpeg", "image/jpeg"),
-	("latex", "text/latex"),
-	("json", "application/json"),
-	("javascript", "application/javascript"),
-];
-
 /// nbformat 3 output fields stored as lists of lines.
 const V3_MULTILINE: &[&str] = &["text", "html", "svg", "latex", "javascript", "json"];
 
 /// Renames nbformat 3 short keys to MIME types (`to_mime_key`).
 fn v3_mime_keys(map: &mut Map<String, Value>) {
-	for (alias, mime) in V3_MIMES {
+	for (alias, mime) in notebook::V3_MIMES {
 		if let Some(value) = map.remove(*alias) {
 			map.insert((*mime).to_owned(), value);
 		}
@@ -769,9 +749,9 @@ fn output_v3(output: Value) -> Result<Output, Error> {
 			};
 			output.remove("execution_count");
 			v3_mime_keys(&mut output);
-			if let Some(Value::String(json)) = output.get("application/json") {
+			if let Some(Value::String(json)) = output.get(stencil_filetype::mime::APPLICATION_JSON) {
 				let value = serde_json::from_str::<Value>(json)?;
-				output.insert("application/json".into(), value);
+				output.insert(stencil_filetype::mime::APPLICATION_JSON.into(), value);
 			}
 			let data = bundle(output);
 			if kind == "pyout" {
@@ -1010,7 +990,9 @@ fn write_bundle(out: &mut String, bundle: &MimeBundle, depth: usize) {
 	for (mime, value) in &bundle.0 {
 		object.key(mime);
 		match value {
-			Value::String(text) if splits_mime(mime) => write_lines(object.out, text, depth + 1),
+			Value::String(text) if notebook::splits_lines(mime) => {
+				write_lines(object.out, text, depth + 1)
+			},
 			value => write_value(object.out, value, depth + 1),
 		}
 	}

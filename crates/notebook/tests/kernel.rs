@@ -483,6 +483,23 @@ fn pandas_series_show_as_tables() {
 }
 
 #[test]
+fn embedded_image_uses_its_bytes_not_a_misleading_filename() {
+	let Some(mut session) = Session::start() else {
+		return;
+	};
+	let gif = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+	let run = session.run(&format!(
+		"import base64, tempfile\nfrom pathlib import Path\nfrom IPython.display import Image\nwith \
+		 tempfile.TemporaryDirectory() as folder:\n    path = Path(folder) / 'picture.png'\n    \
+		 path.write_bytes(base64.b64decode('{gif}'))\n    picture = Image(filename=path)\npicture"
+	));
+	assert_eq!(run.status, Done::Ok, "{:?}", run.outputs);
+	let data = run.result().unwrap().1;
+	assert_eq!(text(data, stencil_filetype::mime::IMAGE_GIF), gif);
+	assert!(data.get(stencil_filetype::mime::IMAGE_PNG).is_none());
+}
+
+#[test]
 fn a_printed_figure_is_not_shown_again_at_the_end_of_the_cell() {
 	let Some(mut session) = Session::start() else {
 		return;

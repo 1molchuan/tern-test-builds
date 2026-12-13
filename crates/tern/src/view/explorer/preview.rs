@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use stencil_code::{DocMut, Document, FileMeta, Kind, Mode, work};
 use stencil_editor::{EditorMut, Failure, FileView, Load, Status, human_size, markdown::Parsed};
-use stencil_textbuf::{Rope, encoding};
+use stencil_textbuf::Rope;
 use stencil_ui::{NodeId, Ui, ui};
 
 use crate::{
@@ -25,14 +25,6 @@ use crate::{
 	view::{Tern, file},
 };
 
-/// Max text bytes read for an embedded preview (cut at last newline).
-const TEXT_BYTES: u64 = 1 << 20;
-/// Max binary/media bytes read for an embedded preview.
-const MEDIA_BYTES: u64 = 64 << 20;
-/// Max bytes read for a hex preview.
-const HEX_BYTES: u64 = 64 << 10;
-/// Prefix for `file::fetch_range` keys belonging to Explorer previews.
-pub const FETCH_PREFIX: &str = "exp-prev:";
 
 /// Decoded result ready for the preview `FileView`.
 enum Ready {
@@ -97,6 +89,10 @@ pub struct EmbeddedPreview {
 	pub doc:    Option<Document>,
 	/// The file currently shown (`None` when showing a folder or empty state).
 	pub target: Option<FileRef>,
+	/// A streamed remote audio/video file for the native player.
+	copy:       Option<file::LocalCopy>,
+	/// An explicit choice takes precedence over a newly detected default.
+	mode:       Option<Mode>,
 	/// Detected `stencil_code::Kind`.
 	pub kind:   Kind,
 	/// Sequence number guarding async fetches.
@@ -125,6 +121,8 @@ impl EmbeddedPreview {
 			view:    None,
 			doc:     None,
 			target:  None,
+			copy:    None,
+			mode:    None,
 			kind:    Kind::Code,
 			seq:     0,
 			loaded:  true,
@@ -145,6 +143,7 @@ impl EmbeddedPreview {
 	pub fn clear(&mut self, ui: &mut Ui<Tern>) {
 		self.seq += 1;
 		self.target = None;
+		self.copy = None;
 		self.ready = None;
 		self.reading = None;
 		self.doc = None;
@@ -196,6 +195,8 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		let pv = &mut view.preview;
 		pv.seq += 1;
 		pv.target = Some(target.clone());
+		pv.copy = None;
+		pv.mode = None;
 		pv.kind = kind;
 		pv.doc = None;
 		pv.ready = None;
@@ -217,73 +218,40 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 
 	set_status(app, pane_id, Load::Opening, None);
 
-	// Reuse the window's open document text if this file is already open!
+	// Reuse the open buffer, including unsaved edits.
 	if let Some((text, meta)) = file::open_text(app, target) {
+		file::cancel_fetches(app, pane_id);
 		let size = meta.size;
 		show_text(app, pane_id, text, meta, size, false);
 		return;
 	}
 
-	let local = hosts::on_this_machine(target.host);
-	let fetch_key = format!("{FETCH_PREFIX}{seq}");
-	match kind {
-		Kind::External => {
-			let path = target.path.clone();
-			let Tern { ui, stage, .. } = app;
-			if let Some(fv) = stage
-				.explorer_mut(pane_id)
-				.and_then(|v| v.preview.view.as_mut())
+	file::preview_file(
+		app,
+		pane_id,
+		target,
+		move |app, kind, _| {
+			if !app
+				.stage
+				.explorer(pane_id)
+				.is_some_and(|v| v.preview.seq == seq)
 			{
-				fv.show_external(
-					ui,
-					local.then_some(path.as_path()),
-					"Remote media can be opened in a File block",
-				);
+				return false;
 			}
-			set_status(app, pane_id, Load::Ready, None);
+			set_kind(app, pane_id, kind);
+			true
 		},
-		Kind::Audio | Kind::Video if local => {
-			let path = target.path.clone();
-			let headless = app.session.ephemeral();
-			let Tern { ui, stage, .. } = app;
-			if let Some(fv) = stage
-				.explorer_mut(pane_id)
-				.and_then(|v| v.preview.view.as_mut())
+		move |app, result| {
+			if let Some(target) = app
+				.stage
+				.explorer(pane_id)
+				.filter(|v| v.preview.seq == seq)
+				.and_then(|v| v.preview.target.clone())
 			{
-				fv.set_headless(headless);
-				fv.show_media_path(ui, &path);
+				on_fetched(app, pane_id, &target, result);
 			}
-			set_status(app, pane_id, Load::Ready, None);
 		},
-		Kind::Audio
-		| Kind::Video
-		| Kind::Image
-		| Kind::Model
-		| Kind::Unsupported
-		| Kind::Document
-		| Kind::Pdf
-		| Kind::Archive
-		| Kind::Slides
-		| Kind::Font
-		| Kind::BinaryData => {
-			file::fetch_range(app, pane_id, target, 0..MEDIA_BYTES, fetch_key);
-		},
-		Kind::Hex => {
-			file::fetch_range(app, pane_id, target, 0..HEX_BYTES, fetch_key);
-		},
-		Kind::Code
-		| Kind::Markdown
-		| Kind::Vector
-		| Kind::Markup
-		| Kind::Diagram
-		| Kind::Data
-		| Kind::Manifest
-		| Kind::Lockfile
-		| Kind::Tasks
-		| Kind::Rules => {
-			file::fetch_range(app, pane_id, target, 0..TEXT_BYTES, fetch_key);
-		},
-	}
+	);
 }
 
 /// Switches preview mode (e.g. Rendered ↔ Source ↔ Hex) for Explorer block
@@ -294,7 +262,10 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode) {
 		return;
 	};
 	let pv = &mut view.preview;
-	if let Some(fv) = pv.view.as_mut() {
+	if pv.kind.modes(true).contains(&mode)
+		&& let Some(fv) = pv.view.as_mut()
+	{
+		pv.mode = Some(mode);
 		fv.set_mode(ui, pv.doc.as_ref(), mode);
 	}
 }
@@ -302,37 +273,7 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode) {
 /// Polls completed byte fetches, off-thread decode jobs, and `FileView::tick`
 /// for Explorer block `pane_id`. Returns whether more frames are needed.
 pub fn tick(app: &mut Tern, pane_id: u64, window: bool) -> bool {
-	// 1. Drain arrived byte fetches from the file hub.
-	let arrived = file::fetched_bytes_under(app, pane_id, FETCH_PREFIX);
-	for (key, result) in arrived {
-		let Some(seq) = key
-			.strip_prefix(FETCH_PREFIX)
-			.and_then(|s| s.parse::<u64>().ok())
-		else {
-			continue;
-		};
-		let current_target = app
-			.stage
-			.explorer(pane_id)
-			.filter(|v| v.preview.seq == seq)
-			.and_then(|v| v.preview.target.clone());
-		let Some(target) = current_target else {
-			continue;
-		};
-		match result {
-			Ok(bytes) => on_fetched(app, pane_id, &target, bytes.to_vec()),
-			Err(err) => {
-				set_status(
-					app,
-					pane_id,
-					Load::Failed(Failure { kind: stencil_editor::FailureKind::Other, detail: err }),
-					None,
-				);
-			},
-		}
-	}
-
-	// 2. Drain off-thread `Prepare` decode job.
+	// Drain off-thread `Prepare` decode job.
 	let ready = app.stage.explorer_mut(pane_id).and_then(|v| {
 		let handle = v.preview.ready.as_ref()?;
 		let mut got = None;
@@ -386,26 +327,53 @@ pub fn tick(app: &mut Tern, pane_id: u64, window: bool) -> bool {
 	fv.tick(ui, pv.doc.as_mut(), now, window)
 }
 
-fn on_fetched(app: &mut Tern, pane_id: u64, target: &FileRef, bytes: Vec<u8>) {
-	let local = hosts::on_this_machine(target.host);
-	let path = target.path.clone();
-	let size = bytes.len() as u64;
-	let kind = stencil_editor::sniff(&path, &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)]);
-	set_kind(app, pane_id, kind);
-	if local && matches!(kind, Kind::Audio | Kind::Video) {
-		let headless = app.session.ephemeral();
-		let Tern { ui, stage, .. } = app;
-		if let Some(fv) = stage
-			.explorer_mut(pane_id)
-			.and_then(|v| v.preview.view.as_mut())
-		{
-			fv.set_headless(headless);
-			fv.show_media_path(ui, &path);
-		}
-		set_status(app, pane_id, Load::Ready, None);
-		return;
-	}
-	let task = Prepare { bytes, path: path.to_string_lossy().into_owned(), kind, size };
+fn on_fetched(
+	app: &mut Tern,
+	pane_id: u64,
+	target: &FileRef,
+	result: Result<(Kind, u64, file::PreviewData), Failure>,
+) {
+	let (kind, size, data) = match result {
+		Ok(result) => result,
+		Err(err) => return set_status(app, pane_id, Load::Failed(err), None),
+	};
+	let bytes = match data {
+		file::PreviewData::Bytes(bytes) => bytes,
+		file::PreviewData::Player(copy) => {
+			if let Some(v) = app.stage.explorer_mut(pane_id) {
+				v.preview.copy = copy;
+				let path = v
+					.preview
+					.copy
+					.as_ref()
+					.map_or(target.path.as_path(), file::LocalCopy::path);
+				if let Some(fv) = v.preview.view.as_mut() {
+					fv.show_media_path(&mut app.ui, path);
+				}
+			}
+			return set_status(app, pane_id, Load::Ready, None);
+		},
+		file::PreviewData::External => {
+			let path = hosts::on_this_machine(target.host).then_some(target.path.as_path());
+			if let Some(fv) = app
+				.stage
+				.explorer_mut(pane_id)
+				.and_then(|v| v.preview.view.as_mut())
+			{
+				fv.show_external(&mut app.ui, path, "Remote media can be opened in a File block");
+			}
+			return set_status(app, pane_id, Load::Ready, None);
+		},
+		file::PreviewData::TooLarge => {
+			return set_status(
+				app,
+				pane_id,
+				Load::Ready,
+				Some(format!("{} is too large to preview", human_size(size))),
+			);
+		},
+	};
+	let task = Prepare { bytes, path: target.path.to_string_lossy().into_owned(), kind, size };
 	let handle = work::spawn(task, stencil_editor::EditorHost::waker(app));
 	work::drive(&mut app.ui);
 	if let Some(view) = app.stage.explorer_mut(pane_id) {
@@ -424,7 +392,11 @@ fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
 	if pv.kind != kind {
 		pv.kind = kind;
 		if let Some(fv) = pv.view.as_mut() {
-			fv.set_kind(ui, kind, kind.default_mode(rendered));
+			let mode = pv
+				.mode
+				.filter(|m| kind.modes(rendered).contains(m))
+				.unwrap_or_else(|| kind.default_mode(rendered));
+			fv.set_kind(ui, kind, mode);
 		}
 	}
 }
@@ -506,7 +478,7 @@ fn present_text(
 	let note = cut.then(|| {
 		format!(
 			"Showing first {} of {} — open file to view all",
-			human_size(TEXT_BYTES),
+			human_size(file::TEXT_BYTES),
 			human_size(size)
 		)
 	});
@@ -537,23 +509,13 @@ fn set_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>) {
 
 fn prepare_bytes(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {
 	let cut = (bytes.len() as u64) < size;
-	let text_bytes =
-		kind != Kind::Markup || !bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)].contains(&0);
-	if kind.is_text() && text_bytes {
-		let end = if cut {
-			bytes
-				.iter()
-				.rposition(|&b| b == b'\n')
-				.map_or(bytes.len(), |i| i + 1)
-		} else {
-			bytes.len()
-		};
-		let decoded = encoding::decode(&bytes[..end]);
+	if let Some(decoded) = file::preview_text(kind, &bytes, cut) {
 		let meta = FileMeta::new(path, kind, size, decoded.meta, decoded.lossy);
 		Ready::Text { text: decoded.rope, meta, size, cut }
 	} else {
-		let note =
-			cut.then(|| format!("Showing first {} of {}", human_size(HEX_BYTES), human_size(size)));
+		let note = cut.then(|| {
+			format!("Showing first {} of {}", human_size(bytes.len() as u64), human_size(size))
+		});
 		Ready::Bytes(Arc::from(bytes), note)
 	}
 }

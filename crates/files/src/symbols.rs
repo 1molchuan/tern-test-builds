@@ -226,22 +226,25 @@ pub enum Language {
 impl Language {
 	/// Infers the language family from a file path's extension.
 	pub fn from_path(path: &str) -> Self {
-		let ext = path
-			.rsplit('/')
-			.next()
-			.and_then(|name| name.rsplit_once('.'))
-			.map_or("", |(_, e)| e);
-		match ext.to_ascii_lowercase().as_str() {
-			"rs" => Self::Rust,
-			"ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Self::TypeScript,
-			"py" | "pyi" => Self::Python,
-			"go" => Self::Go,
-			"c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "mm" | "m" => Self::Cpp,
-			"java" | "kt" | "kts" | "cs" => Self::Java,
-			"md" | "markdown" | "mdx" => Self::Markdown,
-			"toml" => Self::Toml,
-			"json" | "jsonc" => Self::Json,
-			"yml" | "yaml" => Self::Yaml,
+		use stencil_filetype::FileType as F;
+		match F::from_path(path.as_ref()) {
+			Some(F::Rust) => Self::Rust,
+			Some(F::TypeScript | F::Tsx | F::JavaScript | F::Jsx) => Self::TypeScript,
+			Some(F::Python) => Self::Python,
+			Some(F::Go) => Self::Go,
+			Some(F::C | F::Cpp | F::ObjectiveC | F::ObjectiveCpp) => Self::Cpp,
+			Some(F::Java | F::Kotlin | F::CSharp) => Self::Java,
+			Some(F::Markdown | F::Mdx) => Self::Markdown,
+			Some(F::Toml | F::CargoToml) => Self::Toml,
+			Some(
+				F::Json
+				| F::Jsonc
+				| F::PackageJson
+				| F::NpmLock
+				| F::SpeedscopeProfile
+				| F::TraceProfile,
+			) => Self::Json,
+			Some(F::Yaml | F::GitHubWorkflow | F::Compose | F::PnpmLock) => Self::Yaml,
 			_ => Self::Generic,
 		}
 	}

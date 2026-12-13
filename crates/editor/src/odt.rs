@@ -31,6 +31,7 @@ use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use quick_xml::{Reader, XmlVersion, events::Event};
 use stencil_archive::{Limits, normalize_path, zip::Archive};
+use stencil_filetype::FileType;
 use stencil_hash::HashMap;
 
 use crate::doc_import::{DocImporter, ImportedDoc};
@@ -72,20 +73,15 @@ pub enum OdtError {
 
 /// Checks whether `head` at `path` looks like an ODT ZIP package.
 fn matches_odt(path: &Path, head: &[u8]) -> bool {
-	head.starts_with(ZIP)
-		&& path
-			.extension()
-			.and_then(|ext| ext.to_str())
-			.is_some_and(|ext| ext.eq_ignore_ascii_case("odt"))
+	head.starts_with(ZIP) && FileType::from_path(path) == Some(FileType::Odt)
 }
 
 /// The `OpenDocument` Text (`.odt`) importer registered in
 /// [`crate::doc_import::IMPORTERS`].
 pub const IMPORTER: DocImporter = DocImporter {
-	name:       "odt",
-	extensions: &["odt"],
-	matches:    matches_odt,
-	import:     |bytes| parse(bytes).map_err(|err| err.to_string()),
+	kind:    FileType::Odt,
+	matches: matches_odt,
+	import:  |bytes| parse(bytes).map_err(|err| err.to_string()),
 };
 
 /// Reads the `OpenDocument` Text document `bytes` (an `.odt` file) into an
@@ -1641,13 +1637,9 @@ fn package_media_path(href: &str) -> Option<String> {
 /// Whether `path` has a raster/SVG image extension preferred over legacy
 /// metafiles (`.svm`, `.wmf`, `.emf`).
 fn is_preferred_image(path: &str) -> bool {
-	let Some((_, ext)) = path.rsplit_once('.') else {
-		return false;
-	};
-	matches!(
-		ext.to_ascii_lowercase().as_str(),
-		"png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "tif" | "tiff" | "avif"
-	)
+	FileType::from_path(Path::new(path)).is_some_and(|kind| {
+		kind == FileType::Svg || stencil_image::Format::from_file_type(kind).is_some()
+	})
 }
 
 /// Replaces control characters with spaces.

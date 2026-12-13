@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use stencil_filetype::FileType;
+
 /// A structured data syntax.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -36,69 +38,38 @@ pub enum Format {
 	Cbor,
 }
 
-/// JSON files that carry comments though named `.json`.
-const JSONC_NAMES: &[&str] = &[
-	"tsconfig.json",
-	"jsconfig.json",
-	"devcontainer.json",
-	".devcontainer.json",
-	"bun.lock",
-	".babelrc",
-	".eslintrc",
-	".eslintrc.json",
-	".swcrc",
-	"settings.json",
-	"keybindings.json",
-	"launch.json",
-	"tasks.json",
-	"extensions.json",
-	"deno.json",
-	"biome.json",
-];
-
-/// INI-style files named without an extension.
-const INI_NAMES: &[&str] =
-	&[".editorconfig", ".gitconfig", ".gitmodules", ".npmrc", ".yarnrc", ".pypirc"];
-
 impl Format {
 	/// The format a file's name says (`None`: not structured data this crate
 	/// reads).
 	pub fn from_path(path: &Path) -> Option<Self> {
-		let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-		let name = name.as_str();
-		if JSONC_NAMES.contains(&name)
-			|| (name.starts_with("tsconfig.") && Path::new(name).extension() == Some("json".as_ref()))
-			|| name.ends_with(".code-workspace")
-		{
-			return Some(Self::Jsonc);
-		}
-		if INI_NAMES.contains(&name) {
-			return Some(Self::Ini);
-		}
-		if name == ".env" || name.starts_with(".env.") {
-			return Some(Self::Env);
-		}
-		match name {
-			".prettierrc" => return Some(Self::Json),
-			"cargo.lock" => return Some(Self::Toml),
-			_ => {},
-		}
-		let ext = name.rsplit_once('.')?.1;
-		Some(match ext {
-			"json" | "geojson" | "webmanifest" | "har" => Self::Json,
-			"jsonc" => Self::Jsonc,
-			"json5" => Self::Json5,
-			"jsonl" | "ndjson" => Self::Jsonl,
-			"toml" => Self::Toml,
-			"yaml" | "yml" => Self::Yaml,
-			"ini" | "cfg" | "editorconfig" | "gitconfig" | "gitmodules" | "npmrc" | "desktop" => {
-				Self::Ini
-			},
-			"properties" => Self::Properties,
-			"env" => Self::Env,
-			"bson" => Self::Bson,
-			"msgpack" => Self::MsgPack,
-			"cbor" => Self::Cbor,
+		use FileType as F;
+
+		Some(match FileType::from_path(path)? {
+			F::Json
+			| F::GeoJson
+			| F::WebManifest
+			| F::Har
+			| F::PackageJson
+			| F::NpmLock
+			| F::SpeedscopeProfile
+			| F::TraceProfile => Self::Json,
+			F::Jsonc | F::BunLock => Self::Jsonc,
+			F::Json5 => Self::Json5,
+			F::Jsonl => Self::Jsonl,
+			F::Toml | F::CargoToml | F::CargoLock => Self::Toml,
+			F::Yaml | F::GitHubWorkflow | F::Compose | F::PnpmLock => Self::Yaml,
+			F::Ini
+			| F::GitConfig
+			| F::GitModules
+			| F::Npmrc
+			| F::Yarnrc
+			| F::EditorConfig
+			| F::DesktopEntry => Self::Ini,
+			F::Properties => Self::Properties,
+			F::Dotenv => Self::Env,
+			F::Bson => Self::Bson,
+			F::MsgPack => Self::MsgPack,
+			F::Cbor => Self::Cbor,
 			_ => return None,
 		})
 	}

@@ -148,9 +148,9 @@ pub(crate) fn send_api(
 		.method(method)
 		.uri(url)
 		.header(header, credential)
-		.header("Accept", "application/json");
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON);
 	if method == "POST" {
-		request = request.header("Content-Type", "application/json");
+		request = request.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON);
 	}
 	if let Some(key) = idempotency {
 		request = request.header("Idempotency-Key", key);

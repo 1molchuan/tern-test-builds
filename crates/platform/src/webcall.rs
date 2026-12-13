@@ -47,11 +47,11 @@ pub enum ImageEncoding {
 }
 
 impl ImageEncoding {
-	/// The encoding's MIME type.
-	pub const fn mime(self) -> &'static str {
+	/// File format produced by the capture encoder.
+	pub const fn file_type(self) -> stencil_filetype::FileType {
 		match self {
-			Self::Png => "image/png",
-			Self::Jpeg(_) => "image/jpeg",
+			Self::Png => stencil_filetype::FileType::Png,
+			Self::Jpeg(_) => stencil_filetype::FileType::Jpeg,
 		}
 	}
 }

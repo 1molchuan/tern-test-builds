@@ -14,6 +14,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 from tern_kernel import display as _display
+from tern_kernel import media
 
 FigureCanvas = FigureCanvasAgg
 FigureManager = FigureManagerBase
@@ -28,7 +29,7 @@ def _show_figure(figure):
     data, metadata = _display.figure_data(figure, _display.InlineBackend.figure_formats)
     if not data:
         return
-    data["text/plain"] = repr(figure)
+    data[media.TEXT_PLAIN] = repr(figure)
     _display.publish(data, metadata)
 
 

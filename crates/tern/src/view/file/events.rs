@@ -11,10 +11,10 @@ pub fn poll(app: &mut Tern) {
 	web::land(app);
 	let now = app.ui.now;
 	let events: Vec<FileEvent> = app.files.client.poll().collect();
-	if events.is_empty() {
+	let mut render = poll_io(app);
+	if events.is_empty() && !render {
 		return;
 	}
-	let mut render = false;
 	for event in events {
 		if app.files.hold && held_back(&app.files, &event) {
 			app.files.held.push(event);
@@ -101,21 +101,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				tier.reason().map(Cow::into_owned)
 			};
 			d.restored = meta.restored;
-			let kind = if matches!(
-				d.kind,
-				Kind::Markdown
-					| Kind::Vector
-					| Kind::Model
-					| Kind::Document
-					| Kind::Markup
-					| Kind::Diagram
-					| Kind::Data
-					| Kind::Manifest
-					| Kind::Lockfile
-					| Kind::Tasks
-					| Kind::Rules
-					| Kind::Unsupported
-			) {
+			let kind = if crate::files::accepts_text(d.kind) {
 				d.kind
 			} else {
 				Kind::Code
@@ -178,32 +164,23 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				if let Some(indent) = detected {
 					text.meta.indent = indent;
 				}
-				// A text model, markup document, or text-based Card file is
-				// settled by its content: a PLY header makes any file a model,
-				// a `.ply` without it is text, and a markup file without a
-				// matching converter falls back to code.
-				if matches!(
-					d.kind,
-					Kind::Code | Kind::Model | Kind::Document | Kind::Markup | Kind::Unsupported
-				) {
-					let len = text.text.len();
-					let head = text
-						.text
-						.text(0..text.text.floor_char(len.min(stencil_editor::SNIFF_LEN)));
-					let kind = stencil_editor::sniff(&d.file.path, head.as_bytes());
-					if matches!(
-						kind,
-						Kind::Code
-							| Kind::Model
-							| Kind::Document
-							| Kind::Markup
-							| Kind::Unsupported
-							| Kind::Archive
-					) && kind != d.kind
-					{
-						d.kind = kind;
-						text.meta.kind = kind;
-					}
+				let end = text
+					.text
+					.floor_char(text.text.len().min(stencil_editor::SNIFF_LEN));
+				let head = text.text.text(0..end);
+				let kind = stencil_editor::sniff(&d.file.path, head.as_bytes());
+				if crate::files::accepts_text(kind) {
+					d.kind = kind;
+					text.meta.kind = kind;
+				} else if !d.restored && !d.new_file && mine.is_none() && !files.dirty(doc) {
+					// Older hubs may have decoded a byte-backed format as text.
+					// Ask for its original bytes, not a re-encoding of the rope.
+					drop(head);
+					drop(text);
+					d.text = None;
+					let size = d.size;
+					inspect_document(app, doc, size, false, false);
+					return true;
 				}
 			}
 			if let Some(mine) = mine {
@@ -258,32 +235,11 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					}
 					return false;
 				}
-				if let Fetching::Copy(doc, file, _) = &mut fetch.what {
-					let doc = *doc;
-					if let Err(error) = std::io::Write::write_all(file, &bytes) {
-						tracing::warn!(id = doc, error = %error, "cannot write fetched file");
-						app.files.fetches.remove(at);
-						let error = wire::Error::Io(error.to_string());
-						if crate::view::surface_media::owns(doc) {
-							crate::view::surface_media::unread(app, doc, &error);
-						} else if let Some(d) = app.files.doc_mut(doc) {
-							d.load = Load::Failed(failure(&error));
-						}
-						return true;
-					}
-					if !last {
-						if let Some(d) = app.files.doc_mut(doc) {
-							d.load = Load::Loading { done: offset + bytes.len() as u64, total: size };
-						}
-						return true;
-					}
-				} else {
-					fetch.bytes.extend_from_slice(&bytes);
-				}
+				fetch.bytes.extend_from_slice(&bytes);
 				if last {
 					let fetch = app.files.fetches.remove(at);
 					// A block reads its bytes when it next renders.
-					let block = matches!(fetch.what, Fetching::Block(..));
+					let block = matches!(fetch.what, Fetching::Block(..) | Fetching::Read(..));
 					fetched(app, fetch);
 					return block;
 				}
@@ -659,16 +615,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					Fetching::Asset(block, path) => {
 						answer_asset(app, block, &path, Err(error.to_string()));
 					},
-					Fetching::Copy(doc, ..) if crate::view::surface_media::owns(doc) => {
-						crate::view::surface_media::unread(app, doc, &error);
-					},
-					Fetching::Copy(doc, ..) => {
-						if let Some(d) = app.files.doc_mut(doc) {
-							d.load = Load::Failed(failure(&error));
-						}
-					},
-					Fetching::Media(id) => crate::view::surface_media::unread(app, id, &error),
-					Fetching::Peek(n) => crate::view::quicklook::failed(app, n, failure(&error)),
+					Fetching::Read(_, reply) => reply(app, Err(error)),
 					Fetching::Disk(_) | Fetching::Note(_) => {},
 					Fetching::Block(block, key) => {
 						app.files.arrived.push((block, key, Err(error.to_string())));
@@ -698,117 +645,15 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			d.error = Some(error.clone());
 			// A binary its blocks show (from disk, read whole, paged) follows
 			// its file there as a text does ([`watched`]).
-			let shown = match error {
-				wire::Error::Binary(_) => true,
-				wire::Error::TooLarge(_) => crate::session::hosts::on_this_machine(d.file.host),
-				_ => false,
-			};
+			let shown = matches!(error, wire::Error::Binary(_) | wire::Error::TooLarge(_));
 			if shown && d.id == ticket {
 				app.files.client.watch(d.id, &d.file);
 			}
 			match error {
-				wire::Error::Binary(size) if d.kind == Kind::External => {
-					// The platform's reader or player shows it from disk:
-					// no bytes to hold here (hex fetches them on demand).
-					// A remote file streams to a local copy first.
-					d.size = size;
-					let (id, file) = (d.id, d.file.clone());
-					match ReadFrom::here(file.host, false) {
-						ReadFrom::Disk => {
-							// The card's Modified row (the hub sent only the size).
-							d.mtime = local_mtime(&file.path);
-							d.load = Load::Ready;
-						},
-						// The External card, without a Modified row: the
-						// browser has no disk to look the file up on.
-						ReadFrom::Nowhere => {
-							d.mtime = None;
-							d.load = Load::Ready;
-						},
-						ReadFrom::Copy => copy_external(app, id, &file),
-					}
-				},
-				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {
-					// A binary on this machine pages from disk into the hex
-					// view; only images, models, Word documents, PDFs, archives,
-					// slides, fonts and binary data (BSON, MessagePack, CBOR)
-					// are read whole (to decode). Audio and
-					// video stream from disk while keeping `pages` for hex mode.
-					d.size = size;
-					let (id, file) = (d.id, d.file.clone());
-					match open_pages(&file) {
-						Ok((pages, head)) => {
-							let kind = stencil_editor::sniff(&file.path, &head);
-							if matches!(
-								kind,
-								Kind::Image
-									| Kind::Vector
-									| Kind::Model
-									| Kind::Document
-									| Kind::Pdf
-									| Kind::Markup
-									| Kind::Archive
-									| Kind::Slides
-									| Kind::Font
-									| Kind::BinaryData
-							) {
-								fetch_whole(app, &file, size);
-							} else if let Some(d) = app.files.doc_mut(id) {
-								d.kind = if kind.is_text() { Kind::Hex } else { kind };
-								if matches!(d.kind, Kind::Unsupported | Kind::Audio | Kind::Video) {
-									// The card's / player's Modified row, as for
-									// External.
-									d.mtime = local_mtime(&file.path);
-								}
-								d.pages = Some(pages);
-								d.load = Load::Ready;
-							}
-						},
-						Err(error) => {
-							tracing::warn!(
-								path = %file.path.display(), error = %error, "cannot open file pages"
-							);
-							d.load = Load::Failed(failure(&wire::Error::Io(error.to_string())));
-						},
-					}
-				},
-				wire::Error::TooLarge(size) if crate::session::hosts::on_this_machine(d.file.host) => {
-					// Text past the text limit: hex, paged from disk; local audio
-					// and video past the text limit still stream natively from disk.
-					d.size = size;
-					let file = d.file.clone();
-					match open_pages(&file) {
-						Ok((pages, head)) => {
-							let kind = stencil_editor::sniff(&file.path, &head);
-							if matches!(kind, Kind::Audio | Kind::Video) {
-								d.kind = kind;
-								d.mtime = local_mtime(&file.path);
-							} else {
-								d.kind = Kind::Hex;
-								d.read_only = stencil_code::limits::Tier::of(size)
-									.reason()
-									.map(Cow::into_owned);
-							}
-							d.pages = Some(pages);
-							d.load = Load::Ready;
-						},
-						Err(error) => {
-							tracing::warn!(
-								path = %file.path.display(), error = %error, "cannot open file pages"
-							);
-							d.load = Load::Failed(failure(&wire::Error::Io(error.to_string())));
-						},
-					}
-				},
-				wire::Error::Binary(size) => {
-					// A remote binary: fetched whole as bytes.
-					d.size = size;
-					let file = d.file.clone();
-					let ticket = app.files.client.bytes(&file, 0..size);
-					if let Some(d) = app.files.doc_mut(ticket_owner(&app.files.docs, &file)) {
-						d.fetch = Some((ticket, Vec::new()));
-						d.load = Load::Loading { done: 0, total: size };
-					}
+				wire::Error::Binary(size) | wire::Error::TooLarge(size) if d.id == ticket => {
+					let large = matches!(error, wire::Error::TooLarge(_));
+					let id = d.id;
+					inspect_document(app, id, size, large, false);
 				},
 				error => {
 					d.fetch = None;

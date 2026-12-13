@@ -363,7 +363,8 @@ pub struct SqliteView {
 	read:             ReadChip,
 	/// The area switch.
 	modes:            SegmentedHandle,
-	/// The Table / Text switch (a block on a CSV file).
+	/// The Table / Text switch, mounted once the host confirms a data file.
+	view_host:        NodeId,
 	view_switch:      Option<SegmentedHandle>,
 	/// Undo, Revert, Write Changes.
 	undo:             NodeId,
@@ -722,11 +723,6 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		}
 	}
 	let modes = mount_modes(ui, bar.modes, id, &Area::ALL, block.area);
-	let view_switch = block
-		.target
-		.path()
-		.is_some_and(prefs::is_text_table)
-		.then(|| mount_view_switch(ui, bar.view, id));
 	let r = ui!(ui, body =>
 		<div class="tn-sql" role="region" aria-label={tr!("sqlite.database.sqlite_database")} tabindex="-1"
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
@@ -802,7 +798,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			shown:  None,
 		},
 		modes,
-		view_switch,
+		view_host: bar.view,
+		view_switch: None,
 		undo: bar.undo,
 		revert: bar.revert,
 		write: bar.write,
@@ -1642,6 +1639,21 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 		Ok(opened) => {
 			view.phase = Phase::Open;
 			view.status = opened.status;
+			// A SQLite database called .json stays a database. Inspect the
+			// host's open result, never the path on the client's disk.
+			let text_table = view.status.data_file
+				&& app
+					.session
+					.pane(id)
+					.and_then(Pane::sqlite)
+					.and_then(|b| b.target.path())
+					.and_then(stencil_filetype::FileType::from_path)
+					.is_some_and(|ty| ty.is_text() && stencil_db::format::for_type(ty).is_some());
+			if text_table && view.view_switch.is_none() {
+				view.view_switch = Some(mount_view_switch(&mut app.ui, view.view_host, id));
+			} else if !text_table && let Some(switch) = view.view_switch.take() {
+				app.ui.remove(switch.root);
+			}
 			view.set_schema(opened.schema);
 			view.data_seq += 1;
 			if opened.loading {
@@ -3029,14 +3041,10 @@ fn all_files() -> FileFilter {
 fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 	let mut filters = settings_filters(settings);
 	filters.extend(table_formats().map(|f| {
-		let patterns = f
-			.extensions
-			.iter()
-			.map(|e| format!("*.{e}"))
-			.collect::<Vec<_>>();
+		let patterns = f.extensions().map(|e| format!("*.{e}")).collect::<Vec<_>>();
 		FileFilter {
 			name:       format!("{}s ({})", f.name(), patterns.join(" ")),
-			extensions: f.extensions.iter().map(|&e| e.to_owned()).collect(),
+			extensions: f.extensions().map(str::to_owned).collect(),
 		}
 	}));
 	filters.push(FileFilter {
@@ -3102,7 +3110,7 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 	let host = app.session.current_host();
 	let settings = &app.session.settings.sqlite;
 	let mut exts = database_exts(settings);
-	exts.extend(table_formats().flat_map(|f| f.extensions.iter().map(|&e| e.to_owned())));
+	exts.extend(table_formats().flat_map(|f| f.extensions().map(str::to_owned)));
 	exts.push(String::from(prefs::PROJECT_EXTENSION));
 	let ask = PathAsk {
 		host,
@@ -3231,13 +3239,6 @@ pub fn open_recent(app: &mut Tern) {
 	menus::open_at(app, stage.center().x - 140.0 * z, stage.y + 60.0 * z, items);
 }
 
-/// Whether `path` (a local file) is a database, data file or project a
-/// plain open puts in a SQLite block ([`SqliteSettings::opens`], which the
-/// daemon's `tern open` asks too).
-pub fn opens(settings: &SqliteSettings, path: &Path) -> bool {
-	settings.opens(path)
-}
-
 /// Text (a CSV file's Table / Text switch): a file block in SQLite block
 /// `id`'s place.
 ///
@@ -3255,18 +3256,6 @@ fn swap_to_text(app: &mut Tern, id: u64) {
 		tracing::debug!(id, text, "table shown as text");
 	}
 	app.render();
-}
-
-/// Whether `file` opens in a SQLite block: on this machine as [`opens`]
-/// says (its header sniffed too); on another host by its name, a database
-/// extension or a project.
-pub fn opens_on(app: &Tern, file: &FileRef) -> bool {
-	let settings = &app.session.settings.sqlite;
-	if hosts::on_this_machine(file.host) {
-		opens(settings, &file.path)
-	} else {
-		prefs::is_project(&file.path) || settings.is_database_name(&file.path)
-	}
 }
 
 /// Opens database (or project) `path` in a SQLite block where `how`

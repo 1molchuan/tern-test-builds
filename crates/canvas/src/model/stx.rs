@@ -678,7 +678,7 @@ fn decode_data_url(url: &str) -> Option<Asset> {
 	}
 	let asset = Asset::image(data.decode().ok()?.into_owned())?;
 	let declared = data.media_type();
-	if !declared.eq_ignore_ascii_case(&asset.mime) {
+	if !stencil_filetype::mime::is(declared, &asset.mime) {
 		tracing::debug!(declared, mime = asset.mime, "image data URL declares another type");
 	}
 	Some(asset)

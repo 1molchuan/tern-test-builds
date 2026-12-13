@@ -12,25 +12,18 @@ use std::{
 	path::Path,
 };
 
+use stencil_filetype::{FileType, HEAD_BYTES};
 use stencil_hash::HashSet;
 
 /// A kind of file a database block opens.
 #[derive(Debug)]
 pub struct Format {
-	/// What it is called, singular (`Parquet file`).
-	name_key:       &'static str,
-	/// The file extensions it goes by, lowercase without the dot.
-	pub extensions: &'static [&'static str],
-	/// Its MIME types.
-	pub mime:       &'static [&'static str],
-	/// The bytes its files start with; empty when they have none.
-	magic:          &'static [u8],
-	/// Whether its files are text people also read and edit as such: a
-	/// block on one offers that text in its place (Tern's Table / Text
-	/// switch), and a link to one of its lines opens the text.
-	pub text:       bool,
+	/// The localized picker title, which can describe a group of file types.
+	name_key:  &'static str,
+	/// File types handled by this database reader.
+	types:     &'static [FileType],
 	/// How a block opens it.
-	pub opens:      Opens,
+	pub opens: Opens,
 }
 
 /// How a database block opens a [`Format`].
@@ -61,22 +54,16 @@ pub struct TableFormat {
 
 /// SQLite database files.
 pub const SQLITE: Format = Format {
-	name_key:   "file_format.sqlite_database",
-	extensions: &["db", "sqlite", "sqlite3", "db3", "s3db", "itdb"],
-	mime:       &["application/vnd.sqlite3", "application/x-sqlite3"],
-	magic:      b"SQLite format 3\0",
-	text:       false,
-	opens:      Opens::Database,
+	name_key: "file_format.sqlite_database",
+	types:    &[FileType::Sqlite],
+	opens:    Opens::Database,
 };
 
 /// Apache Parquet files (`PAR1`; encrypted footers, `PARE`, aren't read).
 pub const PARQUET: Format = Format {
-	name_key:   "file_format.parquet_file",
-	extensions: &["parquet"],
-	mime:       &["application/vnd.apache.parquet"],
-	magic:      b"PAR1",
-	text:       false,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.parquet_file",
+	types:    &[FileType::Parquet],
+	opens:    Opens::Table(TableFormat {
 		module:                   "parquet",
 		#[cfg(native)]
 		open:                     crate::parquet::open,
@@ -89,12 +76,9 @@ pub const PARQUET: Format = Format {
 
 /// Comma-, tab-, semicolon- or pipe-separated text.
 pub const CSV: Format = Format {
-	name_key:   "file_format.csv_or_tsv_file",
-	extensions: &["csv", "tsv", "tab"],
-	mime:       &["text/csv", "text/tab-separated-values"],
-	magic:      b"",
-	text:       true,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.csv_or_tsv_file",
+	types:    &[FileType::Csv, FileType::Tsv],
+	opens:    Opens::Table(TableFormat {
 		module:                   "csv",
 		#[cfg(native)]
 		open:                     crate::csv::open,
@@ -107,12 +91,9 @@ pub const CSV: Format = Format {
 
 /// Newline-delimited JSON (`.jsonl`, `.ndjson`).
 pub const JSONL: Format = Format {
-	name_key:   "file_format.jsonl_file",
-	extensions: &["jsonl", "ndjson"],
-	mime:       &["application/x-ndjson", "application/jsonl"],
-	magic:      b"",
-	text:       true,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.jsonl_file",
+	types:    &[FileType::Jsonl],
+	opens:    Opens::Table(TableFormat {
 		module:                   "jsonl",
 		#[cfg(native)]
 		open:                     crate::json_table::open_jsonl,
@@ -125,12 +106,9 @@ pub const JSONL: Format = Format {
 
 /// HTTP Archive (HAR 1.2) files.
 pub const HAR: Format = Format {
-	name_key:   "file_format.har_file",
-	extensions: &["har"],
-	mime:       &["application/har+json"],
-	magic:      b"",
-	text:       true,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.har_file",
+	types:    &[FileType::Har],
+	opens:    Opens::Table(TableFormat {
 		module:                   "har",
 		#[cfg(native)]
 		open:                     crate::json_table::open_har,
@@ -143,12 +121,9 @@ pub const HAR: Format = Format {
 
 /// JSON arrays of objects (`[{...}, ...]`); plain JSON objects stay code.
 pub const JSON_ARRAY: Format = Format {
-	name_key:   "file_format.json_table",
-	extensions: &["json"],
-	mime:       &["application/json"],
-	magic:      b"",
-	text:       true,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.json_table",
+	types:    &[FileType::Json],
+	opens:    Opens::Table(TableFormat {
 		module:                   "json_table",
 		#[cfg(native)]
 		open:                     crate::json_table::open_json_array,
@@ -161,15 +136,9 @@ pub const JSON_ARRAY: Format = Format {
 
 /// Excel workbooks (`.xlsx`, `.xlsm`), opened with one table per worksheet.
 pub const XLSX: Format = Format {
-	name_key:   "file_format.excel_workbook",
-	extensions: &["xlsx", "xlsm"],
-	mime:       &[
-		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-		"application/vnd.ms-excel.sheet.macroEnabled.12",
-	],
-	magic:      b"",
-	text:       false,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.excel_workbook",
+	types:    &[FileType::Xlsx, FileType::Xlsm],
+	opens:    Opens::Table(TableFormat {
 		module:                   "xlsx",
 		#[cfg(native)]
 		open:                     crate::spreadsheet::open_xlsx,
@@ -182,12 +151,9 @@ pub const XLSX: Format = Format {
 
 /// `OpenDocument` spreadsheets (`.ods`), opened with one table per worksheet.
 pub const ODS: Format = Format {
-	name_key:   "file_format.ods_spreadsheet",
-	extensions: &["ods"],
-	mime:       &["application/vnd.oasis.opendocument.spreadsheet"],
-	magic:      b"",
-	text:       false,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.ods_spreadsheet",
+	types:    &[FileType::Ods],
+	opens:    Opens::Table(TableFormat {
 		module:                   "ods",
 		#[cfg(native)]
 		open:                     crate::spreadsheet::open_ods,
@@ -201,12 +167,9 @@ pub const ODS: Format = Format {
 /// Legacy Excel workbooks (`.xls`, OLE2/BIFF5–BIFF8), opened with one table
 /// per worksheet.
 pub const XLS: Format = Format {
-	name_key:   "file_format.xls_file",
-	extensions: &["xls"],
-	mime:       &["application/vnd.ms-excel"],
-	magic:      b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
-	text:       false,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.xls_file",
+	types:    &[FileType::Xls],
+	opens:    Opens::Table(TableFormat {
 		module:                   "xls",
 		#[cfg(native)]
 		open:                     crate::xls::open,
@@ -220,12 +183,9 @@ pub const XLS: Format = Format {
 /// Apache Arrow IPC files, streams and Feather v2 files (`ARROW1\0\0` or
 /// stream).
 pub const ARROW_IPC: Format = Format {
-	name_key:   "file_format.arrow_ipc_file",
-	extensions: &["arrow", "arrows", "ipc", "feather"],
-	mime:       &["application/vnd.apache.arrow.file", "application/vnd.apache.arrow.stream"],
-	magic:      b"ARROW1\0\0",
-	text:       false,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.arrow_ipc_file",
+	types:    &[FileType::Arrow],
+	opens:    Opens::Table(TableFormat {
 		module:                   "arrow_ipc",
 		#[cfg(native)]
 		open:                     crate::arrow_ipc::open,
@@ -238,12 +198,9 @@ pub const ARROW_IPC: Format = Format {
 
 /// Apache Avro Object Container Files (`Obj\x01`).
 pub const AVRO: Format = Format {
-	name_key:   "file_format.avro_file",
-	extensions: &["avro"],
-	mime:       &["application/avro"],
-	magic:      b"Obj\x01",
-	text:       false,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.avro_file",
+	types:    &[FileType::Avro],
+	opens:    Opens::Table(TableFormat {
 		module:                   "avro",
 		#[cfg(native)]
 		open:                     crate::avro::open,
@@ -256,12 +213,9 @@ pub const AVRO: Format = Format {
 
 /// Network packet captures (`.pcap`, `.pcapng`, `.cap`).
 pub const PCAP: Format = Format {
-	name_key:   "file_format.pcap_file",
-	extensions: &["pcap", "pcapng", "cap"],
-	mime:       &["application/vnd.tcpdump.pcap", "application/x-pcapng"],
-	magic:      b"",
-	text:       false,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.pcap_file",
+	types:    &[FileType::Pcap, FileType::PcapNg],
+	opens:    Opens::Table(TableFormat {
 		module:                   "pcap",
 		#[cfg(native)]
 		open:                     crate::pcap::open,
@@ -274,12 +228,9 @@ pub const PCAP: Format = Format {
 
 /// `SubRip` (`.srt`) and `WebVTT` (`.vtt`) subtitle files.
 pub const SUBTITLE: Format = Format {
-	name_key:   "file_format.subtitle_file",
-	extensions: &["srt", "vtt"],
-	mime:       &["application/x-subrip", "text/vtt"],
-	magic:      b"",
-	text:       true,
-	opens:      Opens::Table(TableFormat {
+	name_key: "file_format.subtitle_file",
+	types:    &[FileType::Srt, FileType::Vtt],
+	opens:    Opens::Table(TableFormat {
 		module:                   "subtitle",
 		#[cfg(native)]
 		open:                     crate::subtitle::open,
@@ -307,12 +258,7 @@ pub static FORMATS: &[&Format] = &[
 	&SUBTITLE,
 ];
 
-/// How many leading bytes [`by_head`] looks at.
-pub const HEAD: usize = 16;
-
-/// How many leading bytes [`detect`] reads when sniffing content-gated text
-/// formats such as [`JSON_ARRAY`].
-const SNIFF_HEAD: usize = 512;
+const OLE2_MAGIC: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
 impl Format {
 	/// The format name shown in dialogs and file associations.
@@ -320,12 +266,27 @@ impl Format {
 		stencil_i18n::tr!(self.name_key)
 	}
 
-	/// Whether `path`'s extension is one of this format's.
+	/// Catalog identities handled by this reader.
+	pub const fn types(&self) -> &'static [FileType] {
+		self.types
+	}
+
+	/// All extensions offered in this reader's file filter.
+	pub fn extensions(&self) -> impl Iterator<Item = &'static str> {
+		self
+			.types
+			.iter()
+			.flat_map(|ty| ty.extensions().iter().copied())
+	}
+
+	/// MIME types for file associations handled by this reader.
+	pub fn mimes(&self) -> impl Iterator<Item = &'static str> {
+		self.types.iter().flat_map(|ty| ty.mimes().iter().copied())
+	}
+
+	/// Whether `path` names one of this reader's file types.
 	pub fn names(&self, path: &Path) -> bool {
-		path
-			.extension()
-			.and_then(|e| e.to_str())
-			.is_some_and(|ext| self.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+		FileType::from_path(path).is_some_and(|ty| self.types.contains(&ty))
 	}
 
 	/// The table format, unless it opens as a database.
@@ -340,13 +301,13 @@ impl Format {
 	/// addition to its file extension (so extension-only checks never claim
 	/// unrelated files such as `package.json`).
 	pub fn requires_content_check(&self) -> bool {
-		self.name_key == JSON_ARRAY.name_key
+		self.types[0] == FileType::Json
 	}
 
 	/// Whether `head` (the file's leading bytes) satisfies this format's
 	/// content check. Formats without content restrictions return `true`.
 	pub fn matches_content(&self, head: &[u8]) -> bool {
-		if self.name_key == JSON_ARRAY.name_key {
+		if self.requires_content_check() {
 			is_json_object_array_head(head)
 		} else {
 			true
@@ -369,12 +330,12 @@ fn is_json_object_array_head(head: &[u8]) -> bool {
 	after_bracket.next() == Some(b'{')
 }
 
-/// Reads up to [`SNIFF_HEAD`] leading bytes of `path`.
-fn read_head(path: &Path) -> Option<([u8; SNIFF_HEAD], usize)> {
-	let mut head = [0_u8; SNIFF_HEAD];
+/// Reads the same bounded prefix as the generic file detector.
+fn read_head(path: &Path) -> Option<([u8; HEAD_BYTES], usize)> {
+	let mut head = [0_u8; HEAD_BYTES];
 	let read = std::fs::File::open(path).and_then(|mut file| {
 		let mut n = 0;
-		while n < SNIFF_HEAD {
+		while n < HEAD_BYTES {
 			match std::io::Read::read(&mut file, &mut head[n..]) {
 				Ok(0) => break,
 				Ok(got) => n += got,
@@ -387,12 +348,15 @@ fn read_head(path: &Path) -> Option<([u8; SNIFF_HEAD], usize)> {
 	read.ok().map(|n| (head, n))
 }
 
-/// The format `path` names unconditionally by its extension.
+/// The database reader for a catalog identity. Content-gated formats still
+/// require [`Format::matches_content`] before opening.
+pub fn for_type(ty: FileType) -> Option<&'static Format> {
+	FORMATS.iter().copied().find(|f| f.types.contains(&ty))
+}
+
+/// The format `path` names without needing to inspect its contents.
 pub fn by_name(path: &Path) -> Option<&'static Format> {
-	FORMATS
-		.iter()
-		.copied()
-		.find(|f| !f.requires_content_check() && f.names(path))
+	for_type(FileType::from_path(path)?).filter(|f| !f.requires_content_check())
 }
 
 /// Whether `head` begins a classic PCAP (LE/BE, microsecond/nanosecond) or
@@ -450,7 +414,7 @@ where
 	const MAXREGSECT: u32 = 0xffff_fffa;
 	const MAX_SNIFF_DIR_SECTORS: usize = 64;
 
-	if header.len() < 512 || !header.starts_with(XLS.magic) {
+	if header.len() < 512 || !header.starts_with(OLE2_MAGIC) {
 		return false;
 	}
 	if u16::from_le_bytes([header[28], header[29]]) != 0xfffe {
@@ -535,23 +499,31 @@ fn ole2_file_has_workbook(path: &Path) -> bool {
 	})
 }
 
-/// The format of a file starting with `head` (its first [`HEAD`] bytes),
-/// by the bytes its files start with.
-pub fn by_head(head: &[u8]) -> Option<&'static Format> {
-	if let Some(format) = FORMATS
-		.iter()
-		.copied()
-		.find(|f| !f.magic.is_empty() && f.name_key != XLS.name_key && head.starts_with(f.magic))
-	{
-		return Some(format);
-	}
+/// Reader-specific evidence outranks catalog hints. Local files can inspect
+/// OLE2 directory sectors beyond `head`.
+fn reader_for(
+	head: &[u8],
+	identify: impl FnOnce() -> Option<FileType>,
+	has_workbook: impl FnOnce() -> bool,
+) -> Option<&'static Format> {
 	if is_pcap_head(head) {
-		return Some(&PCAP);
+		Some(&PCAP)
+	} else if head.starts_with(OLE2_MAGIC) && has_workbook() {
+		Some(&XLS)
+	} else {
+		for_type(identify()?).filter(|f| f.matches_content(head))
 	}
-	if head.starts_with(XLS.magic) && ole2_slice_has_workbook(head) {
-		return Some(&XLS);
-	}
-	None
+}
+
+/// Selects a validated reader from an already detected identity and the
+/// available header, without sniffing the catalog identity again.
+pub fn for_head(ty: Option<FileType>, head: &[u8]) -> Option<&'static Format> {
+	reader_for(head, || ty, || ole2_slice_has_workbook(head))
+}
+
+/// The database reader identified by leading bytes alone.
+pub fn by_head(head: &[u8]) -> Option<&'static Format> {
+	reader_for(head, || FileType::sniff(head), || ole2_slice_has_workbook(head))
 }
 
 /// The format of the local file at `path`: by its first bytes, else by its
@@ -560,14 +532,7 @@ pub fn by_head(head: &[u8]) -> Option<&'static Format> {
 pub fn detect(path: &Path) -> Option<&'static Format> {
 	if let Some((head, n)) = read_head(path) {
 		let slice = &head[..n];
-		by_head(slice)
-			.or_else(|| (slice.starts_with(XLS.magic) && ole2_file_has_workbook(path)).then_some(&XLS))
-			.or_else(|| {
-				FORMATS
-					.iter()
-					.copied()
-					.find(|f| f.names(path) && f.matches_content(slice))
-			})
+		reader_for(slice, || FileType::detect(path, None, slice), || ole2_file_has_workbook(path))
 	} else {
 		by_name(path)
 	}
@@ -576,12 +541,13 @@ pub fn detect(path: &Path) -> Option<&'static Format> {
 /// Whether `path` is a text table format: unconditionally by extension, or by
 /// extension plus leading bytes for content-gated formats such as `.json`.
 pub fn is_text_table(path: &Path) -> bool {
-	FORMATS.iter().copied().any(|f| {
-		f.text
-			&& f.names(path)
-			&& (!f.requires_content_check()
-				|| read_head(path).is_some_and(|(head, n)| f.matches_content(&head[..n])))
-	})
+	FileType::from_path(path)
+		.filter(|ty| ty.is_text())
+		.and_then(for_type)
+		.is_some_and(|f| {
+			!f.requires_content_check()
+				|| read_head(path).is_some_and(|(head, n)| f.matches_content(&head[..n]))
+		})
 }
 
 /// The table a file opens as: its name without the last extension (`trips`
@@ -672,7 +638,7 @@ mod tests {
 	fn xls_magic_distinguishes_excel_from_other_ole2_containers() {
 		fn minimal_ole2_with_stream(stream_name: &str) -> Vec<u8> {
 			let mut buf = vec![0_u8; 512 * 3];
-			buf[0..8].copy_from_slice(XLS.magic);
+			buf[0..8].copy_from_slice(OLE2_MAGIC);
 			buf[26..28].copy_from_slice(&3_u16.to_le_bytes());
 			buf[28..30].copy_from_slice(&0xfffe_u16.to_le_bytes());
 			buf[30..32].copy_from_slice(&9_u16.to_le_bytes());

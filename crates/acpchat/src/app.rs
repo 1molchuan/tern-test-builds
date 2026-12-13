@@ -450,7 +450,10 @@ impl App {
 	fn new(launch: Launch, options: Options, ui: &mut Ui) -> Self {
 		let history = History::path().map_or_default(History::load);
 		let logo = view::welcome::logo_svg(&launch.agent.icon).and_then(|bytes| {
-			let id = ui.tern.blob(bytes.clone(), Some("image/svg+xml")).ok()?;
+			let id = ui
+				.tern
+				.blob(bytes.clone(), Some(stencil_filetype::mime::IMAGE_SVG_XML))
+				.ok()?;
 			Some((bytes, id))
 		});
 		let mut transcript = Transcript::new();

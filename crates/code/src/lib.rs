@@ -170,7 +170,7 @@ pub use self::{
 	inlay::{InlayHint, InlayKind},
 	inline_ai::{AiHunk, HunkState, InlineAiRequest, InlineAiSession, InlineAiStatus},
 	input::{command, run_chord},
-	kind::{COMPOUND_EXT_TABLE, CompoundExtEntry, EXT_TABLE, ExtEntry, Kind, Mode},
+	kind::{Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
 	settings::{LineNumberMode, WhitespaceMode},
 	snippet::{DateVars, SnippetDef, SnippetEnv, SnippetSession},

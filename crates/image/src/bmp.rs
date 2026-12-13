@@ -93,14 +93,6 @@ fn i32_at(b: &[u8], at: usize) -> Option<i32> {
 	u32_at(b, at).map(u32::cast_signed)
 }
 
-/// Whether `bytes` start like a BMP file: the `BM` magic and a known DIB
-/// header size.
-pub fn sniff(bytes: &[u8]) -> bool {
-	bytes.len() >= 26
-		&& bytes.starts_with(b"BM")
-		&& matches!(u32_at(bytes, 14), Some(12 | 16 | 40 | 52 | 56 | 64 | 108 | 124))
-}
-
 /// Reads the DIB header at the start of `bytes`; `icon`: an ICO entry,
 /// whose stated height covers its AND mask too.
 pub fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {

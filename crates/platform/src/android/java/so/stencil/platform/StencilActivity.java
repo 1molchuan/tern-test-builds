@@ -47,7 +47,6 @@ import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.SurroundingText;
 import android.view.inputmethod.TextAttribute;
 import android.view.inputmethod.TextSnapshot;
-import android.webkit.MimeTypeMap;
 import android.widget.Magnifier;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -58,7 +57,6 @@ import java.io.InputStream;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Locale;
 
 /**
  * NativeActivity's surface and input queue, with an editor only for IME input, the
@@ -184,7 +182,10 @@ public final class StencilActivity extends NativeActivity {
     private static native void nativePicked(
             long id, String[] names, String[] mimes, byte[][] data);
 
+    private static native String nativePictureType(byte[] bytes);
+
     private static native void nativeShared(String target);
+    private static native String nativeShareType(String first, String next);
 
     // The request codes of the pickers' results (picker.rs).
     private static final int PICK_PHOTOS = 0x5701;
@@ -207,9 +208,6 @@ public final class StencilActivity extends NativeActivity {
     private static final String ACTION_PICK_IMAGES = "android.provider.action.PICK_IMAGES";
     private static final String EXTRA_PICK_IMAGES_MAX = "android.provider.extra.PICK_IMAGES_MAX";
     private static final int PICK_IMAGES_MAX = 20;
-    // The picture types native code takes as they are; a photo of another is re-encoded
-    // as JPEG.
-    private static final String[] PICTURE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"};
     // The native request the picker shown answers (UI thread only); 0: none.
     private long pickRequest;
     // What that request waits for: the request code of its picker's result, or
@@ -333,13 +331,13 @@ public final class StencilActivity extends NativeActivity {
         Intent intent;
         if (Build.VERSION.SDK_INT >= 33) {
             intent = new Intent(ACTION_PICK_IMAGES);
-            intent.setType("image/*");
+            intent.setType(FileMediaCatalog.IMAGE);
             if (multiple) {
                 intent.putExtra(EXTRA_PICK_IMAGES_MAX, PICK_IMAGES_MAX);
             }
         } else {
             intent = new Intent(Intent.ACTION_GET_CONTENT);
-            intent.setType("image/*");
+            intent.setType(FileMediaCatalog.IMAGE);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
         }
@@ -398,33 +396,11 @@ public final class StencilActivity extends NativeActivity {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
-        String[] types = mimeTypes(extensions);
+        String[] types = FileMedia.filter(extensions);
         if (types != null) {
             intent.putExtra(Intent.EXTRA_MIME_TYPES, types);
         }
         startPicker(intent, PICK_DOCUMENTS);
-    }
-
-    /**
-     * The distinct MIME types of the file {@code extensions}; null when there are
-     * none or one of them has no MIME type ({@code *} included).
-     */
-    private static String[] mimeTypes(String[] extensions) {
-        if (extensions.length == 0) {
-            return null;
-        }
-        MimeTypeMap map = MimeTypeMap.getSingleton();
-        ArrayList<String> types = new ArrayList<>();
-        for (String extension : extensions) {
-            String type = map.getMimeTypeFromExtension(extension.toLowerCase(Locale.ROOT));
-            if (type == null) {
-                return null;
-            }
-            if (!types.contains(type)) {
-                types.add(type);
-            }
-        }
-        return types.toArray(new String[0]);
     }
 
     /**
@@ -451,7 +427,7 @@ public final class StencilActivity extends NativeActivity {
     public void openPath(String path) {
         Uri uri = StencilShareProvider.uri(this, path);
         Intent view = new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, StencilShareProvider.type(path))
+                .setDataAndType(uri, FileMedia.forPath(path))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivity(view);
@@ -473,7 +449,8 @@ public final class StencilActivity extends NativeActivity {
         String type = null;
         for (String path : files) {
             streams.add(StencilShareProvider.uri(this, path));
-            type = commonType(type, StencilShareProvider.type(path));
+            String offered = FileMedia.forPath(path);
+            type = type == null ? offered : nativeShareType(type, offered);
         }
         Intent send;
         if (streams.size() > 1) {
@@ -483,7 +460,7 @@ public final class StencilActivity extends NativeActivity {
             send = new Intent(Intent.ACTION_SEND);
         }
         if (streams.isEmpty()) {
-            send.setType("text/plain");
+            send.setType(FileMediaCatalog.TEXT);
         } else {
             send.setType(type);
             if (streams.size() == 1) {
@@ -518,15 +495,6 @@ public final class StencilActivity extends NativeActivity {
             Log.w(TAG, "cannot show the share sheet", e);
             finishShare();
         }
-    }
-
-    /** The MIME type covering both {@code a} (null: none yet) and {@code b}. */
-    private static String commonType(String a, String b) {
-        if (a == null || a.equals(b)) {
-            return b;
-        }
-        String major = a.substring(0, a.indexOf('/') + 1);
-        return b.startsWith(major) ? major + "*" : "*/*";
     }
 
     /** Registers the receiver of the target the share sheet's chooser reports, once. */
@@ -619,14 +587,17 @@ public final class StencilActivity extends NativeActivity {
                 String mime = resolver.getType(uri);
                 byte[] bytes = readAll(resolver, uri);
                 String name = displayName(resolver, uri, fallbackName);
-                if (photos && !isPictureType(mime)) {
+                String original = photos ? nativePictureType(bytes) : null;
+                if (original != null) {
+                    mime = original;
+                } else if (photos) {
                     Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                     if (bitmap != null) {
                         ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
                         bitmap.compress(Bitmap.CompressFormat.JPEG, 90, jpeg);
                         bitmap.recycle();
                         bytes = jpeg.toByteArray();
-                        mime = "image/jpeg";
+                        mime = FileMediaCatalog.JPEG;
                         int dot = name.lastIndexOf('.');
                         name = (dot > 0 ? name.substring(0, dot) : name) + ".jpg";
                     }
@@ -660,7 +631,7 @@ public final class StencilActivity extends NativeActivity {
         if (jpeg == null || jpeg.length == 0) {
             pickedNothing(id);
         } else {
-            nativePicked(id, new String[] {name}, new String[] {"image/jpeg"},
+            nativePicked(id, new String[] {name}, new String[] {FileMediaCatalog.JPEG},
                     new byte[][] {jpeg});
         }
     }
@@ -744,15 +715,6 @@ public final class StencilActivity extends NativeActivity {
             Log.w(TAG, "cannot re-encode a copied picture", e);
             return null;
         }
-    }
-
-    private static boolean isPictureType(String mime) {
-        for (String type : PICTURE_TYPES) {
-            if (type.equals(mime)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -900,17 +862,12 @@ public final class StencilActivity extends NativeActivity {
                     Log.w(TAG, "a share item is Tern's own");
                     continue;
                 }
-                String mime = resolver.getType(uri);
-                if (mime == null && type != null && !type.endsWith("/*")) {
-                    mime = type;
-                }
-                if (mime != null && !mime.startsWith("image/")) {
+                String mime = FileMedia.offered(resolver.getType(uri), type);
+                if (mime != null && !FileMedia.image(mime)) {
                     Log.w(TAG, "a share item is no image: " + mime);
                     continue;
                 }
-                String extension = mime == null
-                        ? null
-                        : MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                String extension = FileMedia.extension(mime);
                 file = new File(dir, ReceivedShare.fileName(
                         displayName(resolver, uri, null), extension, taken));
                 try (InputStream in = resolver.openInputStream(uri)) {

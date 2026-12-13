@@ -7,19 +7,16 @@
 use std::path::Path;
 
 use stencil_code::Kind;
+use stencil_filetype::FileType;
 
-/// How many leading bytes [`sniff`] looks at (git's heuristic).
-pub const SNIFF_LEN: usize = 8_000;
+/// How many leading bytes the file view reads (also the window for git's NUL
+/// heuristic).
+pub const SNIFF_LEN: usize = stencil_filetype::BINARY_HEAD_BYTES;
 
 /// The gzip signature.
 const GZIP: &[u8] = b"\x1f\x8b";
 /// The ZIP local file header signature (USDZ packages, Word documents).
 const ZIP: &[u8] = b"PK\x03\x04";
-
-/// A path's extension, lowercased (`None`: none, or not UTF-8).
-fn extension(path: &Path) -> Option<String> {
-	path.extension()?.to_str().map(str::to_ascii_lowercase)
-}
 
 /// Whether `path`'s name says 3D model: a model extension, or one
 /// gzip-compressed (`scene.wrl.gz`).
@@ -44,8 +41,7 @@ pub struct MagicRule {
 /// win over text heuristics. Phase 1 slots add magic rules here.
 pub const MAGIC_RULES: &[MagicRule] = &[
 	MagicRule { name: "raster-image", probe: probe_raster_image },
-	MagicRule { name: "pdf", probe: probe_pdf },
-	MagicRule { name: "riff-wave", probe: probe_riff_wave },
+	MagicRule { name: "fixed-signature", probe: probe_fixed_signature },
 	MagicRule { name: "iso-bmff", probe: probe_iso_bmff },
 	MagicRule { name: "model", probe: probe_model },
 	MagicRule { name: "gzip-wrapper", probe: probe_gzip },
@@ -72,8 +68,9 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 			return kind;
 		}
 	}
-	let guess = Kind::guess(path);
-	let binary = memchr_nul(&head[..head.len().min(SNIFF_LEN)]);
+	let identity = FileType::detect(path, None, head);
+	let guess = identity.map_or(Kind::Code, Kind::from);
+	let binary = stencil_filetype::sniff_binary(head);
 	match guess {
 		// An SVG, diagram, data or task file is text; one with NULs is not.
 		Kind::Code
@@ -104,9 +101,8 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		// Extension-only raster formats (TGA without a TGA 2.0 footer) have no
 		// magic number: validate their header when named so.
 		Kind::Image
-			if extension(path)
-				.as_deref()
-				.and_then(stencil_image::Format::from_extension)
+			if FileType::from_path(path)
+				.and_then(stencil_image::Format::from_file_type)
 				.filter(|f| f.extension_only())
 				.is_some_and(|f| stencil_image::read_info(f, head).is_ok()) =>
 		{
@@ -122,7 +118,7 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		// without its header ([`model_content`]) is not a model. OBJ
 		// has no header.
 		Kind::Model if binary => Kind::Hex,
-		Kind::Model if extension(path).as_deref() != Some("obj") => Kind::Code,
+		Kind::Model if FileType::from_path(path) != Some(FileType::Obj) => Kind::Code,
 		Kind::Model => guess,
 		// Document formats verify their content through registered importers
 		// (DOCX checks ZIP; ODT, RTF, EPUB, EML, MBOX register their own).
@@ -170,9 +166,14 @@ fn probe_raster_image(_path: &Path, head: &[u8]) -> Option<Kind> {
 	stencil_image::Format::sniff(head).map(|_| Kind::Image)
 }
 
-/// PDF signature (`%PDF-`).
-fn probe_pdf(_path: &Path, head: &[u8]) -> Option<Kind> {
-	head.starts_with(b"%PDF-").then_some(Kind::Pdf)
+/// Fixed non-raster signatures; raster signatures are handled by the preceding
+/// codec probe.
+fn probe_fixed_signature(_path: &Path, head: &[u8]) -> Option<Kind> {
+	match FileType::from_signature(head)? {
+		FileType::Pdf => Some(Kind::Pdf),
+		FileType::Wav => Some(Kind::Audio),
+		_ => None,
+	}
 }
 
 /// Font container signatures: WOFF 1.0 (`wOFF`), WOFF 2.0 (`wOF2`), OpenType
@@ -210,11 +211,6 @@ fn probe_font(path: &Path, head: &[u8]) -> Option<Kind> {
 	}
 }
 
-/// RIFF/WAVE audio signature.
-fn probe_riff_wave(_path: &Path, head: &[u8]) -> Option<Kind> {
-	(head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WAVE").then_some(Kind::Audio)
-}
-
 /// ISO BMFF `ftyp` boxes: non-Apple HEIF stills (`Kind::Unsupported`),
 /// M4A/M4B audio (`Kind::Audio`), and MP4/MOV/M4V/AV1/3GP video
 /// (`Kind::Video`).
@@ -222,39 +218,11 @@ fn probe_iso_bmff(path: &Path, head: &[u8]) -> Option<Kind> {
 	if head.len() < 12 || &head[4..8] != b"ftyp" {
 		return None;
 	}
-	if stencil_image::Format::is_heif(head) {
-		return Some(Kind::Unsupported);
-	}
-	let brand = &head[8..12];
-	if matches!(brand, b"M4A " | b"M4B " | b"M4P ") {
-		return Some(Kind::Audio);
-	}
-	if brand.starts_with(b"mp4")
-		|| brand.starts_with(b"3gp")
-		|| brand.starts_with(b"3g2")
-		|| matches!(
-			brand,
-			b"isom"
-				| b"iso2"
-				| b"iso3"
-				| b"iso4"
-				| b"iso5"
-				| b"iso6"
-				| b"qt  "
-				| b"M4V "
-				| b"M4VH"
-				| b"M4VP"
-				| b"av01"
-				| b"avc1"
-				| b"dash"
-				| b"f4v "
-		) {
-		if matches!(extension(path).as_deref(), Some("m4a" | "m4b" | "aac")) {
-			return Some(Kind::Audio);
-		}
-		return Some(Kind::Video);
-	}
-	Some(Kind::External)
+	Some(
+		FileType::from_ftyp(head)
+			.map(|ty| Kind::from(ty.refine(FileType::from_path(path))))
+			.unwrap_or(Kind::External),
+	)
 }
 
 /// 3D model signatures (`stencil-mesh` and format-specific checks).
@@ -271,7 +239,7 @@ fn probe_gzip(path: &Path, head: &[u8]) -> Option<Kind> {
 	if model_name(path) {
 		return Some(Kind::Model);
 	}
-	if extension(path).as_deref() == Some("svgz") {
+	if FileType::from_path(path) == Some(FileType::Svgz) {
 		return Some(Kind::Image);
 	}
 	if crate::markup::matches(path, head) {
@@ -360,7 +328,8 @@ fn archive_content(path: &Path, head: &[u8], binary: bool) -> bool {
 	}
 	// Formats whose signature lies past SNIFF_LEN (ISO-9660 `CD001` at 32 KiB)
 	// or has no fixed magic (V7 tar, raw LZMA).
-	binary && matches!(extension(path).as_deref(), Some("iso" | "tar" | "lzma"))
+	binary
+		&& matches!(FileType::from_path(path), Some(FileType::Iso | FileType::Tar | FileType::Lzma))
 }
 
 /// Whether the file at `path` starting with `head` is a model by its content.
@@ -387,26 +356,25 @@ fn model_content(path: &Path, head: &[u8]) -> bool {
 	}
 	let binary = memchr_nul(&head[..head.len().min(SNIFF_LEN)]);
 	let text = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
-	match extension(path).as_deref() {
-		Some("stl") => binary,
-		Some("gltf") => !binary && text.trim_ascii_start().starts_with(b"{"),
-		Some("usdz") => head.starts_with(ZIP),
-		Some("3ds") => head.starts_with(b"MM"),
-		Some("fbx") => !binary && text.array_windows().any(|w| w == b"FBXHeaderExtension"),
-		Some("3mf") => head.starts_with(ZIP),
-		Some("amf") => {
+	match FileType::from_path(path) {
+		Some(FileType::Stl) => binary,
+		Some(FileType::Gltf) => !binary && text.trim_ascii_start().starts_with(b"{"),
+		Some(FileType::Usdz | FileType::ThreeMf) => head.starts_with(ZIP),
+		Some(FileType::ThreeDs) => head.starts_with(b"MM"),
+		Some(FileType::Fbx) => !binary && text.array_windows().any(|w| w == b"FBXHeaderExtension"),
+		Some(FileType::Amf) => {
 			head.starts_with(ZIP)
 				|| (!binary
 					&& text.trim_ascii_start().starts_with(b"<")
 					&& text.windows(4).any(|w| w.eq_ignore_ascii_case(b"<amf")))
 		},
-		Some("x3d" | "x3dz") => {
+		Some(FileType::X3d | FileType::X3dGz) => {
 			head.starts_with(GZIP)
 				|| (!binary
 					&& text.trim_ascii_start().starts_with(b"<")
 					&& text.windows(4).any(|w| w == b"<X3D"))
 		},
-		Some("xyz" | "pts") => !binary && looks_like_xyz(text),
+		Some(FileType::Xyz | FileType::Pts) => !binary && looks_like_xyz(text),
 		_ => false,
 	}
 }

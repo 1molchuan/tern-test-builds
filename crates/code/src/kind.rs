@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use stencil_filetype::{Class, FileType};
+
 /// What a file is, and so which view shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -197,297 +199,93 @@ impl Mode {
 	}
 }
 
-/// Markdown extensions.
-const MARKDOWN: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
-/// 3D model formats the model viewer reads (`wrz`, `x3dvz`: gzip-compressed
-/// VRML and X3D Classic).
-const MODEL: &[&str] = &[
-	"obj", "ply", "wrl", "vrml", "wrz", "x3dv", "x3dvz", "stl", "gltf", "glb", "fbx", "usd", "usda",
-	"usdc", "usdz", "3ds", "dae", "3mf", "amf", "x3d", "x3dz", "off", "xyz", "pts", "pcd", "las",
-];
-/// Model formats the viewer also reads gzip-compressed, named with a
-/// trailing `.gz` (`scan.ply.gz`).
-const MODEL_GZ: &[&str] = &[
-	"obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda", "usdc", "3ds",
-	"dae", "3mf", "amf", "x3d", "off", "xyz", "pts", "pcd", "las",
-];
-/// Audio formats the native audio player reads.
-const AUDIO: &[&str] =
-	&["mp3", "m4a", "m4b", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "aifc", "caf"];
-/// Video formats the native video player reads.
-const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi"];
-/// Formats the platform web view reads or plays.
-const EXTERNAL: &[&str] = &["wmv"];
-/// Known binary formats no view here reads (HEIC/HEIF match
-/// `stencil_image::Format` on Apple targets before reaching this list).
-const UNSUPPORTED: &[&str] = &[
-	"heic",
-	"heif",
-	"hif",
-	"ics",
-	"vcf",
-	"exe",
-	"dll",
-	"so",
-	"dylib",
-	"wasm",
-	"o",
-	"elf",
-	"sys",
-	"node",
-	"asf",
-	"pem",
-	"crt",
-	"cer",
-	"der",
-	"csr",
-	"p12",
-	"pfx",
-	"pub",
-	"mobileprovision",
-	"wma",
-	"lnk",
-	"torrent",
-	"gpg",
-	"pgp",
-	"mid",
-	"midi",
-	"safetensors",
-	"npy",
-	"npz",
-	"onnx",
-	"gguf",
-	"pt",
-	"pth",
-	"pkl",
-	"pickle",
-	"cubin",
-	"com",
-	"rsa",
-	"dsa",
-	"ec",
-	"xls",
-	"pcap",
-	"pcapng",
-	"cap",
-];
+impl From<FileType> for Kind {
+	fn from(file: FileType) -> Self {
+		use FileType as F;
 
-/// Word-processing documents the document view reads (Office Open XML).
-const DOCUMENT: &[&str] = &["docx", "rtf", "eml", "mbox", "odt", "epub"];
-/// Markup documents converted to Markdown for read-only rendering with an
-/// editable source view (Phase 1 slots add extensions here).
-const MARKUP: &[&str] = &["org", "rst", "rest", "adoc", "asciidoc", "mediawiki", "wiki"];
-/// Unix manual pages (`.1`–`.9`, `.1p`, `.3p`, `.3pm`, `.man`, `.mdoc`), plain
-/// or gzip-compressed.
-const MAN_PAGES: &[&str] =
-	&["1", "2", "3", "4", "5", "6", "7", "8", "9", "1p", "3p", "3pm", "man", "mdoc"];
-/// Archive and compressed container formats shown in the archive explorer.
-const ARCHIVE: &[&str] = &[
-	"zip", "jar", "war", "ear", "whl", "apk", "ipa", "crate", "nupkg", "vsix", "xpi", "cbz", "crx",
-	"aar", "egg", "kmz", "tar", "tgz", "tbz2", "tbz", "txz", "tzst", "rar", "cbr", "7z", "asar",
-	"iso", "cab", "cpio", "rpm", "ar", "a", "lib", "deb", "lzh", "lha", "arj", "xar", "pkg", "car",
-	"gz", "bz2", "xz", "zst", "z", "lzma",
-];
-/// Diagram source formats (Mermaid and Graphviz DOT).
-const DIAGRAM: &[&str] = &["mmd", "mermaid", "dot", "gv"];
-/// Presentation decks the slides view reads (`PowerPoint` Open XML).
-const SLIDES: &[&str] = &["pptx"];
-/// Font files the native font inspector reads.
-const FONT: &[&str] = &["ttf", "otf", "ttc", "otc", "woff", "woff2"];
-/// Structured data text formats the outline reads.
-const DATA: &[&str] = &[
-	"json",
-	"jsonc",
-	"json5",
-	"jsonl",
-	"ndjson",
-	"geojson",
-	"webmanifest",
-	"toml",
-	"yaml",
-	"yml",
-	"ini",
-	"cfg",
-	"properties",
-	"env",
-	"editorconfig",
-	"gitconfig",
-	"gitmodules",
-	"npmrc",
-	"desktop",
-];
-/// Binary structured data formats the outline reads.
-const BINARY_DATA: &[&str] = &["bson", "msgpack", "cbor"];
-/// Structured data files named without a telling extension (lowercased).
-const DATA_NAMES: &[&str] = &[
-	".editorconfig",
-	".gitconfig",
-	".gitmodules",
-	".npmrc",
-	".yarnrc",
-	".babelrc",
-	".eslintrc",
-	".prettierrc",
-	".swcrc",
-	".env",
-];
-/// Ignore and attributes files the rules view reads (lowercased).
-const RULES_NAMES: &[&str] = &[
-	".gitignore",
-	".gitattributes",
-	".ignore",
-	".rgignore",
-	".dockerignore",
-	".npmignore",
-	".prettierignore",
-	".eslintignore",
-	".vscodeignore",
-];
-/// Task runner files the recipe list reads (lowercased).
-const TASKS_NAMES: &[&str] = &["justfile", ".justfile"];
-/// Package manifests the form reads (lowercased).
-const MANIFEST_NAMES: &[&str] = &["package.json", "cargo.toml"];
-/// Dependency lockfiles the package explorer reads (lowercased).
-const LOCKFILE_NAMES: &[&str] = &[
-	"cargo.lock",
-	"bun.lock",
-	"package-lock.json",
-	"npm-shrinkwrap.json",
-	"pnpm-lock.yaml",
-	"yarn.lock",
-];
-
-/// One row of [`EXT_TABLE`]: lowercased single extensions mapping to a
-/// [`Kind`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExtEntry {
-	/// Lowercased extensions without a leading dot.
-	pub extensions: &'static [&'static str],
-	/// The kind they name.
-	pub kind:       Kind,
-}
-
-/// One row of [`COMPOUND_EXT_TABLE`]: double extensions (`<inner>.<outer>`,
-/// e.g. `scan.ply.gz`, `ls.1.gz`) mapping to a [`Kind`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompoundExtEntry {
-	/// Lowercased outer extension (e.g. `"gz"`).
-	pub outer: &'static str,
-	/// Lowercased inner extensions (e.g. `&["obj", "ply", ...]`).
-	pub inner: &'static [&'static str],
-	/// The kind they name.
-	pub kind:  Kind,
-}
-
-/// Single-extension table consulted by [`Kind::guess`] after raster image
-/// extensions ([`stencil_image::Format::from_extension`]) and
-/// [`COMPOUND_EXT_TABLE`].
-pub const EXT_TABLE: &[ExtEntry] = &[
-	ExtEntry { extensions: MARKDOWN, kind: Kind::Markdown },
-	ExtEntry { extensions: &["svgz"], kind: Kind::Image },
-	ExtEntry { extensions: &["svg"], kind: Kind::Vector },
-	ExtEntry { extensions: MODEL, kind: Kind::Model },
-	ExtEntry { extensions: AUDIO, kind: Kind::Audio },
-	ExtEntry { extensions: VIDEO, kind: Kind::Video },
-	ExtEntry { extensions: EXTERNAL, kind: Kind::External },
-	ExtEntry { extensions: UNSUPPORTED, kind: Kind::Unsupported },
-	ExtEntry { extensions: &["pdf"], kind: Kind::Pdf },
-	ExtEntry { extensions: DOCUMENT, kind: Kind::Document },
-	ExtEntry { extensions: MARKUP, kind: Kind::Markup },
-	ExtEntry { extensions: MAN_PAGES, kind: Kind::Markup },
-	ExtEntry { extensions: ARCHIVE, kind: Kind::Archive },
-	ExtEntry { extensions: DIAGRAM, kind: Kind::Diagram },
-	ExtEntry { extensions: SLIDES, kind: Kind::Slides },
-	ExtEntry { extensions: FONT, kind: Kind::Font },
-	ExtEntry { extensions: DATA, kind: Kind::Data },
-	ExtEntry { extensions: BINARY_DATA, kind: Kind::BinaryData },
-	ExtEntry { extensions: &["just"], kind: Kind::Tasks },
-];
-
-/// Double-extension table consulted by [`Kind::guess`] before [`EXT_TABLE`],
-/// for compressed formats such as `.ply.gz`, `.obj.gz` (and `.tar.gz`,
-/// `.1.gz`).
-pub const COMPOUND_EXT_TABLE: &[CompoundExtEntry] = &[
-	CompoundExtEntry { outer: "gz", inner: MODEL_GZ, kind: Kind::Model },
-	CompoundExtEntry { outer: "gz", inner: MAN_PAGES, kind: Kind::Markup },
-	CompoundExtEntry { outer: "gz", inner: &["tar"], kind: Kind::Archive },
-	CompoundExtEntry { outer: "bz2", inner: &["tar"], kind: Kind::Archive },
-	CompoundExtEntry { outer: "xz", inner: &["tar"], kind: Kind::Archive },
-	CompoundExtEntry { outer: "zst", inner: &["tar"], kind: Kind::Archive },
-	CompoundExtEntry { outer: "z", inner: &["tar"], kind: Kind::Archive },
-];
-
-/// A path's extension, lowercased (`None`: none, or not UTF-8).
-fn extension(path: &Path) -> Option<String> {
-	path.extension()?.to_str().map(str::to_ascii_lowercase)
+		match file {
+			F::PackageJson | F::CargoToml | F::GitHubWorkflow => Self::Manifest,
+			F::CargoLock | F::NpmLock | F::PnpmLock | F::BunLock | F::YarnLock => Self::Lockfile,
+			F::GitIgnore | F::GitAttributes | F::DockerIgnore | F::Ignore => Self::Rules,
+			F::Justfile => Self::Tasks,
+			F::Json
+			| F::Jsonc
+			| F::Json5
+			| F::Jsonl
+			| F::GeoJson
+			| F::WebManifest
+			| F::Toml
+			| F::Yaml
+			| F::Compose
+			| F::Ini
+			| F::Npmrc
+			| F::Yarnrc
+			| F::EditorConfig
+			| F::GitModules
+			| F::GitConfig
+			| F::Properties
+			| F::Dotenv
+			| F::DesktopEntry
+			| F::SpeedscopeProfile
+			| F::TraceProfile => Self::Data,
+			F::Bson | F::MsgPack | F::Cbor => Self::BinaryData,
+			F::Markdown => Self::Markdown,
+			F::Svg => Self::Vector,
+			F::Svgz => Self::Image,
+			F::Pdf => Self::Pdf,
+			F::Docx | F::Rtf | F::Eml | F::Mbox | F::Odt | F::Epub => Self::Document,
+			F::Pptx => Self::Slides,
+			F::Org | F::Rst | F::AsciiDoc | F::MediaWiki | F::Man | F::ManGz => Self::Markup,
+			F::Mp3 | F::M4a | F::Wav | F::Aac | F::Flac | F::Ogg | F::Opus | F::Aiff | F::Caf => {
+				Self::Audio
+			},
+			F::Mp4 | F::Mov | F::Webm | F::Mkv | F::Avi => Self::Video,
+			F::Wmv => Self::External,
+			F::PprofGz => Self::Archive,
+			F::Calendar
+			| F::Vcard
+			| F::Asf
+			| F::Pem
+			| F::Certificate
+			| F::Der
+			| F::Csr
+			| F::Pkcs12
+			| F::PublicKey
+			| F::MobileProvision
+			| F::Wma
+			| F::Lnk
+			| F::Torrent
+			| F::OpenPgp
+			| F::Midi
+			| F::SafeTensors
+			| F::Npy
+			| F::Npz
+			| F::Onnx
+			| F::Gguf
+			| F::PyTorch
+			| F::Pickle
+			| F::PrivateKey
+			| F::Xls
+			| F::Pcap
+			| F::PcapNg => Self::Unsupported,
+			_ => match file.class() {
+				Class::Image if stencil_image::Format::from_file_type(file).is_some() => Self::Image,
+				Class::Image if file == F::Heif => Self::Unsupported,
+				Class::Model => Self::Model,
+				Class::Archive if file != F::Dmg => Self::Archive,
+				Class::Diagram => Self::Diagram,
+				Class::Font => Self::Font,
+				Class::Executable => Self::Unsupported,
+				_ => Self::Code,
+			},
+		}
+	}
 }
 
 impl Kind {
-	/// The kind a path's name or extension suggests, before any byte is
-	/// read.
+	/// The kind a path's name or extension suggests, before any byte is read.
 	pub fn guess(path: &Path) -> Self {
-		if let Some(kind) = Self::by_name(path) {
-			return kind;
-		}
-		let Some(ext) = extension(path) else {
-			return Self::Code;
-		};
-		let ext = ext.as_str();
-		if stencil_image::Format::from_extension(ext).is_some() {
-			return Self::Image;
-		}
-		if let Some(inner) = path.file_stem().map(Path::new).and_then(extension) {
-			let inner = inner.as_str();
-			for entry in COMPOUND_EXT_TABLE {
-				if entry.outer == ext && entry.inner.contains(&inner) {
-					return entry.kind;
-				}
-			}
-		}
-		for entry in EXT_TABLE {
-			if entry.extensions.contains(&ext) {
-				return entry.kind;
-			}
-		}
-		Self::Code
-	}
-
-	/// The kind a file's whole name says (manifests, lockfiles, dotfiles
-	/// such as `.editorconfig` and `.env.local`).
-	fn by_name(path: &Path) -> Option<Self> {
-		let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-		let name = name.as_str();
-		let parent = |depth: usize| {
-			path
-				.ancestors()
-				.nth(depth)
-				.and_then(Path::file_name)
-				.and_then(|n| n.to_str())
-				.map(str::to_ascii_lowercase)
-		};
-		if MANIFEST_NAMES.contains(&name)
-			|| (Path::new(name)
-				.extension()
-				.is_some_and(|e| e == "yml" || e == "yaml")
-				&& parent(1).as_deref() == Some("workflows")
-				&& parent(2).as_deref() == Some(".github"))
-		{
-			Some(Self::Manifest)
-		} else if RULES_NAMES.contains(&name)
-			|| (matches!(name, "exclude" | "attributes")
-				&& parent(1).as_deref() == Some("info")
-				&& parent(2).as_deref() == Some(".git"))
-		{
-			Some(Self::Rules)
-		} else if LOCKFILE_NAMES.contains(&name) {
-			Some(Self::Lockfile)
-		} else if TASKS_NAMES.contains(&name) {
-			Some(Self::Tasks)
-		} else if DATA_NAMES.contains(&name) || name.starts_with(".env.") {
-			Some(Self::Data)
-		} else {
-			None
-		}
+		FileType::from_path(path).map_or(Self::Code, Self::from)
 	}
 
 	/// The modes the kind can be viewed in, the default first (`rendered`:
@@ -638,7 +436,7 @@ mod tests {
 	}
 
 	#[test]
-	fn table_driven_guess_and_markup_kind() {
+	fn guess_and_markup_kind() {
 		assert_eq!(Kind::guess(Path::new("README.md")), Kind::Markdown);
 		assert_eq!(Kind::guess(Path::new("report.docx")), Kind::Document);
 		assert_eq!(Kind::guess(Path::new("paper.pdf")), Kind::Pdf);
@@ -653,15 +451,6 @@ mod tests {
 		assert_eq!(Kind::Markup.default_mode(false), Mode::Source);
 		assert_eq!(Kind::Markup.icon(), stencil_icons::Icon::Doc);
 		assert!(!Kind::Markup.label().is_empty());
-
-		// Tables are non-empty and expose the expected kinds.
-		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Document));
-		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Markup));
-		assert!(
-			COMPOUND_EXT_TABLE
-				.iter()
-				.any(|e| e.outer == "gz" && e.kind == Kind::Model)
-		);
 	}
 
 	#[test]
@@ -772,7 +561,6 @@ mod tests {
 		assert!(!Kind::Diagram.label().is_empty());
 		assert_eq!(Mode::Diagram.name(), "diagram");
 		assert_eq!(Mode::parse("diagram"), Some(Mode::Diagram));
-		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Diagram));
 	}
 
 	#[test]
@@ -816,7 +604,6 @@ mod tests {
 		assert!(!Kind::Slides.label().is_empty());
 		assert_eq!(Mode::Slides.name(), "slides");
 		assert_eq!(Mode::parse("slides"), Some(Mode::Slides));
-		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Slides));
 	}
 
 	#[test]
@@ -842,7 +629,6 @@ mod tests {
 		assert!(!Kind::Font.label().is_empty());
 		assert_eq!(Mode::Font.name(), "font");
 		assert_eq!(Mode::parse("font"), Some(Mode::Font));
-		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Font));
 	}
 
 	#[test]

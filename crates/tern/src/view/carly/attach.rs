@@ -22,7 +22,10 @@ use std::{
 use serde_json::{Value, json};
 use stencil_carly::{Attachment, Image};
 use stencil_encoding::base64::{Engine as _, STANDARD};
-use stencil_image::Format;
+use stencil_filetype::{
+	Class, FileType,
+	clipboard::{PICTURE_HEAD, sniff_picture},
+};
 use stencil_kit::field::Atoms;
 use stencil_ui::{InputEvent, NodeId, Ui};
 use stencil_window::ClipboardData;
@@ -31,12 +34,6 @@ use super::Tern;
 
 /// The most words a paste may have and still go into the field as text.
 const WORDS: usize = 10;
-
-/// Video extensions: a pasted file with one shows `chip.video`'s glyph.
-const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "mpg", "mpeg"];
-/// Audio extensions: a pasted file with one shows `chip.audio`'s glyph.
-const AUDIO: &[&str] =
-	&["mp3", "wav", "m4a", "ogg", "oga", "opus", "flac", "aac", "aif", "aiff", "wma"];
 
 /// A pasted attachment (a [`super::Carly`] list), in the question while its
 /// token is in the field it was pasted into.
@@ -167,7 +164,8 @@ fn pasted(data: ClipboardData) -> Option<Pasted> {
 	let image = data.image?;
 	let mut png = Vec::new();
 	stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png).ok()?;
-	let image = Image { mime: String::from("image/png"), data: STANDARD.encode(png) };
+	let image =
+		Image { mime: String::from(stencil_filetype::mime::IMAGE_PNG), data: STANDARD.encode(png) };
 	Some(Pasted::Attach(vec![Attachment::Image(image)]))
 }
 
@@ -206,14 +204,11 @@ pub(super) fn read_image(path: &Path, limit: Option<u64>) -> Result<Image, Strin
 	if limit.is_some_and(|limit| meta.len() > limit) {
 		return Err(too_big());
 	}
-	let mut head = [0; 12];
+	let mut head = [0; PICTURE_HEAD];
 	let not_image =
 		|| stencil_i18n::tr!("files_carly.carly_attach.not_a_png_jpeg_gif_webp_image").into_owned();
 	file.read_exact(&mut head).map_err(|_| not_image())?;
-	let format = Format::sniff(&head).ok_or_else(not_image)?;
-	if !matches!(format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp) {
-		return Err(not_image());
-	}
+	let format = sniff_picture(&head).ok_or_else(not_image)?;
 	let mut bytes = head.to_vec();
 	let rest = limit.map_or(u64::MAX, |limit| (limit + 1).saturating_sub(head.len() as u64));
 	(&mut file)
@@ -235,25 +230,12 @@ fn kind(body: &Attachment) -> (&'static str, &'static str) {
 	match body {
 		Attachment::Text(_) => ("text", "\u{f15c}  "),
 		Attachment::Image(_) => ("image", "\u{f03e}   "),
-		Attachment::File(path) if is_video(path) => ("video", "\u{f008}   "),
-		Attachment::File(path) if is_audio(path) => ("audio", "\u{f001}  "),
-		Attachment::File(_) => ("file", "\u{f15b}  "),
+		Attachment::File(path) => match FileType::from_path(path).map(FileType::class) {
+			Some(Class::Video) => ("video", "\u{f008}   "),
+			Some(Class::Audio) => ("audio", "\u{f001}  "),
+			_ => ("file", "\u{f15b}  "),
+		},
 	}
-}
-
-/// Whether `path` names a video (by its extension).
-fn is_video(path: &Path) -> bool {
-	path
-		.extension()
-		.and_then(|ext| ext.to_str())
-		.is_some_and(|ext| VIDEO.iter().any(|v| ext.eq_ignore_ascii_case(v)))
-}
-
-fn is_audio(path: &Path) -> bool {
-	path
-		.extension()
-		.and_then(|e| e.to_str())
-		.is_some_and(|ext| AUDIO.iter().any(|a| ext.eq_ignore_ascii_case(a)))
 }
 
 /// Whether field `input` still holds `attached`'s token.

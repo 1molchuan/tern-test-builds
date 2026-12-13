@@ -310,9 +310,9 @@ fn upload(agent: &ureq::Agent, url: &str, token: Option<&str>, path: &Path) -> O
 	};
 	let mut request = agent
 		.post(url)
-		.header("Content-Type", "application/json")
+		.header("Content-Type", stencil_filetype::mime::APPLICATION_JSON)
 		.header("Content-Encoding", "gzip")
-		.header("Accept", "application/json");
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON);
 	if let Some(token) = token {
 		request = request.header("Authorization", &format!("Bearer {token}"));
 	}

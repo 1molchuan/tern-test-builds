@@ -16,7 +16,7 @@ import sys
 import threading
 import traceback
 
-from tern_kernel import complete, inspection, protocol, shim, variables
+from tern_kernel import complete, inspection, media, protocol, shim, variables
 
 
 def _env_name():
@@ -42,7 +42,7 @@ def _info():
         "language_info": {
             "name": "python",
             "version": version,
-            "mimetype": "text/x-python",
+            "mimetype": media.TEXT_X_PYTHON,
             "file_extension": ".py",
             "pygments_lexer": "ipython3",
             "codemirror_mode": {"name": "ipython", "version": 3},

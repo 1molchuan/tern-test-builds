@@ -23,26 +23,6 @@ use crate::{
 	model::Ids,
 };
 
-/// Image flavors read as encoded, preferred first: Apple UTIs, MIME
-/// types (Linux, the web) and Windows' registered formats.
-const IMAGE_TYPES: &[&str] = &[
-	"public.png",
-	"image/png",
-	"PNG",
-	"public.jpeg",
-	"image/jpeg",
-	"JFIF",
-	"com.compuserve.gif",
-	"image/gif",
-	"GIF",
-	"org.webmproject.webp",
-	"image/webp",
-	"public.svg-image",
-	"image/svg+xml",
-	"public.tiff",
-	"image/tiff",
-];
-
 /// What a paste or a drop brings ([`read`], [`dropped`]).
 #[derive(Debug)]
 pub enum Incoming {
@@ -85,13 +65,18 @@ pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Incoming> {
 	if !pictures.is_empty() {
 		return Some(Incoming::Pictures(pictures));
 	}
-	let raw: Vec<&str> = IMAGE_TYPES.iter().copied().filter(|t| has(t)).collect();
+	let rank = stencil_filetype::clipboard::canvas_picture_rank;
+	let raw: Vec<_> = types
+		.iter()
+		.map(String::as_str)
+		.filter(|key| rank(key).is_some())
+		.collect();
 	let mut flavored = if raw.is_empty() {
 		Vec::new()
 	} else {
 		board.flavors(&raw)
 	};
-	flavored.sort_by_key(|(kind, _)| raw.iter().position(|t| t == kind));
+	flavored.sort_by_key(|(key, _)| rank(key));
 	let picture = flavored
 		.into_iter()
 		.find_map(|(_, bytes)| Decoded::read(bytes, fonts))

@@ -218,21 +218,27 @@ impl Default for ImageHrefResolver<'_> {
 	fn default() -> Self {
 		Self {
 			resolve_data:   Box::new(|mime, bytes, options| {
-				let mime = mime.split(';').next().unwrap_or_default().trim();
+				use stencil_filetype::FileType;
+				let kind = FileType::from_mime(mime);
 				let load_svg = || {
 					Tree::from_data(&bytes, options)
 						.ok()
 						.map(|tree| ImageKind::Svg(Box::new(tree)))
 				};
-				if mime.eq_ignore_ascii_case("image/svg+xml") {
+				if kind == Some(FileType::Svg) {
 					return load_svg();
 				}
-				let raster_mime =
-					["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp"];
 				if has_svg_header(&bytes)
-					&& !raster_mime
-						.iter()
-						.any(|name| mime.eq_ignore_ascii_case(name))
+					&& !matches!(
+						kind,
+						Some(
+							FileType::Png
+								| FileType::Jpeg
+								| FileType::Gif
+								| FileType::Webp
+								| FileType::Bmp
+						)
+					)
 					&& let Some(svg) = load_svg()
 				{
 					return Some(svg);

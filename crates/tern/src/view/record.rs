@@ -503,9 +503,9 @@ fn post(bearer: &Bearer, cast: &[u8]) -> Result<String, String> {
 	let mut response = crate::account::http_agent(Some(UPLOAD_TIMEOUT))
 		.post(format!("{origin}/api/clips"))
 		.header("Authorization", &format!("Bearer {token}"))
-		.header("Content-Type", "application/x-ndjson")
+		.header("Content-Type", stencil_filetype::mime::APPLICATION_X_NDJSON)
 		.header("Content-Encoding", "gzip")
-		.header("Accept", "application/json")
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
 		.send(cast)
 		.map_err(|e| {
 			tr!(

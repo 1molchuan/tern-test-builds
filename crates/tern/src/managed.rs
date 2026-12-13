@@ -1001,7 +1001,7 @@ fn ask(
 	let mut response = account::http_agent(Some(API_TIMEOUT))
 		.get(url)
 		.query_pairs(query.iter().copied())
-		.header("Accept", "application/json")
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
 		.call()
 		.map_err(|e| {
 			stencil_i18n::tr!(

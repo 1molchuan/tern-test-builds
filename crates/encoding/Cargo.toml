@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+stencil-filetype.workspace = true
 base64.workspace = true
 base64-simd.workspace = true
 faster-hex.workspace = true

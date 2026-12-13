@@ -153,7 +153,7 @@ impl Blob {
 		};
 		let parts = js_sys::Array::of1(&JsValue::from_str(&page(content, dark)));
 		let options = web_sys::BlobPropertyBag::new();
-		options.set_type("text/html");
+		options.set_type(stencil_filetype::mime::TEXT_HTML);
 		let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options).map_err(why)?;
 		web_sys::Url::create_object_url_with_blob(&blob)
 			.map(Self)

@@ -1,6 +1,8 @@
 //! Opening files ([`open`], [`open_from`]) and following files the tree moved
 //! or trashed.
 
+use stencil_filetype::FileType as T;
+
 use super::*;
 
 /// Opens `open` for `origin`: what became of it.
@@ -41,6 +43,7 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Ope
 		},
 		Some(Decision::Path { path, how }) => {
 			open.file.path = PathBuf::from(path);
+			open.file.path = resolve(app, &open.file);
 			if let Some(how) = how.and_then(|h| plugins::how(&h, app.session.focus_id())) {
 				open.how = how;
 			}
@@ -49,49 +52,13 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Ope
 	}
 	// A glimpse from the Files pane, the palette or the like keeps showing
 	// the source; a link's shows the page as it always did.
-	if (origin == plugins::Origin::Link || open.how != Where::Glimpse)
-		&& let Some(id) = open_web_page(app, &open)
-	{
-		return Opened::Block(id);
-	}
-	self::open(app, open).into()
+	let pages = origin == plugins::Origin::Link || open.how != Where::Glimpse;
+	open_resolved(app, open, pages).into()
 }
 
-/// Shows a web page on this machine in a browser block; `None`, opening
-/// nothing, for any other file.
-///
-/// A page is a `.html`, `.htm` or `.xhtml` file opened without a line (a
-/// line asks for the source); it loads as a browser opening its `file://`
-/// address would, stylesheets, scripts and images beside it included.
-/// Where an editor would reuse a block (`Default`, `Preview`, `Replace`)
-/// the browser block already showing the page reloads it; otherwise a new
-/// one goes where `open.how` says.
-pub fn open_web_page(app: &mut Tern, open: &Open) -> Option<u64> {
-	let path = &open.file.path;
-	let page = path.extension().is_some_and(|ext| {
-		["html", "htm", "xhtml"]
-			.iter()
-			.any(|e| ext.eq_ignore_ascii_case(e))
-	});
-	if !page
-		|| open.line.is_some()
-		|| open.file.host != crate::session::hosts::LOCAL
-		|| !path.is_file()
-	{
-		return None;
-	}
-	let url = stencil_os::path::file_url(path)?;
-	let reuse = matches!(open.how, Where::Default | Where::Preview | Where::Replace(_));
-	let id = if let Some(id) = app.session.browser_showing(&url).filter(|_| reuse) {
-		app.session.focus(id);
-		crate::view::browser::load(app, id, &url);
-		id
-	} else {
-		app.session.new_browser(&url, open.how)
-	};
-	tracing::debug!(id, "web page opened");
-	app.render();
-	Some(id)
+/// A link whose plugin route was already tried.
+pub(in crate::view) fn open_link(app: &mut Tern, open: Open) -> Option<u64> {
+	open_with_policy(app, open, true)
 }
 
 /// The `how` name (`req.how` of `tern.route.open`) of `how`.
@@ -113,55 +80,112 @@ pub(super) const fn how_name(how: Where) -> &'static str {
 /// Opens `open.file` per `open.how`; returns the block showing it (`None`
 /// when its host is not attached, or it is a directory, which the file
 /// tree shows instead).
-pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
-	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
+pub fn open(app: &mut Tern, open: Open) -> Option<u64> {
+	open_with_policy(app, open, false)
+}
+
+fn open_with_policy(app: &mut Tern, mut open: Open, pages: bool) -> Option<u64> {
 	open.file.path = resolve(app, &open.file);
+	open_resolved(app, open, pages)
+}
+
+fn open_resolved(app: &mut Tern, mut open: Open, pages: bool) -> Option<u64> {
+	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	// On the phone a file opens as a page over where it was asked for.
 	open.how = phone::how(app, open.how);
-	// Profiles open in the profiler on their own host.
-	if crate::view::profiler::opens_file(&open.file, open.line.is_some()) {
-		return crate::view::profiler::open_file(app, open.file, open.how);
-	}
-	// Executables and IDA/Binja/Ghidra databases open in a disassembler block
-	// (quick glimpses stay on the fast metadata card).
-	if crate::view::disasm::opens_file(app, &open.file, open.how, open.line.is_some()) {
-		return crate::view::disasm::open_file(app, open.file, open.how);
-	}
-	// Databases, data files and DB4S projects open in a SQLite block on the
-	// file's host (every route lands here: Finder, `tern open`, the Files
-	// pane, drops, the palette); a line of a CSV file is in its text.
-	let line = open.line.is_some() && is_text_table(&open.file.path);
-	// On the phone CSV opens as a file page in its Table mode instead;
-	// JSON Lines still opens as its outline.
-	let phone_table = !line && crate::view::phone::on(app) && record::opens(&open.file.path);
-	if !line && !phone_table && crate::view::sqlite::opens_on(app, &open.file) {
-		let how = match open.how {
-			// A preview never takes over a database.
-			Where::Preview | Where::Replace(_) => Where::Default,
-			how => how,
-		};
-		// The block goes in the file's host.
-		app.session.switch_host(open.file.host);
-		return crate::view::sqlite::open_path(app, &open.file.path, false, how);
-	}
-	// Jupyter notebooks open in a notebook block on every host.
-	if crate::view::notebook::opens(&open.file.path) {
-		let how = match open.how {
-			Where::Preview | Where::Replace(_) => Where::Default,
-			how => how,
-		};
-		return crate::view::notebook::open_file(app, open.file, how);
+	let page = pages
+		&& open.file.host == crate::session::hosts::LOCAL
+		&& open.line.is_none()
+		&& matches!(T::from_path(&open.file.path), Some(T::Html | T::Xhtml));
+	if matches!(open.how, Where::Default | Where::Preview | Where::Replace(_)) && open.line.is_none()
+	{
+		// A block already showing this file should keep its notebook kernel,
+		// database connection, disassembler state, or website store.
+		let path = &open.file.path;
+		let url = page.then(|| stencil_os::path::file_url(path)).flatten();
+		let existing = app
+			.session
+			.tabs
+			.iter()
+			.flat_map(crate::session::Tab::blocks)
+			.find(|&id| {
+				crate::session::hosts::host_of(id) == open.file.host
+					&& app.session.pane(id).is_some_and(|p| {
+						p.notebook().is_some_and(|b| b.path == *path)
+							|| p.sqlite().is_some_and(|b| {
+								b.target.path() == Some(path) || b.project_file.as_ref() == Some(path)
+							})
+							|| p.disasm().is_some_and(|b| b.path == *path)
+							|| url
+								.as_ref()
+								.is_some_and(|url| p.page().is_some_and(|p| p.url == *url))
+					})
+			});
+		if let Some(id) = existing {
+			app.session.focus(id);
+			if let Some(url) = url.filter(|_| app.session.pane(id).and_then(Pane::page).is_some()) {
+				crate::view::browser::load(app, id, &url);
+			}
+			app.render();
+			return Some(id);
+		}
 	}
 	// Record departure location in global jump history before opening/switching
 	// files.
 	nav::record_current(app);
+	let origin = crate::view::profiler::origin(app);
 	let opened = app.session.open_file(&open)?;
+	if !open.file.is_note() && (opened.fresh || app.files.routes.contains_key(&opened.id)) {
+		let epoch = app.session.pane(opened.id)?.file()?.epoch;
+		let reading = app
+			.files
+			.routes
+			.get(&opened.id)
+			.is_some_and(|r| r.epoch == epoch && r.reading);
+		let route =
+			Route { epoch, page, how: open.how, at_line: open.line.is_some(), origin, reading };
+		// A hover or another block may already hold the file. Reuse its
+		// bounded prefix rather than starting a second network request.
+		let held = app.files.doc_of(&open.file);
+		let doc = held.filter(|d| d.load == Load::Ready);
+		if doc.is_some_and(|d| d.edited || d.restored) {
+			app.files.routes.remove(&opened.id);
+		} else if doc.is_some_and(|d| d.new_file) {
+			app.files.routes.remove(&opened.id);
+			bind_target(app, opened.id, open.file.clone(), route, None);
+		} else if let Some(text) = doc.and_then(|d| d.text.clone()) {
+			app.files.routes.remove(&opened.id);
+			let text = text.borrow();
+			let n = text
+				.text
+				.floor_char(text.text.len().min(stencil_filetype::HEAD_BYTES));
+			let head = text.text.text(0..n);
+			bind_target(app, opened.id, open.file.clone(), route, Some(head.as_bytes()));
+		} else if let Some(bytes) = held.and_then(|d| {
+			d.head.clone().or_else(|| {
+				if d.load == Load::Ready {
+					return d.bytes.clone();
+				}
+				// A whole-file read continues in the hub from the inspected
+				// prefix. Share that prefix on demand while the body arrives.
+				app.files.fetches.iter().find_map(|f| {
+					(matches!(f.what, Fetching::Read(ReadOwner::Document(id), _) if id == d.id))
+						.then(|| f.bytes.get(..stencil_filetype::HEAD_BYTES))
+						.flatten()
+						.map(Arc::from)
+				})
+			})
+		}) {
+			app.files.routes.remove(&opened.id);
+			let head = &bytes[..bytes.len().min(stencil_filetype::HEAD_BYTES)];
+			bind_target(app, opened.id, open.file.clone(), route, Some(head));
+		} else {
+			app.files.routes.insert(opened.id, route);
+		}
+	}
 	tracing::debug!(id = opened.id, path = %open.file.path.display(), "file block opened");
 	if let Where::Over(under) = open.how {
 		phone::cover(app, under);
-	}
-	if phone_table && opened.fresh {
-		record::table_mode(app, opened.id);
 	}
 	// Other structured data defaults to its outline on the phone only.
 	// JSON Lines already chose Outline (or Source for a line link).
@@ -186,9 +210,146 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	Some(opened.id)
 }
 
+/// Per-open policy, never applied to a restored editor or explicit source.
+#[derive(Clone, Copy)]
+pub(super) struct Route {
+	epoch:   u64,
+	page:    bool,
+	how:     Where,
+	at_line: bool,
+	origin:  Option<u64>,
+	reading: bool,
+}
+
+/// Inspect the file through its owning hub before attaching a document,
+/// starting a database connection, or loading an active browser page. Keep
+/// the promised block id even if the request completes on a later frame.
+pub(super) fn inspect_routes(app: &mut Tern) {
+	if app.files.routes.is_empty() {
+		return;
+	}
+	let files = &mut app.files;
+	files.routes.retain(|id, r| {
+		app.session
+			.pane(*id)
+			.and_then(Pane::file)
+			.is_some_and(|b| b.epoch == r.epoch && !b.dirty)
+	});
+	let requests: Vec<_> = files
+		.routes
+		.iter()
+		.filter_map(|(&id, r)| {
+			let b = app.session.pane(id)?.file()?;
+			(!r.reading && files.is_linked(b.file.host)).then(|| (id, r.epoch, b.file.clone()))
+		})
+		.collect();
+	for (id, epoch, file) in requests {
+		app.files
+			.routes
+			.get_mut(&id)
+			.expect("pending route")
+			.reading = true;
+		read_through(
+			app,
+			ReadOwner::Viewer(id),
+			&file,
+			Vec::new(),
+			stencil_filetype::HEAD_BYTES as u64,
+			move |app, read| {
+				let Some(r) = app
+					.files
+					.routes
+					.get(&id)
+					.copied()
+					.filter(|r| r.epoch == epoch)
+				else {
+					return;
+				};
+				app.files.routes.remove(&id);
+				let Some(block) = app
+					.session
+					.pane(id)
+					.and_then(Pane::file)
+					.filter(|b| b.epoch == epoch && !b.dirty)
+				else {
+					return;
+				};
+				let file = block.file.clone();
+				let head = match read.as_ref() {
+					Ok((bytes, _)) => Some(bytes.as_slice()),
+					Err(wire::Error::NotFound) => None,
+					Err(_) => return, // the normal file load will show the host's error
+				};
+				bind_target(app, id, file, r, head);
+			},
+		);
+	}
+}
+
+fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Option<&[u8]>) {
+	use crate::session::{
+		Body,
+		disasm::DisasmBlock,
+		notebook::NotebookBlock,
+		place::{TargetKind, target_for_head},
+		profiler::ProfileBlock,
+		sqlite::{SqliteBlock, Start, Startup, Target},
+	};
+	let path = file.path;
+	let ty = T::detect(&path, None, head.unwrap_or_default());
+	let kind = target_for_head(&path, ty, head, route.at_line, &app.session.settings.sqlite);
+	let body = if route.page && head.is_some() && matches!(ty, Some(T::Html | T::Xhtml)) {
+		let Some(url) = stencil_os::path::file_url(&path) else {
+			return;
+		};
+		use stencil_kit::browser::{Page, Tabs};
+		let profile = app
+			.session
+			.new_page_profile(path.parent().unwrap_or(&path), file.host);
+		Body::Browser(Tabs::new(Page { profile, ..Page::new(url) }))
+	} else if !route.at_line
+		&& route.how != Where::Glimpse
+		&& file.host == crate::session::hosts::LOCAL
+		&& app.session.settings.disasm.open_executables
+		&& head.is_some_and(|bytes| {
+			let owner = stencil_disasm::BackendId::database_owner(&path);
+			let compatible = owner.is_none()
+				|| ty == T::from_path(&path)
+				|| (owner == Some(stencil_disasm::BackendId::Binja) && ty == Some(T::Sqlite));
+			compatible && stencil_disasm::is_supported_binary(&path, bytes)
+		}) {
+		Body::Disasm(Box::new(DisasmBlock::new(path, None, &app.session.settings.disasm)))
+	} else {
+		match kind {
+			TargetKind::File => return,
+			TargetKind::Profile => {
+				crate::view::profiler::remember(app, route.origin, id);
+				Body::Profile(Box::new(ProfileBlock::recorded(path)))
+			},
+			TargetKind::Notebook => Body::Notebook(Box::new(NotebookBlock::new(path))),
+			TargetKind::Sqlite | TargetKind::TextTable | TargetKind::Project => {
+				if kind == TargetKind::TextTable && crate::view::phone::on(app) {
+					record::show_table_mode(app, id);
+					return;
+				}
+				let project = (kind == TargetKind::Project).then(|| path.clone());
+				let mut b = SqliteBlock::new(Target::File { path, read_only: false }, Start::Open);
+				if project.is_some() {
+					b.project_file = project;
+					b.startup = Some(Startup { project: true, ..Startup::default() });
+				}
+				Body::Sqlite(Box::new(b))
+			},
+		}
+	};
+	app.session.bind_file_body(id, body);
+}
+
 /// Opens a file's source directly, bypassing specialized viewers.
 pub(in crate::view) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
 	let opened = app.session.open_file(&open)?;
+	app.files.routes.remove(&opened.id);
+	bind::choose_mode(app, opened.id, false);
 	app.session.set_file_mode(opened.id, Mode::Source);
 	app.files.note_recent(&open.file);
 	app.render();
@@ -214,14 +375,35 @@ pub fn associations() -> stencil_window::Associations {
 		extensions: &[&str],
 		mime: &[&str],
 	) -> FileType {
+		association(name, role, extensions.iter().copied(), mime.iter().copied())
+	}
+	fn association<'a>(
+		name: impl Into<String>,
+		role: FileRole,
+		extensions: impl Iterator<Item = &'a str>,
+		mime: impl Iterator<Item = &'a str>,
+	) -> FileType {
 		FileType {
 			name: name.into(),
-			extensions: extensions.iter().map(|&e| e.to_owned()).collect(),
-			mime_types: mime.iter().map(|&m| m.to_owned()).collect(),
+			extensions: extensions.map(str::to_owned).collect(),
+			mime_types: mime.map(str::to_owned).collect(),
 			role,
 			uti: None,
 			icon: None,
 		}
+	}
+	// Register all aliases only for explicitly selected formats. Some groups
+	// below deliberately claim a narrower set of extensions or MIME types.
+	fn suffixes(types: &[T]) -> impl Iterator<Item = &'static str> + '_ {
+		types.iter().flat_map(|ty| ty.extensions().iter().copied())
+	}
+	fn registered(name: impl Into<String>, role: FileRole, types: &[T]) -> FileType {
+		association(
+			name,
+			role,
+			suffixes(types),
+			types.iter().flat_map(|ty| ty.mimes().iter().copied()),
+		)
 	}
 	stencil_window::Associations {
 		schemes:    vec![UrlScheme {
@@ -229,17 +411,17 @@ pub fn associations() -> stencil_window::Associations {
 			name:   stencil_i18n::tr!("files_carly.file_opening.tern_link").into_owned(),
 		}],
 		file_types: vec![
-			kind(
+			association(
 				stencil_i18n::tr!("files_carly.file_opening.plain_text"),
 				FileRole::Editor,
-				&["txt", "text", "log"],
-				&["text/plain"],
+				suffixes(&[T::PlainText, T::Log]),
+				T::PlainText.mimes().iter().copied(),
 			),
 			kind(
 				stencil_i18n::tr!("files_carly.file_opening.markdown"),
 				FileRole::Editor,
 				&["md", "markdown", "mdown", "mkd"],
-				&["text/markdown"],
+				T::Markdown.mimes(),
 			),
 			kind(
 				stencil_i18n::tr!("files_carly.file_opening.source_code"),
@@ -249,7 +431,7 @@ pub fn associations() -> stencil_window::Associations {
 					"hpp", "swift", "kt", "java", "sh", "zsh", "fish", "css", "html", "xml", "sql",
 					"lua", "zig", "nix",
 				],
-				&["text/x-source"],
+				&[stencil_filetype::mime::TEXT_X_SOURCE],
 			),
 			kind(
 				stencil_code::Kind::Data.label(),
@@ -269,135 +451,105 @@ pub fn associations() -> stencil_window::Associations {
 					"env",
 				],
 				&[
-					"application/json",
-					"application/jsonc",
-					"application/json5",
-					"application/jsonl",
-					"application/x-ndjson",
-					"application/toml",
-					"application/yaml",
-					"application/x-yaml",
-					"text/yaml",
-					"text/x-ini",
-					"text/x-java-properties",
+					stencil_filetype::mime::APPLICATION_JSON,
+					stencil_filetype::mime::APPLICATION_JSONC,
+					stencil_filetype::mime::APPLICATION_JSON5,
+					stencil_filetype::mime::APPLICATION_JSONL,
+					stencil_filetype::mime::APPLICATION_X_NDJSON,
+					stencil_filetype::mime::APPLICATION_TOML,
+					stencil_filetype::mime::APPLICATION_YAML,
+					stencil_filetype::mime::APPLICATION_X_YAML,
+					stencil_filetype::mime::TEXT_YAML,
+					stencil_filetype::mime::TEXT_X_INI,
+					stencil_filetype::mime::TEXT_X_JAVA_PROPERTIES,
 				],
 			),
-			kind(stencil_code::Kind::Tasks.label(), FileRole::Editor, &["just"], &["text/x-just"]),
-			kind(
-				stencil_code::Kind::BinaryData.label(),
+			registered(stencil_code::Kind::Tasks.label(), FileRole::Editor, &[T::Justfile]),
+			registered(stencil_code::Kind::BinaryData.label(), FileRole::Viewer, &[
+				T::Bson,
+				T::MsgPack,
+				T::Cbor,
+			]),
+			association(
+				stencil_i18n::tr!("files_carly.file_opening.image"),
 				FileRole::Viewer,
-				&["bson", "msgpack", "cbor"],
-				&[
-					"application/bson",
-					"application/msgpack",
-					"application/x-msgpack",
-					"application/cbor",
-				],
-			),
-			{
-				let extensions: Vec<&str> = stencil_image::Format::all_extensions()
-					.chain(["svgz"])
-					.collect();
-				let mime: Vec<&str> = stencil_image::Format::ALL
+				stencil_image::Format::all_extensions().chain(T::Svgz.extensions().iter().copied()),
+				stencil_image::Format::ALL
 					.iter()
-					.map(|f| f.mime())
-					.collect();
-				kind(
-					stencil_i18n::tr!("files_carly.file_opening.image"),
-					FileRole::Viewer,
-					&extensions,
-					&mime,
-				)
-			},
-			kind(
+					.map(|f| f.file_type().mime()),
+			),
+			registered(
 				stencil_i18n::tr!("files_carly.file_opening.svg_drawing"),
 				FileRole::Editor,
-				&["svg"],
-				&["image/svg+xml"],
+				&[T::Svg],
 			),
-			kind(
-				stencil_code::Kind::Diagram.label(),
-				FileRole::Editor,
-				&["mmd", "mermaid", "dot", "gv"],
-				&["text/vnd.mermaid", "text/vnd.graphviz"],
-			),
-			kind(stencil_code::Kind::Pdf.label(), FileRole::Viewer, &["pdf", "ai"], &[
-				"application/pdf"
+			registered(stencil_code::Kind::Diagram.label(), FileRole::Editor, &[
+				T::Mermaid,
+				T::Graphviz,
 			]),
-			kind(
-				stencil_code::Kind::Audio.label(),
+			association(
+				stencil_code::Kind::Pdf.label(),
 				FileRole::Viewer,
-				&[
-					"mp3", "m4a", "m4b", "wav", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif",
-					"aifc", "caf", "wma",
-				],
-				&[
-					"audio/mpeg",
-					"audio/mp4",
-					"audio/wav",
-					"audio/aac",
-					"audio/flac",
-					"audio/ogg",
-					"audio/opus",
-					"audio/aiff",
-					"audio/x-ms-wma",
-				],
+				suffixes(&[T::Pdf, T::Illustrator]),
+				T::Pdf.mimes().iter().copied(),
 			),
-			kind(
-				stencil_code::Kind::Video.label(),
-				FileRole::Viewer,
-				&["mp4", "m4v", "mov", "webm", "mkv", "avi"],
-				&["video/mp4", "video/quicktime", "video/webm", "video/x-matroska", "video/x-msvideo"],
-			),
-			kind(stencil_code::Kind::Slides.label(), FileRole::Viewer, &["pptx"], &[
-				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			{
+				let audio =
+					[T::Mp3, T::M4a, T::Wav, T::Aac, T::Flac, T::Ogg, T::Opus, T::Aiff, T::Caf, T::Wma];
+				association(
+					stencil_code::Kind::Audio.label(),
+					FileRole::Viewer,
+					suffixes(&audio),
+					audio.into_iter().filter(|ty| *ty != T::Caf).map(T::mime),
+				)
+			},
+			registered(stencil_code::Kind::Video.label(), FileRole::Viewer, &[
+				T::Mp4,
+				T::Mov,
+				T::Webm,
+				T::Mkv,
+				T::Avi,
 			]),
-			kind(
-				stencil_code::Kind::Font.label(),
-				FileRole::Viewer,
-				&["ttf", "otf", "ttc", "otc", "woff", "woff2"],
-				&["font/ttf", "font/otf", "font/collection", "font/woff", "font/woff2"],
-			),
-			kind(stencil_code::Kind::Document.label(), FileRole::Viewer, &["rtf"], &[
-				"application/rtf",
-				"text/rtf",
-			]),
-			kind(stencil_code::Kind::Document.label(), FileRole::Viewer, &["odt"], &[
-				"application/vnd.oasis.opendocument.text",
-			]),
-			kind(stencil_code::Kind::Document.label(), FileRole::Viewer, &["epub"], &[
-				"application/epub+zip"
-			]),
-			kind("Email", FileRole::Viewer, &["eml", "mbox"], &["message/rfc822", "application/mbox"]),
-			kind("Calendar", FileRole::Viewer, &["ics"], &["text/calendar"]),
-			kind("Contact", FileRole::Viewer, &["vcf"], &["text/vcard"]),
+			registered(stencil_code::Kind::Slides.label(), FileRole::Viewer, &[T::Pptx]),
+			{
+				let fonts = [T::Ttf, T::Otf, T::Ttc, T::Otc, T::Woff, T::Woff2];
+				// OTC and TTC share a MIME type.
+				association(
+					stencil_code::Kind::Font.label(),
+					FileRole::Viewer,
+					suffixes(&fonts),
+					fonts.into_iter().filter(|ty| *ty != T::Otc).map(T::mime),
+				)
+			},
+			registered(stencil_code::Kind::Document.label(), FileRole::Viewer, &[T::Rtf]),
+			registered(stencil_code::Kind::Document.label(), FileRole::Viewer, &[T::Odt]),
+			registered(stencil_code::Kind::Document.label(), FileRole::Viewer, &[T::Epub]),
+			registered("Email", FileRole::Viewer, &[T::Eml, T::Mbox]),
+			registered("Calendar", FileRole::Viewer, &[T::Calendar]),
+			kind("Contact", FileRole::Viewer, T::Vcard.extensions(), &[T::Vcard.mime()]),
 			kind(
 				"Certificate or Key",
 				FileRole::Viewer,
 				&["pem", "crt", "cer", "der", "csr", "p12", "pfx", "pub", "gpg", "pgp", "rsa"],
 				&[
-					"application/x-pem-file",
-					"application/pkix-cert",
-					"application/pkcs10",
-					"application/x-pkcs12",
-					"application/pgp-keys",
-					"application/pgp-encrypted",
+					stencil_filetype::mime::APPLICATION_X_PEM_FILE,
+					stencil_filetype::mime::APPLICATION_PKIX_CERT,
+					stencil_filetype::mime::APPLICATION_PKCS10,
+					stencil_filetype::mime::APPLICATION_X_PKCS12,
+					stencil_filetype::mime::APPLICATION_PGP_KEYS,
+					stencil_filetype::mime::APPLICATION_PGP_ENCRYPTED,
 				],
 			),
-			kind("Property List", FileRole::Editor, &["plist", "entitlements"], &[
-				"application/x-plist"
-			]),
-			kind("Provisioning Profile", FileRole::Viewer, &["mobileprovision"], &[
-				"application/x-apple-aspen-config",
-			]),
-			kind("BitTorrent", FileRole::Viewer, &["torrent"], &["application/x-bittorrent"]),
-			kind("MIDI Audio", FileRole::Viewer, &["mid", "midi"], &["audio/midi"]),
-			kind("Windows Shortcut", FileRole::Viewer, &["lnk"], &["application/x-ms-shortcut"]),
+			registered("Property List", FileRole::Editor, &[T::Plist]),
+			registered("Provisioning Profile", FileRole::Viewer, &[T::MobileProvision]),
+			registered("BitTorrent", FileRole::Viewer, &[T::Torrent]),
+			kind("MIDI Audio", FileRole::Viewer, T::Midi.extensions(), &[T::Midi.mime()]),
+			registered("Windows Shortcut", FileRole::Viewer, &[T::Lnk]),
 			kind(
 				"ML Model or Tensor Data",
 				FileRole::Viewer,
 				&["safetensors", "npy", "npz", "onnx", "gguf", "pt", "pth", "pkl", "pickle"],
-				&["application/octet-stream"],
+				&[stencil_filetype::mime::APPLICATION_OCTET_STREAM],
 			),
 			kind(
 				stencil_code::Kind::Archive.label(),
@@ -408,66 +560,56 @@ pub fn associations() -> stencil_window::Associations {
 					"arj",
 				],
 				&[
-					"application/zip",
-					"application/x-tar",
-					"application/gzip",
-					"application/x-7z-compressed",
-					"application/x-xar",
+					stencil_filetype::mime::APPLICATION_ZIP,
+					stencil_filetype::mime::APPLICATION_X_TAR,
+					stencil_filetype::mime::APPLICATION_GZIP,
+					stencil_filetype::mime::APPLICATION_X_7Z_COMPRESSED,
+					stencil_filetype::mime::APPLICATION_X_XAR,
 				],
 			),
 			kind(
 				stencil_code::Kind::Markup.label(),
 				FileRole::Editor,
 				&["org", "rst", "rest", "mediawiki", "wiki"],
-				&["text/org", "text/x-org", "text/x-rst"],
+				&[
+					stencil_filetype::mime::TEXT_ORG,
+					stencil_filetype::mime::TEXT_X_ORG,
+					stencil_filetype::mime::TEXT_X_RST,
+				],
 			),
-			kind(stencil_code::Kind::Markup.label(), FileRole::Editor, &["adoc", "asciidoc"], &[
-				"text/asciidoc",
-			]),
-			kind(
-				stencil_code::Kind::Markup.label(),
-				FileRole::Editor,
-				&["1", "2", "3", "4", "5", "6", "7", "8", "9", "1p", "3p", "3pm", "man", "mdoc"],
-				&["text/troff", "application/x-troff-man"],
-			),
-			kind(stencil_code::Kind::Model.label(), FileRole::Viewer, &["dae"], &[
-				"model/vnd.collada+xml",
-			]),
-			kind(stencil_code::Kind::Model.label(), FileRole::Viewer, &["3mf", "amf"], &[
-				"model/3mf",
-				"application/x-amf",
-			]),
+			registered(stencil_code::Kind::Markup.label(), FileRole::Editor, &[T::AsciiDoc]),
+			registered(stencil_code::Kind::Markup.label(), FileRole::Editor, &[T::Man]),
+			registered(stencil_code::Kind::Model.label(), FileRole::Viewer, &[T::Collada]),
+			registered(stencil_code::Kind::Model.label(), FileRole::Viewer, &[T::ThreeMf, T::Amf]),
 			kind(
 				stencil_code::Kind::Model.label(),
 				FileRole::Viewer,
 				&["x3d", "x3dz", "off", "xyz", "pts", "pcd", "las"],
-				&["model/x3d+xml"],
+				&[stencil_filetype::mime::MODEL_X3D_XML],
 			),
-			kind(
+			registered(
 				stencil_i18n::tr!("files_carly.file_opening.sqlite_project"),
 				FileRole::Editor,
-				&["sqbpro"],
-				&["application/x-sqbpro"],
+				&[T::Sqbpro],
 			),
-			kind(
+			registered(
 				stencil_i18n::tr!("files_carly.file_opening.jupyter_notebook"),
 				FileRole::Editor,
-				&["ipynb"],
-				&["application/x-ipynb+json"],
+				&[T::Ipynb],
 			),
-			kind(
+			association(
 				stencil_i18n::tr!("files_carly.file_opening.cpu_profile"),
 				FileRole::Viewer,
-				&["cpuprofile", "pprof", "folded", "perf"],
-				&[],
+				suffixes(&[T::CpuProfile, T::Pprof, T::FoldedProfile, T::PerfProfile]),
+				std::iter::empty(),
 			),
 		]
 		.into_iter()
 		// JSON and JSON Lines already have a structured-data association;
 		// the fact SQLite can also show them as a table is not another type.
 		.chain(stencil_db::format::FORMATS.iter().filter_map(|f| {
-			if f.extensions == stencil_db::format::JSONL.extensions
-				|| f.extensions == stencil_db::format::JSON_ARRAY.extensions
+			if f.types() == stencil_db::format::JSONL.types()
+				|| f.types() == stencil_db::format::JSON_ARRAY.types()
 			{
 				return None;
 			}
@@ -476,7 +618,7 @@ pub fn associations() -> stencil_window::Associations {
 			} else {
 				FileRole::Editor
 			};
-			Some(kind(f.name(), role, f.extensions, f.mime))
+			Some(association(f.name(), role, f.extensions(), f.mimes()))
 		}))
 		.collect(),
 		folders:    true,

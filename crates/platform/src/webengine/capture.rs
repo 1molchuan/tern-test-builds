@@ -493,7 +493,7 @@ fn encode(
 		},
 	};
 	written.map_err(|e| format!("capture: the image could not be encoded ({e})"))?;
-	Ok(WebAnswer::Image { data, mime: format.mime(), width, height })
+	Ok(WebAnswer::Image { data, mime: format.file_type().mime(), width, height })
 }
 
 /// The whole document's still as a PDF of JPEG images, a page per

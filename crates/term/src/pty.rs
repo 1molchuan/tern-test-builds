@@ -2210,7 +2210,7 @@ fn paste_data(text: &str, flavors: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u
 		return flavors;
 	}
 	let mut data = Vec::with_capacity(flavors.len() + 1);
-	data.push(("text/plain".to_owned(), text.as_bytes().to_vec()));
+	data.push((stencil_filetype::mime::TEXT_PLAIN.to_owned(), text.as_bytes().to_vec()));
 	data.extend(flavors);
 	data
 }

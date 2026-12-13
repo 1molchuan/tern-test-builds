@@ -72,26 +72,28 @@ pub enum FormatError {
 
 /// Canonical language identifier inferred from a file's path/extension.
 pub fn language_id_for_path(path: &str) -> Option<&'static str> {
-	let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-	let ext = name.rsplit_once('.').map(|(_, e)| e)?;
-	match ext.to_ascii_lowercase().as_str() {
-		"rs" => Some("rust"),
-		"ts" | "tsx" | "mts" | "cts" => Some("typescript"),
-		"js" | "jsx" | "mjs" | "cjs" => Some("javascript"),
-		"json" | "jsonc" => Some("json"),
-		"css" | "scss" | "less" => Some("css"),
-		"html" | "htm" => Some("html"),
-		"md" | "markdown" | "mdx" => Some("markdown"),
-		"yml" | "yaml" => Some("yaml"),
-		"go" => Some("go"),
-		"py" | "pyi" => Some("python"),
-		"c" | "h" => Some("c"),
-		"cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
-		"sh" | "bash" | "zsh" => Some("shell"),
-		"toml" => Some("toml"),
-		"nix" => Some("nix"),
-		"lua" | "luau" => Some("lua"),
-		"zig" => Some("zig"),
+	use stencil_filetype::FileType as T;
+	// Format the syntax of the suffix, even for named files such as Cargo.toml.
+	let name = path.rsplit(['/', '\\']).next()?;
+	let (_, ext) = name.rsplit_once('.')?;
+	match T::from_extension(ext)? {
+		T::Rust => Some("rust"),
+		T::TypeScript | T::Tsx => Some("typescript"),
+		T::JavaScript | T::Jsx => Some("javascript"),
+		T::Json | T::Jsonc => Some("json"),
+		T::Css | T::Scss | T::Less => Some("css"),
+		T::Html => Some("html"),
+		T::Markdown | T::Mdx => Some("markdown"),
+		T::Yaml => Some("yaml"),
+		T::Go => Some("go"),
+		T::Python => Some("python"),
+		T::C => Some("c"),
+		T::Cpp => Some("cpp"),
+		T::Shell | T::Bash | T::Zsh => Some("shell"),
+		T::Toml => Some("toml"),
+		T::Nix => Some("nix"),
+		T::Lua | T::Luau => Some("lua"),
+		T::Zig => Some("zig"),
 		_ => None,
 	}
 }

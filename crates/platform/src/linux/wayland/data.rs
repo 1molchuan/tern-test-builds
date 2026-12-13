@@ -19,6 +19,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_filetype::clipboard::{LINUX_TEXT, WAYLAND_DROP, preferred};
 use stencil_thread::{Builder, Qos};
 use wayland_client::{
 	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
@@ -42,7 +43,7 @@ use super::{Conn, dispatch::State};
 use crate::{
 	ClipboardData, DVec2, DragData, DragKinds, DragOps, DropOp, Event, Image, Keymap,
 	linux::{
-		payload::{self, Payload, TEXT, URI_LIST},
+		payload::{self, Payload},
 		shared::Shared,
 		window::Win,
 	},
@@ -270,12 +271,10 @@ impl Data {
 			return;
 		};
 		let mime = offered(offer).and_then(|o| {
-			payload::first(o.mimes().iter().map(String::as_str), &[
-				URI_LIST, TEXT[0], TEXT[1], TEXT[2],
-			])
+			preferred(o.mimes().iter().map(String::as_str), &WAYLAND_DROP).map(str::to_owned)
 		});
 		if let Some(op) = op {
-			offer.accept(drag.serial, mime.map(str::to_owned));
+			offer.accept(drag.serial, mime);
 			if offer.version() >= 3 {
 				offer.set_actions(dnd_action(op), dnd_action(op));
 			}
@@ -569,7 +568,7 @@ fn offered(offer: &impl Proxy) -> Option<&Offered> {
 /// The plain text `offer` carries, read from its owner.
 fn offer_text(conn: &Connection, offer: &impl Offer) -> Option<String> {
 	let mimes = offered(offer)?.mimes();
-	let mime = payload::first(mimes.iter().map(String::as_str), &TEXT)?;
+	let mime = preferred(mimes.iter().map(String::as_str), &LINUX_TEXT)?;
 	let bytes = receive(conn, offer, mime)?;
 	Some(payload::text_of(&bytes))
 }

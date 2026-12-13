@@ -9,6 +9,7 @@
 use std::{path::Path, sync::Arc};
 
 use stencil_code::Kind;
+use stencil_filetype::FileType;
 use stencil_hash::HashMap;
 
 /// The ZIP local file header signature (`.docx`, `.odt`, `.epub`).
@@ -67,22 +68,19 @@ impl From<crate::docx::Docx> for ImportedDoc {
 /// [`ImportedDoc`].
 #[derive(Clone, Copy)]
 pub struct DocImporter {
-	/// Short format name for diagnostics and tests (e.g. `"docx"`).
-	pub name:       &'static str,
-	/// Lowercased extensions handled by this importer (without a leading dot).
-	pub extensions: &'static [&'static str],
+	/// The file identity handled by this importer.
+	pub kind:    FileType,
 	/// Verifies whether `head` at `path` matches this format.
-	pub matches:    fn(&Path, &[u8]) -> bool,
+	pub matches: fn(&Path, &[u8]) -> bool,
 	/// Parses full document `bytes` into an [`ImportedDoc`].
-	pub import:     fn(&[u8]) -> Result<ImportedDoc, String>,
+	pub import:  fn(&[u8]) -> Result<ImportedDoc, String>,
 }
 
 /// The Word document (`.docx`) importer.
 pub const DOCX_IMPORTER: DocImporter = DocImporter {
-	name:       "docx",
-	extensions: &["docx"],
-	matches:    |_path, head| head.starts_with(ZIP),
-	import:     |bytes| {
+	kind:    FileType::Docx,
+	matches: |_path, head| head.starts_with(ZIP),
+	import:  |bytes| {
 		crate::docx::parse(bytes)
 			.map(ImportedDoc::from)
 			.map_err(|e| e.to_string())
@@ -101,30 +99,19 @@ pub const IMPORTERS: &[DocImporter] = &[
 	crate::epub::IMPORTER,
 ];
 
-/// A path's extension, lowercased (`None`: none, or not UTF-8).
-fn extension(path: &Path) -> Option<String> {
-	path.extension()?.to_str().map(str::to_ascii_lowercase)
+/// The importer for a recognized document path.
+fn by_path(path: &Path) -> Option<&'static DocImporter> {
+	let kind = FileType::from_path(path)?;
+	IMPORTERS.iter().find(|imp| imp.kind == kind)
 }
 
 /// Whether `head` at `path` matches a registered document importer.
 ///
-/// When `path`'s extension is claimed by one or more importers in
-/// [`IMPORTERS`], only those importers are consulted so a misnamed file (e.g.
-/// a plain-text `.docx`) is rejected.
+/// For a recognized document path only its importer is consulted, so a
+/// misnamed file (e.g. a plain-text `.docx`) is rejected.
 pub fn matches(path: &Path, head: &[u8]) -> bool {
-	if let Some(ext) = extension(path) {
-		let mut any_ext = false;
-		for importer in IMPORTERS {
-			if importer.extensions.contains(&ext.as_str()) {
-				any_ext = true;
-				if (importer.matches)(path, head) {
-					return true;
-				}
-			}
-		}
-		if any_ext {
-			return false;
-		}
+	if let Some(imp) = by_path(path) {
+		return (imp.matches)(path, head);
 	}
 	IMPORTERS.iter().any(|imp| (imp.matches)(path, head))
 }
@@ -156,27 +143,17 @@ fn first_zip_entry(head: &[u8]) -> Option<&[u8]> {
 
 /// Imports document `bytes` at `path` via [`IMPORTERS`].
 ///
-/// Prefers an importer whose `extensions` list includes `path`'s extension and
-/// whose `matches` accepts `bytes`, then an importer owning that extension,
-/// then any importer matching `bytes`, falling back to [`crate::docx::parse`].
+/// Prefers the importer for `path`, then any importer matching `bytes`,
+/// falling back to [`crate::docx::parse`].
 ///
 /// # Errors
 ///
 /// Returns the importer's error message if parsing fails.
 pub fn import(path: &Path, bytes: &[u8]) -> Result<ImportedDoc, String> {
-	let head = &bytes[..bytes.len().min(crate::SNIFF_LEN)];
-	if let Some(ext) = extension(path) {
-		for importer in IMPORTERS {
-			if importer.extensions.contains(&ext.as_str()) && (importer.matches)(path, head) {
-				return (importer.import)(bytes);
-			}
-		}
-		for importer in IMPORTERS {
-			if importer.extensions.contains(&ext.as_str()) {
-				return (importer.import)(bytes);
-			}
-		}
+	if let Some(imp) = by_path(path) {
+		return (imp.import)(bytes);
 	}
+	let head = &bytes[..bytes.len().min(crate::SNIFF_LEN)];
 	for importer in IMPORTERS {
 		if (importer.matches)(path, head) {
 			return (importer.import)(bytes);

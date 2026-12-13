@@ -9,6 +9,7 @@
 
 use std::borrow::Cow;
 
+use stencil_filetype::FileType;
 use stencil_hash::{HashMap, HashSet};
 
 use crate::{
@@ -759,30 +760,21 @@ const fn is_bgra_format(pixel_format: [u8; 4]) -> bool {
 
 /// Sniffs a file extension from embedded asset magic bytes.
 fn sniff_magic_extension(bytes: &[u8]) -> Option<&'static str> {
-	if bytes.starts_with(b"%PDF-") {
-		return Some("pdf");
-	}
-	if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-		return Some("png");
-	}
-	if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-		return Some("jpg");
+	if let Some(ty @ (FileType::Pdf | FileType::Png | FileType::Jpeg)) =
+		FileType::from_signature(bytes)
+	{
+		return ty.extension();
 	}
 	let trimmed = bytes.trim_ascii_start();
-	if trimmed.starts_with(b"<svg")
-		|| (trimmed.starts_with(b"<?xml")
-			&& trimmed
-				.get(..trimmed.len().min(512))
-				.is_some_and(|head| head.windows(4).any(|w| w == b"<svg")))
-	{
-		return Some("svg");
+	if FileType::from_xml_root(trimmed) == Some(FileType::Svg) {
+		return FileType::Svg.extension();
 	}
 	if trimmed.starts_with(b"<?xml") {
-		return Some("xml");
+		return FileType::Xml.extension();
 	}
 	if (trimmed.starts_with(b"{") || trimmed.starts_with(b"[")) && std::str::from_utf8(bytes).is_ok()
 	{
-		return Some("json");
+		return FileType::Json.extension();
 	}
 	None
 }

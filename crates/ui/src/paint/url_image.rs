@@ -253,18 +253,16 @@ impl UrlCache {
 		}
 		if let Some(data) = DataUrl::parse(url) {
 			let media_type = data.media_type();
-			if media_type.eq_ignore_ascii_case("image/svg+xml") {
+			if stencil_filetype::FileType::from_mime(media_type)
+				== Some(stencil_filetype::FileType::Svg)
+			{
 				let Ok(markup) = data.decode() else {
 					return UrlResource::Failed;
 				};
 				if self.loader.is_none() || !SvgFonts::needs_fonts(&markup) {
 					return parse_svg(&markup, &SvgFonts::of(fonts));
 				}
-			} else if self.loader.is_none()
-				&& media_type
-					.get(..6)
-					.is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
-			{
+			} else if self.loader.is_none() && stencil_filetype::mime::is_family(media_type, "image") {
 				let Some(pixels) = data
 					.decode()
 					.ok()
@@ -387,11 +385,7 @@ fn parse_svg(markup: &[u8], fonts: &SvgFonts) -> UrlResource {
 /// `data:` rasters and SVG as the document decodes text-free `data:` SVG.
 pub fn decode_image_url(url: &str) -> Option<Vec<u8>> {
 	let data = DataUrl::parse(url)?;
-	if !data
-		.media_type()
-		.get(..6)
-		.is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
-	{
+	if !stencil_filetype::mime::is_family(data.media_type(), "image") {
 		return None;
 	}
 	Some(data.decode().ok()?.into_owned())
