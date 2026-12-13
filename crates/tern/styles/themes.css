@@ -36,13 +36,14 @@
 	--well-line: rgb(from var(--ink) r g b/6.5%);
 	--topbar-bg: light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%));
 	/* floating glass (kit's `glass()` material, theme.css) leans toward the theme's popover color
-	   instead of a neutral one: in the light the popover face itself, in the dark that hue at a
-	   dark gray's lightness (between Apple's regular and frosted dark tints, so menus and cards
-	   stay the dark gray of macOS's), so a theme's glass is its own without the accent, which
-	   stays for selection and focus. `--pop-face` is the opaque popover color (Increase
-	   Contrast's fill); in the light it carries 3% of the ink */
+	   instead of a neutral one: in the light the popover face itself, in the dark that hue near
+	   black (a mid gray turns the glass to fog over a dark terminal), so a theme's glass is its
+	   own without the accent, which stays for selection and focus. The tint's 70% alpha scales
+	   the blend toward it, letting more of the backdrop's color through than the material's own
+	   tint would. `--pop-face` is the opaque popover color (Increase Contrast's fill); in the
+	   light it carries 3% of the ink */
 	--pop-face: light-dark(color-mix(in oklab, var(--tn-pop), var(--ink) 3%), var(--tn-pop));
-	--glass-tint: light-dark(var(--tn-pop), oklch(from var(--tn-pop) 0.33 c h));
+	--glass-tint: light-dark(rgb(from var(--tn-pop) r g b/70%), oklch(from var(--tn-pop) 0.2 c h/70%));
 	--pop-filter: glass(regular, var(--glass-tint));
 	--modal-filter: glass(regular, var(--glass-tint));
 	/* the light dim is ink, not page: page over a page-colored window dimmed nothing */
