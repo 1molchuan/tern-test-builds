@@ -84,19 +84,15 @@ pub(super) async fn authenticate(
 	// directly over the Tailscale interface (a tailnet source address alone
 	// can be spoofed from anywhere, Cloudflare Mesh included; relayed peers
 	// never count).
-	let tailnet = match *peer {
-		PeerAddr::Udp { remote, local }
-			if tailscale
-				&& !peer.relayed()
-				&& policy.tailscale()
-				&& tailscale::is_tailnet(remote.ip())
-				&& local.and_then(|local| Interfaces::current().carrying(local))
-					== Some(Network::Tailscale) =>
-		{
-			Some(remote)
-		},
-		_ => None,
-	};
+	let tailnet = (tailscale
+		&& !peer.relayed()
+		&& policy.tailscale()
+		&& tailscale::is_tailnet(peer.remote.ip())
+		&& peer
+			.local
+			.and_then(|local| Interfaces::current().carrying(local))
+			== Some(Network::Tailscale))
+	.then_some(peer.remote);
 	let lookup = if tailnet.is_some() {
 		Arc::clone(&server.connections.whois)
 			.try_acquire_owned()

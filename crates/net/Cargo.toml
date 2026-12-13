@@ -1,6 +1,6 @@
 [package]
 name = "stencil-net"
-description = "The mesh transport: hybrid (Ed448 + ML-DSA-44) node identities with legacy Ed25519 ones until a cutoff, ways to a node (direct UDP, Tailscale, Cloudflare Mesh, the Stencil relay), the relay's link and protocol, an iroh endpoint for clients released before it, the peer book and admission seams a node runtime dials and accepts through, and Tailscale's whois and peers."
+description = "The mesh transport: hybrid (Ed448 + ML-DSA-44) node identities with legacy Ed25519 ones until a cutoff, ways to a node (direct UDP, Tailscale, Cloudflare Mesh, the Stencil relay), the relay's link and protocol, the peer book and admission seams a node runtime dials and accepts through, and Tailscale's whois and peers."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -19,7 +19,6 @@ futures-core.workspace = true
 futures-sink.workspace = true
 getrandom.workspace = true
 http.workspace = true
-iroh = { workspace = true, optional = true }
 ml-dsa.workspace = true
 noq.workspace = true
 parking_lot.workspace = true
@@ -119,9 +118,6 @@ server = ["dep:postcard", "dep:rcgen", "dep:toml"]
 # runtime of `server`) and a routing-only loopback relay (`testing::relay`)
 # for consumers' tests and a dev mesh without a membership store.
 testing = ["server"]
-# Accepting connections over iroh (`iroh`): what Tern releases before the
-# Stencil relay dial a host by endpoint id with. Serving side only.
-iroh = ["server", "dep:iroh"]
 
 [lints]
 workspace = true

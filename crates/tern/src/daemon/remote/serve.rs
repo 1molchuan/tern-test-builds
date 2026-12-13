@@ -4,10 +4,7 @@
 //! One endpoint on UDP [`DEFAULT_PORT`] takes connections: directly, and,
 //! unless `--relay none`, through the relay its link (with the host key as
 //! its identity, [`stencil_net::relay`]) reaches for clients no direct way
-//! reaches. With a relay, an iroh endpoint with the same key takes the
-//! connections of clients released before the Stencil relay, which reach a
-//! host by endpoint id over iroh ([`stencil_net::legacy`]). Every
-//! connection takes one pipeline: rate limit →
+//! reaches. Every connection takes one pipeline: rate limit →
 //! QUIC/TLS handshake → authentication on the control stream
 //! ([`authenticate`](auth::authenticate))
 //! → the user's session daemon ([`attach`]: in system mode through a real
@@ -59,7 +56,7 @@ use tokio::sync::Semaphore;
 #[cfg(unix)]
 use self::{accounts::Accounts, auth::Checker};
 use self::{
-	connection::{accept_iroh, accept_loop},
+	connection::accept_loop,
 	update::{Restart, Takes, start_again},
 };
 #[cfg(windows)]
@@ -759,33 +756,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		started.insert(String::from("listening"), local.clone().into());
 		started.insert(String::from("relay"), relay_url.as_ref().map(ToString::to_string).into());
 		outln!("{}", serde_json::Value::Object(started));
-		// Clients released before the Stencil relay reach a host by
-		// endpoint id over iroh instead: unless the host takes no relay,
-		// an iroh endpoint serves them too, while the host has its legacy
-		// key and legacy keys are accepted.
-		let iroh = if relay_url.is_some() {
-			match stencil_net::legacy::bind(&host, &profile::tls(IDLE, false), &args.relay.proxy).await
-			{
-				Ok(endpoint) => endpoint,
-				Err(error) => {
-					tracing::warn!(error = %error, "no iroh endpoint for older clients");
-					errln!(
-						"{}",
-						stencil_i18n::tr!(
-							"daemon.remote_serve.serve_no_iroh_endpoint_older_clients",
-							error = stencil_i18n::Arg::display(&error),
-						)
-					);
-					None
-				},
-			}
-		} else {
-			None
-		};
-		let via = match (&relay_url, &iroh) {
-			(Some(url), Some(_)) => format!("relay {url}; iroh for older clients"),
-			(Some(url), None) => format!("relay {url}"),
-			(None, _) => String::from("no relay"),
+		let via = match &relay_url {
+			Some(url) => format!("relay {url}"),
+			None => String::from("no relay"),
 		};
 		errln!(
 			"{}",
@@ -824,12 +797,6 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			accept_loop(Arc::clone(&server), endpoint.clone(), Some(direct)),
 			tracing::debug_span!("remote_accept"),
 		));
-		if let Some(iroh) = &iroh {
-			tokio::spawn(tracing::Instrument::instrument(
-				accept_iroh(Arc::clone(&server), iroh.clone()),
-				tracing::debug_span!("remote_iroh_accept"),
-			));
-		}
 		tokio::select! {
 			() = asked => {},
 			() = server.updates.restart.now.notified() => {},
@@ -838,16 +805,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		tracing::info!("remote server stopping");
 		errln!("{}", stencil_i18n::tr!("daemon.remote_serve.serve_stopping"));
 		tracing::Instrument::instrument(
-			async {
-				server
-					.connections
-					.gate
-					.stop(&endpoint, gate::STOP_GRACE)
-					.await;
-				if let Some(iroh) = &iroh {
-					let _ = tokio::time::timeout(gate::STOP_GRACE, iroh.close()).await;
-				}
-			},
+			server.connections.gate.stop(&endpoint, gate::STOP_GRACE),
 			tracing::debug_span!("remote_stop"),
 		)
 		.await;

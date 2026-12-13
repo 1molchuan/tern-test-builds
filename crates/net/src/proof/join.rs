@@ -445,7 +445,7 @@ async fn tailnet_of(conn: &Conn, server: &JoinServer) -> Result<String, NotTailn
 	// The handshake's path: a connection opens no others.
 	let local = conn
 		.quic()
-		.and_then(|quic| quic.path(noq::PathId::ZERO))
+		.path(noq::PathId::ZERO)
 		.and_then(|path| path.local_ip().ok().flatten());
 	let (Some(remote), local) = (conn.remote_addr(), local) else {
 		return Err(NotTailnet::NotDirect);

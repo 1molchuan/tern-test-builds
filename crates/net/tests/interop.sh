@@ -24,12 +24,9 @@
 # its host had before the upgrade, which the vouching key must satisfy
 # (doctor only checks; moving the pin is `serve/tests.rs`'s
 # `a_device_pinned_to_a_hosts_legacy_key_moves_to_its_new_one`). There are
-# no relay cases: Tern releases before the Stencil
-# relay speak iroh's relay, so a new client reaches an old host directly
-# only. An old client reaches a new host by endpoint id over iroh (the new
-# host's iroh endpoint, `stencil_net::legacy`), which needs iroh.stencil.so
-# and so is not run here: a new host's `--relay` on, an old
-# `tern remote doctor USER@ENDPOINT_ID` checks it.
+# no relay cases: Tern releases before the Stencil relay speak iroh's relay,
+# which current hosts and clients don't, so old and new reach each other
+# directly only.
 #
 # Each case prints `PASS`/`FAIL` with doctor's report; the exit status is
 # the number of failed cases.

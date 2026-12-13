@@ -290,14 +290,6 @@ hmac = { version = "0.13.0", default-features = false }
 http = { version = "1.5.0", default-features = false, features = ["std"] }
 # stencil-image: WebP decoding.
 image-webp = "0.2.4"
-# stencil-net's `iroh` feature: Tern hosts stay reachable by endpoint id for
-# clients released before the Stencil relay, which dial over iroh through
-# iroh.stencil.so. `portmapper`: routers' NAT-PMP/PCP/UPnP mappings are
-# advertised as direct addresses (the only public address an endpoint learns
-# behind that relay, which has no QUIC address discovery).
-# `platform-verifier`: the relay and the pkarr server are checked against the
-# OS trust store. No metrics.
-iroh = { version = "1.4.1", default-features = false, features = ["platform-verifier", "portmapper", "tls-ring"] }
 # One build: runtime enables `serde`; prost-build (petgraph) and
 # proc-macro-crate (toml_edit) leave it off.
 indexmap = { version = "2.14.2", features = ["serde"] }

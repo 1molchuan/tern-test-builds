@@ -5,7 +5,7 @@
 //! validates, keeping the relayed path as a standby.
 //!
 //! It runs on noq's multipath extension and n0's NAT traversal on top of it
-//! (the protocol iroh ran on noq). The acceptor advertises its candidates
+//! (the protocol iroh runs on noq). The acceptor advertises its candidates
 //! (`ADD_ADDRESS` frames) only after its application authorised the peer
 //! ([`Conn::advertise_direct`]); the dialer, which pinned the acceptor's
 //! key, sends its own (`REACH_OUT`) and probes the acceptor's; the
@@ -543,10 +543,7 @@ impl Direct {
 	/// itself when it was made on a direct way (nothing to move to, so
 	/// nothing is sent or armed: it keeps its handshake's path).
 	fn watch(&self, conn: &Conn, side: Side) -> Conn {
-		// Over iroh: iroh moves it between paths itself.
-		let Some(quic) = conn.quic().cloned() else {
-			return conn.clone();
-		};
+		let quic = conn.quic();
 		let relayed = quic
 			.path(PathId::ZERO)
 			.and_then(|path| path.remote_address().ok())
@@ -554,10 +551,9 @@ impl Direct {
 		if !relayed {
 			return conn.clone();
 		}
-		let state = Arc::new(PathState::live(ActivePath::of(&quic, PathId::ZERO)));
+		let state = Arc::new(PathState::live(ActivePath::of(quic, PathId::ZERO)));
 		let watched = Conn::with_paths(quic.clone(), Arc::clone(&state));
 		tokio::spawn(run(quic.weak_handle(), state, side, self.clone()));
-		drop(quic);
 		watched
 	}
 }

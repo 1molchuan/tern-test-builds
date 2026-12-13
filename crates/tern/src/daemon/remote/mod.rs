@@ -77,11 +77,6 @@
 //!   beats, or that fails, is forgotten. The app links to the relay as soon as
 //!   it starts connecting to such a host, launch's restored ones included.
 //!
-//! Clients released before the Stencil relay reach a host by endpoint id
-//! over iroh through `https://iroh.stencil.so` instead: the service binds an
-//! iroh endpoint with its key beside the relay link for them
-//! ([`stencil_net::legacy`]), and their connections take the same pipeline.
-//!
 //! A host is its key, so every authority `known_hosts` pins to that key is
 //! a way to it: setup pins the endpoint id beside the address it found, a
 //! "Connect from mobile" code the id beside the host's address on each

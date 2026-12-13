@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Removed
+
+- Tern 0.9.8 and earlier can no longer reach a host by its endpoint id, only by its address
+
 ## 0.9.54
 
 ### Added

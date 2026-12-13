@@ -307,11 +307,7 @@ async fn a_peer_without_multipath_keeps_its_one_relayed_path() {
 	let quic = dial_relayed(&bound, legacy(&b), config).await;
 	let conn = bound.direct.dialed(&Conn::from(quic));
 	assert!(
-		conn
-			.quic()
-			.expect("a noq connection")
-			.get_local_nat_traversal_addresses()
-			.is_err(),
+		conn.quic().get_local_nat_traversal_addresses().is_err(),
 		"no NAT traversal with a peer that has no multipath"
 	);
 	// The listener's ready byte, then an echo, all through the relay.

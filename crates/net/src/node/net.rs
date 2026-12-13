@@ -537,15 +537,14 @@ async fn arrive(inner: Arc<Inner>, arriving: Arriving) {
 /// address it reached is on), or through the relay it came through; its
 /// legacy `alias`, when its certificate carries a valid one.
 fn accepted(node: NodeId, alias: Option<NodeId>, conn: &Conn, from: &PeerAddr) -> PeerInfo {
-	let (way, network) = match *from {
-		PeerAddr::Udp { remote, local } if !from.relayed() => {
-			let network = local
-				.filter(|ip| !ip.is_loopback())
-				.and_then(|ip| Interfaces::current().carrying(ip));
-			(Way::from(remote), network)
-		},
-		// The runtime's own endpoint takes no connection over iroh.
-		_ => (Way::Relay, None),
+	let (way, network) = if from.relayed() {
+		(Way::Relay, None)
+	} else {
+		let network = from
+			.local
+			.filter(|ip| !ip.is_loopback())
+			.and_then(|ip| Interfaces::current().carrying(ip));
+		(Way::from(from.remote), network)
 	};
 	PeerInfo { node, alias, way, path: conn.path(), addr: conn.remote_addr(), network }
 }

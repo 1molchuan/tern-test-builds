@@ -26,8 +26,6 @@
 //!   platform repo's `apps/relay`) and its diagnostics.
 //! - [`direct`]: moving a connection made through the relay to a direct path
 //!   once one answers, in place.
-//! - `legacy` (feature `iroh`): the iroh endpoint clients released before the
-//!   Stencil relay reach a node through, by its endpoint id.
 //! - [`pins`]: `known_hosts`-style pinned keys for people's tools.
 //! - [`proof`]: SSH-key proofs of a person over the TLS exporter.
 //! - [`policy`]: `access.toml`, who may log in as whom.
@@ -57,8 +55,6 @@ mod hybrid;
 pub mod i18n;
 mod id;
 pub mod infra;
-#[cfg(feature = "iroh")]
-pub mod legacy;
 pub mod limit;
 pub mod live;
 mod network;

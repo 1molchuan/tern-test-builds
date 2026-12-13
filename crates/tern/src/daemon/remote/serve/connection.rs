@@ -49,20 +49,6 @@ pub(super) async fn accept_loop(server: Arc<Server>, endpoint: Endpoint, direct:
 		.await;
 }
 
-/// Hands each connection the iroh `endpoint` accepts (from clients
-/// released before the Stencil relay) to [`handle`], refusing blocked
-/// sources ([`Gate::accept_iroh`](gate::Gate::accept_iroh)). iroh moves its
-/// connections between paths itself.
-pub(super) async fn accept_iroh(server: Arc<Server>, endpoint: stencil_net::legacy::Endpoint) {
-	server
-		.connections
-		.gate
-		.accept_iroh(&endpoint, stencil_net::LEGACY_UNTIL, |arriving| {
-			session(&server, None, arriving);
-		})
-		.await;
-}
-
 /// Serves `arriving` ([`handle`]) on a task of its own, in its
 /// `remote_session` span.
 fn session(server: &Arc<Server>, direct: Option<&Direct>, arriving: Arriving) {

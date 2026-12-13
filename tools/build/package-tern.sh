@@ -356,7 +356,7 @@ macos-*)
 	# stripping the symbol table leaves the export trie intact. Only for
 	# Tern's executables (TERN_NO_EXPORTS, crates/tern/build.rs): in
 	# RUSTFLAGS it reached every link, and ld64.lld refuses it beside the
-	# export list rustc gives a dependency's cdylib (iroh-relay builds one).
+	# export list rustc gives a dependency's cdylib (sevenz-rust2 builds one).
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
 	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")

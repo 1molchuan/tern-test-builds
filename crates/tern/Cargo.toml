@@ -162,9 +162,8 @@ stencil-thread = { workspace = true, features = ["ureq"] }
 
 # Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
-# The serving side of the transport: host key files, policies, publishing;
-# iroh for clients released before the Stencil relay.
-stencil-net = { workspace = true, features = ["server", "iroh"] }
+# The serving side of the transport: host key files, policies, publishing.
+stencil-net = { workspace = true, features = ["server"] }
 toml.workspace = true
 # "Connect from mobile": the pairing link as a QR code.
 qrcodegen.workspace = true

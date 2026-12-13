@@ -1,12 +1,11 @@
 //! The pre-authentication gate in front of every connection a server
-//! accepts, directly or through the relay (and, feature `iroh`, over iroh:
-//! [`Gate::accept_iroh`]).
+//! accepts, directly or through the relay.
 //!
 //! Before a connection proves who is behind it, it costs the server a
 //! handshake and some memory, so the gate bounds what it can cost:
 //! - a source the failed-authentication [`Limiter`] blocks is refused before
 //!   its handshake ([`Gate::accept`]; a relayed peer counts by its synthetic
-//!   address, which stands for one node, an iroh peer by its endpoint id);
+//!   address, which stands for one node);
 //! - at most [`GateOpts::max_pending`] connections are between their first
 //!   packet and the end of their pre-authentication at once, the others are
 //!   refused;
@@ -31,8 +30,6 @@ use std::{
 use parking_lot::Mutex;
 use tokio::sync::Semaphore;
 
-#[cfg(feature = "iroh")]
-use crate::NodeId;
 use crate::{
 	Conn, close,
 	limit::{Limiter, Source},
@@ -76,37 +73,24 @@ impl Default for GateOpts {
 /// embedding application, which passes it to [`Gate::preauth`].
 pub struct Arriving {
 	/// The connection.
-	incoming: Incoming,
+	incoming: noq::Incoming,
 	/// Who it is from, as far as known before the handshake.
 	peer:     PeerAddr,
-}
-
-/// The connection an [`Arriving`] is, by the endpoint that took it.
-enum Incoming {
-	/// The server's own noq endpoint.
-	Noq(noq::Incoming),
-	/// An iroh endpoint ([`crate::legacy`]).
-	#[cfg(feature = "iroh")]
-	Iroh(iroh::endpoint::Incoming),
 }
 
 impl From<noq::Incoming> for Arriving {
 	/// A connection an endpoint accepted outside [`Gate::accept`] (a test's
 	/// own accept loop).
 	fn from(incoming: noq::Incoming) -> Self {
-		let peer = PeerAddr::Udp { remote: incoming.remote_address(), local: incoming.local_ip() };
-		Self { incoming: Incoming::Noq(incoming), peer }
+		let peer = PeerAddr { remote: incoming.remote_address(), local: incoming.local_ip() };
+		Self { incoming, peer }
 	}
 }
 
 impl Arriving {
 	/// Turns it away without a handshake.
 	pub fn refuse(self) {
-		match self.incoming {
-			Incoming::Noq(incoming) => incoming.refuse(),
-			#[cfg(feature = "iroh")]
-			Incoming::Iroh(incoming) => incoming.refuse(),
-		}
+		self.incoming.refuse();
 	}
 
 	/// Who it is from, as far as known before the handshake.
@@ -115,76 +99,53 @@ impl Arriving {
 	}
 }
 
-/// Who a connection is from: for the log, the limiter and the embedding
-/// application's records of who connected from where.
+/// Who a connection to the server's endpoint is from, straight or through
+/// the relay: for the log, the limiter and the embedding application's
+/// records of who connected from where.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PeerAddr {
-	/// Over UDP to the server's endpoint, straight or through the relay.
-	Udp {
-		/// The client's address (a relayed client's synthetic one,
-		/// [`relay::is_relayed`]).
-		remote: SocketAddr,
-		/// This host's address it reached, when the platform says.
-		local:  Option<IpAddr>,
-	},
-	/// Over iroh, from this endpoint id: as iroh's relay names it before the
-	/// handshake, as the handshake proved it after ([`Gate::accept_iroh`]).
-	#[cfg(feature = "iroh")]
-	Iroh(NodeId),
+pub struct PeerAddr {
+	/// The client's address (a relayed client's synthetic one,
+	/// [`relay::is_relayed`]).
+	pub remote: SocketAddr,
+	/// This host's address it reached, when the platform says.
+	pub local:  Option<IpAddr>,
 }
 
 impl PeerAddr {
 	/// Whether it came through the Stencil relay.
 	pub fn relayed(&self) -> bool {
-		match self {
-			Self::Udp { remote, .. } => relay::is_relayed(*remote),
-			#[cfg(feature = "iroh")]
-			Self::Iroh(_) => false,
-		}
+		relay::is_relayed(self.remote)
 	}
 
-	/// How it reached this host, for the log: `UDP`, `relay` or `iroh`.
+	/// How it reached this host, for the log: `UDP` or `relay`.
 	pub fn transport(&self) -> &'static str {
-		match self {
-			Self::Udp { .. } if self.relayed() => "relay",
-			Self::Udp { .. } => "UDP",
-			#[cfg(feature = "iroh")]
-			Self::Iroh(_) => "iroh",
-		}
+		if self.relayed() { "relay" } else { "UDP" }
 	}
 
 	/// What its failures count against: its address (a relayed peer's
-	/// synthetic address stands for its node, [`crate::limit::network`]),
-	/// or an iroh peer's endpoint id.
+	/// synthetic address stands for its node, [`crate::limit::network`]).
 	pub const fn source(&self) -> Source {
-		match self {
-			Self::Udp { remote, .. } => Source::Ip(remote.ip()),
-			#[cfg(feature = "iroh")]
-			Self::Iroh(id) => Source::Node(*id),
-		}
+		Source::Ip(self.remote.ip())
 	}
 
 	/// Where it came from, for an identity hop or login record: the
-	/// address, `relay` (a relayed client's address is the relay's
-	/// business, not this host's), or `iroh:` and the start of an iroh
-	/// peer's endpoint id.
+	/// address, or `relay` (a relayed client's address is the relay's
+	/// business, not this host's).
 	pub fn origin(&self) -> String {
-		match self {
-			Self::Udp { .. } if self.relayed() => String::from("relay"),
-			Self::Udp { remote, .. } => remote.ip().to_canonical().to_string(),
-			#[cfg(feature = "iroh")]
-			Self::Iroh(id) => format!("iroh:{}", id.short()),
+		if self.relayed() {
+			String::from("relay")
+		} else {
+			self.remote.ip().to_canonical().to_string()
 		}
 	}
 }
 
 impl fmt::Display for PeerAddr {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Udp { remote, .. } if self.relayed() => write!(f, "{remote} (through the relay)"),
-			Self::Udp { remote, .. } => write!(f, "{remote}"),
-			#[cfg(feature = "iroh")]
-			Self::Iroh(id) => write!(f, "{id} (over iroh)"),
+		if self.relayed() {
+			write!(f, "{} (through the relay)", self.remote)
+		} else {
+			write!(f, "{}", self.remote)
 		}
 	}
 }
@@ -214,7 +175,7 @@ pub enum PreAuthError<E> {
 		/// Whom it was from, as known before the handshake.
 		peer:  PeerAddr,
 		/// Why it failed.
-		error: String,
+		error: noq::ConnectionError,
 	},
 	/// The application's authentication failed.
 	Auth(E),
@@ -282,45 +243,6 @@ impl Gate {
 		}
 	}
 
-	/// Hands each connection the iroh `endpoint` accepts to `on`, as
-	/// [`Gate::accept`] does: one through iroh's relay is refused while its
-	/// endpoint id is blocked, one straight from an address while that
-	/// address is (its endpoint id counts from its handshake on). An iroh
-	/// peer is an Ed25519 key: every connection is refused once legacy keys
-	/// are no longer accepted under `legacy_until`
-	/// ([`crate::tls::TlsOpts::legacy_until`]).
-	#[cfg(feature = "iroh")]
-	pub async fn accept_iroh(
-		&self,
-		endpoint: &iroh::Endpoint,
-		legacy_until: u64,
-		on: impl Fn(Arriving),
-	) {
-		use iroh::endpoint::IncomingAddr;
-		while let Some(incoming) = endpoint.accept().await {
-			if !crate::legacy_accepted(legacy_until) {
-				incoming.refuse();
-				continue;
-			}
-			let peer = match incoming.remote_addr() {
-				IncomingAddr::Relay { endpoint_id, .. } => {
-					PeerAddr::Iroh(NodeId::Ed25519(*endpoint_id.as_bytes()))
-				},
-				IncomingAddr::Ip(remote) => PeerAddr::Udp { remote, local: None },
-				// A custom transport: none is configured.
-				_ => {
-					incoming.refuse();
-					continue;
-				},
-			};
-			if self.limiter.lock().blocked(peer.source(), Instant::now()) {
-				incoming.refuse();
-				continue;
-			}
-			on(Arriving { incoming: Incoming::Iroh(incoming), peer });
-		}
-	}
-
 	/// Takes `arriving` through pre-authentication: a pending slot (none
 	/// free: refused), the handshake, then `auth` (the application's
 	/// authentication on the connection), all under
@@ -371,27 +293,12 @@ impl Gate {
 		Fut: Future<Output = Result<T, E>>,
 	{
 		let Arriving { incoming, peer } = arriving;
-		let handshake = match incoming {
-			Incoming::Noq(incoming) => incoming
-				.await
-				.map(|conn| (Conn::from(conn), peer))
-				.map_err(|e| e.to_string()),
-			// From here on the peer is the endpoint id the handshake proved.
-			#[cfg(feature = "iroh")]
-			Incoming::Iroh(incoming) => incoming
-				.await
-				.map(|conn| {
-					let proven = PeerAddr::Iroh(NodeId::Ed25519(*conn.remote_id().as_bytes()));
-					(Conn::from(conn), proven)
-				})
-				.map_err(|e| e.to_string()),
-		};
-		let (conn, peer) = match handshake {
-			Ok(connected) => connected,
+		let conn = match incoming.await {
+			Ok(quic) => Conn::from(quic),
 			Err(error) => return Err(PreAuthError::Handshake { peer, error }),
 		};
-		// Neither an address nor a proven endpoint id is the client's to
-		// choose: the line needs no sanitizing.
+		// An address is not the client's to choose: the line needs no
+		// sanitizing.
 		tracing::debug!(peer = %peer, "remote connection accepted");
 		*held = Some(conn.clone());
 		match auth(conn.clone(), peer).await {

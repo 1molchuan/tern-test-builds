@@ -62,15 +62,6 @@ impl noq::NetworkChangeHint for InPlace {
 	}
 }
 
-/// The noq connection under `conn`: every connection of the runtime is
-/// one, dialed or accepted on the node's own endpoint (only an
-/// application's own iroh endpoint makes others, [`crate::legacy`]).
-const fn noq(conn: &Conn) -> &noq::Connection {
-	conn
-		.quic()
-		.expect("the node runtime's connections are its noq endpoint's")
-}
-
 /// A connection without keeping it open: what the runtime's registries
 /// hold, so that a connection everyone else dropped closes (noq closes a
 /// connection whose last handle is gone).
@@ -80,7 +71,7 @@ pub(super) struct WeakConn(noq::WeakConnectionHandle, Arc<PathState>);
 impl WeakConn {
 	/// A weak handle to `conn`.
 	pub(super) fn of(conn: &Conn) -> Self {
-		Self(noq(conn).weak_handle(), Arc::clone(conn.path_state()))
+		Self(conn.quic().weak_handle(), Arc::clone(conn.path_state()))
 	}
 
 	/// The connection, while someone holds it.
@@ -189,7 +180,7 @@ impl Hub {
 		let connected = PeerEventKind::Connected { way: conn.peer.way.clone(), path: conn.path() };
 		self.send(node, alpn, connected);
 		let hub = Arc::clone(self);
-		let closed = noq(&conn.conn).on_closed();
+		let closed = conn.conn.quic().on_closed();
 		tokio::spawn(async move { hub.lost(key, Some(closed.await.reason)) });
 	}
 

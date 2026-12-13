@@ -654,8 +654,8 @@ impl NodeKey {
 		&self.hybrid
 	}
 
-	/// The legacy Ed25519 seed, when the node still has it: the iroh
-	/// endpoint's key and the relay alias's.
+	/// The legacy Ed25519 seed, when the node still has it: the relay
+	/// alias's key.
 	pub(crate) fn legacy_seed(&self) -> Option<&[u8; 32]> {
 		self.legacy.as_ref().map(|legacy| &legacy.seed)
 	}

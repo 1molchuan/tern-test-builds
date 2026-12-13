@@ -546,8 +546,8 @@ pub(crate) fn for_nodes(config: &mut TransportConfig) {
 }
 
 /// Cubic (QUIC's default) starting at [`INITIAL_WINDOW`]:
-/// [`Congestion::Cubic`], and what the iroh endpoint runs.
-pub fn congestion() -> Arc<noq::congestion::CubicConfig> {
+/// [`Congestion::Cubic`].
+fn congestion() -> Arc<noq::congestion::CubicConfig> {
 	let mut cubic = noq::congestion::CubicConfig::default();
 	cubic.initial_window(INITIAL_WINDOW);
 	Arc::new(cubic)
