@@ -5,9 +5,9 @@
 //! As stencil-app's in-place expansion does (`crates/app/src/xp`): a glass
 //! shell (`.wp-xp-shell`, in the plane's layer above the cards) runs kit's
 //! droplet ([`droplet`]) from where the target shows to the surface's rect,
-//! refracting what lies under it through a displacement lens
-//! ([`Lenses`], filter `#wp-xlens`) that eases off as it lands, frosting
-//! past 55 %, while a dim (`.wp-xp-dim`) comes over the plane and the plane
+//! clear glass while it moves (`.refract`), the regular glass past 55 %
+//! (`.frost`) and a solid card once landed (`.settled`, workplane-xp.css),
+//! while a dim (`.wp-xp-dim`) comes over the plane and the plane
 //! recedes 3.5 % about the target's center ([`Xp::recede`], which the
 //! core's placing and camera apply). The block, the target's own pane,
 //! shows inside the shell at zoom 1 under its head ([`Xp::place`]), coming
@@ -23,15 +23,12 @@
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
-use stencil_kit::{
-	lens::{self, Lenses},
-	motion::{DropRect, Frame, droplet::droplet, frames},
-};
+use stencil_kit::motion::{DropRect, Frame, droplet::droplet, frames};
 use stencil_math::{Rect, Vec2};
 use stencil_term::surface::{Kind, Node, part};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Atom, Event, EventKind, Key, Modifiers, NodeId,
+	Event, EventKind, Key, Modifiers, NodeId,
 	anim::{AnimId, AnimPlayState, Fill, Timing},
 	css::{Length, Property, TimingFunction},
 	ui,
@@ -39,12 +36,6 @@ use stencil_ui::{
 
 use super::{Lens, PERSPECTIVE, Placed, Plan, Tern, WorkplaneView, apply, bar, ring, tab_of};
 
-/// The surface's displacement filter (`backdrop-filter: url(#wp-xlens)`).
-const LENS_ID: &str = "wp-xlens";
-/// Peak refraction while opening.
-const OPEN_STRENGTH: f64 = 110.0;
-/// Peak refraction while closing.
-const CLOSE_STRENGTH: f64 = 70.0;
 /// Corner radius of the landed surface (px).
 const RADIUS: f64 = 22.0;
 /// Corner radius of a sheet at 100% (px; the droplet grows from it).
@@ -117,8 +108,6 @@ impl Target {
 pub struct Xp {
 	/// The surface, open or closing.
 	cur:    Option<Open>,
-	/// The displacement maps its lens refracts through.
-	lenses: Lenses,
 	/// Pane roots that hear Escape for the surface already: a block shown
 	/// again keeps its listener.
 	armed:  Vec<NodeId>,
@@ -239,16 +228,6 @@ fn recede_at(p: f32) -> f32 {
 /// The plane's scale receded by `e`.
 fn recede_scale(e: f32) -> f32 {
 	1.0 - RECEDE * e
-}
-
-/// The lens's displacement at droplet progress `p` with peak `strength`:
-/// strongest as the droplet sets off, easing off as it lands, to a tenth
-/// of a px.
-fn refraction(p: f64, strength: f64) -> f32 {
-	let s = -strength * (1.0 - p.clamp(0.0, 1.0)).powf(1.4);
-	#[expect(clippy::cast_possible_truncation, reason = "a displacement in px")]
-	let s = ((s * 10.0).round() / 10.0) as f32;
-	s
 }
 
 /// Duration (ms) of the droplet (it depends only on its springs), opening
@@ -410,7 +389,6 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 	let r = ui!(ui, over =>
 		<div ref=shell class="wp-xp-shell" role="group" aria-label={title.clone()}>
 			<div ref=spec class="wp-xp-spec"/>
-			<div class="wp-xp-rim"/>
 			<header ref=head class="wp-xp-head">
 				<i class="dot"/>
 				<span class="kind">{kind}</span>
@@ -480,10 +458,6 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 	};
 	view.xp.serial += 1;
 	let serial = view.xp.serial;
-	view
-		.xp
-		.lenses
-		.set(&mut app.ui, Atom::new(LENS_ID), [240, 240], 34.0, 64.0, [0.0; 3], 0.0);
 	app.ui.add_class(r.shell, "refract");
 	let c = from.rect.center();
 	#[expect(clippy::cast_possible_truncation, reason = "stage px")]
@@ -549,7 +523,6 @@ fn settle(app: &mut Tern, id: u64, serial: u64) {
 	app.ui.remove_class(shell, "refract");
 	app.ui.remove_class(shell, "frost");
 	app.ui.add_class(shell, "settled");
-	lens::set_scale(&mut app.ui, Atom::new(LENS_ID), [0.0; 3]);
 	apply(app, id);
 	focus_block(app, id, pane);
 }
@@ -696,7 +669,6 @@ fn finish(app: &mut Tern, id: u64, serial: u64) {
 		}
 	}
 	ui.remove_class(over, "xp");
-	lens::set_scale(ui, Atom::new(LENS_ID), [0.0; 3]);
 	if let Some(root) = app.stage.pane_root(o.target.pane()) {
 		app.ui.remove_class(root, "xp");
 	}
@@ -709,9 +681,9 @@ fn finish(app: &mut Tern, id: u64, serial: u64) {
 /// Steps Workplane `id`'s surface at app time `now`; whether it still
 /// moves.
 ///
-/// The droplet's progress drives the lens's refraction; opening, the shell
-/// frosts past 55 % and the plane recedes and dims with it; closing, the
-/// plane comes back and the dim clears on their own curves.
+/// Opening, the shell frosts past 55 % of the droplet's progress and the
+/// plane recedes and dims with it; closing, the plane comes back and the
+/// dim clears on their own curves.
 pub(super) fn tick(app: &mut Tern, id: u64, _now: f64) -> bool {
 	let Some(o) = app.stage.workplane(id).and_then(|v| v.xp.cur.as_ref()) else {
 		return false;
@@ -722,12 +694,6 @@ pub(super) fn tick(app: &mut Tern, id: u64, _now: f64) -> bool {
 	let (serial, shell, dim, phase) = (o.serial, o.shell, o.dim, o.phase);
 	let t = app.ui.anim_current_time(anim).unwrap_or(0.0);
 	let p = (t / end.max(1.0)).clamp(0.0, 1.0);
-	let strength = if phase == Phase::Opening {
-		OPEN_STRENGTH
-	} else {
-		CLOSE_STRENGTH
-	};
-	lens::set_scale(&mut app.ui, Atom::new(LENS_ID), [refraction(p, strength); 3]);
 	#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
 	let (e, dimmed) = match phase {
 		Phase::Opening => {
@@ -980,14 +946,6 @@ mod tests {
 			assert!(e >= last, "it never comes back while opening");
 			last = e;
 		}
-	}
-
-	#[test]
-	fn refraction_is_strongest_as_the_droplet_sets_off_and_gone_as_it_lands() {
-		assert_eq!(refraction(0.0, OPEN_STRENGTH), -110.0);
-		assert_eq!(refraction(1.0, OPEN_STRENGTH), 0.0);
-		let half = refraction(0.5, CLOSE_STRENGTH);
-		assert!((half - (-70.0 * 0.5_f64.powf(1.4)) as f32).abs() <= 0.05, "{half}");
 	}
 
 	#[test]

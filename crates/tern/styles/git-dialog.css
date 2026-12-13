@@ -1,5 +1,5 @@
-/* Git form dialogs (dlg-, view/git/dialog.rs): a glass card over a dimmed,
-   blurred backdrop; the path picker (pp-) they and Preferences › Git share;
+/* Git form dialogs (dlg-, view/git/dialog.rs): a glass card over a dimmed
+   backdrop; the path picker (pp-) they and Preferences › Git share;
    git context menus (.pop.gb-menu, Tern's popovers). */
 
 #dlg {
@@ -7,7 +7,6 @@
 	inset: 0;
 	z-index: 95;
 	background: var(--modal-dim);
-	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
 	/* the exit (`:root .closing`, kit motion::leave) must win over this id rule */
 	&:not(.closing) {
@@ -27,8 +26,7 @@
 	max-width: none;
 	transform: translateX(-50%);
 	border-radius: 14px;
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	/* its shadow is the modal step of the ladder every .mdl takes (overlays.css), a destructive
 	   one's included */
@@ -470,8 +468,7 @@
 		z-index: 60;
 		border-radius: 10px;
 		overflow: hidden;
-		background: var(--pop-glass);
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 	}

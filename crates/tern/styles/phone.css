@@ -35,33 +35,27 @@ html.tn-phone {
 	--ph-rise: light-dark(var(--card), var(--raise));
 	/* one floating foot bar (block pill, git, lightbox, canvas, files,
 	   Carly): concentric with the screen, the island off its sides and foot.
-	   Small glass (theme.css `--glass-veil`, `--glass-tone`: what scrolls
-	   under it, barely blurred and toned, under a thin veil). Each bar senses
-	   its backdrop and flips with it both ways, as Apple's small glass does:
-	   its `color-scheme` picks the light-dark() tone, veil and glass inks */
+	   Small glass (the pop glass, `--pop-fill` and `--pop-filter`). Each bar
+	   senses its backdrop and flips with it both ways, as Apple's small glass
+	   does: its `color-scheme` picks the glass and its inks */
 	--ph-bar-inset: var(--ph-island);
 	/* its offset from the foot of a block that already stops above the home
 	   indicator (the board, git), so it lands where the screen's island is */
 	--ph-bar-foot: max(0px, calc(var(--ph-bar-inset) - var(--tn-home)));
 	--ph-bar-h: 56px;
 	--ph-bar-r: 28px;
-	--ph-bar-bg: var(--glass-veil);
-	--ph-bar-filter: var(--glass-tone);
 	--ph-bar-shadow: var(--pop-shadow);
 	/* one bottom sheet everywhere, shaped by how far it rises: short of the
 	   top it floats, 8px in from the screen's sides and foot with 20px corners;
 	   at the top it runs edge to edge with 12px top corners. phone_sheet.rs
 	   morphs between the two as a sheet is dragged (its FLOAT_INSET, FLOAT_R
-	   and TOP_R mirror these). Floating or full height, its material is one:
-	   the modal glass at its top, turning solid on the way down (--ph-sheet-fill).
-	   A centered title, the smooth spring; a 36x5 grabber tops it */
+	   and TOP_R mirror these). Floating it wears the modal glass; risen to
+	   the top it turns opaque (`--pop-face`), as Apple's sheets do
+	   (phone-sheet.css). A centered title, the smooth spring; a 36x5 grabber
+	   tops it */
 	--ph-sheet-inset: 8px;
 	--ph-sheet-r: 20px;
 	--ph-sheet-top-r: 12px 12px 0 0;
-	--ph-sheet-solid: rgb(from var(--modal-bg) r g b / 100%);
-	--ph-sheet-bg: var(--modal-bg);
-	--ph-sheet-fill: linear-gradient(180deg, var(--ph-sheet-bg) 0%, var(--ph-sheet-solid) 75%);
-	--ph-sheet-filter: var(--modal-filter);
 	--ph-sheet-shadow: var(--modal-shadow);
 	--ph-spring: spring(500ms, 0);
 	--ph-grab-w: 36px;
@@ -241,7 +235,6 @@ html.tn-phone {
 	}
 	#panel.ph-risen .sf-chat-reader .sf-col[data-role^='omp.editor'] {
 		background: var(--ph-rise);
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		box-shadow: none;
 		&::before,
@@ -261,7 +254,6 @@ html.tn-phone {
 		padding: 6px;
 		border-radius: 24px;
 		background: var(--ph-rise);
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		box-shadow: none;
 		animation: none;
@@ -1302,7 +1294,8 @@ html.tn-phone {
 			height: 20px;
 			padding: 0 7px;
 			font-size: 11px;
-			backdrop-filter: blur(8px);
+			/* its tint on the drawer's face, over the picture */
+			background: color-mix(in oklab, var(--tc) 10%, var(--panel));
 		}
 	}
 	.dw-big .tn-dk {
@@ -1580,8 +1573,8 @@ html.tn-phone {
 		}
 	}
 
-	/* ---------- the palette: a glass sheet from the bottom, edge to edge, by
-	   the thumb and the keyboard */
+	/* ---------- the palette: a glass sheet from the bottom, floating inset
+	   as a Medium sheet does, by the thumb and the keyboard */
 	.tn-cmdk {
 		top: auto;
 		left: 0;
@@ -1592,10 +1585,9 @@ html.tn-phone {
 		transform: none;
 		margin: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
 		border-radius: var(--ph-sheet-r);
-		background: var(--ph-sheet-fill);
-		backdrop-filter: var(--ph-sheet-filter);
+		background: var(--modal-fill);
+		backdrop-filter: var(--modal-filter);
 		box-shadow: var(--ph-sheet-shadow);
-		-stencil-rim: var(--rim);
 		animation: phSheetUp 0.8s var(--ph-spring);
 		.ck-foot {
 			display: none;
@@ -2350,12 +2342,11 @@ html.tn-phone {
 		flex-direction: column;
 		overflow: hidden;
 		border-radius: 16px;
-		background: var(--pop-bg);
-		backdrop-filter: blur(24px) saturate(180%);
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
-			0 18px 50px -12px rgba(0, 0, 0, 0.5),
-			inset 0 1px 0 var(--glass-hi);
+			0 18px 50px -12px rgba(0, 0, 0, 0.5);
 		touch-action: none;
 		transition:
 			transform 0.5s spring(500ms, 0.3),

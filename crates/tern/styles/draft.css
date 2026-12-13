@@ -1,10 +1,8 @@
 /* Scratch editors share a quiet sweep around the edge, never over the text. */
 .tn-draft-edge {
 	--tn-edge-stops:
-		rgb(from var(--accent) r g b/10%) 0%,
-		rgb(from var(--accent) r g b/10%) 64%,
-		rgb(from var(--accent) r g b/75%) 88%,
-		rgb(from var(--accent) r g b/10%) 100%;
+		rgb(from var(--accent) r g b/10%) 0%, rgb(from var(--accent) r g b/10%) 64%,
+		rgb(from var(--accent) r g b/75%) 88%, rgb(from var(--accent) r g b/10%) 100%;
 	z-index: 12;
 	pointer-events: none;
 	animation: tnEdgeLap 7s steps(140, end) infinite;
@@ -141,8 +139,9 @@
 	max-width: 296px;
 	padding: 6px;
 	border-radius: 8px;
-	background: var(--pop-bg, var(--tv-bg));
-	box-shadow: var(--pop-shadow, var(--modal-shadow));
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	pointer-events: none;
 	animation: tnDraftPeek 0.12s var(--out) both;
 }

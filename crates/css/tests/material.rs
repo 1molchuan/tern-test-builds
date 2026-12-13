@@ -3,6 +3,7 @@
 //! functions, and background colors blend with their alpha, so glass can
 //! arrive by ramping its material at `opacity: 1`.
 
+use stencil_color::Rgba;
 use stencil_css::{FilterFn, Length, Property, Value, interpolate_property, parse_value};
 
 fn value(property: Property, css: &str) -> Value {
@@ -61,7 +62,10 @@ fn none_ramps_from_the_identity_of_every_function() {
 			other => panic!("{other:?}"),
 		})
 		.collect();
-	for (got, want) in amounts.iter().zip([1.3, 0.925, 1.1, 0.5, 0.5, 0.5, 0.75, 45.0]) {
+	for (got, want) in amounts
+		.iter()
+		.zip([1.3, 0.925, 1.1, 0.5, 0.5, 0.5, 0.75, 45.0])
+	{
 		assert!(close(*got, want), "{amounts:?}");
 	}
 
@@ -108,4 +112,60 @@ fn background_alpha_ramps_in_premultiplied_srgb() {
 	assert!(close(mid.a(), 0.43), "{mid:?}");
 	// Premultiplied: transparent black does not darken the face on the way.
 	assert!(close(mid.r(), 245.0 / 255.0) && close(mid.b(), 246.0 / 255.0), "{mid:?}");
+}
+
+#[test]
+fn glass_parses_and_round_trips() {
+	for css in [
+		"glass()",
+		"glass(clear)",
+		"glass(0.3 40%, red)",
+		"glass(frosted 50%, rgb(0 0 0 / 20%))",
+		"blur(2px) glass(frosted)",
+	] {
+		let parsed = value(Property::BackdropFilter, css);
+		let out = parsed.to_string();
+		assert_eq!(value(Property::BackdropFilter, &out), parsed, "{css} -> {out}");
+	}
+	assert_eq!(
+		value(Property::BackdropFilter, "glass()"),
+		value(Property::BackdropFilter, "glass(regular 100%)"),
+		"regular and fully formed are the defaults"
+	);
+	assert_eq!(value(Property::BackdropFilter, "glass()").to_string(), "glass(regular)");
+	assert_eq!(
+		value(Property::BackdropFilter, "glass(0 40%, red)").to_string(),
+		"glass(clear 40%, #ff0000)"
+	);
+	let Value::Filters(list) = value(Property::BackdropFilter, "glass(0.3 40%, red)") else {
+		panic!("a filter list")
+	};
+	let [FilterFn::Glass(glass)] = &list[..] else {
+		panic!("{list:?}")
+	};
+	assert!(close(glass.frost, 0.3) && close(glass.formed, 0.4), "{glass:?}");
+	assert_eq!(glass.tint, Some(Rgba::new(1.0, 0.0, 0.0, 1.0)));
+	for css in ["glass(1.5)", "glass(-0.1)", "glass(milky)", "glass(regular 50%, red, blue)"] {
+		assert!(parse_value(Property::BackdropFilter, css).is_err(), "accepted {css}");
+	}
+}
+
+#[test]
+fn glass_forms_from_none_and_blends_frost() {
+	// `none` ramps the formation from 0%, keeping frost and tint.
+	let mid = backdrop("none", "glass(0.3 50%, red)", 0.5).expect("ramps from none");
+	let [FilterFn::Glass(glass)] = &mid[..] else {
+		panic!("{mid:?}")
+	};
+	assert!(close(glass.formed, 0.25), "glass forms, not fades: {glass:?}");
+	assert!(close(glass.frost, 0.3) && glass.tint.is_some(), "{glass:?}");
+	let out = backdrop("glass()", "none", 1.0).expect("ramps out");
+	assert!(matches!(&out[..], [FilterFn::Glass(g)] if g.formed == 0.0), "{out:?}");
+
+	let mid = backdrop("glass(0.25 50%)", "glass(0.75)", 0.5).expect("glass interpolates");
+	let [FilterFn::Glass(glass)] = &mid[..] else {
+		panic!("{mid:?}")
+	};
+	assert!(close(glass.frost, 0.5) && close(glass.formed, 0.75) && glass.tint.is_none());
+	assert_eq!(backdrop("glass(0.75)", "glass(0.75, red)", 0.5), None, "a tint against none");
 }

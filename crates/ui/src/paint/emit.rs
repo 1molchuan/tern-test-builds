@@ -1728,18 +1728,6 @@ impl<'a> Emitter<'a> {
 		layer.opacity = convert::opacity(style);
 		layer.slot = doc.anim.value_slots.get(node).map(|s| s.id);
 		layer.shape = super::filters::layer_shape(self.doc, node, style, w, h);
-		// A registered URL lens can start drawing when an external source
-		// appears, without restyling this layer or altering an existing sample.
-		if self.listing.depth != 0
-			&& [Property::Filter, Property::BackdropFilter]
-				.into_iter()
-				.any(|p| {
-					convert::filter_list(style, p)
-						.iter()
-						.any(|f| matches!(f, crate::css::FilterFn::Url(_)))
-				}) {
-			self.listing.blocked = true;
-		}
 		let (allocation, output) = super::svg::fragment_filter(
 			self,
 			node,

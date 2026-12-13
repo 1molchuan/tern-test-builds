@@ -294,7 +294,8 @@
 	gap: 6px;
 	margin-left: auto;
 }
-/* `foot`: the action bar under the body, on the card's bottom corners, frosted over the glass */
+/* `foot`: the action bar under the body, on the card's bottom corners; a chat style that runs
+   the body under it frosts what scrolls there (--ov-frost, a plain blur: never a second glass) */
 .sf-ov-foot {
 	flex: none;
 	display: flex;
@@ -303,8 +304,7 @@
 	border-bottom-left-radius: inherit;
 	border-bottom-right-radius: inherit;
 	background: var(--ov-face, transparent);
-	-webkit-backdrop-filter: var(--ov-frost, var(--pop-filter));
-	backdrop-filter: var(--ov-frost, var(--pop-filter));
+	backdrop-filter: var(--ov-frost, none);
 	box-shadow: inset 0 1px 0 var(--l1);
 }
 .sf-ov-card.foot > .sf-ov-body {

@@ -1888,6 +1888,9 @@ vi = "cần `row`, `column` hoặc `dense`"
 zh-Hans = "应为 `row`、`column` 或 `dense`"
 zh-Hant = "應為 `row`、`column` 或 `dense`"
 
+[error.glass_frost_must_be_a_keyword_or_within_0_and_1]
+en = "glass frost must be clear, regular, frosted or a number from 0 to 1"
+
 [error.filter_amount_must_be_non_negative]
 en = "filter amount must be non-negative"
 ar = "يجب ألا يكون مقدار الترشيح سالبًا"

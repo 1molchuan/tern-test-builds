@@ -891,8 +891,7 @@
 	border-radius: 999px;
 	font: 500 12px/1 var(--sans);
 	color: var(--accent-ink);
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow:
 		0 0 0 1px rgb(from var(--accent) r g b/35%),
@@ -1098,11 +1097,9 @@
 	place-items: center;
 	pointer-events: none;
 	color: var(--t2);
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	opacity: 0;
 	transition:
 		opacity 0.2s var(--ease),

@@ -799,6 +799,10 @@ pub enum Filter {
 		/// (`shape_sample` in a spatial kind's module).
 		shape:  Option<ShapeSet>,
 	},
+	/// Liquid glass over the backdrop ([`crate::Glass`], CSS
+	/// `backdrop-filter: glass()`): a backdrop filter only, shaped by the
+	/// layer; among a layer's own filters it changes nothing.
+	Glass(crate::Glass),
 	/// Three `feDisplacementMap`s (one scale per R, G, B output channel) using
 	/// the map's R/G as x/y offsets, combined with screen blend.
 	Displacement {

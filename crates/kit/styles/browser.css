@@ -112,7 +112,11 @@
 		}
 		&::after {
 			right: -9px;
-			background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--kit-web-bar-bg) 9px);
+			background: radial-gradient(
+				circle at 100% 0,
+				transparent 8.5px,
+				var(--kit-web-bar-bg) 9px
+			);
 		}
 	}
 	&.drag {
@@ -340,10 +344,10 @@
 	width: 26px;
 	height: 26px;
 	border-radius: 50%;
+	/* clear glass over the page's screenshot, dimmed for the white glyph */
 	color: #fff;
-	background: rgb(0 0 0/42%);
-	-webkit-backdrop-filter: blur(12px);
-	backdrop-filter: blur(12px);
+	background: rgb(0 0 0/35%);
+	backdrop-filter: glass(clear);
 	.ico {
 		width: 11px;
 		height: 11px;

@@ -449,7 +449,7 @@
 		width: 340px;
 		padding: 12px 12px 10px;
 		border-radius: 10px;
-		background: var(--pop-glass);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 		color: var(--t1);

@@ -334,10 +334,8 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 				gap: var(--pp-gap);
 				margin: 0 calc(0px - var(--pp-x)) calc(0px - var(--pp-x));
 				padding: var(--pp-bar-top) 16px var(--pp-bar-end);
-				/* the sheet's glass twice over: near opaque, the plan passes under it unseen */
-				background:
-					linear-gradient(var(--pop-bg), var(--pop-bg)),
-					linear-gradient(var(--pop-bg), var(--pop-bg));
+				/* the sheet's scroll edge: the plan passes under it frosted past reading */
+				backdrop-filter: blur(24px);
 				box-shadow: inset 0 1px 0 var(--l1);
 				> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 					height: 32px;

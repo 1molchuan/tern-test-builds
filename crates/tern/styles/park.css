@@ -587,7 +587,6 @@
 	cursor: default;
 	background: var(--modal-dim);
 	/* long enough that no text survives under the columns */
-	-webkit-backdrop-filter: blur(30px) saturate(180%);
 	backdrop-filter: blur(30px) saturate(180%);
 }
 .pk-table {
@@ -700,7 +699,7 @@
 	position: absolute;
 	overflow: hidden;
 	border-radius: 10px;
-	background: var(--pop-glass, var(--pop-bg));
+	background: var(--pop-face);
 	box-shadow: var(--pop-shadow);
 	pointer-events: none;
 	opacity: 0;
@@ -763,11 +762,11 @@
 			transform 0.1s var(--out),
 			box-shadow 0.15s var(--ease);
 	}
-	/* A face-up card shares Tern's popover material. The scrim blurs once
-	   for the table; individual cards do not reblur it. */
+	/* A face-up card is content on the table: the popovers' opaque face, on
+	   the scrim that blurs once for the table. */
 	&.up .pk-c {
 		color: var(--t1);
-		background: var(--pop-glass, var(--pop-bg));
+		background: var(--pop-face);
 		box-shadow: var(--pop-shadow);
 		&::after {
 			content: none;

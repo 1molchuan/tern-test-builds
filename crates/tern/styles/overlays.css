@@ -22,21 +22,19 @@
 }
 /* the card (the palette's and the pickers') floats on the modal step of the shadow ladder
    (themes.css): lifted the same way in both themes, no wide haze around it in the light. It
-   takes the modal family's 16px corner, the same as dialogs and Settings; the rim lights its
-   edge above the field and the list, top and bottom */
+   takes the modal family's 16px corner, the same as dialogs and Settings */
 .cmdk.tn-cmdk {
 	--leave: var(--leave-modal);
 	border-radius: 16px;
 	box-shadow: var(--modal-shadow);
-	-stencil-rim: var(--rim);
 	/* over busy panes it casts the ladder's busy step (themes.css) */
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--modal-shadow-busy);
 	}
 }
-/* closing, the card fades and softens while its material thins (motion::leave keeps it drawn for --leave);
-   the dock's island exit (dock.css) outranks it */
+/* closing, the card fades and softens while its glass dematerializes (motion::leave keeps it drawn for
+   --leave); the dock's island exit (dock.css) outranks it */
 :is(#pal, #pick, #thm).closing > .cmdk.tn-cmdk {
 	animation: tnModalOut var(--leave) var(--ease) both;
 }
@@ -44,7 +42,7 @@
 	to {
 		opacity: 0;
 		filter: blur(2px);
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		/* `scale`, not `transform`: the card's own transform centres it (translateX(-50%)); an exit never travels */
 		scale: 0.985;
 	}
@@ -53,15 +51,15 @@
 	to {
 		opacity: 0;
 		filter: blur(2px);
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 	}
 }
-/* glass arrives by ramping its material, never by fading the card: the blur and the fill grow from nothing
-   while the card stays opaque, and its content fades in a beat later (tnFaceIn on the children) */
+/* glass arrives by materializing, never by fading the card: the glass (and a solid layout's fill) forms
+   from nothing while the card stays opaque, and its content fades in a beat later (tnFaceIn on the children) */
 @keyframes tnGlassIn {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: scale(0.98) translateY(-3px);
 	}
 }
@@ -349,8 +347,6 @@
 	position: absolute;
 	z-index: 40;
 	zoom: var(--tn-zoom, 1);
-	/* it floats on the menus' material: the rim lights its edge above the field */
-	-stencil-rim: var(--rim);
 	transition: transform 0.5s spring(500ms, 0);
 	&[hidden] {
 		display: none;
@@ -371,8 +367,8 @@ html:not(.tn-phone) div.tn-find {
 }
 
 /* ---------- FPS meter (stencil_devtools::fps, palette: Debug: Show FPS): a
-   small pill in the bottom-right corner over everything, never in the
-   pointer's way; every property of the devtools' own look is set here */
+   small readout of frosted glass in the bottom-right corner over everything,
+   never in the pointer's way; every property of the devtools' own look is set here */
 [data-devtools='fps'] {
 	position: fixed;
 	right: 12px;
@@ -389,7 +385,8 @@ html:not(.tn-phone) div.tn-find {
 	color: var(--t1);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
-	background: var(--pop-glass, var(--pop-bg));
+	background: var(--pop-fill);
+	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--pop-shadow);
 	> span {
 		letter-spacing: 0;
@@ -414,11 +411,9 @@ html:not(.tn-phone) div.tn-find {
 	padding: 14px 18px 10px;
 	border-radius: 22px;
 	zoom: var(--tn-zoom, 1);
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	box-shadow: var(--modal-shadow);
-	-stencil-rim: var(--rim);
 	animation: tnOpIn 0.32s var(--out);
 	> * {
 		animation: tnFaceIn 0.18s var(--out) 0.04s backwards;
@@ -427,7 +422,7 @@ html:not(.tn-phone) div.tn-find {
 @keyframes tnOpIn {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: translateX(-50%) translateY(-8px) scale(0.98);
 	}
 }
@@ -667,7 +662,6 @@ html:not(.tn-phone) div.tn-find {
 	/* the backdrop, which a pull fades (lightbox/pull.rs) */
 	--lb-dim: rgba(6, 6, 8, 0.95);
 	background-color: var(--lb-dim);
-	-webkit-backdrop-filter: blur(14px) saturate(120%);
 	backdrop-filter: blur(14px) saturate(120%);
 	animation: tnLbIn 0.2s var(--out);
 	transition:
@@ -784,8 +778,9 @@ html:not(.tn-phone) div.tn-find {
 	border-radius: 50%;
 	transition: opacity 0.16s var(--ease);
 	zoom: var(--tn-zoom, 1);
-	background: rgba(255, 255, 255, 0.08);
-	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+	/* a control over the picture: clear glass, its glyph bold and bright */
+	backdrop-filter: glass(clear);
+	box-shadow: var(--pop-shadow);
 	color: var(--t1);
 	.tn-lb.gallery & {
 		display: grid;
@@ -806,6 +801,23 @@ html:not(.tn-phone) div.tn-find {
 	}
 	&.next {
 		right: 16px;
+	}
+}
+/* the lightbox's small glass (the side buttons; the phone's bar and hint) flips with what lies
+   under it both ways, its ink the glass inks */
+:is(.tn-lb-nav, .tn-lb-foot, .tn-lb-hint) {
+	-stencil-backdrop-sense: auto;
+	--t1: var(--glass-t1);
+	--t2: var(--glass-t2);
+	--t3: var(--glass-t3);
+	--t4: var(--glass-t4);
+	--l1: var(--glass-l1);
+	--l2: var(--glass-l2);
+	&:-stencil-backdrop-dark {
+		color-scheme: dark;
+	}
+	&:-stencil-backdrop-light {
+		color-scheme: light;
 	}
 }
 .tn-lb-err {
@@ -848,7 +860,6 @@ html:not(.tn-phone) div.tn-find {
 	inset: 0;
 	outline: none;
 	background: rgba(6, 6, 8, 0.72);
-	-webkit-backdrop-filter: blur(10px) saturate(110%);
 	backdrop-filter: blur(10px) saturate(110%);
 	animation: tnLbIn 0.2s var(--out);
 }
@@ -888,14 +899,15 @@ html:not(.tn-phone) div.tn-find {
 	padding: 4px;
 	border-radius: 12px;
 	pointer-events: auto;
-	background: rgba(30, 30, 34, 0.88);
+	/* tools over the picture: dark clear glass, the glyphs bold and bright, a dim under them where
+	   the scrim lets a light window through */
+	color-scheme: dark;
+	background: rgb(0 0 0/35%);
+	backdrop-filter: glass(clear);
 	box-shadow:
-		0 0 0 1px rgba(255, 255, 255, 0.08),
+		0 0 0 0.5px rgba(0, 0, 0, 0.6),
 		0 1px 2px rgba(0, 0, 0, 0.35),
-		0 12px 30px -10px rgba(0, 0, 0, 0.6),
-		inset 0 1px 0 rgba(255, 255, 255, 0.06);
-	-webkit-backdrop-filter: blur(20px);
-	backdrop-filter: blur(20px);
+		0 12px 30px -10px rgba(0, 0, 0, 0.6);
 	animation: tnLbZoom 0.24s var(--out);
 }
 /* tools | steps, redact, crop | colors | undo, redo | Cancel, Done */
@@ -1036,7 +1048,6 @@ html.tn-phone {
 	}
 	.tn-lb.phone {
 		--lb-dim: var(--page);
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		.tn-lb-frame {
 			position: absolute;
@@ -1194,20 +1205,10 @@ html.tn-phone {
 		height: var(--ph-bar-h);
 		padding: 0 6px;
 		border-radius: var(--ph-bar-r);
-		background: var(--ph-bar-bg);
-		-webkit-backdrop-filter: var(--ph-bar-filter);
-		backdrop-filter: var(--ph-bar-filter);
+		/* controls over the picture: clear glass (flipping with it, above) */
+		backdrop-filter: glass(clear);
 		box-shadow: var(--ph-bar-shadow);
-		-stencil-rim: var(--rim);
 		transition: opacity 0.15s var(--ease);
-		/* small glass flips with its backdrop both ways (phone.css --ph-bar-*) */
-		-stencil-backdrop-sense: auto;
-		--t1: var(--glass-t1);
-		--t2: var(--glass-t2);
-		--t3: var(--glass-t3);
-		--t4: var(--glass-t4);
-		--l1: var(--glass-l1);
-		--l2: var(--glass-l2);
 		/* vibrant glyphs and words: the zoom in force primary, the rest secondary; a model's tool
 		   that is on, in the accent, and the filled primary keep their own colors */
 		-stencil-vibrancy: secondary;
@@ -1217,12 +1218,6 @@ html.tn-phone {
 		.tn-lb-fb.primary,
 		&.tools .tn-lb-fb[aria-pressed='true'] {
 			-stencil-vibrancy: none;
-		}
-		&:-stencil-backdrop-dark {
-			color-scheme: dark;
-		}
-		&:-stencil-backdrop-light:where([data-theme='dark'] *) {
-			color-scheme: light;
 		}
 	}
 	/* a picture's actions are bare glyphs on the bar (Fit, 100%, Copy), the zoom in force in the
@@ -1290,7 +1285,7 @@ html.tn-phone {
 			color: var(--accent-ink);
 		}
 	}
-	/* the 3D viewer's hint, the first times it opens: it fades on its own */
+	/* the 3D viewer's hint, the first times it opens: a readout of frosted glass; it fades on its own */
 	.tn-lb-hint {
 		position: absolute;
 		z-index: 1;
@@ -1306,11 +1301,9 @@ html.tn-phone {
 		white-space: nowrap;
 		font: 500 14px/20px var(--sans);
 		color: var(--t2);
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
+		background: var(--pop-fill);
+		backdrop-filter: glass(frosted);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		pointer-events: none;
 		animation: tnLbHint 0.3s var(--ease) 3.5s forwards;
 		.ico {
@@ -1369,14 +1362,12 @@ html.tn-phone {
 	body > & {
 		zoom: var(--tn-zoom, 1);
 	}
-	/* the house floating material (themes.css): the palette's tinted glass at popover density, the
-	   rim above its rows, a contact shadow and the drop ladder, the same in both themes */
+	/* the house floating material (themes.css): the theme's tinted glass, a contact shadow and the
+	   drop ladder, the same in both themes */
 	--leave: var(--leave-pop);
 	padding: var(--menu-pad, 5px);
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
-	-stencil-rim: var(--rim);
 	animation-name: tnGlassIn;
 	> * {
 		animation: tnFaceIn 0.16s var(--out) 0.04s backwards;
@@ -1515,36 +1506,50 @@ body > .tooltip {
 body > .toast {
 	z-index: 94;
 }
+/* a line of text on glass too small to frost by its size: frosted, so it reads over any pane */
 .toast {
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
-	backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
+	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
-	/* over busy panes they cast the ladder's busy step (themes.css), as menus do */
+	/* over busy panes they cast the ladder's busy step (themes.css), as menus do; small glass, they
+	   flip against the theme's scheme with what lies under them, taking the glass inks */
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
 	}
+	&:-stencil-backdrop-dark:where(html:not([data-theme='dark']) *),
+	&:-stencil-backdrop-light:where([data-theme='dark'] *) {
+		--t1: var(--glass-t1);
+		--t2: var(--glass-t2);
+		--t3: var(--glass-t3);
+		--t4: var(--glass-t4);
+		--l1: var(--glass-l1);
+		--l2: var(--glass-l2);
+	}
+	&:-stencil-backdrop-dark {
+		color-scheme: dark;
+	}
+	&:-stencil-backdrop-light:where([data-theme='dark'] *) {
+		color-scheme: light;
+	}
+	/* a hint of ink on the glass (or into a solid layout's fill) */
 	&.click:hover {
-		background: color-mix(in srgb, var(--pop-glass, var(--pop-bg)), var(--ink) 3%);
+		background: color-mix(in srgb, var(--pop-fill), var(--ink) 3%);
 	}
 	/* its action's accent ink paints on the glass */
 	.toast-act {
 		-stencil-vibrancy: none;
 	}
 }
-/* The desktop showing through the window isn't in the sampled backdrop. Use the menu's
-   material and keep the tooltip's ink in its own scheme instead of guessing at the desktop. */
+/* The desktop showing through the window isn't in the sampled backdrop: the tooltip keeps its
+   glass and ink in its own scheme instead of guessing at the desktop. */
 html.glass .tooltip {
 	-stencil-backdrop-sense: none;
-	--glass-veil: var(--pop-glass);
-	--glass-tone: var(--pop-filter);
 }
 
 /* ---------- dialogs (the kit's .mdl): the modal step of the shadow ladder, as the palette's card */
-/* a danger dialog says so through its icon and button, never a glow; the rim lights its edge above
-   its head and footer; its corner is the modal family's 16 */
+/* a danger dialog says so through its icon and button, never a glow; its corner is the modal
+   family's 16 */
 .mdl,
 .mdl:focus,
 .mdl:focus-visible,
@@ -1558,7 +1563,6 @@ html.glass .tooltip {
 }
 .mdl {
 	border-radius: 16px;
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy,
 	&:-stencil-backdrop-busy:focus {
@@ -1604,14 +1608,14 @@ html.glass .tooltip {
 @keyframes tnQlIn {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: scale(0.97) translateY(-4px);
 	}
 }
 @keyframes tnQlUp {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: scale(0.97) translateY(4px);
 	}
 }
@@ -1725,8 +1729,9 @@ html.glass .tooltip {
 		width: 11.3px;
 		height: 11.3px;
 		transform: rotate(45deg);
-		background: var(--pop-glass, var(--pop-bg));
-		backdrop-filter: var(--pop-filter);
+		/* as frosted as the large card it points from (glass thickens with size; a solid fill covers it) */
+		background: var(--pop-fill);
+		backdrop-filter: glass(frosted, var(--glass-tint));
 		box-shadow: 0 0 0 0.5px var(--pop-edge);
 	}
 }
@@ -1758,7 +1763,7 @@ html.glass .tooltip {
 @keyframes tnQlSide {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: scale(0.98) translateX(-6px);
 	}
 }

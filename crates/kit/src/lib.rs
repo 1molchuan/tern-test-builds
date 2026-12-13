@@ -23,7 +23,6 @@ pub mod focus;
 pub mod gesture;
 #[allow(dead_code, reason = "the catalog macro also generates explicit-locale helpers")]
 mod i18n;
-pub mod lens;
 pub mod motion;
 pub mod rail;
 pub mod scroll;

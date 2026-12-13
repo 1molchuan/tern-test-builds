@@ -26,8 +26,7 @@ html.tn-phone .ts-menu {
 		border-radius: 14px;
 		pointer-events: auto;
 		/* the menus' material and shadow step (themes.css) */
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		/* controls-lint: allow floating selection toolbar */
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);

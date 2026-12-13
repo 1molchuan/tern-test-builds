@@ -22,11 +22,9 @@
 	overflow: hidden;
 	/* the menus' material and shadow step (themes.css). Typing opens it and
 	   moves it, so it is there on the frame of the key: no arrival */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
@@ -90,7 +88,6 @@
 	max-width: none;
 	border-radius: 0;
 	background: transparent;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: none;
 	animation: none;

@@ -1,8 +1,8 @@
 /* The phone sheet (view/phone_sheet.rs): the one bottom sheet phone surfaces
-   open, over a dimming scrim, on the sheet material (glass at its top turning
-   solid on the way down, phone.css --ph-sheet-fill). At Medium it floats,
-   inset from the screen's sides and foot with round corners; as it rises it
-   grows edge to edge with 12px top corners (phone.css --ph-sheet-*).
+   open, over a dimming scrim. At Medium it floats on the modal glass, inset
+   from the screen's sides and foot with round corners; as it rises it grows
+   edge to edge with 12px top corners and turns opaque (phone.css
+   --ph-sheet-*).
    Rust morphs it (scale and clip by how far it has risen) and moves it
    between its detents (a translateY below Large, its laid-out place under the
    top bar) and keeps its foot at the window's foot down to Medium.
@@ -28,7 +28,6 @@ html.tn-phone {
 		z-index: 88;
 		inset: 0;
 		background: var(--modal-dim);
-		-webkit-backdrop-filter: var(--modal-dim-filter);
 		backdrop-filter: var(--modal-dim-filter);
 		touch-action: none;
 		&.ps-out {
@@ -50,13 +49,18 @@ html.tn-phone {
 		   as it sinks and rises */
 		transform-origin: 50% 0;
 		border-radius: var(--ph-sheet-top-r);
-		background: var(--ph-sheet-fill);
-		-webkit-backdrop-filter: var(--ph-sheet-filter);
-		backdrop-filter: var(--ph-sheet-filter);
+		/* the modal glass floating, the opaque face at Large, by how far it
+		   has risen (phone_sheet.rs `--ps-rise`: 0 at the lowest detent, 1 at
+		   Large); a drag carries it, a settle eases it there */
+		background: rgb(from var(--pop-face) r g b / var(--ps-rise, 1));
+		backdrop-filter: var(--modal-filter);
 		box-shadow: var(--ph-sheet-shadow);
-		-stencil-rim: var(--rim);
 		outline: none;
 		touch-action: none;
+		transition: background-color 0.5s var(--ph-spring);
+		&.ps-drag {
+			transition: none;
+		}
 		&.ps-out {
 			pointer-events: none;
 		}
@@ -67,6 +71,12 @@ html.tn-phone {
 	   outer one */
 	.ps-sheet.ps-mid {
 		box-shadow: inset 0 0 0 0.5px var(--pop-edge);
+	}
+	/* Increase Contrast: opaque at every detent */
+	@media (prefers-contrast: more) {
+		.ps-sheet {
+			background: var(--modal-fill);
+		}
 	}
 
 	/* ---------- grabber and header: what a finger drags it by */

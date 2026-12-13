@@ -227,6 +227,10 @@ pub enum Op {
 	/// Backdrop extraction of several regions of `src` into a cleared atlas:
 	/// one scissored filter draw per `(params, rect)`.
 	Extract { target: Tex, extent: [u32; 2], src: Tex, slots: Vec<(u32, [u32; 4])> },
+	/// Liquid glass over the regions of a backdrop atlas `src`, whose wide
+	/// blur is `aux`, into a cleared atlas: one scissored glass draw per
+	/// `(params, rect)` ([`crate::Glass`]).
+	Glass { target: Tex, extent: [u32; 2], src: Tex, aux: Tex, slots: Vec<(u32, [u32; 4])> },
 }
 
 /// One scissored slot of an [`Op::Compose`].
@@ -520,6 +524,7 @@ type Built<V> = Arc<OnceLock<V>>;
 #[derive(Debug, Default)]
 struct Warm {
 	graph:   OnceLock<gpu::Pipeline>,
+	glass:   OnceLock<gpu::Pipeline>,
 	/// Copies of the filter shader ([`copy_pipeline`]), by format, sample
 	/// count and whether they blend over.
 	copies:  Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
@@ -1126,6 +1131,38 @@ impl Pipelines {
 		kind
 			.and_then(|k| self.filters.get(k.slot()))
 			.unwrap_or(&self.base.filter)
+	}
+
+	/// The liquid glass pass ([`Op::Glass`], `shaders/glass.wgsl`), built
+	/// on first use.
+	pub(crate) fn glass(&self, device: &gpu::Device) -> &gpu::Pipeline {
+		self.warm.glass.get_or_init(|| {
+			let label = "stencil glass";
+			let module = shader(
+				device,
+				label,
+				&format!(
+					"{SPATIAL_FILTER_SOURCE}\n{}\n{}",
+					include_str!("shaders/glass.wgsl"),
+					include_str!("shaders/filter_custom.wgsl"),
+				),
+			);
+			device.pipeline(
+				&Spec {
+					label,
+					layout: &self.filter_layout,
+					module: &module,
+					vs: "vs_full",
+					fs: "fs_custom",
+					format: TARGET_FORMAT,
+					blend: None,
+					topology: Topology::Triangles,
+					samples: 1,
+					pathless: false,
+				}
+				.desc(),
+			)
+		})
 	}
 
 	pub(crate) fn graph_filter(&self, device: &gpu::Device) -> &gpu::Pipeline {

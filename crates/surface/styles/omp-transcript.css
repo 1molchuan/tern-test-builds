@@ -69,7 +69,6 @@
 		padding: 0 14px 0 7px;
 		border-radius: 0;
 		background: none;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		box-shadow: none;
 	}
@@ -253,7 +252,8 @@
 	min-height: 22px;
 	padding: 0 4px;
 	border-radius: 5px;
-	&:hover, &.sf-hc-open {
+	&:hover,
+	&.sf-hc-open {
 		background: var(--l1);
 	}
 }
@@ -1629,8 +1629,8 @@
 }
 /* the head sticks under the pane's top while the rest of a note taller than the pane scrolls, so
    × and copy stay in reach from the latest follow-up. It reaches to the card's ring (in by 14px,
-   the padding it borrows), and what scrolls under it frosts; in place, it frosts the card's own
-   even wash, which shows nothing */
+   the padding it borrows), and what scrolls under it blurs (a scroll edge: plain blur, not
+   glass); in place, it blurs the card's own even wash, which shows nothing */
 .sf-row[data-role='omp.btw.note.head'] {
 	position: sticky;
 	top: 0;
@@ -1639,8 +1639,7 @@
 	margin: -6px -14px;
 	padding: 6px 14px;
 	border-radius: 10px;
-	-webkit-backdrop-filter: var(--pop-filter);
-	backdrop-filter: var(--pop-filter);
+	backdrop-filter: blur(24px);
 }
 .sf-text[data-role='omp.btw.note.tag'] {
 	flex: none;
@@ -2024,7 +2023,7 @@
 	margin: 4px -8px;
 	padding: 14px 18px;
 	border-radius: 10px;
-	background: light-dark(rgb(from var(--pop-bg) r g b / 100%), var(--raise));
+	background: light-dark(var(--pop-face), var(--raise));
 	box-shadow:
 		0 0 0 1px var(--l1),
 		0 1px 2px rgb(0 0 0 / 6%);
@@ -3187,7 +3186,7 @@ html:not(.tn-phone) .sf-row[data-role='omp.rewind.bar']:not(:has(> .sf-input)) {
 	gap: 6px 14px;
 	padding: 9px 14px;
 	border-radius: 12px;
-	background: var(--pop-bg, var(--panel));
+	background: var(--pop-face);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	font: 12px/1.4 var(--sans);
 }

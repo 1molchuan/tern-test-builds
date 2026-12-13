@@ -682,7 +682,7 @@ menus; ↑/↓ move `active` through the open menu's rows; Enter runs `active`
 Titles are `400 13px` sans (in mono regions too) in `--t1`; hover adds
 `--l1`, a press `--l2`. The strip's titles are 24px tall with 6px corners
 inside a 30px strip with 8px corners and an `--l2` hairline ring; the open
-title is on `--l2`. The pill is `--pop-bg` frosted glass with an `--l2` ring
+title is on `--l2`. The pill is `--pop-filter` glass with an `--l2` ring
 and a soft shadow, its 30px titles capsules; the open title is
 `--accent-ink` on the accent at 12%. Every menu is drawn and only the open
 one shows (`display: none` otherwise), 7px under the strip (10px under the
@@ -947,7 +947,7 @@ Items use `--sans` at `500 13px`, inactive in `--t3`, hover and active in
 the active pill on `--card` (`--raise` in dark) with a soft shadow. Links:
 36px tall over an `--l2` hairline; the 2px `--accent` underline slides in
 0.28s. Counts are tabular 10.5px pills on `--chip-bg`, accent-tinted when
-active. The panel is a `--pop-bg` glass card with `--r-card` corners, entries
+active. The panel is a `--pop-filter` glass card with `--r-card` corners, entries
 236px wide in two columns with 32px icon tiles that turn accent on hover.
 A hidden pane (`.sf-paused`) plays none of its motion.
 
@@ -1625,7 +1625,7 @@ Group headers and placeholder rows send nothing. Keys are yours: handle them in 
 
 Every `pk-*` class is Tern's structure for omp's sheet; only `.sf-picker`
 and its state classes on the root are worth relying on. The sheet uses the
-theme's `--pop-bg`, `--glass-hi`, `--dim`, `--l1`–`--l3`, `--t1`–`--t4`,
+theme's `--modal-filter`, `--pop-filter`, `--dim`, `--l1`–`--l3`, `--t1`–`--t4`,
 `--accent` and `--grad` (see [Variables](../styles/variables.md)).
 
 ```lua

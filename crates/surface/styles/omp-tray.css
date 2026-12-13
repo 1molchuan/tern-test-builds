@@ -1,6 +1,7 @@
 /* omp's tray (tray.rs, host feature `tray`): a row of live cards, one per running subagent and
-   background job, tucked 16px behind the composer on a quieter face than its glass over the same
-   frost (the transcript scrolls under both), a hairline ring, rounded on top. The status row
+   background job, tucked 16px behind the composer on the same glass (the transcript scrolls under
+   both), a hairline ring, rounded on top. What floats over its cards (chevrons, the scrubber's
+   name) is solid, never a second glass. The status row
    before it floats above it, as with no tray. What omp
    docks between the tray and the composer (its queue) shows above the tray instead, under the
    status row (`.sf-tray-low` below), so the tray always joins the composer; without a composer
@@ -13,8 +14,6 @@
 	> .sf-tray-low {
 		order: 1;
 	}
-	/* the tray's face: quieter than the composer's glass */
-	--sf-tray-face: light-dark(rgb(255 255 255 / 50%), rgb(255 255 255 / 3%));
 	--sf-tray-ring: var(--l2);
 }
 
@@ -87,20 +86,20 @@
 	padding-bottom: 16px;
 	border-radius: 16px 16px 0 0;
 	overflow: hidden;
-	background-color: var(--sf-tray-face);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background-color: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: inset 0 0 0 1px var(--sf-tray-ring);
 	font: 13px/16px var(--sans);
 	color: var(--t1);
 	user-select: none;
 	/* cards coming in (dots → cards) open upward from the composer as the cards row grows from 0
-	   (.sf-tray-cards); the face and ring fade on the same 180ms */
+	   (.sf-tray-cards); the glass forms and the ring fades on the same 180ms */
 	transition:
 		padding-bottom 0.18s var(--out),
 		margin-bottom 0.18s var(--out),
 		margin-top 0.18s var(--out),
 		background-color 0.18s var(--ease),
+		backdrop-filter 0.18s var(--ease),
 		box-shadow 0.18s var(--ease);
 	/* something shows right above (the status row, a queue): with the dock's gap and the row's
 	   own 4px, the 12px the context line's labels take over the tray's top edge (tray.rs) */
@@ -758,13 +757,13 @@
 		/* the bad tint over an opaque face, so the row under it does not show through */
 		background:
 			linear-gradient(rgb(from var(--bad) r g b / 12%), rgb(from var(--bad) r g b / 12%)),
-			var(--pop-bg);
+			var(--pop-face);
 		cursor: pointer;
 		animation: sf-tray-fade 0.14s var(--out);
 		&:hover {
 			background:
 				linear-gradient(rgb(from var(--bad) r g b / 16%), rgb(from var(--bad) r g b / 16%)),
-				var(--pop-bg);
+				var(--pop-face);
 		}
 	}
 
@@ -853,10 +852,8 @@
 		border: 0;
 		border-radius: 50%;
 		color: var(--t2);
-		background: var(--pop-bg);
-		backdrop-filter: var(--pop-filter);
+		background: var(--pop-face);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		opacity: 0;
 		pointer-events: none;
 		transition: opacity 0.15s var(--ease);
@@ -1045,8 +1042,7 @@
 		border-radius: 7px;
 		font-size: 12px;
 		white-space: nowrap;
-		background: var(--pop-bg);
-		backdrop-filter: var(--pop-filter);
+		background: var(--pop-face);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
 			0 4px 12px -4px rgb(0 0 0 / 18%);
@@ -1233,7 +1229,6 @@
 	padding-bottom: 0;
 	overflow: visible;
 	background-color: transparent;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: none;
 	.sf-tray-cards {
@@ -1340,10 +1335,15 @@
 	padding: 10px 12px;
 	border-radius: 14px;
 	color: var(--t1);
-	background: var(--pop-bg);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	animation: sf-tray-fade 0.18s var(--out);
+	-stencil-backdrop-sense: auto;
+	animation: sf-tray-float-in 0.18s var(--out);
+	/* its lines fade in over the first part of the glass forming (sf-face, input.css) */
+	> * {
+		animation: sf-face 0.1s var(--out) backwards;
+	}
 	.sf-tray-hint {
 		order: 1;
 		margin-top: 6px;
@@ -1440,6 +1440,14 @@
 @keyframes sf-tray-fade {
 	from {
 		opacity: 0;
+	}
+}
+/* the floating card's glass forms (from `none`) and its shadow builds */
+@keyframes sf-tray-float-in {
+	from {
+		background-color: transparent;
+		backdrop-filter: none;
+		box-shadow: none;
 	}
 }
 

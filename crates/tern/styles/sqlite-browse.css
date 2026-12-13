@@ -289,8 +289,7 @@
 	overflow-y: auto;
 	border-radius: 10px;
 	/* it follows the typing in the cell's editor, so it is there on the key: the popover glass, no arrival */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 }

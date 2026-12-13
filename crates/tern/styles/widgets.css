@@ -458,8 +458,7 @@ html.tn-widgets #widgetbar.editing {
 	width: min(940px, calc(100vw / var(--tn-zoom, 1) - 32px));
 	max-height: min(460px, calc(100vh / var(--tn-zoom, 1) - 140px));
 	border-radius: 18px;
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	font-family: var(--sans);
@@ -619,7 +618,7 @@ html.tn-widgets #widgetbar.editing {
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--t2);
-		background: rgb(from var(--pop-bg) r g b / 1);
+		background: var(--pop-face);
 		box-shadow: var(--pop-shadow);
 		&[data-widget='spacer'] {
 			--wg-dim-in: 6px;

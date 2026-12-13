@@ -283,6 +283,7 @@ fn filter_identity(f: &FilterFn) -> Option<FilterFn> {
 			FilterFn::Registered { id: *id, args: id.identity(args)?.into() }
 		},
 		FilterFn::Url(_) => return None,
+		FilterFn::Glass(glass) => FilterFn::Glass(crate::values::Glass { formed: 0.0, ..*glass }),
 	})
 }
 
@@ -303,6 +304,16 @@ fn lerp_filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
 		(F::Registered { id: x, args: p }, F::Registered { id: y, args: q }) if x == y => {
 			F::Registered { id: *x, args: lerp_args(p, q, t)? }
 		},
+		// Frost and formation interpolate; a tint against none is discrete.
+		(F::Glass(x), F::Glass(y)) => F::Glass(crate::values::Glass {
+			frost:  lerp(x.frost, y.frost, t),
+			formed: lerp(x.formed, y.formed, t),
+			tint:   match (x.tint, y.tint) {
+				(Some(p), Some(q)) => Some(lerp_color(p, q, t)),
+				(p, q) if p == q => p,
+				_ => return None,
+			},
+		}),
 		_ => return (a == b).then(|| a.clone()),
 	})
 }

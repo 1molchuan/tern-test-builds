@@ -129,13 +129,9 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			match spec {
 				FilterSpec::Url(None) => return Vec::new(),
 				FilterSpec::Url(Some(id)) => {
+					// A broken filter reference invalidates the whole list.
 					let Some(node) = self.host.lookup(id) else {
-						let Some(filter) = draw.sink.url_filter(self.host, id) else {
-							// A broken filter reference invalidates the whole list.
-							return Vec::new();
-						};
-						filters.push(filter);
-						continue;
+						return Vec::new();
 					};
 					if self.host.kind(node) != Element::Filter {
 						return Vec::new();

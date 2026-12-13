@@ -51,11 +51,6 @@ struct Topology {
 }
 
 impl Filter {
-	/// Wraps an effect supported directly by the scene.
-	pub(super) const fn native(filter: gfx::Filter) -> Self {
-		Self { kind: Kind::Native(Some(filter)) }
-	}
-
 	/// Resolves a registered CSS filter call.
 	pub(super) fn registered(
 		property: Property,

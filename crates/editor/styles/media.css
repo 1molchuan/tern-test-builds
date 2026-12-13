@@ -117,16 +117,14 @@
 	transition:
 		opacity 0.11s var(--ease),
 		transform 0s 0.11s;
-	/* a floating bar: the host's popover glass, blur and shadow ladder where it names them, else the kit's frost */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		0 16px 40px -18px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi)
-	);
+	/* a floating bar: the host's floating glass and shadow, flipping with the frame under it */
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	-stencil-backdrop-sense: auto;
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
 	.ed-img.anim & {
 		display: flex;
 	}
@@ -246,15 +244,13 @@
 	overflow: auto;
 	padding: 12px 14px 12px;
 	border-radius: 12px;
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi)
-	);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	-stencil-backdrop-sense: auto;
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
 	animation: edImgPop 0.22s var(--out);
 	transform-origin: 100% 0;
 	scrollbar-width: thin;

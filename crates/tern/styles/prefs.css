@@ -174,8 +174,8 @@
 		opacity: 0;
 		transition: opacity 0.12s var(--ease);
 	}
-	/* arrival: the window rises 6px while its glass grows (blur and fill from nothing, the window itself never
-	   faded), and its content resolves 40ms behind; short enough for ⌘, */
+	/* arrival: the window rises 6px while its glass materializes (the window itself never faded), and its
+	   content resolves 40ms behind; short enough for ⌘, */
 	&.on {
 		animation: tnPfIn 0.22s var(--out);
 		> .pf-nav,
@@ -400,7 +400,7 @@
 @keyframes tnPfIn {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: translateY(6px) scale(0.985);
 	}
 }
@@ -413,7 +413,7 @@
 	to {
 		opacity: 0;
 		filter: blur(2px);
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 	}
 }
 html.tn-themed .pf.sheet {
@@ -422,12 +422,9 @@ html.tn-themed .pf.sheet {
 /* the window's material: the modals' glass and shadow under every theme and layout (after the kit's sheet tints, and
    a themed sheet's above) */
 html .tn-stage > .pf.sheet {
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	box-shadow: var(--modal-shadow);
-	/* the edge light paints above the sticky head and the sidebar, top and bottom */
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--modal-shadow-busy);
@@ -449,7 +446,6 @@ html .tn-stage > .pf.sheet {
 }
 @keyframes tnPfHeadEdge {
 	from {
-		-webkit-backdrop-filter: blur(0px);
 		backdrop-filter: blur(0px);
 	}
 }

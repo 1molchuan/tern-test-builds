@@ -1,13 +1,13 @@
 //! The phone sheet: the one bottom sheet every phone surface opens
 //! (`.ps-sheet`, `styles/phone-sheet.css`).
 //!
-//! It rises over a dimming scrim on the sheet material (the modal glass at
-//! its top turning solid on the way down), a grabber at its top and a header
-//! under it: an optional lead (an icon), the title with a line under it, and
-//! Done (or Cancel, leading). It rests at one of two [`Detent`]s: **Large**,
-//! just under the top bar, edge to edge, or **Medium**, a little over half
-//! the window, floating inset, where the body doesn't scroll and a drag up
-//! grows it instead. A sheet
+//! It rises over a dimming scrim on the sheet material (the modal glass
+//! floating, turning opaque as it rises to Large), a grabber at its top and a
+//! header under it: an optional lead (an icon), the title with a line under it,
+//! and Done (or Cancel, leading). It rests at one of two [`Detent`]s:
+//! **Large**, just under the top bar, edge to edge, or **Medium**, a little
+//! over half the window, floating inset, where the body doesn't scroll and a
+//! drag up grows it instead. A sheet
 //! offering Medium whose page is shorter than that fits it: it floats at its
 //! page's height, its one detent, as a menu does. A finger on the grabber or
 //! the header (or the body at Medium, or down from the body's top at Large)
@@ -838,11 +838,14 @@ fn measure(app: &mut Tern) {
 	}
 }
 
-/// Puts the sheet (`nodes`: it, its foot and the scrim) at offset `at`.
+/// Puts the sheet (`nodes`: it, its foot and the scrim) at offset `at`, and
+/// tells it how far that has risen (`--ps-rise`, [`Geom::rise`]: its glass
+/// turns opaque on the way to Large, phone-sheet.css).
 fn place(ui: &mut Ui<Tern>, (root, foot, scrim): (NodeId, NodeId, NodeId), geom: Geom, at: f32) {
 	ui.style(root)
 		.text(P::Transform, &geom.transform(at))
-		.text(P::ClipPath, &geom.clip(at));
+		.text(P::ClipPath, &geom.clip(at))
+		.var("--ps-rise", geom.rise(at));
 	ui.style(foot)
 		.set(P::Transform, TransformFn::translate_y(geom.foot(at)));
 	ui.style(scrim).set(P::Opacity, geom.shade(at));

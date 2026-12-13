@@ -233,13 +233,16 @@
 		width: 240px;
 		padding: 0 4px;
 		color: var(--t1);
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		border-radius: 4px;
 		box-shadow:
 			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
 			var(--pop-shadow);
+		@media (prefers-contrast: more) {
+			background: var(--pop-face);
+			backdrop-filter: none;
+		}
 	}
 }
 
@@ -369,11 +372,14 @@
 	font-size: 12.5px;
 	color: var(--t2);
 	/* the house floating material (themes.css), as the banners' capsules */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	/* controls-lint: allow floating banner material */
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
+	@media (prefers-contrast: more) {
+		background: var(--pop-face);
+		backdrop-filter: none;
+	}
 	zoom: var(--tn-zoom, 1);
 	animation: scIn 0.3s var(--out);
 	> .ico {

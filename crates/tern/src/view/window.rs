@@ -1340,6 +1340,10 @@ impl Doc for Tern {
 		}
 		if let Event::WindowFocus(focused) = event {
 			self.session.set_window_focused(*focused);
+			// An inactive window recedes: its glass frosts, its glows rest
+			// (`html.inactive` in the sheets).
+			let html = self.ui.root();
+			self.ui.toggle_class(html, "inactive", !*focused);
 			// Time out of the window's focus doesn't count towards reading
 			// the pane in sight; coming back starts the wait over.
 			super::inbox::sync_sight(self);

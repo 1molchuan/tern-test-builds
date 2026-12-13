@@ -1,5 +1,5 @@
-//! Pixel regressions for the registered GPU effects: analytic lens, ripple,
-//! variable blur, snapshot warp and dissolve.
+//! Pixel regressions for the registered GPU effects: ripple, variable blur,
+//! snapshot warp and dissolve.
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_effects::gpu;
@@ -31,11 +31,6 @@ fn filtered(filter: Filter, color: Rgba) -> Scene {
 fn near(actual: u8, expected: u8) {
 	assert!(actual.abs_diff(expected) <= 3, "{actual} != {expected}");
 }
-fn lens(lens: gpu::AnalyticLens) -> Filter {
-	let mut out = Vec::new();
-	gpu::analytic_lens(lens, &mut out);
-	out.pop().expect("one lens filter")
-}
 
 #[test]
 fn transformed_shared_shape_clips_content_and_backdrop() {
@@ -52,11 +47,8 @@ fn transformed_shared_shape_clips_content_and_backdrop() {
 	let mut layer = Layer::new(bounds);
 	layer.transform = Mat4::from_translation(Vec3::new(24.0, 16.0, 0.0))
 		* Mat4::from_scale(Vec3::new(2.0, 1.0, 1.0));
-	layer.shape = Some(set.clone());
-	layer.backdrop = vec![
-		lens(gpu::AnalyticLens { shape: set, strength: Vec3::ZERO, band: 5.0, pre_blur: 0.0 }),
-		Filter::Brightness(0.25),
-	];
+	layer.shape = Some(set);
+	layer.backdrop = vec![Filter::Brightness(0.25)];
 	scene.push_layer(layer);
 	scene.fill(Rect::new(0.0, 10.0, 24.0, 4.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	scene.pop_layer();
@@ -125,16 +117,12 @@ fn variable_blur_uses_rgba_alpha_not_luminance() {
 }
 
 #[test]
-fn analytic_lens_zero_strength_and_ripple_prefront_preserve_partial_alpha() {
+fn layer_glass_and_ripple_prefront_preserve_partial_alpha() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let color = Rgba::new(0.8, 0.2, 0.1, 0.5);
-	let zero = lens(gpu::AnalyticLens {
-		shape:    ShapeSet::new(vec![shape(Rect::new(8.0, 8.0, 48.0, 40.0))], 0.0),
-		strength: Vec3::ZERO,
-		band:     8.0,
-		pre_blur: 0.0,
-	});
+	// Glass applies only to a backdrop: among a layer's filters it is inert.
+	let glass = Filter::Glass(Glass::new(0.5, false));
 	let ripple = gpu::ripple(gpu::Ripple {
 		center:    Vec2::new(32.0, 32.0),
 		time:      0.0,
@@ -143,7 +131,7 @@ fn analytic_lens_zero_strength_and_ripple_prefront_preserve_partial_alpha() {
 		decay:     3.0,
 		speed:     100.0,
 	});
-	for filter in [zero, ripple] {
+	for filter in [glass, ripple] {
 		let p = draw(&gpu, &mut renderer, &filtered(filter, color))
 			.pixel(32, 32)
 			.0;
@@ -154,7 +142,7 @@ fn analytic_lens_zero_strength_and_ripple_prefront_preserve_partial_alpha() {
 }
 
 #[test]
-fn nonzero_lens_and_ripple_move_pixels_and_damage_cached_layers() {
+fn nonzero_ripple_moves_pixels_and_damages_cached_layers() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
@@ -174,33 +162,19 @@ fn nonzero_lens_and_ripple_move_pixels_and_damage_cached_layers() {
 		scene
 	};
 	let baseline = draw(&gpu, &mut renderer, &make(None));
-	for filter in [
-		lens(gpu::AnalyticLens {
-			shape:    ShapeSet::new(vec![shape(bounds)], 0.0),
-			strength: Vec3::new(4.0, 7.0, 10.0),
-			band:     16.0,
-			pre_blur: 0.0,
-		}),
-		gpu::ripple(gpu::Ripple {
-			center:    Vec2::new(40.0, 32.0),
-			time:      0.4,
-			amplitude: 6.0,
-			frequency: 18.0,
-			decay:     0.5,
-			speed:     150.0,
-		}),
-	] {
-		let scene = make(Some(filter));
-		let actual = draw(&gpu, &mut renderer, &scene);
-		assert_ne!(actual, baseline);
-		let mut fresh = Renderer::new(&gpu);
-		assert_eq!(
-			actual,
-			draw(&gpu, &mut fresh, &scene),
-			"cached damage agrees with complete redraw"
-		);
-		assert_eq!(actual, draw(&gpu, &mut renderer, &scene), "stable frame can reuse raster");
-	}
+	let scene = make(Some(gpu::ripple(gpu::Ripple {
+		center:    Vec2::new(40.0, 32.0),
+		time:      0.4,
+		amplitude: 6.0,
+		frequency: 18.0,
+		decay:     0.5,
+		speed:     150.0,
+	})));
+	let actual = draw(&gpu, &mut renderer, &scene);
+	assert_ne!(actual, baseline);
+	let mut fresh = Renderer::new(&gpu);
+	assert_eq!(actual, draw(&gpu, &mut fresh, &scene), "cached damage agrees with complete redraw");
+	assert_eq!(actual, draw(&gpu, &mut renderer, &scene), "stable frame can reuse raster");
 }
 
 #[test]

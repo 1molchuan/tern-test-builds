@@ -240,6 +240,7 @@ impl Canvas {
 				| Op::Graph { target, .. }
 				| Op::Compose { target, .. }
 				| Op::Extract { target, .. }
+				| Op::Glass { target, .. }
 				| Op::Copy { dst: target, .. } => (*target, None),
 			};
 			let Some(cleared) = pass else {

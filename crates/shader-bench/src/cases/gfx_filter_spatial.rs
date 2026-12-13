@@ -7,8 +7,8 @@ use std::sync::Arc;
 use stencil_color::Rgba;
 use stencil_effects::gpu;
 use stencil_gfx::{
-	Filter, Fragment, FragmentId, Gpu, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene, Shape,
-	ShapeSet, Size,
+	Filter, Fragment, FragmentId, Glass, Gpu, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene,
+	Shape, ShapeSet, Size,
 };
 use stencil_math::{Mat4, Vec2, Vec3};
 
@@ -56,10 +56,12 @@ pub fn cases() -> Vec<Case> {
 			crop_blur(ramp(gpu, renderer))
 		})
 		.scale(2.0),
-		Case::scene("gfx_filter_spatial.lens_backdrop", SIZE, |_, _| backdrop_lens(rotated()))
+		Case::scene("gfx_filter_spatial.glass_backdrop", SIZE, |_, _| backdrop_glass(rotated()))
 			.scale(2.0),
-		Case::scene("gfx_filter_spatial.lens_perspective", SIZE, |_, _| backdrop_lens(perspective()))
-			.scale(2.0),
+		Case::scene("gfx_filter_spatial.glass_perspective", SIZE, |_, _| {
+			backdrop_glass(perspective())
+		})
+		.scale(2.0),
 	]
 }
 
@@ -195,28 +197,16 @@ fn crop_blur(mask: ImageId) -> Scene {
 	scene
 }
 
-fn backdrop_lens(transform: Mat4) -> Scene {
+fn backdrop_glass(transform: Mat4) -> Scene {
 	let mut scene = Scene::new();
 	content(&mut scene);
 	let bounds = Rect::new(40.0, 40.0, 1200.0, 720.0);
 	let set =
 		ShapeSet::new(vec![Shape { rect: bounds, radii: Radii::all(40.0), exponent: 2.0 }], 0.0);
-	let mut lens = Vec::new();
-	for _ in 0..4 {
-		gpu::analytic_lens(
-			gpu::AnalyticLens {
-				shape:    set.clone(),
-				strength: Vec3::new(10.0, 12.0, 14.0),
-				band:     150.0,
-				pre_blur: 0.0,
-			},
-			&mut lens,
-		);
-	}
 	let mut layer = Layer::new(bounds);
 	layer.transform = transform;
 	layer.shape = Some(set);
-	layer.backdrop = lens;
+	layer.backdrop = vec![Filter::Glass(Glass::new(0.5, false))];
 	scene.push_layer(layer);
 	scene.pop_layer();
 	scene

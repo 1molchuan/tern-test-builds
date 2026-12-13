@@ -203,19 +203,17 @@ pub(super) fn color_filter(f: &css::FilterFn) -> Option<gfx::Filter> {
 			}
 			matrix::hue_rotate(degrees)
 		},
-		F::Blur(_) | F::DropShadow(_) | F::Registered { .. } | F::Url(_) => return None,
+		F::Blur(_) | F::DropShadow(_) | F::Registered { .. } | F::Url(_) | F::Glass(_) => {
+			return None;
+		},
 	};
 	(rows != matrix::IDENTITY).then_some(gfx::Filter::ColorMatrix(rows))
 }
 
-/// Converts one built-in CSS filter, `url(#id)` through `doc`'s filter
-/// sources. Registered functions need the node, its size and the renderer
-/// and convert in [`super::filters::filters`].
-pub fn filter(
-	doc: &crate::Document,
-	style: &ComputedStyle,
-	f: &css::FilterFn,
-) -> Option<gfx::Filter> {
+/// Converts one built-in CSS filter. Registered functions need the node,
+/// its size and the renderer and convert in [`super::filters::filters`];
+/// `url(#id)` resolves SVG filters in [`super::svg`].
+pub fn filter(style: &ComputedStyle, f: &css::FilterFn) -> Option<gfx::Filter> {
 	let cx = style.length_context(0.0);
 	match f {
 		css::FilterFn::Blur(r) => {
@@ -230,7 +228,6 @@ pub fn filter(
 				color:  s.color,
 			})
 		},
-		css::FilterFn::Url(id) => super::filter_source(doc, id.trim_start_matches('#')),
 		_ => color_filter(f),
 	}
 }
@@ -252,6 +249,18 @@ pub fn has_filters(style: &ComputedStyle, p: Property) -> bool {
 			v.clamp(0.0, 1.0) != 0.0
 		},
 		css::FilterFn::HueRotate(v) => v % 360.0 != 0.0,
+		css::FilterFn::Glass(glass) => glass.formed > 0.0,
+	})
+}
+
+/// `glass()` behind an element in its appearance (`color-scheme`), frosted
+/// under Increase Contrast (`increased_contrast`).
+pub fn glass(style: &ComputedStyle, glass: &css::Glass, increased_contrast: bool) -> gfx::Filter {
+	gfx::Filter::Glass(gfx::Glass {
+		frost:  if increased_contrast { 1.0 } else { glass.frost },
+		dark:   style.scheme() == css::Scheme::Dark,
+		tint:   glass.tint,
+		amount: glass.formed,
 	})
 }
 

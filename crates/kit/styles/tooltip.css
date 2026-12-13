@@ -1,7 +1,6 @@
-/* tooltips (TooltipLayer), kit-only: small glass (the theme's `--glass-tone` and `--glass-veil`,
-   the painted pop glass where a theme names none), 12px, over everything, never hit. Its ink is
-   vibrant, the second row's secondary; it flips with its backdrop both ways (its scheme picks
-   the theme's glass tone, veil and inks), as Apple's small glass does */
+/* tooltips (TooltipLayer), kit-only: small floating glass, 12px, over everything, never hit. Its
+   ink is vibrant, the second row's secondary; it flips with its backdrop both ways (its scheme
+   picks the glass's appearance and the theme's glass inks), as Apple's small glass does */
 .tooltip {
 	position: fixed;
 	left: 0;
@@ -14,11 +13,9 @@
 	min-height: 24px;
 	padding: 4px 8px;
 	border-radius: 8px;
-	background: var(--glass-veil, var(--pop-glass));
-	-webkit-backdrop-filter: var(--glass-tone, var(--pop-filter));
-	backdrop-filter: var(--glass-tone, var(--pop-filter));
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	-stencil-vibrancy: primary;
 	--t1: var(--glass-t1);

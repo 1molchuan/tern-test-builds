@@ -4,15 +4,11 @@
    (.cb-style: Stroke/Fill, 44px swatches, Width, Dash and Opacity segments). */
 
 html.tn-phone {
-	--cb-glass: light-dark(var(--pop-bg), var(--raise));
-
 	.cv.cv-phone {
 		.cv-bar {
-			background: var(--ph-bar-bg);
-			-webkit-backdrop-filter: var(--ph-bar-filter);
-			backdrop-filter: var(--ph-bar-filter);
+			background: var(--pop-fill);
+			backdrop-filter: var(--pop-filter);
 			box-shadow: var(--ph-bar-shadow);
-			-stencil-rim: var(--rim);
 			/* small glass flips with its backdrop both ways (phone.css --ph-bar-*) */
 			-stencil-backdrop-sense: auto;
 			/* vibrant symbols; the active tool keeps its accent, a disabled one and the zoom % recede */
@@ -121,14 +117,17 @@ html.tn-phone {
 		}
 	}
 
-	/* lifted out of the canvas over the Style sheet (Medium detent), so the tools stay in reach */
+	/* lifted out of the canvas over the Style sheet (Medium detent), so the tools stay in reach:
+	   solid there, never glass over the sheet's glass */
 	.cv-tools.cv-lifted {
 		position: fixed;
 		z-index: 90;
 		bottom: calc(var(--ps-mid) + var(--ps-in, 8px) + 12px);
 		display: flex;
 		align-items: center;
-		background: var(--cb-glass);
+		background: light-dark(var(--pop-face), var(--raise));
+		backdrop-filter: none;
+		-stencil-backdrop-sense: none;
 		box-shadow: var(--ph-bar-shadow);
 		-stencil-rim: var(--rim);
 		.cv-btn {

@@ -52,13 +52,11 @@
 	min-height: 0;
 }
 
-/* ---------- card: a macOS notification's glass, in its proportions (344
-   wide, radius 24, a 32px icon slot, 13px type on 17px lines). The
-   backdrop shows through heavily frosted and bent at the edge (the lens):
-   darkened a little under a thin veil in light, so the glass reads even
-   over a white terminal, dimmed under a white one in dark. A hairline
-   outlines it, the rim catches the light along the top and bottom edges
-   and a soft shadow lifts it. The alert's tone is the icon's badge alone. */
+/* ---------- card: a macOS notification, in its proportions (344 wide,
+   radius 24, a 32px icon slot, 13px type on 17px lines), on the
+   notification platters' frosted glass (needs.css); a hairline outlines it
+   and a soft shadow lifts it. It forms as it slides in and melts as it
+   leaves. The alert's tone is the icon's badge alone. */
 .tn-bn-card {
 	position: relative;
 	isolation: isolate;
@@ -68,15 +66,11 @@
 	box-sizing: border-box;
 	padding: 13px 16px 13px 14px;
 	border-radius: 24px;
-	background-color: light-dark(rgb(from var(--pop-bg) r g b/30%), rgba(255, 255, 255, 0.11));
+	background-color: var(--pop-fill);
 	/* the press tint's slot: ink over the glass, clear at rest */
 	background-image: linear-gradient(transparent, transparent);
-	-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6)
-		brightness(0.94);
-	backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6) brightness(0.94);
+	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--pop-shadow);
-	/* the rim: light caught along the top edge and, fainter, the bottom one, above the content */
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
@@ -91,26 +85,19 @@
 		background-image: linear-gradient(var(--l2), var(--l2));
 		transition: background-image 0s;
 	}
-	[data-theme='dark'] & {
-		-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5)
-			brightness(0.7);
-		backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5) brightness(0.7);
-	}
 	@media (prefers-contrast: more) {
+		background-color: var(--pop-face);
+		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--t2),
 			var(--pop-shadow);
 	}
-	/* on the desktop a banner is the platter the needs-you cards under it
-	   and the Notification Center's cards are (needs.css --plat-*), so the
-	   corner holds one kind of card; the phone keeps its lens */
+	/* on the desktop a banner is shaped as the needs-you cards under it and
+	   the Notification Center's cards are (needs.css --plat-*), so the
+	   corner holds one kind of card */
 	html:not(.tn-phone) & {
 		border-radius: var(--plat-r);
-		background-color: transparent;
-		-webkit-backdrop-filter: var(--plat-filter);
-		backdrop-filter: var(--plat-filter);
 		box-shadow: var(--plat-shadow);
-		-stencil-rim: var(--plat-rim);
 		-stencil-backdrop-sense: none;
 		@media (prefers-contrast: more) {
 			box-shadow:
@@ -145,6 +132,7 @@
 	from {
 		opacity: 0;
 		transform: translateX(110%);
+		backdrop-filter: none;
 	}
 	30% {
 		opacity: 1;
@@ -154,6 +142,7 @@
 	to {
 		opacity: 0;
 		filter: blur(2px);
+		backdrop-filter: none;
 	}
 }
 
@@ -276,7 +265,8 @@
 	}
 }
 
-/* ×: a glass bead on the card's corner while the pointer is over it */
+/* ×: a glass bead on the card's corner while the pointer is over it; it
+   forms as the hand arrives */
 .tn-bn-x {
 	position: absolute;
 	left: -6px;
@@ -288,17 +278,19 @@
 	place-items: center;
 	border-radius: 50%;
 	color: var(--t2);
-	background: light-dark(rgba(255, 255, 255, 0.62), rgb(from var(--pop-bg) r g b/70%));
-	-webkit-backdrop-filter: blur(16px) saturate(1.8);
-	backdrop-filter: blur(16px) saturate(1.8);
+	background: var(--pop-fill);
+	backdrop-filter: none;
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	opacity: 0;
 	transform: scale(0.8);
 	transition:
 		opacity 0.15s var(--ease),
 		transform 0.15s var(--ease),
+		backdrop-filter 0.15s var(--ease),
 		color 0.15s var(--ease);
+	@media (prefers-contrast: more) {
+		background: var(--pop-face);
+	}
 	.ico {
 		width: 10px;
 		height: 10px;
@@ -307,9 +299,11 @@
 	.tn-bn-card:hover & {
 		opacity: 1;
 		transform: none;
+		backdrop-filter: var(--pop-filter);
 		transition:
 			opacity 0.18s var(--out),
 			transform 0.18s var(--out),
+			backdrop-filter 0.18s var(--out),
 			color 0.15s var(--ease);
 	}
 	.tn-bn-card &:hover {
@@ -317,12 +311,14 @@
 		transition:
 			opacity 0.18s var(--out),
 			transform 0.3s var(--out),
+			backdrop-filter 0.18s var(--out),
 			color 0s;
 	}
 	.tn-bn-card &:active {
 		transform: scale(0.97);
 		transition:
 			transform 0s,
+			backdrop-filter 0s,
 			color 0s;
 	}
 }

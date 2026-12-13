@@ -950,6 +950,36 @@ pub enum FilterFn {
 	DropShadow(Shadow),
 	/// `url(#id)` reference to an SVG filter.
 	Url(String),
+	/// `glass([<frost>] [<formed>] [, <tint>])`: liquid glass over what lies
+	/// behind the element (`backdrop-filter`; as a `filter` it changes
+	/// nothing).
+	Glass(Glass),
+}
+
+/// `glass()`'s arguments.
+///
+/// - frost: `clear` (0: most of the backdrop's detail, the least tint),
+///   `regular` (½, the default) or `frosted` (1: the backdrop's mean color
+///   alone, the most tint), or a number from 0 to 1;
+/// - formed: a percentage, how far the glass has formed (100%, the default).
+///   `none` and shorter filter lists ramp it from 0%, so glass materializes by
+///   transition instead of fading;
+/// - tint: a color the face blends toward, its alpha scaling how far; by
+///   default the appearance's neutral.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+	/// 0 clear, ½ regular, 1 frosted.
+	pub frost:  f32,
+	/// How far it has formed, 0 to 1.
+	pub formed: f32,
+	/// The color the face blends toward; `None`: the appearance's neutral.
+	pub tint:   Option<Rgba>,
+}
+
+impl Default for Glass {
+	fn default() -> Self {
+		Self { frost: 0.5, formed: 1.0, tint: None }
+	}
 }
 
 /// A `clip-path: inset()` rectangle with optional `round` corner radii.
@@ -3407,6 +3437,7 @@ fn filter_fn<'i>(
 			angle(input)?
 		}),
 		"drop-shadow" => FilterFn::DropShadow(shadow(input, false, unitless, dpi)?),
+		"glass" => FilterFn::Glass(glass(input)?),
 		_ => match crate::functions::filter_fn(&name) {
 			Some((id, parse)) => FilterFn::Registered {
 				id,
@@ -3419,6 +3450,35 @@ fn filter_fn<'i>(
 			},
 		},
 	})
+}
+
+/// Parses `glass()`'s arguments: a frost (`clear`, `regular`, `frosted` or
+/// a number from 0 to 1), a formed percentage and, after an optional
+/// comma, a tint, each optional.
+fn glass<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Glass> {
+	let mut glass = Glass::default();
+	if let Ok(frost) = input.try_parse(number) {
+		if !(0.0..=1.0).contains(&frost) {
+			return reject!("error.glass_frost_must_be_a_keyword_or_within_0_and_1");
+		}
+		glass.frost = frost;
+	} else if let Ok(frost) = input.try_parse(|i| -> ResultAt<'i, f32> {
+		match ident_lower(i)?.as_str() {
+			"clear" => Ok(0.0),
+			"regular" => Ok(0.5),
+			"frosted" => Ok(1.0),
+			_ => reject!("error.glass_frost_must_be_a_keyword_or_within_0_and_1"),
+		}
+	}) {
+		glass.frost = frost;
+	}
+	if let Ok(formed) = input.try_parse(|i| i.expect_percentage()) {
+		glass.formed = formed.clamp(0.0, 1.0);
+	}
+	if input.try_parse(|i| i.expect_comma()).is_ok() || !input.is_exhausted() {
+		glass.tint = Some(color(input)?);
+	}
+	Ok(glass)
 }
 
 /// Parses one `<track-size>`: a `<track-breadth>`,

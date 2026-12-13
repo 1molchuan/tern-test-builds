@@ -130,9 +130,7 @@
 		gap: 10px;
 		border-radius: 0;
 		background: none;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
-		-stencil-rim: none;
 		box-shadow: none;
 		.sf-editor {
 			min-height: 0;
@@ -238,25 +236,18 @@
 		padding: 0;
 		border-radius: 0;
 		background: none;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
-		-stencil-rim: none;
 		box-shadow: none;
 		animation: none;
-		&::before {
-			display: none;
-		}
 	}
 	/* the pieces share the glass of what floats */
 	.sf-meter[data-role='omp.composer.context'],
 	[data-role='omp.composer.line'],
 	[data-role='omp.composer.send'] .kbd,
 	[data-role='omp.composer.stop'] {
-		background: var(--pop-glass);
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 	}
 	[data-role='omp.composer.chips'] {
 		grid-column: 1 / -1;
@@ -271,7 +262,8 @@
 		border-radius: calc(var(--cp-row) / 2);
 		animation: cp-pop 0.42s spring(420ms, 0.18) 0.04s both;
 	}
-	.sf-col[data-role^='omp.editor']:has([data-role='omp.composer.dictation']) [data-role='omp.composer.line'] {
+	.sf-col[data-role^='omp.editor']:has([data-role='omp.composer.dictation'])
+		[data-role='omp.composer.line'] {
 		padding-right: calc(var(--cp-model) + 62px);
 	}
 	/* the bar keeps only what the row holds: laid over the capsule's end and the disc's column */
@@ -284,12 +276,12 @@
 		height: var(--cp-row);
 		padding: 0;
 		> :not(
-				[data-role='omp.composer.model'],
-				[data-role='omp.composer.effort'],
-				[data-role='omp.composer.dictation'],
-				[data-role='omp.composer.send'],
-				[data-role='omp.composer.stop']
-			) {
+			[data-role='omp.composer.model'],
+			[data-role='omp.composer.effort'],
+			[data-role='omp.composer.dictation'],
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop']
+		) {
 			display: none;
 		}
 	}
@@ -365,7 +357,8 @@
 		height: var(--cp-row);
 		border-radius: 50%;
 	}
-	.sf-col[data-role^='omp.editor']:has([data-role='omp.composer.stop']) [data-role='omp.composer.send'] {
+	.sf-col[data-role^='omp.editor']:has([data-role='omp.composer.stop'])
+		[data-role='omp.composer.send'] {
 		display: none;
 	}
 	/* the context ring: the share in the ring, its percent inside */
@@ -398,10 +391,7 @@
 			);
 		}
 		&::before {
-			background: conic-gradient(
-				var(--cp-share) calc(var(--sf-meter, 0) * 1turn),
-				var(--l2) 0
-			);
+			background: conic-gradient(var(--cp-share) calc(var(--sf-meter, 0) * 1turn), var(--l2) 0);
 		}
 		&[data-level='warn'] {
 			--cp-share: var(--warn);
@@ -425,7 +415,8 @@
 		}
 	}
 	/* omp working: a comet in omp's colors runs round the ring */
-	.sf-col[data-role^='omp.editor'][data-tone='pending'] .sf-meter[data-role='omp.composer.context']::after {
+	.sf-col[data-role^='omp.editor'][data-tone='pending']
+		.sf-meter[data-role='omp.composer.context']::after {
 		background: conic-gradient(
 			transparent 0 62%,
 			light-dark(#d6259f, #ed4abf) 80%,

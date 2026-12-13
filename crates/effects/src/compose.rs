@@ -1,5 +1,5 @@
-//! Reusable, finite native compositions over the shared SDF, lens, field,
-//! perimeter and ripple primitives ([`crate::gpu`]).
+//! Reusable, finite native compositions over the shared SDF, liquid glass
+//! ([`gfx::Glass`]), field, perimeter and ripple primitives ([`crate::gpu`]).
 //!
 //! These are portable Stencil recipes, not
 //! replicas of a particular operating-system shader or private control preset.
@@ -12,8 +12,8 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_color::Rgba;
-use stencil_math::{Size, Vec2, Vec3};
-use stencil_ui::{Document, NodeId, PaintCx, Painted, gfx};
+use stencil_math::{Size, Vec2};
+use stencil_ui::{Document, NodeId, PaintCx, Painted, css::Scheme, gfx};
 
 use crate::gpu;
 
@@ -24,9 +24,9 @@ pub enum EffectKind {
 	GlassBud,
 	/// Reverses the bud's geometry, merging it back into its source.
 	GlassAbsorb,
-	/// Tint and refraction build independently over the target surface.
+	/// Glass forms over the target surface.
 	Materialize,
-	/// Moving color anchors masked by glass, with an analytic refractive rim.
+	/// Moving color anchors masked by glass, with a traveling rim.
 	LivingColor,
 	/// Traveling perimeter color with a blurred additive outer glow.
 	RimGlow,
@@ -39,41 +39,39 @@ pub enum EffectKind {
 #[derive(Clone, Debug)]
 pub struct EffectConfig {
 	/// Finite animation duration in seconds; reduced motion uses 150ms.
-	pub duration:      f32,
+	pub duration:   f32,
 	/// Source glass rectangle, normalized to the content box.
-	pub parent:        gfx::Rect,
+	pub parent:     gfx::Rect,
 	/// Destination glass rectangle, normalized to the content box.
-	pub target:        gfx::Rect,
+	pub target:     gfx::Rect,
 	/// Glass corner radius, logical pixels.
-	pub radius:        f32,
+	pub radius:     f32,
 	/// Smooth-union joining distance, logical pixels.
-	pub smoothness:    f32,
-	/// Per-channel analytic lens strength, logical pixels.
-	pub lens_strength: Vec3,
-	/// Glass tint (including opacity).
-	pub tint:          Rgba,
+	pub smoothness: f32,
+	/// The color the glass blends toward, its alpha scaling how far
+	/// ([`gfx::Glass::tint`]); opaque under Reduce Transparency.
+	pub tint:       Rgba,
 	/// Living field and traveling rim colors.
-	pub colors:        [Rgba; 3],
+	pub colors:     [Rgba; 3],
 	/// Ripple origin, normalized to the content box.
-	pub center:        Vec2,
+	pub center:     Vec2,
 }
 
 impl Default for EffectConfig {
 	fn default() -> Self {
 		Self {
-			duration:      0.65,
-			parent:        gfx::Rect::new(0.18, 0.1, 0.64, 0.24),
-			target:        gfx::Rect::new(0.12, 0.48, 0.76, 0.44),
-			radius:        16.0,
-			smoothness:    20.0,
-			lens_strength: Vec3::new(6.0, 7.0, 8.0),
-			tint:          Rgba::new(0.75, 0.82, 0.9, 0.16),
-			colors:        [
+			duration:   0.65,
+			parent:     gfx::Rect::new(0.18, 0.1, 0.64, 0.24),
+			target:     gfx::Rect::new(0.12, 0.48, 0.76, 0.44),
+			radius:     16.0,
+			smoothness: 20.0,
+			tint:       Rgba::new(0.75, 0.82, 0.9, 0.16),
+			colors:     [
 				Rgba::new(0.2, 0.65, 1.0, 0.3),
 				Rgba::new(0.75, 0.3, 0.85, 0.3),
 				Rgba::new(1.0, 0.6, 0.25, 0.3),
 			],
-			center:        Vec2::splat(0.5),
+			center:     Vec2::splat(0.5),
 		}
 	}
 }
@@ -264,7 +262,6 @@ impl State {
 				}
 			},
 			EffectKind::Materialize => {
-				opacity = openness;
 				material = openness;
 				target
 			},
@@ -343,6 +340,8 @@ impl State {
 		gpu::color_field(&gpu::ColorField { anchors: self.anchors.clone(), time })
 	}
 
+	/// Glass over the backdrop under `shape`, formed `material` of the way
+	/// (its [`gfx::Glass::amount`]); `opacity` fades it with its contents.
 	fn glass(
 		&mut self,
 		cx: &mut PaintCx<'_>,
@@ -353,36 +352,27 @@ impl State {
 		time: f32,
 		living: bool,
 	) {
-		if opacity <= 0.0 || bounds.is_empty() {
+		if opacity <= 0.0 || material <= 0.0 || bounds.is_empty() {
 			return;
 		}
 		let mut layer = gfx::Layer::new(bounds.outset(1.0));
 		layer.opacity = opacity;
 		layer.shape = Some(shape.clone());
-		if !opaque(cx.doc) {
-			gpu::analytic_lens(
-				gpu::AnalyticLens {
-					shape:    shape.clone(),
-					strength: self
-						.config
-						.lens_strength
-						.map(|value| finite(value) * material),
-					band:     positive(self.config.radius).max(6.0),
-					pre_blur: if cx.doc.reduced_motion {
-						0.0
-					} else {
-						3.0 * material
-					},
-				},
-				&mut layer.backdrop,
-			);
+		let opaque = opaque(cx.doc);
+		if !opaque {
+			layer.backdrop.push(gfx::Filter::Glass(gfx::Glass {
+				frost:  if cx.doc.increased_contrast { 1.0 } else { 0.5 },
+				dark:   cx.style.scheme() == Scheme::Dark,
+				tint:   Some(self.config.tint),
+				amount: material,
+			}));
 		}
 		cx.scene.push_layer(layer);
-		let mut tint = self.config.tint;
-		if opaque(cx.doc) {
-			tint.0[3] = 1.0;
+		if opaque {
+			let mut tint = self.config.tint;
+			tint.0[3] = material;
+			cx.scene.fill_shape(shape, &gfx::Paint::Solid(tint));
 		}
-		cx.scene.fill_shape(shape, &gfx::Paint::Solid(tint));
 		if living {
 			let paint = self.field(bounds.size(), time);
 			cx.scene.fill_shape(shape, &paint);
@@ -392,7 +382,7 @@ impl State {
 				+ self.config.tint.0[1] * 0.7152
 				+ self.config.tint.0[2] * 0.0722;
 			let ink = if light > 0.5 { 0.0 } else { 1.0 };
-			let paint = gfx::Paint::Solid(Rgba::new(ink, ink, ink, 1.0));
+			let paint = gfx::Paint::Solid(Rgba::new(ink, ink, ink, material));
 			for item in shape.shapes.iter() {
 				cx.scene.ring(item.rect, item.radii, 2.0, &paint);
 			}

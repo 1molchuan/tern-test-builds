@@ -554,7 +554,29 @@ impl Display for FilterFn {
 				f.write_str(")")
 			},
 			Self::Url(u) => write!(f, "{}", Url(u)),
+			Self::Glass(g) => write!(f, "glass({g})"),
 		}
+	}
+}
+
+/// `frost [formed][, tint]`: the frost as its keyword where it has one, a
+/// full formation left out (`regular` for the default).
+impl Display for crate::values::Glass {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		let keyword = [(0.0, "clear"), (0.5, "regular"), (1.0, "frosted")]
+			.into_iter()
+			.find_map(|(frost, name)| (frost == self.frost).then_some(name));
+		match keyword {
+			Some(name) => f.write_str(name)?,
+			None => write!(f, "{}", self.frost)?,
+		}
+		if self.formed < 1.0 {
+			write!(f, " {}%", self.formed * 100.0)?;
+		}
+		if let Some(tint) = self.tint {
+			write!(f, ", {}", CssColor(tint))?;
+		}
+		Ok(())
 	}
 }
 

@@ -100,8 +100,8 @@ pub(crate) use self::{
 	},
 };
 use crate::{
-	Atom, ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx,
-	retention::Recording, text as txt,
+	ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx, retention::Recording,
+	text as txt,
 };
 
 /// Rounded corners of the window the document fills, which the document
@@ -693,11 +693,6 @@ pub struct PaintState {
 	fragment_results: Vec<(u64, FragmentResult)>,
 	/// The next request's ticket.
 	next_request: u64,
-	/// SVG filters referenced by `backdrop-filter: url(#id)` / `filter:
-	/// url(#id)`, keyed by id without `#` ([`Document::set_filter_source`]):
-	/// displacement lenses the app registers (the page's `#lens` /
-	/// `#xlens`). Unregistered or not yet uploaded lenses are skipped.
-	filter_sources: HashMap<Atom, Lens>,
 	/// Whether the last build painted something time-based (caret, scrollbar
 	/// fade, animating painters) and wants another frame.
 	pub animating: bool,
@@ -1095,26 +1090,6 @@ impl PaintState {
 }
 
 impl Document {
-	/// Points CSS `url(#id)` filter references (`filter`,
-	/// `backdrop-filter`; `id` without `#`) at `lens`, or drops the source
-	/// (`None`): they then filter nothing. Repaints when it changes.
-	pub fn set_filter_source(&mut self, id: Atom, lens: Option<Lens>) {
-		let sources = &mut self.paint.filter_sources;
-		let changed = match lens {
-			Some(lens) => sources.insert(id, lens) != Some(lens),
-			None => sources.remove(&id).is_some(),
-		};
-		if changed {
-			self.paint.dirty = true;
-			self.fragment_fallback_changed(&id.text());
-		}
-	}
-
-	/// The source [`Self::set_filter_source`] set for `url(#id)`.
-	pub fn filter_source(&self, id: Atom) -> Option<Lens> {
-		self.paint.filter_sources.get(&id).copied()
-	}
-
 	/// Every fragment root with the renderer canvas id it records for and
 	/// whether it is windowed: diagnostics name a canvas by its element.
 	pub fn fragment_roots(&self) -> Vec<(NodeId, gfx::FragmentId, bool)> {
@@ -1562,41 +1537,6 @@ pub(crate) fn paint_order(doc: &Document) -> Vec<NodeId> {
 #[cfg(feature = "inspect")]
 pub(crate) fn has_backdrop(style: &ComputedStyle) -> bool {
 	!convert::filter_list(style, Property::BackdropFilter).is_empty()
-}
-
-/// A displacement filter for `url(#id)` references (an SVG `feImage` +
-/// `feDisplacementMap` lens).
-///
-/// The app sets it as a filter source ([`Document::set_filter_source`]:
-/// glass bar, expanded surface) so page CSS like `backdrop-filter:
-/// url(#lens)` refracts.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lens {
-	/// The displacement map, registered with [`Document::add_image`]
-	/// (straight RGBA, R/G = x/y offset around 128).
-	pub map:      ImageKey,
-	/// Displacement scale per output channel (R, G, B), logical px.
-	pub scale:    [f32; 3],
-	/// Blur sigma applied to the source before displacing, logical px.
-	pub pre_blur: f32,
-}
-
-impl Lens {
-	/// The renderer filter once the map is uploaded.
-	fn resolve(&self, doc: &Document) -> Option<gfx::Filter> {
-		let map = doc.images.get(&self.map)?.uploaded?;
-		Some(gfx::Filter::Displacement { map, scale: self.scale, pre_blur: self.pre_blur })
-	}
-}
-
-/// Resolves a `url(#id)` filter reference (id without `#`) through the
-/// filter sources ([`Document::set_filter_source`]).
-pub(crate) fn filter_source(doc: &Document, id: &str) -> Option<gfx::Filter> {
-	let sources = &doc.paint.filter_sources;
-	if sources.is_empty() {
-		return None;
-	}
-	sources.get(&Atom::lookup(id)?)?.resolve(doc)
 }
 
 /// Whether `style` paints any background (color or image layer).

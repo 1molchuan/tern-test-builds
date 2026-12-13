@@ -789,12 +789,11 @@
 	position: absolute;
 	inset: 0;
 	background: var(--modal-dim);
-	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
 	pointer-events: auto;
 	animation: sf-fade 0.2s var(--out);
 }
-/* the card: the same glass as pickers and the kit ⌘K palette */
+/* the card: the app's popover glass, as pickers and the kit ⌘K palette */
 .sf-ov-card {
 	position: relative;
 	isolation: isolate;
@@ -805,11 +804,8 @@
 	width: 480px;
 	max-width: 100%;
 	border-radius: 12px;
-	/* a popover floats on the host's popover glass where it names one (--pop-glass, --pop-filter,
-	   --pop-shadow: Tern's menus), on the kit's frost otherwise */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
-	backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	/* knows what it floats over (:-stencil-backdrop-busy / -dark), for a host's adaptive shadow */
 	-stencil-backdrop-sense: auto;
@@ -821,8 +817,7 @@
 /* a modal card (over a dim) is the app's modal glass instead; `:where` keeps a chat style's
    own frame ahead of it */
 :where(.sf-overlay.modal) > .sf-ov-card {
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 }
 [data-theme='dark'] .sf-ov-card {
@@ -836,8 +831,8 @@
 [data-theme='dark'] :where(.sf-overlay.modal) > .sf-ov-card {
 	box-shadow: var(--modal-shadow);
 }
-/* rim: the edge catches light, brightest along the top and faint down the sides, always lighter
-   than the glass (the pickers' sheet rim) */
+/* the card's 1px frame ring, unpainted: the glass lights its own edge; a chat style whose card is
+   solid paints a hairline in it */
 .sf-ov-card::after {
 	content: '';
 	position: absolute;
@@ -846,12 +841,6 @@
 	padding: 1px;
 	pointer-events: none;
 	z-index: 20;
-	background: linear-gradient(
-		180deg,
-		light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.18)),
-		light-dark(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06)) 140px,
-		light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.04))
-	);
 	-webkit-mask:
 		linear-gradient(#000 0 0) content-box,
 		linear-gradient(#000 0 0);
@@ -1018,25 +1007,21 @@
 	&.inset > .sf-ov-card {
 		border-radius: var(--r-panel);
 	}
-	/* flush: a hairline on the open edge and a soft shadow cast over the content; the rim's light
-	   would only trace the layer's own edges */
+	/* flush: a hairline on the open edge and a soft shadow cast over the content */
 	&:not(.inset) {
 		&.side-right > .sf-ov-card {
 			box-shadow:
 				-1px 0 0 var(--l2),
-				inset 1px 0 0 var(--glass-hi),
 				-20px 0 56px -18px rgba(0, 0, 0, 0.16);
 		}
 		&.side-left > .sf-ov-card {
 			box-shadow:
 				1px 0 0 var(--l2),
-				inset -1px 0 0 var(--glass-hi),
 				20px 0 56px -18px rgba(0, 0, 0, 0.16);
 		}
 		&.side-bottom > .sf-ov-card {
 			box-shadow:
 				0 -1px 0 var(--l2),
-				inset 0 1px 0 var(--glass-hi),
 				0 -20px 56px -18px rgba(0, 0, 0, 0.16);
 		}
 		&:is(.side-left, .side-right) > .sf-ov-card::after {
@@ -1046,19 +1031,16 @@
 			&.side-right > .sf-ov-card {
 				box-shadow:
 					-1px 0 0 var(--l2),
-					inset 1px 0 0 var(--glass-hi),
 					-24px 0 72px -24px rgba(0, 0, 0, 0.72);
 			}
 			&.side-left > .sf-ov-card {
 				box-shadow:
 					1px 0 0 var(--l2),
-					inset -1px 0 0 var(--glass-hi),
 					24px 0 72px -24px rgba(0, 0, 0, 0.72);
 			}
 			&.side-bottom > .sf-ov-card {
 				box-shadow:
 					0 -1px 0 var(--l2),
-					inset 0 1px 0 var(--glass-hi),
 					0 -24px 72px -24px rgba(0, 0, 0, 0.72);
 			}
 		}
@@ -1132,10 +1114,9 @@
 	padding: var(--hc-y) var(--hc-x);
 	overflow: hidden;
 	border-radius: 10px;
-	/* the popovers' material (.sf-ov-card above): the host's popover glass where it names one */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
-	backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
+	/* the popovers' glass (.sf-ov-card above) */
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	color: var(--tv-fg, var(--t1));
 	font: 12px/1.35 var(--sans);
@@ -1209,7 +1190,10 @@
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
-	font: 12px/18px var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
+	font:
+		12px/18px var(--tv-font, var(--mono)),
+		'Ioskeley Mono Term',
+		monospace;
 	tab-size: var(--sf-tab);
 	color: var(--t1);
 	> .sf-peek-ln {
@@ -1238,10 +1222,24 @@
 [data-theme='dark'] .sf-hovercard {
 	box-shadow: var(--pop-shadow);
 }
+/* a card arrives as its glass forms (from `none`, `glass()` ramps from 0% formed; a solid face
+   from clear) and its shadow builds, never fading the material; its content fades in over the
+   first part of that, from a first frame that already shows it. What the keyboard starts (a
+   completion at the caret) takes no fade */
 @keyframes sf-pop {
 	from {
-		opacity: 0;
+		background-color: transparent;
+		backdrop-filter: none;
+		box-shadow: none;
 		transform: scale(0.97) translateY(-3px);
+	}
+}
+:where(.sf-overlay:not(.at-caret) > .sf-ov-card, .sf-hovercard) > * {
+	animation: sf-face 0.1s var(--out) backwards;
+}
+@keyframes sf-face {
+	from {
+		opacity: 0.4;
 	}
 }
 @keyframes sf-fade {

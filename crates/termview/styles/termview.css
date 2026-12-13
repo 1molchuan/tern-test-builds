@@ -426,19 +426,13 @@
 
 /* ---------- the floating chip: one recipe for everything that floats over
    the grid (back to live, the prompt stepper, Copied, a lens block's bar,
-   fold cards). The host's small glass (`--glass-veil`, `--glass-tone`: the
-   grid itself, barely blurred and toned, under a thin veil; the painted
-   floating material where the host names none), never `opacity` < 1 at
-   rest, and its black shadow ladder. Each chip senses what lies under it
-   and flips with it both ways, as Apple's small glass does: its
-   `color-scheme` picks the host's light-dark() glass tone, veil and inks
-   (`--glass-t*`, `--glass-l*`, which it wears as its own); its ink is vibrant.
-   The light veil is the theme's (22% white): the blur (radius 5) leaves the
-   grid's glyphs as soft smudges the tone lifts to a light gray, under a
-   label that keeps its contrast over them. */
+   fold cards). The host's floating glass (`--pop-fill`, `--pop-filter`),
+   never `opacity` < 1 at rest, and its black shadow ladder. Each chip senses
+   what lies under it and flips with it both ways, as Apple's small glass
+   does: its `color-scheme` picks the glass's appearance and the host's inks
+   (`--glass-t*`, `--glass-l*`, which it wears as its own); its ink is
+   vibrant. */
 :root {
-	--tv-chip-bg: var(--glass-veil, var(--pop-glass, var(--pop-bg)));
-	--tv-chip-filter: var(--glass-tone, var(--pop-filter, blur(24px) saturate(180%)));
 	--tv-chip-ladder:
 		0 0 0 0.5px rgb(0 0 0/12%), 0 1px 2px rgb(0 0 0/10%), 0 4px 12px rgb(0 0 0/12%);
 	--tv-chip-shadow: var(--pop-shadow, var(--tv-chip-ladder));
@@ -464,15 +458,13 @@
 	padding: 0 7px;
 	border-radius: 999px;
 	clip-path: inset(0 0 0 calc(100% - 28px) round 14px);
-	-stencil-rim: var(--rim);
 	font: 500 12px/1 var(--sans);
 	letter-spacing: -0.003em;
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	cursor: default;
-	background: var(--tv-chip-bg);
-	-webkit-backdrop-filter: var(--tv-chip-filter);
-	backdrop-filter: var(--tv-chip-filter);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--tv-chip-shadow);
 	-stencil-backdrop-sense: auto;
 	--t1: var(--glass-t1);
@@ -741,9 +733,8 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 		font-variant-numeric: tabular-nums;
 		font-family: var(--sans);
 		color: var(--t2);
-		background: var(--tv-chip-bg);
-		-webkit-backdrop-filter: var(--tv-chip-filter);
-		backdrop-filter: var(--tv-chip-filter);
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--tv-chip-shadow);
 		-stencil-backdrop-sense: auto;
 		--t1: var(--glass-t1);
@@ -780,9 +771,8 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	overflow: hidden;
 	color: var(--t1);
 	/* the floating chip's small glass and the host's shadow step, as the back pill */
-	background: var(--tv-chip-bg);
-	-webkit-backdrop-filter: var(--tv-chip-filter);
-	backdrop-filter: var(--tv-chip-filter);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	-stencil-backdrop-sense: auto;
 	--t1: var(--glass-t1);
 	--t2: var(--glass-t2);
@@ -792,8 +782,7 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	--l2: var(--glass-l2);
 	-stencil-vibrancy: primary;
 	--tv-float-shadow:
-		0 0 0 0.5px var(--pop-edge, rgb(0 0 0 / 20%)), 0 12px 30px -10px rgba(0, 0, 0, 0.36),
-		inset 0 1px 0 var(--glass-hi);
+		0 0 0 0.5px var(--pop-edge, rgb(0 0 0 / 20%)), 0 12px 30px -10px rgba(0, 0, 0, 0.36);
 	box-shadow: var(--pop-shadow, var(--tv-float-shadow));
 	opacity: 0;
 	transform: translateY(6px);
@@ -1049,12 +1038,10 @@ html.tn-phone {
 		padding: 0 14px;
 		border-radius: 14px;
 		white-space: nowrap;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			var(--tv-chip-shadow),
-			inset 0 1px 0 var(--glass-hi);
+		/* a readout, not a control: frosted glass */
+		background: var(--pop-fill);
+		backdrop-filter: glass(frosted);
+		box-shadow: var(--tv-chip-shadow);
 		b {
 			overflow: hidden;
 			text-overflow: ellipsis;
@@ -1134,12 +1121,10 @@ html.tn-phone {
 	letter-spacing: -0.003em;
 	white-space: nowrap;
 	color: var(--t1);
-	background: var(--tv-chip-bg);
-	-webkit-backdrop-filter: var(--tv-chip-filter);
-	backdrop-filter: var(--tv-chip-filter);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	pointer-events: none;
 	box-shadow: var(--tv-chip-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	--t1: var(--glass-t1);
 	--t2: var(--glass-t2);
@@ -1619,7 +1604,7 @@ html.tn-phone {
 	overflow: hidden;
 	border-radius: 999px;
 	display: none;
-	background: var(--tv-bg, var(--pop-bg));
+	background: var(--tv-bg, var(--pop-face));
 	box-shadow:
 		0 0 0 0.5px var(--pop-edge, rgb(0 0 0 / 20%)),
 		0 12px 30px -10px rgba(0, 0, 0, 0.5),

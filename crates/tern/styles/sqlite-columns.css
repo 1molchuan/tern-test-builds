@@ -131,8 +131,7 @@ html:not(.tn-phone) .sq-filter.fld {
 	width: 320px;
 	padding: 12px 14px;
 	border-radius: var(--r-card);
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	animation: sq-help-in 0.22s var(--out);

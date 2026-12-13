@@ -7,6 +7,7 @@ mod crowded;
 mod custom;
 mod d3d11_uploads;
 mod fragment;
+mod glass;
 mod gles;
 mod glyph_churn;
 mod hlsl;

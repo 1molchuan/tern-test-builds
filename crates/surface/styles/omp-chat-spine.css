@@ -880,9 +880,7 @@
 	gap: 6px;
 	border-radius: 0;
 	background: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
-	-stencil-rim: none;
 	box-shadow: none;
 	animation: none;
 }
@@ -1076,7 +1074,6 @@
 .sf-chat-spine .sf-col[data-role='omp.tray'] {
 	margin-left: var(--sp-side);
 	margin-right: var(--sp-side);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
 .sf-chat-spine .sf-col[data-role='omp.tray']:not(.closed, .tier-dots, .phone) {
@@ -1552,14 +1549,12 @@
 	--sp-node: var(--sp-panel);
 }
 .sf-chat-spine .sf-ov-dim {
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
 .sf-chat-spine .sf-ov-card,
 [data-theme='dark'] .sf-chat-spine .sf-ov-card {
 	border-radius: 10px;
 	background: var(--sp-panel);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow:
 		0 0 0 1px var(--l2),
@@ -1604,7 +1599,6 @@
 	padding: 12px 0 14px;
 	border-radius: 0;
 	background: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: inset 0 -1px 0 var(--l2);
 	animation: none;
@@ -1778,14 +1772,12 @@
 	font: 13px/1.4 var(--sans);
 }
 .sf-chat-spine .pk-dim {
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
 .sf-chat-spine .pk-sheet,
 [data-theme='dark'] .sf-chat-spine .pk-sheet {
 	border-radius: 10px;
 	background: var(--sp-panel);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow:
 		0 0 0 1px var(--l2),
@@ -1798,7 +1790,6 @@
 /* the scope bar on the panel's paper, its rim the sheet's hairline */
 .sf-chat-spine .pk-sb-body {
 	background: var(--sp-panel);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
 .sf-chat-spine .pk-sb-rim {
@@ -1983,7 +1974,6 @@
 .sf-chat-spine .sf-picker.sz-screen .pk-sticky {
 	padding: 0 16px 7px 20px;
 	background: var(--sp-panel);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: 0 1px 0 var(--l2);
 }
@@ -3062,7 +3052,6 @@
 	padding: 4px;
 	border-radius: 8px;
 	background: var(--tv-bg, var(--panel));
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow:
 		0 0 0 1px var(--l2),
@@ -3087,7 +3076,6 @@
 	--ov-frost: none;
 	border-radius: var(--ov-r);
 	background: var(--ov-face);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: 0 0 0 1px var(--l2);
 }

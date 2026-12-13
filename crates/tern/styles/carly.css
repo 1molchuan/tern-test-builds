@@ -1,10 +1,10 @@
 /* Carly (view/carly/mod.rs): the assistant at the window's top right in
-   Siri's shape. A liquid glass pill (an analytic lens at the edge, a rim
-   that catches light, Siri's colors glowing inside) holds her small glyph,
+   Siri's shape. A liquid glass pill (the floats' glass, Siri's colors
+   glowing inside) holds her small glyph,
    the field (the question stays there, bold) and the microphone, which
    turns into a spinner around a stop button while she thinks (or works for
    the voice); a × sits on the pill's corner
-   while the pointer is over her; a frosted card under the pill holds her
+   while the pointer is over her; a glass card under the pill holds her
    last answer only, once there is something to show, under the steps of
    her work folded into one line. While the voice talks (`#carly.live`) the
    pill folds into a glass sphere, Siri's: the bar draws in toward the
@@ -41,10 +41,10 @@
 		box-shadow: none;
 	}
 
-	/* The pill: liquid glass. It fades in itself (`cyFade`), which fades
-	   its glass too: an opacity on the root would isolate the lens from
-	   the window behind (a backdrop root), leaving it clear until the
-	   fade ended. */
+	/* The pill: the floats' glass, Siri's colors glowing inside it. It
+	   fades in itself (`cyFade`) while its glass forms: an opacity on the
+	   root would isolate the glass from the window behind (a backdrop
+	   root), leaving it clear until the fade ended. */
 	.cy-pill {
 		position: relative;
 		isolation: isolate;
@@ -58,7 +58,7 @@
 		border-radius: 24px;
 		overflow: hidden;
 		animation: cyFade 0.28s var(--out);
-		/* the fold into the orb and back: the box springs, the lens follows */
+		/* the fold into the orb and back: the box springs, the glass follows */
 		transition:
 			margin-left 0.62s spring(600ms, 0.18),
 			height 0.5s spring(520ms, 0.24),
@@ -66,14 +66,9 @@
 			padding 0.4s var(--out),
 			backdrop-filter 0.5s var(--out),
 			transform 0.14s var(--ease);
-		/* The lens bends the edge; the 10px scatter after it leaves no shape
-		   of the text behind readable through the face. */
-		background: light-dark(rgba(255, 255, 255, 0.42), rgb(from var(--pop-bg) r g b/46%));
-		-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) blur(10px)
-			saturate(1.6) brightness(1.04);
+		background: var(--pop-fill);
 		/* controls-lint: allow Carly orb pill: floating glass bar */
-		backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) blur(10px) saturate(1.6)
-			brightness(1.04);
+		backdrop-filter: var(--pop-filter);
 		/* controls-lint: allow Carly orb pill: floating glass bar */
 		box-shadow:
 			0 1px 2px rgb(0 0 0/8%),
@@ -81,11 +76,6 @@
 			0 24px 56px -18px rgb(0 0 0/22%);
 
 		[data-theme='dark'] & {
-			-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) blur(10px)
-				saturate(1.3) brightness(0.92);
-			/* controls-lint: allow Carly orb pill: floating glass bar */
-			backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) blur(10px) saturate(1.3)
-				brightness(0.92);
 			/* controls-lint: allow Carly orb pill: floating glass bar */
 			box-shadow:
 				0 1px 1px var(--black-alpha-4),
@@ -93,32 +83,12 @@
 				0 24px 56px -18px rgb(0 0 0/60%);
 		}
 
-		/* Rim: the edge catches the light. */
-		&::before {
-			content: '';
-			position: absolute;
-			inset: 0;
-			z-index: 1;
-			border-radius: inherit;
-			padding: 1px;
-			pointer-events: none;
-			/* controls-lint: allow Carly orb pill: floating glass bar */
-			background: linear-gradient(
-				172deg,
-				light-dark(#fff, rgba(255, 255, 255, 0.34)) 0%,
-				light-dark(var(--white-alpha-35), var(--white-alpha-08)) 24%,
-				rgba(255, 255, 255, 0) 50%,
-				light-dark(var(--white-alpha-18), var(--white-alpha-05)) 78%,
-				light-dark(var(--white-alpha-85), var(--white-alpha-2)) 100%
-			);
-			-webkit-mask:
-				linear-gradient(#000 0 0) content-box,
-				linear-gradient(#000 0 0);
-			-webkit-mask-composite: xor;
-			mask-composite: exclude;
+		@media (prefers-contrast: more) {
+			background: var(--pop-face);
+			backdrop-filter: none;
 		}
 
-		/* Specular top and Siri's chromatic fringes at the ends. */
+		/* Siri's chromatic fringes at the ends, while she works (below). */
 		&::after {
 			content: '';
 			position: absolute;
@@ -126,15 +96,6 @@
 			z-index: 1;
 			border-radius: inherit;
 			pointer-events: none;
-			/* controls-lint: allow Carly orb pill: floating glass bar */
-			background: radial-gradient(
-				90% 110% at 50% -40%,
-				light-dark(var(--white-alpha-35), var(--white-alpha-06)),
-				rgba(255, 255, 255, 0) 50%
-			);
-			box-shadow:
-				inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.9), var(--white-alpha-16)),
-				inset 0 -1px 0 light-dark(var(--white-alpha-4), var(--white-alpha-04));
 		}
 	}
 
@@ -443,10 +404,9 @@
 		border-radius: 50%;
 		color: var(--t2);
 		/* a small part that floats: the popovers' glass and shadow ladder
-		   (themes.css) */
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
-		backdrop-filter: var(--pop-filter);
+		   (themes.css), formed as it shows */
+		background: var(--pop-fill);
+		backdrop-filter: none;
 		box-shadow: var(--pop-shadow);
 		opacity: 0;
 		transform: scale(0.8);
@@ -454,7 +414,11 @@
 		transition:
 			opacity 0.15s var(--ease),
 			transform 0.22s var(--out),
+			backdrop-filter 0.15s var(--ease),
 			color 0.15s var(--ease);
+		@media (prefers-contrast: more) {
+			background: var(--pop-face);
+		}
 
 		.ico {
 			width: 10px;
@@ -472,13 +436,18 @@
 	.cy-close:focus-visible {
 		opacity: 1;
 		transform: none;
+		backdrop-filter: var(--pop-filter);
 		pointer-events: auto;
+		@media (prefers-contrast: more) {
+			backdrop-filter: none;
+		}
 	}
 
 	.cy-close:hover {
 		transition:
 			opacity 0.15s var(--ease),
 			transform 0.22s var(--out),
+			backdrop-filter 0.15s var(--ease),
 			color 0s;
 	}
 
@@ -487,6 +456,7 @@
 		transition:
 			opacity 0s,
 			transform 0.1s var(--out),
+			backdrop-filter 0s,
 			color 0s;
 	}
 
@@ -497,16 +467,19 @@
 	}
 
 	/* The card: her last answer under the pill, on the glass the popovers
-	   float on (themes.css): their tint, blur, rim and shadow ladder. */
+	   float on (themes.css) with their shadow ladder; it forms as it buds. */
 	.cy-card {
 		position: relative;
 		border-radius: 22px;
 		overflow: hidden;
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 		animation: cyCard 0.34s var(--out);
+		@media (prefers-contrast: more) {
+			background: var(--pop-face);
+			backdrop-filter: none;
+		}
 
 		&[hidden] {
 			display: none;
@@ -703,8 +676,6 @@
 	&[data-phase='listening'] .cy-pill::after,
 	&[data-phase='speaking'] .cy-pill::after {
 		box-shadow:
-			inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.9), var(--white-alpha-16)),
-			inset 0 -1px 0 light-dark(var(--white-alpha-4), var(--white-alpha-04)),
 			inset 2px 0 3px -1px rgba(255, 90, 140, 0.26),
 			inset -2px 0 3px -1px rgba(70, 140, 255, 0.3);
 	}
@@ -875,20 +846,10 @@
 			padding: 0;
 			/* controls-lint: allow Carly orb pill: floating glass bar */
 			border-radius: 30px;
-			background: light-dark(rgba(255, 255, 255, 0.1), rgb(from var(--pop-bg) r g b/22%));
-			-webkit-backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.7)
-				brightness(1.02);
+			/* the orb: clear glass, her colors the only thing on it */
 			/* controls-lint: allow Carly orb pill: floating glass bar */
-			backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.7) brightness(1.02);
+			backdrop-filter: glass(clear);
 			transform: scale(calc(1 + var(--cy-level) * 0.07));
-
-			[data-theme='dark'] & {
-				-webkit-backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.3)
-					brightness(0.94);
-				/* controls-lint: allow Carly orb pill: floating glass bar */
-				backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.3)
-					brightness(0.94);
-			}
 		}
 
 		.cy-face {
@@ -1197,6 +1158,7 @@
 	from {
 		opacity: 0;
 		transform: translateY(-8px);
+		backdrop-filter: none;
 	}
 }
 
@@ -1278,12 +1240,7 @@ html.tn-phone #carly.tn-carly .cy-pill {
 	height: var(--ph-bar-h);
 	margin: 0 var(--ph-bar-inset) var(--ph-bar-inset);
 	border-radius: var(--ph-bar-r);
-	background: var(--ph-bar-bg);
-	-webkit-backdrop-filter: var(--ph-bar-filter);
-	/* controls-lint: allow Carly orb pill: floating glass bar */
-	backdrop-filter: var(--ph-bar-filter);
 	box-shadow: var(--ph-bar-shadow);
-	-stencil-rim: var(--rim);
 	/* small glass flips with its backdrop both ways (phone.css --ph-bar-*) */
 	-stencil-backdrop-sense: auto;
 	--t1: var(--glass-t1);

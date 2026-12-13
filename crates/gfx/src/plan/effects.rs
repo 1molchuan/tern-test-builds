@@ -210,6 +210,10 @@ impl Canvas {
 				self.flush_backdrops(cx, sh, parent);
 			}
 			let draws = self.see_through_draws(parent, root, &maps);
+			let glass = filters
+				.iter()
+				.any(|f| matches!(f, Filter::Glass(_)))
+				.then(|| self.glass_shape(layer, shape, radii));
 			if parent.batch.is_none() {
 				parent.segs.push(Seg::Ops(Vec::new()));
 				parent.batch = Some(BackdropBatch {
@@ -263,6 +267,7 @@ impl Canvas {
 				},
 				draws,
 				space,
+				glass,
 				sense: sense.map(Ticket::new),
 				sense_region,
 				vibrant: ink.take(),
@@ -612,20 +617,26 @@ impl Canvas {
 				extract.push((self.push_fparams(p), [cell[0], cell[1], size[0], size[1]]));
 			}
 			ops.push(Op::Extract { target: tmp, extent: ext, src, slots: extract });
+			// Each job's plane mapping with its texel 0 at the atlas's.
+			let at_slot = |j: &BackdropJob, slot: &[u32; 2]| DispSpace {
+				tex_origin: j.space.tex_origin - Vec2::new(slot[0] as f32, slot[1] as f32),
+				..j.space
+			};
+			let glass: Vec<GlassSlot> = jobs
+				.iter()
+				.zip(&slots)
+				.filter_map(|(j, slot)| {
+					Some(GlassSlot {
+						space: at_slot(j, slot),
+						rect:  [slot[0], slot[1], j.ext[0], j.ext[1]],
+						shape: j.glass?,
+					})
+				})
+				.collect();
 			// Only a group of one can hold a displacement (placed per layer).
-			let space = &mut jobs[0].space;
-			space.tex_origin -= Vec2::new(slots[0][0] as f32, slots[0][1] as f32);
+			let space = at_slot(&jobs[0], &slots[0]);
 			let out = self.apply_filters(
-				cx,
-				sh,
-				scale,
-				tmp,
-				ext,
-				&filters,
-				true,
-				&jobs[0].space,
-				&mut ops,
-				false,
+				cx, sh, scale, tmp, ext, &filters, true, &space, &glass, &mut ops, false,
 			);
 			let target = self.take_target(sh, device, ext[0], ext[1]);
 			self
@@ -670,9 +681,11 @@ impl Canvas {
 	}
 
 	/// Applies `filters` in order to `input` (extent `ext`), appending passes
-	/// to `ops`. With `release`, intermediate targets return to the pool as
-	/// soon as their last reader is planned (only valid when `ops` runs in
-	/// planning order, i.e. goes straight to the global list).
+	/// to `ops`. Glass draws the regions of `glass` (a backdrop atlas's; none
+	/// for a layer's own filters, where it changes nothing). With `release`,
+	/// intermediate targets return to the pool as soon as their last reader
+	/// is planned (only valid when `ops` runs in planning order, i.e. goes
+	/// straight to the global list).
 	pub(super) fn apply_filters(
 		&mut self,
 		cx: &Cx<'_>,
@@ -683,6 +696,7 @@ impl Canvas {
 		filters: &[Filter],
 		clamp: bool,
 		space: &DispSpace,
+		glass: &[GlassSlot],
 		ops: &mut Vec<Op>,
 		release: bool,
 	) -> Tex {
@@ -705,6 +719,12 @@ impl Canvas {
 					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
 				},
 				Filter::Blur(s) => self.blur(sh, device, cur, ext, *s * scale, clamp, ops, release),
+				Filter::Glass(g) => {
+					if glass.is_empty() {
+						continue;
+					}
+					self.glass(sh, device, cur, ext, g, glass, scale, ops, release)
+				},
 				Filter::Saturate(s) => {
 					self.color_matrix(sh, device, cur, ext, matrix::saturate(*s), ops)
 				},
@@ -753,13 +773,6 @@ impl Canvas {
 						},
 						None => (cur, false),
 					};
-					// A spatial kind's pre-blur feeds its first pass.
-					let src = match kind.pre_blur(params) {
-						Some(sigma) => {
-							self.blur(sh, device, cur, ext, sigma.max(0.0) * scale, clamp, ops, release)
-						},
-						None => cur,
-					};
 					let row = shape
 						.as_ref()
 						.map_or(NONE, |s| self.push_shape(s, Vec2::splat(0.0)));
@@ -769,13 +782,9 @@ impl Canvas {
 						row,
 						flags: u32::from(clamp && kind.spatial().is_some_and(|s| s.clamp))
 							| (u32::from(a8) << 1),
-						space: kind.spatial().map(|_| (space, src == input)),
+						space: kind.spatial().map(|_| (space, cur == input)),
 					};
-					let next = self.custom_filter(sh, device, &pass, scale, src, aux, ext, ops, release);
-					if release && src != cur {
-						self.release(src);
-					}
-					next
+					self.custom_filter(sh, device, &pass, scale, cur, aux, ext, ops, release)
 				},
 			};
 			if release && next != cur && cur != input {
@@ -855,21 +864,7 @@ impl Canvas {
 		p.row = custom.row;
 		let mut src_at = Vec2::ZERO;
 		if let Some((space, in_place)) = custom.space {
-			p.v[0] = space.inv.to_cols_array();
-			p.v[1] = [space.t.x, space.t.y, 0.0, 0.0];
-			p.v[2] = space.fwd.to_cols_array();
-			p.v[3] = space.map.to_array();
-			p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
-			p.v[6] = [space.origin[0], space.origin[1], ext[0] as f32, ext[1] as f32];
-			for (row, column) in p.v[8..11]
-				.iter_mut()
-				.zip(space.unproject.to_cols_array_2d())
-			{
-				*row = [column[0], column[1], column[2], 0.0];
-			}
-			for (row, column) in p.v[11..14].iter_mut().zip(space.project.to_cols_array_2d()) {
-				*row = [column[0], column[1], column[2], 0.0];
-			}
+			space.write(&mut p, scale, ext);
 			for (at, param) in [4, 7]
 				.into_iter()
 				.zip(custom.params.iter().take(MAX_SPATIAL_PARAMS))
@@ -992,17 +987,55 @@ impl Canvas {
 		if sigma.is_nan() || sigma < 0.2 {
 			return src;
 		}
+		let (from, from_ext, folded) = match self.fold_downsample(sh, device, src, ext, sigma, ops) {
+			Some((t, w, f)) => (t, w, f as f32),
+			None => (src, ext, 1.0),
+		};
+		let (low, cw, factor) =
+			self.blur_low(sh, device, from, from_ext, sigma / folded, clamp, ops, release);
+		if release && from != src {
+			self.release(from);
+		}
+		let factor = factor * folded;
+		if factor <= 1.0 {
+			return low;
+		}
+		let mut p = FParams::new(fmode::RESAMPLE);
+		p.flags = u32::from(clamp);
+		p.v[0] = [1.0 / factor, 1.0 / factor, 0.0, 0.0];
+		p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
+		let up = self.filter_op(sh, device, ext, p, low, Tex::Dummy, ops);
+		if release {
+			self.release(low);
+		}
+		up
+	}
+
+	/// [`Self::blur`] of `src` without its upsample, and without folding
+	/// its halvings into the extraction that wrote `src` (so `src` stays
+	/// whole for other readers): halve resolution until sigma <= 4, then
+	/// the separable blur. Returns the result, its extent and the factor
+	/// it is downsampled by; `src` itself when `sigma` blurs nothing. With
+	/// `release`, intermediates return to the pool (never `src`).
+	pub(super) fn blur_low(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		sigma: f32,
+		clamp: bool,
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> (Tex, [u32; 2], f32) {
+		if sigma.is_nan() || sigma < 0.2 {
+			return (src, ext, 1.0);
+		}
 		let flags = u32::from(clamp);
 		let mut cur = src;
 		let mut cw = ext;
 		let mut s = sigma;
 		let mut factor = 1.0_f32;
-		if let Some((t, w, f)) = self.fold_downsample(sh, device, src, ext, sigma, ops) {
-			cur = t;
-			cw = w;
-			factor = f as f32;
-			s = sigma / factor;
-		}
 		while s > 4.0 && cw[0] > 4 && cw[1] > 4 {
 			let nw = [cw[0].div_ceil(2), cw[1].div_ceil(2)];
 			let mut p = FParams::new(fmode::RESAMPLE);
@@ -1045,18 +1078,7 @@ impl Canvas {
 		if release {
 			self.release(t1);
 		}
-		if factor <= 1.0 {
-			return t2;
-		}
-		let mut p = FParams::new(fmode::RESAMPLE);
-		p.flags = flags;
-		p.v[0] = [1.0 / factor, 1.0 / factor, 0.0, 0.0];
-		p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
-		let up = self.filter_op(sh, device, ext, p, t2, Tex::Dummy, ops);
-		if release {
-			self.release(t2);
-		}
-		up
+		(t2, cw, factor)
 	}
 
 	/// Moves [`Self::blur`]'s halvings of `src` (extent `ext`, for `sigma`)

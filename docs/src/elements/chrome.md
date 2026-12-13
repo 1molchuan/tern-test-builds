@@ -395,10 +395,9 @@ children. A `list` inside a card gets the popup row look.
 | The drawer's grabber | `.sf-overlay.side-bottom > .sf-ov-card::before` (inner, may change) |
 | Regions under a sheet | `.sf-main.sf-covered`, `.sf-dock.sf-covered` |
 
-The card uses the glass recipe: 12 px corners, `--pop-bg` with
-`backdrop-filter: blur(32px) saturate(190%)`, a `--l2` ring, a `--glass-hi`
-top highlight, a rim-light `::after` and a deeper shadow under
-`[data-theme='dark']`. The backdrop is `--dim`. A docked card's width (sheet)
+The card is liquid glass: 12 px corners, `--modal-fill` with
+`backdrop-filter: var(--modal-filter)` (the glass lights its own edge) and
+the modal shadow. The backdrop is `--dim`. A docked card's width (sheet)
 or height (drawer) is `--ov-size`, set on `.sf-overlay.at-side` by the size
 class, or on the card for a fraction. See
 [Variables](../styles/variables.md).

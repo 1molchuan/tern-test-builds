@@ -300,6 +300,15 @@ or height, and radius percentages of its shorter side:
 negatives); an empty function takes its default (`1` for amounts, `0` for `blur()` and `hue-rotate()`).
 `drop-shadow()` takes `x y [blur]` and a color, without `inset` or spread.
 
+`glass([clear | regular | frosted | <number>] [<percentage>] [, <color>])` is liquid glass over the backdrop
+(`backdrop-filter` only; as `filter` it does nothing): a blurred, tinted face, a lens along the edge 0.6 × the largest
+corner radius wide (none on square glass), and light just inside the top and bottom edges, along the element's
+`-stencil-shape` when set, else its rounded border box. The frost is `clear` (0), `regular` (½, default), `frosted` (1)
+or a number 0–1, and doubles as the short side grows from 64 to 160px; the percentage is how far the glass has formed
+(default 100%), and `none` or a shorter list ramps it from 0%, so glass forms by transition instead of fading; the
+color is a tint whose alpha sets how far the face blends toward it. Glass follows the element's `color-scheme` and is
+frosted under Increase Contrast.
+
 The filtered backdrop replaces what lies under the element's border box (rounded by its `border-radius`), and the
 element's opacity and mask apply to it. Where the filtered backdrop is translucent, as over a see-through window, what
 shows through is that transparency rather than the unfiltered content. The Filter Effects 2 draft composites the
@@ -335,7 +344,6 @@ Stencil adds native filter functions:
 
 | Function | Effect |
 | --- | --- |
-| `analytic-lens(<band>, <r> <g> <b> [, <pre-blur>])` | Refraction along the element's shape (its `-stencil-shape` when set) over an edge band `<band>` wide; `<r> <g> <b>` are signed per-channel displacement lengths, `<pre-blur>` a blur applied first. |
 | `ripple(<x> <y>, <amplitude>, <frequency>, <decay>, <speed>)` | A ripple from `<x> <y>`, driven by `-stencil-time` (none at 0): displacement length, angular frequency, exponential decay, wavefront speed in px/s. |
 | `color-matrix(<20 numbers>)` | Four rows of five: an affine RGBA color matrix. |
 | `variable-blur(<sigma>, <image>)` | Blur up to `<sigma>`, scaled by the alpha of a gradient (or `url()`) mask over the box. |
@@ -1024,8 +1032,8 @@ of values that cannot interpolate.
 
 `filter` and `backdrop-filter` lists interpolate function by function when they match by position; the shorter list
 (`none` is empty) is padded with the identity of the longer one's functions (`blur(0)`, `saturate(1)`,
-`brightness(1)`, the identity `color-matrix()`, an `analytic-lens()` with no refraction, …), so
-`backdrop-filter: none` → `blur(30px) saturate(180%)` ramps the material. Lists that differ in kind at some position,
+`brightness(1)`, the identity `color-matrix()`, `glass(… 0%)`, …), so
+`backdrop-filter: none` → `glass()` forms the glass at `opacity: 1`. Lists that differ in kind at some position,
 or hold `url()` or a registered function without an identity, switch discretely. Background colors interpolate with
 their alpha in premultiplied sRGB, so a glass face can arrive from `transparent` at `opacity: 1`.
 

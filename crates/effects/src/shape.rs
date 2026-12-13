@@ -3,7 +3,7 @@
 //! rectangles.
 //!
 //! The union (superellipse exponent 2–8) clips the element's content
-//! and backdrop and shapes its `analytic-lens()` refraction. Geometry is
+//! and backdrop and shapes its `glass()`. Geometry is
 //! relative to the border box (length-percentages, `calc()` included).
 //! Registered as a layer shape ([`stencil_ui::register_layer_shape`]).
 //!

@@ -277,15 +277,13 @@ html.lay-rail.tabs-h .tn-peers {
 	border-radius: var(--r-panel);
 	overflow: hidden;
 	/* the house floating material (themes.css), as the menus have it: its
-	   glass, blur, rim and shadow ladder, which go opaque with more contrast.
-	   It arrives by ramping its material (the card stays opaque, its content
-	   fades in a beat later) and leaves with the popovers' exit */
+	   glass and shadow ladder, which go opaque with more contrast. It arrives
+	   by materializing its glass (the card never fades, its content fades in
+	   a beat later) and leaves with the popovers' exit */
 	--leave: var(--leave-pop);
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	animation: tnHpIn 0.28s spring(280ms, 0);
 	transform-origin: 0 0;
@@ -303,7 +301,7 @@ html.lay-rail.tabs-h .tn-peers {
 @keyframes tnHpIn {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: scale(0.97) translateY(-4px);
 	}
 }

@@ -31,37 +31,31 @@ html.tn-themed {
 	--ink4: rgb(from var(--ink) r g b/14%);
 	--chip-bg: rgb(from var(--ink) r g b/5.5%);
 	--well-line: rgb(from var(--ink) r g b/6.5%);
-	--pop-bg: light-dark(rgb(from var(--pop-face) r g b/84%), rgb(from var(--pop-face) r g b/98%));
 	--topbar-bg: light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%));
-	/* floating glass is the theme's popover color and nothing else: what it covers lends it color
-	   through a blur long enough to leave no shapes, and the accent stays for selection and focus.
-	   In the light its face carries 3% of the ink, so the rim's white reads as light on it (paper
-	   white would leave the highlight nothing to be lighter than). Modals are that glass a little
-	   thinner, the dim light, so the pane stays in view */
+	/* floating glass (kit's `glass()` material, theme.css) leans toward the theme's popover color
+	   instead of a neutral one: in the light the popover face itself, in the dark that hue at a
+	   dark gray's lightness (between Apple's regular and frosted dark tints, so menus and cards
+	   stay the dark gray of macOS's), so a theme's glass is its own without the accent, which
+	   stays for selection and focus. `--pop-face` is the opaque popover color (Increase
+	   Contrast's fill); in the light it carries 3% of the ink */
 	--pop-face: light-dark(color-mix(in oklab, var(--tn-pop), var(--ink) 3%), var(--tn-pop));
-	--pop-glass: light-dark(
-		rgb(from var(--pop-face) r g b/86%),
-		rgb(from var(--pop-face) r g b/88%)
-	);
-	--pop-filter: blur(30px) saturate(180%);
-	--modal-bg: light-dark(rgb(from var(--pop-face) r g b/80%), rgb(from var(--pop-face) r g b/66%));
-	--modal-filter: blur(30px) saturate(190%) brightness(1.03);
+	--glass-tint: light-dark(var(--tn-pop), oklch(from var(--tn-pop) 0.33 c h));
+	--pop-filter: glass(regular, var(--glass-tint));
+	--modal-filter: glass(regular, var(--glass-tint));
 	/* the light dim is ink, not page: page over a page-colored window dimmed nothing */
 	--modal-dim: light-dark(rgb(from var(--ink) r g b/8%), rgb(0 0 0/30%));
 	--modal-dim-filter: none;
-	/* the edge of what floats is light inside, dark outside: the rim (-stencil-rim: var(--rim),
-	   painted above the content along the radius) is white, strongest at the top, faint down the
-	   sides and back at the bottom; --modal-rim is its top stop. Outside, a hairline of black
-	   (--pop-edge) under the ladder: a contact shadow, a near one and a soft drop that reaches past
-	   the sides; modals take the same steps one size up. No inset light in the shadows: the rim
-	   carries it */
+	/* the edge of what floats is light inside, dark outside: glass lights its rim itself, solid
+	   raised surfaces take `-stencil-rim: var(--rim)` (white, strongest at the top, faint down the
+	   sides and back at the bottom). Outside, a hairline of black (--pop-edge) under the ladder: a
+	   contact shadow, a near one and a soft drop that reaches past the sides; modals take the same
+	   steps one size up. No inset light in the shadows */
 	--rim: linear-gradient(
 		180deg,
 		light-dark(rgb(255 255 255/95%), rgb(255 255 255/4%)),
 		light-dark(rgb(255 255 255/30%), rgb(255 255 255/2.5%)) 140px,
 		light-dark(rgb(255 255 255/55%), rgb(255 255 255/3%))
 	);
-	--modal-rim: light-dark(rgb(255 255 255/95%), rgb(255 255 255/4%));
 	--pop-edge: light-dark(rgb(0 0 0/17%), rgb(0 0 0/60%));
 	--pop-shadow:
 		0 0 0 0.5px var(--pop-edge), 0 1px 2px light-dark(rgb(0 0 0/1.5%), rgb(0 0 0/35%)),
@@ -165,11 +159,6 @@ html.tn-themed {
 		oklch(from var(--tn-sel) 0.83 max(0.045, min(c, 0.11)) h),
 		rgb(from var(--tn-sel) r g b/34%)
 	);
-	/* the dark's glass darkens what it covers, so light ink stays readable over it */
-	&[data-theme='dark'] {
-		--modal-filter: blur(30px) saturate(160%) brightness(0.85);
-		--pop-filter: blur(30px) saturate(160%) brightness(0.85);
-	}
 	/* glass windows: the page and the panel let the blurred desktop through,
      as much as the opacity setting says (view/picker.rs sets the alphas for
      the appearance) */
@@ -184,8 +173,8 @@ html.tn-themed {
 	}
 }
 /* rows on glass (menus, completions, the palette, pickers, overlay cards): the theme's selection
-   face is opaque and picked against the panel, and glass is a lifted blur of whatever lies under
-   it, where that face can match the glass and vanish; ink over the glass marks the row on any
+   face is opaque and picked against the panel, and glass shows whatever lies under it, where
+   that face can match the glass and vanish; ink over the glass marks the row on any
    backdrop, a step more in the dark, where the same step reads fainter. `:where` leaves a
    layout's own plate (the dock's) ahead of it */
 :where(html.tn-themed) :is(.pop, .cmpl, .cmdk, .pk-sheet, .sf-ov-card) {
@@ -225,23 +214,22 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 	--modal-shadow: var(--modal-shadow-busy);
 }
 
+/* a window out of focus recedes: what floats on the shared glass frosts, as Apple's glass shifts
+   its appearance when its window loses focus (view/window.rs sets `inactive`) */
+html.tn-themed.inactive {
+	--pop-filter: glass(frosted, var(--glass-tint));
+	--modal-filter: glass(frosted, var(--glass-tint));
+}
+
 @media (prefers-contrast: more) {
-	html.tn-themed {
-		--modal-bg: var(--tn-pop);
-		--pop-glass: var(--tn-pop);
-		--glass-veil: var(--tn-pop);
-		&,
-		&[data-theme='dark'] {
-			--modal-filter: none;
-			--pop-filter: none;
-			--glass-tone: none;
-		}
-		&.lay-float #tabbar {
-			background: var(--tn-pop);
-			-webkit-backdrop-filter: none;
-			backdrop-filter: none;
-			outline: 1px solid var(--t2);
-		}
+	html.tn-themed,
+	html.tn-themed.inactive {
+		--modal-fill: var(--tn-pop);
+		--pop-fill: var(--tn-pop);
+		--modal-filter: none;
+		--pop-filter: none;
+		/* what floats takes the opaque fill and no glass (the tokens above) and an outline */
+		&.lay-float #tabbar .tb-in,
 		.cmdk,
 		.pk-sheet,
 		.tn-hd,
@@ -260,9 +248,18 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 		.tn-pip-chip,
 		#carly.tn-carly .cy-pill {
 			background: var(--tn-pop);
-			-webkit-backdrop-filter: none;
 			backdrop-filter: none;
 			box-shadow: 0 0 0 1px var(--l4);
+		}
+		/* frosted glass: its fill is opaque, the glass goes */
+		.tn-rec,
+		.tn-secure,
+		.tn-wait-chip,
+		.tn-card,
+		.toast,
+		[data-devtools='fps'],
+		.tn-ql-notch::before {
+			backdrop-filter: none;
 		}
 		#carly.tn-carly .cy-pill::before,
 		#carly.tn-carly .cy-pill::after {

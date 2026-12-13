@@ -1,26 +1,12 @@
-//! The spatial filter passes: analytic lens, ripple, variable blur,
-//! snapshot warp and dissolve, each a registered gfx filter sampling in the
+//! The spatial filter passes: ripple, variable blur, snapshot warp and
+//! dissolve, each a registered gfx filter sampling in the
 //! layer's (or backdrop's) local plane ([`gfx::Spatial`]).
 
 use std::{borrow::Cow, sync::LazyLock};
 
 use smallvec::smallvec;
-use stencil_math::{Vec2, Vec3};
+use stencil_math::Vec2;
 use stencil_ui::gfx;
-
-/// Refraction through retained analytic geometry, without displacement-map
-/// rasterization.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AnalyticLens {
-	/// Shared local geometry that defines the refracting edge.
-	pub shape:    gfx::ShapeSet,
-	/// Per-channel displacement strength in local px.
-	pub strength: Vec3,
-	/// Interior edge-band width in local px.
-	pub band:     f32,
-	/// Source Gaussian sigma in local px before refraction.
-	pub pre_blur: f32,
-}
 
 /// A propagating, exponentially decaying radial distortion in local px.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,21 +46,6 @@ fn spatial(
 		spatial: Some(spatial),
 	})
 }
-
-/// Analytic lens: params `[strength, band]`, `[pre-blur, 0, 0, 0]`.
-static LENS: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
-	fn margin(p: &[[f32; 4]]) -> f32 {
-		let strength = row(p, 0);
-		3.0 * row(p, 1)[0].max(0.0) + strength[..3].iter().fold(0.0_f32, |m, s| m.max(s.abs()))
-	}
-	fn pre_blur(p: &[[f32; 4]]) -> f32 {
-		row(p, 1)[0]
-	}
-	spatial("stencil analytic lens", include_str!("lens.wgsl"), margin, 1, gfx::Spatial {
-		pre_blur: Some(pre_blur),
-		..gfx::Spatial::default()
-	})
-});
 
 /// Ripple: params `[center, time, amplitude]`, `[frequency, decay, speed, 0]`.
 static RIPPLE: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
@@ -124,21 +95,9 @@ static DISSOLVE: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
 
 /// Registers every pass.
 pub(super) fn register() {
-	for kind in [&LENS, &RIPPLE, &BLUR, &WARP, &DISSOLVE] {
+	for kind in [&RIPPLE, &BLUR, &WARP, &DISSOLVE] {
 		LazyLock::force(kind);
 	}
-}
-
-/// Pushes the analytic lens filter of `lens` (its pre-blur feeds the
-/// refraction pass) onto `out`.
-pub fn analytic_lens(lens: AnalyticLens, out: &mut Vec<gfx::Filter>) {
-	let (r, g, b) = (lens.strength.x, lens.strength.y, lens.strength.z);
-	out.push(gfx::Filter::Custom {
-		kind:   *LENS,
-		params: smallvec![[r, g, b, lens.band.max(0.0)], [lens.pre_blur, 0.0, 0.0, 0.0]],
-		aux:    None,
-		shape:  Some(lens.shape),
-	});
 }
 
 /// The ripple filter of `ripple`.

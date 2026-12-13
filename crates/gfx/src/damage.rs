@@ -314,6 +314,13 @@ impl Feed for Filter {
 				scale.feed(h);
 				pre_blur.feed(h);
 			},
+			Self::Glass(glass) => {
+				h.write_u8(17);
+				glass.frost.feed(h);
+				h.write_u8(u8::from(glass.dark));
+				glass.tint.feed(h);
+				glass.amount.feed(h);
+			},
 			Self::Custom { kind, params, aux, shape } => {
 				h.write_u8(15);
 				h.write_u16(kind.id());

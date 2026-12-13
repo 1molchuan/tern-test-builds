@@ -1165,7 +1165,7 @@ message keeps its own distance from the one before (12px, 2px when `continued`).
 | --- | --- | --- |
 | `auto` | End side: an accent-tinted bubble (13% light, 24% dark) at the right, at most 78% of the width or 560px, radius 18 with a 6px tail corner. Start side: plain body across the width under a 20px avatar, the name (weight 550) and the time in tabular `--t3` | Agent chats: the user asks, the agent answers in prose, code and tool cards |
 | `bubble` | Bubbles on both sides: the end side accent-tinted at the right, the start side a soft gray (`--t1` at 6.5%/8.5%) beside a 28px avatar with the name above; reactions under the bubble; continued bubbles tighten their corner on their side | Messengers, support chats, anything phone-like |
-| `flat` | Rows from the left: a 32px avatar, the name and the time, the body under them; the row shades (`--sf-shade`) under the pointer; continued rows show their time in the gutter on hover; actions float in a small `--pop-bg` toolbar at the row's top right | Team threads, comments, review discussions |
+| `flat` | Rows from the left: a 32px avatar, the name and the time, the body under them; the row shades (`--sf-shade`) under the pointer; continued rows show their time in the gutter on hover; actions float in a small `--pop-filter` glass toolbar at the row's top right | Team threads, comments, review discussions |
 
 **Side.** `side = "end"` marks the local user's messages. In `auto` and `bubble` they
 take the right side and an accent-tinted bubble, show no header (the user knows who

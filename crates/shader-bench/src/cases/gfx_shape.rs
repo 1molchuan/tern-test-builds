@@ -2,12 +2,10 @@
 //! `shape_data.wgsl)`: smooth and hard unions of superelliptical and elliptical
 //! shapes filled (prim), a layer clipped to a shape set inline (every content
 //! draw's clip chain) and rastered (content clip plus the composite's shape),
-//! and the analytic lens backdrop filter (spatial filter module).
+//! and liquid glass over the backdrop under a shape set (`glass.wgsl`).
 
 use stencil_color::Rgba;
-use stencil_effects::gpu::{AnalyticLens, analytic_lens};
-use stencil_gfx::{Layer, Paint, Radii, Rect, Scene, Shape, ShapeSet, Vec2};
-use stencil_math::Vec3;
+use stencil_gfx::{Filter, Glass, Layer, Paint, Radii, Rect, Scene, Shape, ShapeSet, Vec2};
 
 use crate::harness::Case;
 
@@ -19,7 +17,7 @@ pub fn cases() -> Vec<Case> {
 		Case::scene("gfx_shape.squircle_union", [2560, 1600], |_, _| sets(4.0, 0.0)).scale(2.0),
 		Case::scene("gfx_shape.layer_clip", [2560, 1600], |_, _| layer_shape(1.0)).scale(2.0),
 		Case::scene("gfx_shape.layer_raster", [2560, 1600], |_, _| layer_shape(0.9)).scale(2.0),
-		Case::scene("gfx_shape.lens", [2560, 1600], |_, _| lens()).scale(2.0),
+		Case::scene("gfx_shape.glass", [2560, 1600], |_, _| glass()).scale(2.0),
 	]
 }
 
@@ -90,25 +88,14 @@ fn layer_shape(opacity: f32) -> Scene {
 	scene
 }
 
-/// A full-window analytic-lens backdrop over stripes, refracting within a
-/// two-band squircle set.
-fn lens() -> Scene {
+/// A full-window glass backdrop over stripes within a two-band squircle
+/// set.
+fn glass() -> Scene {
 	let mut scene = Scene::new();
 	stripes(&mut scene, 64);
-	let set = two_bands();
-	let mut out = Vec::new();
-	analytic_lens(
-		AnalyticLens {
-			shape:    set.clone(),
-			strength: Vec3::new(6.0, 10.0, 14.0),
-			band:     40.0,
-			pre_blur: 0.0,
-		},
-		&mut out,
-	);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 1280.0, 800.0));
-	layer.shape = Some(set);
-	layer.backdrop = out;
+	layer.shape = Some(two_bands());
+	layer.backdrop = vec![Filter::Glass(Glass::new(0.5, false))];
 	scene.push_layer(layer);
 	scene.pop_layer();
 	scene

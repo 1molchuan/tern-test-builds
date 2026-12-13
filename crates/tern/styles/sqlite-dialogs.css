@@ -332,8 +332,7 @@
 	gap: 10px;
 	padding: 12px;
 	border-radius: 12px;
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	animation: sqPopIn 0.2s var(--out);

@@ -37,10 +37,8 @@ const CSS: &str =
 	 box-shadow:0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.04),0 24px 60px -36px rgba(24,30,70,.3)}
 .demo-f{width:100%;height:24px;padding:0 \
 	 8px;border:0;border-radius:6px;background:var(--l1);font:12px var(--sans);color:var(--t1)}
-.demo-pop{min-width:180px;padding:4px;border-radius:10px;background:var(--pop-bg);\
-	 -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) \
-	 saturate(180%);box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 \
-	 var(--glass-hi)}
+.demo-pop{min-width:180px;padding:4px;border-radius:10px;background:var(--pop-fill);\
+	 backdrop-filter:var(--pop-filter);box-shadow:var(--pop-shadow)}
 .demo-pop div{height:26px;display:flex;align-items:center;padding:0 \
 	 8px;border-radius:6px;font-size:12.5px;color:var(--t2)}
 .demo-pop .on{background:rgb(from var(--accent) r g b/12%);color:var(--t1)}

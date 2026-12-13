@@ -201,16 +201,14 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
 	overflow: hidden;
 }
 /* A sheet: the card of an agent's run as stencil-app's agent canvas draws
-   one (workplane/chrome.rs): frosted and rimmed, its own head and foot in
+   one (workplane/chrome.rs): a solid card, rimmed, its own head and foot in
    place of its pane's header, and nothing of its program's chrome for a
    whole window (omp's welcome and its dock, the composer) until a surface
    opens it (.xp, workplane-xp.css). Its transcript fades under the head
    and into the foot. */
 .tn-stage .tn-pane.sheet {
 	border-radius: 22px;
-	background: linear-gradient(180deg, var(--sheet-a), var(--sheet-b));
-	-webkit-backdrop-filter: blur(28px) saturate(1.6);
-	backdrop-filter: blur(28px) saturate(1.6);
+	background: var(--card);
 	box-shadow: var(--sheet-in), var(--sheet-drop);
 	> .tn-head {
 		display: none;
@@ -454,14 +452,12 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
 	}
 }
 /* A tile: a preview of what hangs off a sheet, at half its size on a wing
-   (layout/sheet.rs, Sheet::slots), glass with a head of its own; its
+   (layout/sheet.rs, Sheet::slots), a solid card with a head of its own; its
    lengths are twice stencil-app's tiles', which show at that scale. A
    click goes into it. */
 .tn-stage .tn-pane.tile {
 	border-radius: 24px;
-	background: linear-gradient(180deg, var(--tile-a), var(--tile-b));
-	-webkit-backdrop-filter: blur(20px) saturate(1.6);
-	backdrop-filter: blur(20px) saturate(1.6);
+	background: var(--card);
 	box-shadow:
 		inset 0 1px 0 var(--glass-hi),
 		var(--pop-shadow);
@@ -552,22 +548,14 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
 	height: 58px;
 	border-radius: 29px;
 	transform-origin: 50% 50%;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
 	}
 	animation: tn-wp-bar-arrive 240ms var(--out) both;
-	&.refract {
-		/* the lens, then the regular glass's scatter: whatever passes under
-		   the bar never reads through it */
-		-webkit-backdrop-filter: analytic-lens(12px, 1px 1.5px 2px, 0.25px) var(--pop-filter);
-		backdrop-filter: analytic-lens(12px, 1px 1.5px 2px, 0.25px) var(--pop-filter);
-	}
 	&.closing {
 		animation: tn-wp-bar-dismiss var(--leave-modal, 140ms) var(--ease) both;
 	}
@@ -726,6 +714,8 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
 }
 @media (prefers-contrast: more) {
 	.tn-wp-bar {
+		background: var(--pop-face);
+		backdrop-filter: none;
 		box-shadow:
 			var(--pop-shadow),
 			0 0 0 1px var(--t2);

@@ -293,7 +293,7 @@
 			width: 20px;
 			height: 20px;
 			border-radius: 999px;
-			background: var(--pop-bg, var(--card));
+			background: var(--card);
 			color: var(--t2);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
@@ -310,7 +310,7 @@
 			}
 			&:hover {
 				color: var(--t1);
-				background: var(--pop-bg, var(--card));
+				background: var(--card);
 			}
 		}
 		.att-retry {

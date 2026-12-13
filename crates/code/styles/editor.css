@@ -242,11 +242,9 @@
 
 /* ---------- find bar: floating glass at the top-right; drops to the
    bottom-right when it would cover the current match (.low). Small glass
-   (the host's `--glass-veil` and `--glass-tone`: the text under it, barely
-   blurred and toned, under a thin veil; the painted pop face where the host
-   names none) with vibrant ink; it flips with what lies under it both ways
-   (its scheme picks the host's glass tone, veil and inks), as Apple's small
-   glass does */
+   (the host's `--pop-filter`, else plain `glass()`) with the glass inks; it
+   flips with what lies under it both ways (its scheme picks the glass's
+   appearance and inks), as Apple's small glass does */
 .find-bar {
 	position: absolute;
 	top: 8px;
@@ -261,12 +259,9 @@
 	cursor: default;
 	font: 400 13px/1.3 var(--sans);
 	color: var(--t1);
-	background: var(--glass-veil, var(--pop-bg));
-	-webkit-backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
-	backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
-	box-shadow:
-		var(--pop-shadow),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
+	box-shadow: var(--pop-shadow);
 	-stencil-backdrop-sense: auto;
 	--t1: var(--glass-t1);
 	--t2: var(--glass-t2);
@@ -468,17 +463,11 @@
 	display: flex;
 	flex-direction: column;
 	cursor: default;
-	/* what floats over the text takes the host's popover glass, blur and shadow ladder where it names them
-	   (Tern's themes.css), else the kit's frost */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		0 12px 30px -14px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi)
-	);
+	/* what floats over the text takes the host's popover glass and shadow ladder where it names
+	   them (Tern's themes.css), else plain `glass()` */
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
+	box-shadow: var(--pop-shadow, 0 0 0 1px var(--l2), 0 12px 30px -14px rgba(0, 0, 0, 0.35));
 	animation: edFind 0.22s var(--out);
 }
 .ed-peek-lines {
@@ -528,15 +517,9 @@
 	align-items: center;
 	gap: 1px;
 	cursor: default;
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		0 8px 22px -10px rgba(0, 0, 0, 0.32),
-		inset 0 1px 0 var(--glass-hi)
-	);
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
+	box-shadow: var(--pop-shadow, 0 0 0 1px var(--l2), 0 8px 22px -10px rgba(0, 0, 0, 0.32));
 	animation: edHunk 0.16s var(--out);
 }
 @keyframes edHunk {
@@ -591,19 +574,13 @@
 	color: var(--t1);
 	font: 400 12px/1.45 var(--sans);
 	letter-spacing: -0.003em;
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
 	/* one shadow for the three tones: the bar takes the tone, the rest is the popovers' ladder */
 	--ed-diag-tone: var(--ed-diag-error);
 	box-shadow:
 		inset 2px 0 0 var(--ed-diag-tone),
-		var(
-			--pop-shadow,
-			0 0 0 1px var(--l2),
-			0 8px 22px -10px rgba(0, 0, 0, 0.32),
-			inset 0 1px 0 var(--glass-hi)
-		);
+		var(--pop-shadow, 0 0 0 1px var(--l2), 0 8px 22px -10px rgba(0, 0, 0, 0.32));
 	animation: edDiag 0.16s var(--out);
 	&.warn {
 		--ed-diag-tone: var(--ed-diag-warn);
@@ -635,12 +612,9 @@
 	cursor: default;
 	font: 400 13px/1.35 var(--sans);
 	color: var(--t1);
-	background: var(--glass-veil, var(--pop-bg));
-	-webkit-backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
-	backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
-	box-shadow:
-		var(--pop-shadow),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
+	box-shadow: var(--pop-shadow);
 	-stencil-backdrop-sense: auto;
 	--t1: var(--glass-t1);
 	--t2: var(--glass-t2);
@@ -799,12 +773,9 @@
 	padding: 2px 4px;
 	border-radius: 7px;
 	pointer-events: auto;
-	background: var(--glass-veil, var(--pop-bg));
-	-webkit-backdrop-filter: var(--glass-tone, blur(16px) saturate(160%));
-	backdrop-filter: var(--glass-tone, blur(16px) saturate(160%));
-	box-shadow:
-		var(--pop-shadow),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
+	box-shadow: var(--pop-shadow);
 }
 .ed-ai-hb {
 	display: inline-flex;
@@ -845,12 +816,9 @@
 	pointer-events: none;
 	font: 500 12px/1.35 var(--mono);
 	color: var(--t1);
-	background: var(--glass-veil, var(--pop-bg));
-	-webkit-backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
-	backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
-	box-shadow:
-		var(--pop-shadow),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
+	box-shadow: var(--pop-shadow);
 	-stencil-backdrop-sense: auto;
 	--t1: var(--glass-t1);
 	--t2: var(--glass-t2);
@@ -919,15 +887,15 @@
 	cursor: default;
 	color: var(--t1);
 	font: 400 12px/1.4 var(--sans);
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		0 10px 26px -12px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi)
-	);
+	background: var(--pop-fill, transparent);
+	backdrop-filter: var(--pop-filter, glass());
+	box-shadow: var(--pop-shadow, 0 0 0 1px var(--l2), 0 10px 26px -12px rgba(0, 0, 0, 0.35));
+	-stencil-backdrop-sense: auto;
+	--t1: var(--glass-t1);
+	--t2: var(--glass-t2);
+	--t3: var(--glass-t3);
+	--l1: var(--glass-l1);
+	--l2: var(--glass-l2);
 	animation: edDiag 0.14s var(--out);
 }
 .ed-blame-head {

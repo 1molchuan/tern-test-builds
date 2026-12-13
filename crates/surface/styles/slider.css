@@ -59,7 +59,9 @@
 		transition:
 			left 0.14s var(--ease),
 			transform 0.15s var(--ease),
-			box-shadow 0.15s var(--ease);
+			box-shadow 0.15s var(--ease),
+			background-color 0.15s var(--ease),
+			backdrop-filter 0.15s var(--ease);
 		&.hi {
 			display: none;
 		}
@@ -81,7 +83,9 @@
 		transition:
 			left 0.14s var(--ease),
 			transform 0.15s var(--ease),
-			box-shadow 0s;
+			box-shadow 0s,
+			background-color 0.15s var(--ease),
+			backdrop-filter 0.15s var(--ease);
 	}
 	&:not(.drag) .sf-slider-track:hover .sf-slider-fill {
 		transition:
@@ -90,15 +94,23 @@
 			background-color 0s;
 	}
 
-	/* held: the thumb swells a little and follows the pointer 1:1 (no glide) */
+	/* held: the thumb swells a little and follows the pointer 1:1 (no glide), lifting into clear
+	   glass the track and its fill show through; let go, it settles solid again */
 	&.drag {
-		.sf-slider-fill,
-		.sf-slider-thumb {
+		.sf-slider-fill {
 			transition: transform 0.1s var(--ease);
+		}
+		.sf-slider-thumb {
+			transition:
+				transform 0.1s var(--ease),
+				background-color 0.15s var(--ease),
+				backdrop-filter 0.15s var(--ease);
 		}
 		.sf-slider-thumb.held {
 			transform: scale(1.14);
 			z-index: 2;
+			background-color: rgb(255 255 255 / 0%);
+			backdrop-filter: glass(clear);
 		}
 	}
 

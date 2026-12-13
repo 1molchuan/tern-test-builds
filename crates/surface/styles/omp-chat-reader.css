@@ -1151,6 +1151,10 @@
    none within 0.9s; at rest the glass carries no hue (apple-craft §5) */
 .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
 	&::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		pointer-events: none;
 		inset: auto 10% -18px;
 		height: 44px;
 		background: conic-gradient(from 0deg, var(--rd-aurora));
@@ -1704,54 +1708,26 @@
 }
 
 /* ---------- glass: every floating sheet (pickers, panels, popovers, dock
-   panels, the prefs editor) has the composer's frame — a hairline ring, a
-   long soft shadow, a lit top edge. The modal ones (pickers, dimmed panel
-   overlays, the prefs editor) are the app's modal glass (--modal-bg); the
-   rest are the composer's card, a white wash over the blur */
-.sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
-	background:
-		linear-gradient(
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
-		),
-		var(--pop-bg);
-	-webkit-backdrop-filter: var(--pop-filter);
+   panels, the prefs editor) is the composer's glass under a long soft shadow.
+   The modal ones (pickers, dimmed panel overlays, the prefs editor) wear the
+   host's modal glass; dock panels, menus, completions and hover cards its
+   popover glass. Shadows: dock panels keep the composer's; popovers and the
+   modal sheets (the prefs editor here; pickers take theirs in
+   omp-pickers.css, dimmed panels below) take the host's ladder */
+.sf-chat-reader .sf-col[data-role^='omp.overlay.'],
+.sf-chat-reader .sf-ov-card,
+.sf-chat-reader .sf-prefs .pf-menu {
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 }
-/* popovers (menus, completions, hover cards): the host's popover glass where it names one
-   (--pop-glass, --pop-filter, --pop-shadow), the composer's card otherwise */
-.sf-chat-reader .sf-ov-card,
-.sf-chat-reader .sf-prefs .pf-menu {
-	background: var(
-		--pop-glass,
-		linear-gradient(
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
-		),
-		var(--pop-bg)
-	);
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-}
 .sf-chat-reader .sf-overlay.modal > .sf-ov-card {
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 }
-/* shadows: dock panels keep the composer's frame; popovers and the modal sheets (the prefs editor
-   here; pickers take theirs in omp-pickers.css, dimmed panels below) take the host's ladder */
-.sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
-	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
-}
-[data-theme='dark'] .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
-	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
-}
+.sf-chat-reader .sf-col[data-role^='omp.overlay.'],
+[data-theme='dark'] .sf-chat-reader .sf-col[data-role^='omp.overlay.'],
 .sf-chat-reader .sf-ov-card,
-.sf-chat-reader .sf-prefs .pf-menu {
-	box-shadow: var(--pop-shadow);
-}
+.sf-chat-reader .sf-prefs .pf-menu,
 [data-theme='dark'] .sf-chat-reader .sf-ov-card,
 [data-theme='dark'] .sf-chat-reader .sf-prefs .pf-menu {
 	box-shadow: var(--pop-shadow);
@@ -2538,13 +2514,10 @@
 	margin-top: calc(-1 * var(--rd-gap));
 }
 
-/* a non-omp chat's empty card (a plugin's welcome, holding the composer's slot): real glass over the
-   intro, the house float recipe; its seated composer's text, footer and the card's text share one column */
+/* a non-omp chat's empty card (a plugin's welcome, holding the composer's slot): a content card, solid
+   under the float's shadow; its seated composer's text, footer and the card's text share one column */
 .sf-chat-reader .sf-card:not([data-role^='omp.']):has(> .sf-slot) {
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
-	backdrop-filter: var(--pop-filter);
-	-stencil-rim: var(--rim);
+	background: var(--card);
 	box-shadow: var(--pop-shadow);
 }
 .sf-chat-reader.sf-dock > .sf-col:not([data-role]) > .sf-editor {

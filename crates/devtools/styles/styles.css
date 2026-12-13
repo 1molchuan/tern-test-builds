@@ -3,9 +3,9 @@
 	min-width: 180px;
 	padding: 3px;
 	border-radius: 7px;
-	background: var(--pop-bg);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	backdrop-filter: blur(20px);
 	.cmpl-row {
 		padding: 0 6px;
 		border-radius: 4px;

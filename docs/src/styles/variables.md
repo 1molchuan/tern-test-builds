@@ -22,8 +22,9 @@ Three layers set the variables. Each layer overrides the one before it:
    `--bad-fill`, `--warn`, `--live`, `--live-fill`, `--card`, `--raise`, `--code-bg`, `--tbl-head`, `--tv-bg`,
    `--tv-fg`, `--tv-cur`, `--tv-cur-ink`, `--tv-sel-a`, `--tv-sel-b`, `--ansi0`…`--ansi15`, the theme's
    `--omp-<token>` colors, plus internal `--tn-*` channels. `html.tn-themed` (`themes.css`) then derives
-   `--page`, `--panel`, `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-bg`,
-   `--topbar-bg`, `--sf-neutral` and `--tv-sel` from those values. A user's
+   `--page`, `--panel`, `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-face`,
+   `--glass-tint`, `--pop-filter`, `--modal-filter`, `--topbar-bg`, `--sf-neutral` and `--tv-sel` from
+   those values. A user's
    [CSS theme](../guides/themes.md#css-themes) lays its rules over all of this, every declaration
    `!important`, after every sheet a plugin adds too.
 3. **The surface view.** On each region element (`.sf-main`, `.sf-dock`, `.sf-layer`), the view
@@ -157,10 +158,15 @@ Use the plain colors for text, icons, rings and tints (`rgb(from var(--ok) r g b
 | `--code-bg` | Code block background. | `#f8f8f6` / `#0c0c0d` | set | stable |
 | `--tbl-head` | Table header background. | `#fafaf9` / `#111113` | set (same as `--code-bg`) | stable |
 | `--chip-bg` | Chip and inline-code fill. | ink 5.5% / white 7% | derived | stable |
-| `--pop-bg` | Popover and menu background. | `rgba(255,255,255,.82)` / `rgba(35,35,39,.98)` | derived from the theme's popover color | stable |
+| `--pop-filter` | Backdrop filter of everything that floats (menus, popovers, tooltips, toasts, bars, pills): liquid glass. | `glass()` | `glass(regular, var(--glass-tint))` | stable |
+| `--pop-fill` | Background of those floats; glass needs no paint under it. | `transparent` | not set; the theme's popover color under Increase Contrast | stable |
+| `--pop-face` | Opaque popover color: the fill under Increase Contrast and inside solid floats. | `#f5f5f6` / `#232327` | derived from the theme's popover color | stable |
+| `--modal-filter` | Backdrop filter of modal cards (palette, pickers, dialogs, sheets). | `glass()` | `glass(regular, var(--glass-tint))` | stable |
+| `--modal-fill` | Background of modal cards. | `transparent` | not set; the theme's popover color under Increase Contrast | stable |
+| `--glass-tint` | Color the glass face blends toward. | — | derived from the theme's popover color | internal |
 | `--well` | Recessed well fill. | white 62% / white 3.5% | not set | stable |
 | `--well-line` | A well's hairline. | ink 6.5% / white 7.5% | derived | stable |
-| `--glass-hi` | Top highlight on glass. | `#fff` / white 5% | not set | stable |
+| `--glass-hi` | Inset top highlight of solid raised controls (never on glass, which lights its own edge). | `#fff` / white 5% | not set | stable |
 | `--fog` | Opaque soft fill. | `#f3f4f7` / `#0f0f12` | not set | stable |
 | `--dim` | Scrim behind modal sheets. | `rgba(244,244,241,.5)` / `rgba(0,0,0,.55)` | not set | stable |
 | `--rail` | Rail and guide color. | `rgb(96,120,178)` / `rgb(110,150,255)` | not set | stable |

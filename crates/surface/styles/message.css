@@ -388,7 +388,8 @@
 			margin: 0;
 			padding: 2px;
 			border-radius: var(--ctl-r);
-			background: var(--pop-bg);
+			background: var(--pop-fill);
+			backdrop-filter: var(--pop-filter);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
 				0 4px 14px -4px rgba(0, 0, 0, 0.18);

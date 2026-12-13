@@ -50,6 +50,7 @@ mod effects;
 mod fragments;
 mod frame;
 mod geom;
+mod glass;
 mod graph;
 mod graph_spatial;
 mod layers;
@@ -61,4 +62,5 @@ mod types;
 
 pub use fragments::*;
 pub use geom::*;
+use glass::{GlassShape, GlassSlot};
 pub use types::*;

@@ -415,20 +415,27 @@
 		z-index: 30;
 		padding: 8px 8px 10px;
 		border-radius: var(--r-card);
-		background: var(--pop-bg);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
+		-stencil-backdrop-sense: auto;
 		transform-origin: 24px 0;
 		animation: sf-date-in 0.22s var(--out);
+		/* the month fades in over the first part of the glass forming (sf-face, input.css) */
+		> * {
+			animation: sf-face 0.1s var(--out) backwards;
+		}
 	}
 	&.open .sf-date-pop {
 		display: block;
 	}
 }
+/* the glass forms (from `none`) and its shadow builds as the card grows */
 @keyframes sf-date-in {
 	from {
-		opacity: 0;
+		background-color: transparent;
+		backdrop-filter: none;
+		box-shadow: none;
 		transform: scale(0.97) translateY(-4px);
 	}
 }
@@ -447,7 +454,8 @@
 		.sf-cal-day:active .n {
 			transform: none;
 		}
-		.sf-date-pop {
+		.sf-date-pop,
+		.sf-date-pop > * {
 			animation: none;
 		}
 	}

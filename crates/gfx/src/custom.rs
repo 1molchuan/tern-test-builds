@@ -14,7 +14,7 @@
 //! A filter kind may be spatial ([`FilterDesc::spatial`]): its passes read
 //! the layer's plane mapping, so it can sample in the layer's local px
 //! however the layer or backdrop is transformed, and the planner honors its
-//! pre-blur, output target and confined area. A paint kind may encode its
+//! output target and confined area. A paint kind may encode its
 //! own record at plan time ([`PaintDesc::encode`]), seeing where the
 //! primitive lies, the paint's tiling and translation and the device
 //! scale.
@@ -59,8 +59,7 @@ pub struct FilterDesc {
 	/// ([`Self::spatial`]).
 	pub wgsl:    Cow<'static, str>,
 	/// How far (logical px) the filter's output reaches past its input,
-	/// given its params: grows layer bounds and damage. Includes the reach
-	/// of a spatial kind's pre-blur.
+	/// given its params: grows layer bounds and damage.
 	pub margin:  fn(&[[f32; 4]]) -> f32,
 	/// Passes per use, each reading the one before (at least one).
 	pub passes:  u8,
@@ -69,7 +68,6 @@ pub struct FilterDesc {
 	pub spatial: Option<Spatial>,
 }
 
-type BlurAmount = fn(&[[f32; 4]]) -> f32;
 type SpatialRect = fn(&[[f32; 4]]) -> Option<Rect>;
 
 /// How the planner runs a spatial filter kind ([`FilterDesc::spatial`]).
@@ -91,19 +89,16 @@ pub struct Spatial {
 	/// Whether passes see the chain's edge mode: `fp.flags` bit 0 set where
 	/// it clamps to the used extent (backdrops). Otherwise it is clear and
 	/// `spatial_sample` fades samples out past the extent.
-	pub clamp:    bool,
-	/// Gaussian sigma (local px) the input is blurred by before the first
-	/// pass, given the params.
-	pub pre_blur: Option<BlurAmount>,
+	pub clamp:  bool,
 	/// A local rect the output reaches besides its input, given the params:
 	/// the layer's raster grows over it and keeps content outside what its
 	/// parent shows.
-	pub target:   Option<SpatialRect>,
+	pub target: Option<SpatialRect>,
 	/// Where the filter can change its input (local px), given the params;
 	/// `None`: anywhere. A layer whose only content is a fragment reference
 	/// and whose filters all have an area filters just that band of the
 	/// fragment's canvas, reading it in place (`v1.zw`).
-	pub area:     Option<SpatialRect>,
+	pub area:   Option<SpatialRect>,
 }
 
 /// A registered filter pass, named by
@@ -130,11 +125,6 @@ impl FilterKind {
 	/// [`FilterDesc::spatial`].
 	pub const fn spatial(self) -> Option<Spatial> {
 		self.spatial
-	}
-
-	/// [`Spatial::pre_blur`] of `params`, local px.
-	pub(crate) fn pre_blur(self, params: &[[f32; 4]]) -> Option<f32> {
-		self.spatial.and_then(|s| s.pre_blur).map(|f| f(params))
 	}
 
 	/// [`Spatial::target`] of `params`.

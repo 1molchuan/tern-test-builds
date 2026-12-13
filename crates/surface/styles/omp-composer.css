@@ -6,9 +6,9 @@
    session title is the tab, path and branch are Tern's pane header, and a
    turn's time and cost sit under its answer (omp-transcript.css). */
 
-/* ---------- composer: the pane's one hero glass bar. One float recipe:
-   house glass + white-only rim above content + the neutral pop ladder; no ink
-   rings, no brand fringes (apple-craft §3, §5). */
+/* ---------- composer: the pane's one hero glass bar: the popover glass (it
+   lenses its edge, lights its rim and frosts as it grows) over the neutral pop
+   ladder; no ink rings, no brand fringes (apple-craft §3, §5). */
 .sf-col[data-role='omp.editor'],
 .sf-col[data-role^='omp.editor.'] {
 	position: relative;
@@ -18,10 +18,8 @@
 	padding: 11px 14px;
 	gap: 8px;
 	border-radius: 16px;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter) analytic-lens(12px, 1px 1px 1px);
-	backdrop-filter: var(--pop-filter) analytic-lens(12px, 1px 1px 1px);
-	-stencil-rim: var(--rim);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	-stencil-backdrop-sense: auto;
 	--composer-shadow: var(--pop-shadow);
 	box-shadow: var(--composer-shadow);
@@ -30,21 +28,6 @@
 .sf-col[data-role='omp.editor']:-stencil-backdrop-busy,
 .sf-col[data-role^='omp.editor.']:-stencil-backdrop-busy {
 	--composer-shadow: var(--pop-shadow-busy);
-}
-/* specular: one soft white highlight across the top, no hue */
-.sf-col[data-role='omp.editor']::before,
-.sf-col[data-role^='omp.editor.']::before {
-	content: '';
-	position: absolute;
-	inset: 0;
-	border-radius: inherit;
-	pointer-events: none;
-	z-index: -1;
-	background: radial-gradient(120% 90% at 22% -30%, var(--composer-specular), transparent 55%);
-}
-[data-theme='dark'] .sf-col[data-role='omp.editor']::before,
-[data-theme='dark'] .sf-col[data-role^='omp.editor.']::before {
-	background: none;
 }
 
 /* modes: the chip in the bar names bash / python / `?`; the edge stays the house edge */
@@ -274,8 +257,7 @@
 	}
 }
 /* icon-only mode chips (bash, python, btw) sit in a near-square box */
-:where([data-role='omp.composer.line'])
-	> [data-role='omp.composer.mode']:not(:has(.sf-text)) {
+:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode']:not(:has(.sf-text)) {
 	padding: 0 5px;
 }
 :where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'][data-tone] {
@@ -437,10 +419,8 @@
 	margin: 0 auto 8px;
 	padding: 12px 16px;
 	border-radius: 16px;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
-	-stencil-rim: var(--rim);
 	box-shadow: var(--pop-shadow);
 	font-size: 14px;
 	line-height: 20px;
@@ -1186,10 +1166,9 @@
    doing. The caption only shows folded: focused, the tab (or the pane
    header) names the pane. A draft the pane holds unsent follows the name
    as a dim mono preview behind a pen (`.sf-caption-draft`), so folding
-   never hides what waits to be sent. Folded, the bar is small glass (theme.css `--glass-tone`,
-   `--glass-veil`: the backdrop itself, barely blurred and toned, under a thin veil) with vibrant
-   ink, where the open composer, a large one, keeps the painted face; the folded bar flips with
-   its backdrop both ways (its scheme: theme.css), as Apple's small glass does (the open one
+   never hides what waits to be sent. Folded, the bar is small glass with vibrant ink: the same
+   glass, clear at its size where the open composer, a larger one, frosts; the folded bar flips
+   with its backdrop both ways (its scheme: theme.css), as Apple's small glass does (the open one
    never flips). */
 .sf-col[data-role^='omp.editor'] {
 	transition:
@@ -1214,9 +1193,6 @@
 	padding-top: 6px;
 	padding-bottom: 6px;
 	gap: 0;
-	background: var(--glass-veil);
-	-webkit-backdrop-filter: var(--glass-tone) analytic-lens(12px, 1px 1px 1px);
-	backdrop-filter: var(--glass-tone) analytic-lens(12px, 1px 1px 1px);
 	-stencil-vibrancy: primary;
 	--t1: var(--glass-t1);
 	--t2: var(--glass-t2);
@@ -1334,9 +1310,8 @@
 	padding: 0;
 	border: 0;
 	border-radius: 8px;
+	/* a fill on the composer's glass, never a second glass */
 	background: light-dark(rgb(255 255 255 / 60%), rgb(30 32 38 / 60%));
-	-webkit-backdrop-filter: var(--pop-filter);
-	backdrop-filter: var(--pop-filter);
 	box-shadow: 0 0 0 0.5px var(--pop-edge);
 	color: var(--t2);
 	opacity: 0;
@@ -1561,7 +1536,6 @@
 	padding: 0 6px;
 	background: none;
 	box-shadow: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	font: 13px/1 var(--sans);
 	letter-spacing: -0.003em;

@@ -79,11 +79,10 @@
 		height: 40px;
 		padding: 0 5px;
 		border-radius: 999px;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
+		-stencil-backdrop-sense: auto;
 		/* the app's mark on an accent-tinted disc */
 		.sf-mb-mark {
 			width: 30px;

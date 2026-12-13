@@ -1295,7 +1295,6 @@
 	margin: 0 0 6px calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut));
 	padding-bottom: 0;
 	border-radius: 4px;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: inset 0 0 0 1px var(--sf-tray-ring);
 }
@@ -1331,9 +1330,7 @@
 	gap: 0;
 	border-radius: 0;
 	background: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
-	-stencil-rim: none;
 	box-shadow: none;
 	animation: none;
 }
@@ -1488,7 +1485,11 @@
 	border-radius: 0;
 	background: none;
 }
-.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-meter:first-child .sf-mt-wave {
+.sf-chat-console
+	.sf-card[data-role='omp.composer.chip']
+	> .sf-card-body
+	> .sf-meter:first-child
+	.sf-mt-wave {
 	height: calc(2.4 * var(--sf-lh));
 	color: var(--chip);
 }
@@ -1609,7 +1610,11 @@
 	background: none;
 }
 .sf-chat-console
-	:is([data-role='omp.composer.exit'], [data-role='omp.hint.retry'], [data-role='omp.error.action'])
+	:is(
+		[data-role='omp.composer.exit'],
+		[data-role='omp.hint.retry'],
+		[data-role='omp.error.action']
+	)
 	.kbd {
 	height: auto;
 	min-width: 0;
@@ -2088,14 +2093,12 @@
 
 /* ---------- frames: a hairline box on the pane's color; no glass, rim light or drop */
 .sf-chat-console .pk-dim {
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
 .sf-chat-console .sf-picker .pk-sheet,
 .sf-chat-console .sf-overlay .sf-ov-card {
 	border-radius: 6px;
 	background: var(--cn-pane);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: none;
 }
@@ -2109,7 +2112,6 @@
 }
 .sf-chat-console .pk-sb-body {
 	background: var(--cn-pane);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
 .sf-chat-console .pk-sb-rim {
@@ -2127,7 +2129,6 @@
 	padding: 10px 14px 12px;
 	border-radius: 6px;
 	background: light-dark(var(--cn-pane), var(--cn-box));
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
@@ -3175,7 +3176,6 @@
 .sf-chat-console .pk-sticky {
 	padding: 0 12px 5px calc(8px + 3 * var(--sf-cw));
 	background: var(--cn-pane);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: 0 1px 0 var(--l1);
 }
@@ -4855,7 +4855,6 @@
 	padding: 4px 0;
 	border-radius: 3px;
 	background: var(--cn-pane);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: 0 0 0 1px var(--l3);
 }
@@ -5011,7 +5010,6 @@
 	--ov-frost: none;
 	border-radius: var(--ov-r);
 	background: var(--ov-face);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: 0 0 0 1px var(--l3);
 }

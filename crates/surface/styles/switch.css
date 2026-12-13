@@ -65,10 +65,14 @@
 		box-shadow:
 			0 1px 3px rgb(0 0 0 / 25%),
 			0 0 0 0.5px rgb(0 0 0 / 6%);
-		/* kit's switch (.pf-sw): a click lands on a snappy spring; the swell follows the press */
+		/* kit's switch (.pf-sw): a click lands on a snappy spring; the swell follows the press,
+		   and so does the material: held, the knob lifts into clear glass the track shows
+		   through, and settles solid again on release */
 		transition:
 			left 0.35s spring(0.35s, 0.15),
-			width 0.2s var(--out);
+			width 0.2s var(--out),
+			background-color 0.2s var(--out),
+			backdrop-filter 0.2s var(--out);
 	}
 	&:hover .sf-switch-track {
 		box-shadow: inset 0 0 0 1px var(--l2);
@@ -76,9 +80,11 @@
 			background-color 0.25s var(--out),
 			box-shadow 0s;
 	}
-	/* held: the knob swells toward its travel (from the far end when on) */
+	/* held: the knob swells toward its travel (from the far end when on), a clear glass lens */
 	&:active .sf-switch-knob {
 		width: var(--sw-held);
+		background-color: rgb(255 255 255 / 0%);
+		backdrop-filter: glass(clear);
 	}
 	&.on {
 		.sf-switch-track {
@@ -170,12 +176,16 @@
 		left: 50%;
 	}
 
-	/* a disabled knob does not swell when held */
+	/* a disabled knob does not swell or lift when held */
 	&.disabled {
 		--sw-held: var(--sw-knob);
 		opacity: 0.45;
 		.sf-switch-knob {
 			transition: none;
+		}
+		&:active .sf-switch-knob {
+			background-color: white;
+			backdrop-filter: none;
 		}
 		.sf-switch-opt:hover {
 			color: var(--t3);

@@ -1462,14 +1462,6 @@ impl Document {
 			.collect()
 	}
 
-	/// A programmatic resource is visible only when the DOM does not claim
-	/// the ID. A consumer of either form takes the same invalidation path.
-	pub(crate) fn fragment_fallback_changed(&mut self, id: &str) {
-		if self.get_element_by_id(id).is_none() {
-			self.repaint_fragment_users(self.fragment_users(id));
-		}
-	}
-
 	fn repaint_fragment_users(&mut self, mut users: SmallVec<[NodeId; 8]>) {
 		if users.len() > 1 {
 			users.sort_unstable();

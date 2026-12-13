@@ -397,7 +397,6 @@ html.tn-phone {
 		.pf-editor {
 			padding: calc(var(--pf-head-y) + var(--pf-head-h)) 0 0;
 			background: var(--panel);
-			-webkit-backdrop-filter: none;
 			backdrop-filter: none;
 			justify-items: stretch;
 			align-items: stretch;
@@ -419,7 +418,6 @@ html.tn-phone {
 			}
 			> .sf-col {
 				background: none;
-				-webkit-backdrop-filter: none;
 				backdrop-filter: none;
 				--ov-x: 20px;
 				--ov-r: 0px;

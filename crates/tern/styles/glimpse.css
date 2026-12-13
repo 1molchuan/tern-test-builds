@@ -43,14 +43,12 @@
 .tn-stage .tn-pane:is(.glimpse, .summoned) {
 	border-radius: var(--pip-r);
 	background: var(--tv-bg);
-	/* a modal over the dim: the modals' shadow ladder in both themes; its text keeps the terminal's surface, which
-	   in a glass window lies over the modals' glass */
+	/* a modal over the dim: the modals' shadow ladder in both themes; solid for reading, its text on the terminal's
+	   surface, which in a glass window lies over the popovers' opaque face */
 	box-shadow: var(--modal-shadow);
 	animation: tnGlIn 0.22s var(--out) both;
 	html.glass & {
-		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--modal-bg);
-		-webkit-backdrop-filter: var(--modal-filter);
-		backdrop-filter: var(--modal-filter);
+		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-face);
 	}
 	.tn-hb {
 		opacity: 1;
@@ -72,20 +70,31 @@
 	   (.tn-drop, z 30), which draws crisp on top of it where it will land,
 	   leaning after the pointer (view/glimpse.rs writes the translate; the
 	   transition smooths each step into a pull, and eases it back once let
-	   go). Its glass is dense and blurred long, so the blocks under it lend
-	   color, never shapes; its own text steps back */
-	transition: transform 0.32s var(--out);
+	   go). Lifted, its solid face turns to the modals' glass, which a card this
+	   large frosts, so the blocks under it lend color, never shapes, and its
+	   own text steps back; let go, it settles solid again */
+	transition:
+		background 0.15s var(--ease),
+		backdrop-filter 0.15s var(--ease),
+		transform 0.32s var(--out);
 	&.lifted {
 		scale: 0.92;
 		pointer-events: none;
-		background: rgb(from var(--tv-bg) r g b/86%);
-		-webkit-backdrop-filter: blur(30px) saturate(180%);
-		backdrop-filter: blur(30px) saturate(180%);
+		background: var(--modal-fill);
+		backdrop-filter: var(--modal-filter);
 		box-shadow: var(--modal-shadow-busy);
+		html.glass & {
+			background: var(--modal-fill);
+		}
 		transition:
 			background 0.15s var(--ease),
+			backdrop-filter 0.15s var(--ease),
 			scale 0.18s var(--out),
 			transform 0.14s var(--out);
+		/* glass wears no rim */
+		&::after {
+			-stencil-rim: none;
+		}
 		.tn-body {
 			opacity: 0.8;
 			background: transparent;
@@ -179,7 +188,7 @@
 		scale 0.32s var(--out),
 		background 0.15s var(--ease);
 	html.glass & {
-		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--modal-bg);
+		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-face);
 	}
 	&:hover {
 		color: var(--t1);

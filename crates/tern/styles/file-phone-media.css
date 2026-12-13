@@ -102,7 +102,9 @@ html.tn-phone {
 				display: none;
 			}
 		}
-		/* the zoom HUD: the % over the picture for a second */
+		/* the zoom HUD: the % over the picture for a second, on clear glass
+		   (media under it) dimmed so the bright figures read over a bright
+		   picture */
 		.ed-img-hud {
 			position: absolute;
 			z-index: 3;
@@ -111,13 +113,13 @@ html.tn-phone {
 			translate: -50% 0;
 			padding: 7px 14px;
 			border-radius: 16px;
-			font: 500 14px/18px var(--sans);
+			font: 600 14px/18px var(--sans);
 			font-variant-numeric: tabular-nums;
-			color: var(--t1);
-			background: var(--modal-bg);
-			backdrop-filter: var(--modal-filter);
+			color: #fff;
+			color-scheme: dark;
+			background: rgb(0 0 0 / 35%);
+			backdrop-filter: glass(clear);
 			box-shadow: var(--pop-shadow);
-			-stencil-rim: var(--rim);
 			pointer-events: none;
 			opacity: 0;
 			transition: opacity 0.3s var(--ease);

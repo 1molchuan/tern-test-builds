@@ -1585,11 +1585,9 @@
 		margin: 0 -32px;
 		padding: 14px 32px 10px;
 		border-bottom: 0;
-		/* the sheet's own face, no paint of its own: what scrolls under it is blurred to a smudge (a plain
-		   blur, so over the face alone it matches the face exactly), the blur fading out at its bottom
-		   edge, a scroll edge rather than a bar */
+		/* a scroll edge, not a bar: no paint of its own, what scrolls under it blurred to a smudge by a
+		   plain blur (never glass inside the sheet's glass), fading out at its bottom edge */
 		background: transparent;
-		-webkit-backdrop-filter: blur(20px);
 		backdrop-filter: blur(20px);
 		mask-image: linear-gradient(#000 calc(100% - 12px), transparent);
 		& + * {

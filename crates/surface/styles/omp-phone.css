@@ -1,8 +1,8 @@
 /* omp on a phone (html.tn-phone; kinds/phone_sheet.rs): the one sheet grammar every omp sheet
    follows there. A card the program floats (`overlay` not anchored to a node or caret) is a
-   bottom sheet, `.sf-overlay.ph`: glass edge to edge, 12px top corners and a square bottom; at the
-   medium detent it hugs its content, at the large one (`.ph-lg`, or `.ph-up` once pulled
-   up) it fills the pane under the top bar, attached to the bottom edge. A grabber
+   bottom sheet, `.sf-overlay.ph`: at the medium detent it floats inset on modal glass and hugs
+   its content, at the large one (`.ph-lg`, or `.ph-up` once pulled up) it turns solid and fills
+   the pane under the top bar, edge to edge with 12px top corners. A grabber
    (`.sf-ov-grab`) tops it; the head is 54px with the title, and Done (`.sf-ov-done`) for the
    panels that only show something. A drag on the grabber or head follows the finger
    (`--ph-dy`, `.ph-held`) and springs back or closes. omp-phone-pickers.css,
@@ -28,16 +28,16 @@ html.tn-phone {
 			border-radius: var(--ph-sheet-r);
 			transform: translateY(var(--ph-dy, 0px));
 			transform-origin: 50% 100%;
-			background: var(--ph-sheet-fill);
-			-webkit-backdrop-filter: var(--ph-sheet-filter);
-			backdrop-filter: var(--ph-sheet-filter);
+			background: var(--modal-fill);
+			backdrop-filter: var(--modal-filter);
 			box-shadow: var(--ph-sheet-shadow);
-			-stencil-rim: var(--rim);
-			/* a detent change carries the corners with it (no pop) */
+			/* a detent change carries the corners with it (no pop), and the glass turns
+			   solid or forms again on the way */
 			transition:
 				transform 0.5s var(--ph-spring),
 				border-radius 0.5s var(--ph-spring),
-				background-color 0.3s var(--ease);
+				background-color 0.3s var(--ease),
+				backdrop-filter 0.3s var(--ease);
 			animation: ph-rise 0.8s var(--ph-spring);
 		}
 		&.ph-held > .sf-ov-card {
@@ -51,6 +51,8 @@ html.tn-phone {
 				max-height: none;
 				padding-bottom: var(--tn-home);
 				border-radius: var(--ph-sheet-top-r);
+				background: var(--pop-face);
+				backdrop-filter: none;
 			}
 		}
 		.sf-ov-grab {

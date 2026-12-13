@@ -316,6 +316,7 @@ impl Canvas {
 					&layer.filters,
 					false,
 					&space,
+					&[],
 					&mut ops,
 					!inline,
 				)
@@ -995,8 +996,19 @@ impl Canvas {
 		// see `plan_fragment_layer`), so no copy of them is made first.
 		space.src_at = Vec2::new((x0 - ax) as f32, (y0 - ay) as f32);
 		let canvas = Tex::Fragment(id);
-		let mut filtered =
-			self.apply_filters(cx, sh, rs, canvas, ext, &layer.filters, false, &space, &mut ops, true);
+		let mut filtered = self.apply_filters(
+			cx,
+			sh,
+			rs,
+			canvas,
+			ext,
+			&layer.filters,
+			false,
+			&space,
+			&[],
+			&mut ops,
+			true,
+		);
 		if filtered == canvas {
 			// No filter ran (masks not uploaded): the band is the canvas's
 			// texels, copied out.

@@ -19,8 +19,7 @@ html.tn-phone {
 		padding: 8px;
 		border-radius: 28px;
 		/* what floats here takes the menus' material and shadow step (themes.css) */
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 		pointer-events: auto;
@@ -97,11 +96,10 @@ html.tn-phone {
 		font: 600 14px/1 var(--sans);
 		letter-spacing: -0.01em;
 		color: var(--bad-ink);
-		/* a destructive chip floating over the output: the bad tint on the floating material, no rim */
-		background-color: rgb(from var(--bad) r g b / 14%);
-		-webkit-backdrop-filter: var(--pop-filter);
+		/* a destructive chip floating over the output: glass tinted bad, the one action here */
+		background-color: var(--pop-fill);
 		/* controls-lint: allow floats over output */
-		backdrop-filter: var(--pop-filter);
+		backdrop-filter: glass(regular, rgb(from var(--bad) r g b / 35%));
 		box-shadow: var(--pop-shadow);
 		-stencil-vibrancy: none;
 		--tp-tint: rgb(from var(--bad) r g b / 18%);
@@ -132,8 +130,7 @@ html.tn-phone {
 		padding: 4px 0;
 		border-radius: 16px;
 		overflow: hidden;
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 		transform-origin: 85% 100%;
@@ -218,12 +215,10 @@ html.tn-phone {
 	.ta-cf-card,
 	.ta-cf-cancel {
 		border-radius: 14px;
-		background-color: var(--pop-bg);
-		-webkit-backdrop-filter: blur(30px) saturate(180%);
+		background-color: var(--modal-fill);
 		/* controls-lint: allow action sheet card material */
-		backdrop-filter: blur(30px) saturate(180%);
+		backdrop-filter: var(--modal-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 	}
 	.ta-cf-card {
 		overflow: hidden;

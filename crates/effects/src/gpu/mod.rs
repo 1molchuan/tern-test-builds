@@ -1,8 +1,8 @@
 //! GPU paint and filter passes behind the native effects.
 //!
 //! Paint kinds include color fields, omp's intro, flux and perimeter
-//! gradients; spatial filters include analytic lens, ripple, variable blur,
-//! snapshot warp, and dissolve.
+//! gradients; spatial filters include ripple, variable blur, snapshot warp,
+//! and dissolve.
 //! They use gfx's registries ([`stencil_ui::gfx::register_paint`],
 //! [`stencil_ui::gfx::register_filter`]).
 //!
@@ -19,9 +19,7 @@ mod intro;
 mod perimeter;
 
 pub use field::{ColorAnchor, ColorField, MAX_FIELD_ANCHORS, color_field};
-pub use filters::{
-	AnalyticLens, Ripple, analytic_lens, dissolve, ripple, snapshot_warp, variable_blur,
-};
+pub use filters::{Ripple, dissolve, ripple, snapshot_warp, variable_blur};
 pub use flux::{FluxPaint, flux};
 pub use intro::{IntroPaint, omp_intro};
 pub use perimeter::{Perimeter, perimeter};

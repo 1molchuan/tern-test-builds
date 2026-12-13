@@ -10,16 +10,16 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 
 | Family | Implemented authoring surface |
 |---|---|
-| P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap; crossings at ≥~20° get a minimum 2px blend (`gfx::ShapeSet::MIN_BLEND`), tangent shapes and facing gaps stay exact. `-stencil-shape-stroke: <length> [inside \| outside]` makes the element the union's outline (`outside`: a contact line beyond the contour) |
+| P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/glass geometry (a `glass()` backdrop lenses and lights along the union); no small fixed shape cap; crossings at ≥~20° get a minimum 2px blend (`gfx::ShapeSet::MIN_BLEND`), tangent shapes and facing gaps stay exact. `-stencil-shape-stroke: <length> [inside \| outside]` makes the element the union's outline (`outside`: a contact line beyond the contour) |
 | Continuous corners | `corner-shape: round \| squircle \| continuous \| superellipse(K)` (not inherited; theme-geist sets `continuous` on `*, *::before, *::after`). Fills, borders, box-shadows (inset too), outlines, clips, backdrops, images, hit testing, `clip-path: inset(… round …)`; one exponent per box |
-| Edge light above content | `-stencil-rim: none \| <image>` + `-stencil-rim-width: hairline \| <length>`; painted above children inside the border edge, follows radius and corner shape |
+| Edge light above content | `-stencil-rim: none \| <image>` + `-stencil-rim-width: hairline \| <length>`; painted above children inside the border edge, follows radius and corner shape. For solid raised surfaces; `glass()` lights its own edge |
 | Backdrop sensing | `-stencil-backdrop-sense: none \| auto` → `:-stencil-backdrop-dark`, `:-stencil-backdrop-busy`, inherited `--backdrop-color` |
-| Material interpolation | `filter`/`backdrop-filter` lists interpolate pairwise with identity fill-in, house functions included (`color-matrix` → identity, `analytic-lens` → 0, `variable-blur` → σ 0, `ripple` → amplitude 0, `snapshot-warp`/`dissolve` → progress 0) |
+| Material interpolation | `filter`/`backdrop-filter` lists interpolate pairwise with identity fill-in, house functions included (`color-matrix` → identity, `glass` → formed 0%, `variable-blur` → σ 0, `ripple` → amplitude 0, `snapshot-warp`/`dissolve` → progress 0) |
 | Text fitting | `-stencil-ellipsis-at: end \| middle \| path`; `field-sizing: fixed \| content`; `text-decoration-skip-ink: auto \| none`; `text-wrap: balance` (also across broken long tokens) |
 | Scroll-driven animation | `scroll-timeline-name`, `scroll-timeline-axis`, `timeline-scope`, `animation-timeline: auto \| none \| <dashed-ident> \| scroll([nearest\|root\|self] \|\| [block\|inline\|x\|y])`, `animation-range: normal \| <lp> [normal \| <lp>]?` |
 | Whole-window cross-fade | Rust: `stencil_effects::screen::play_then(&mut ui, ScreenTransition::Fade(ms), \|app\| …)`; old frame gone by 60% (`FADE_GONE`); `ScreenTransition::reduced()` caps at 150ms |
 | Facing boxes with concave joins | `-stencil-bridge: bridge(--name side radius reach)` on the host and `-stencil-bridge-name: --name` on each partner |
-| P2 Morphing refraction | `filter` / `backdrop-filter: analytic-lens(...)`; analytic normals, per-channel strengths, optional pre-blur; no resized displacement-map raster required |
+| P2 Liquid glass | `backdrop-filter: glass([clear \| regular \| frosted \| <0..1>] [<formed %>] [, <tint>])` (a built-in CSS filter function, `FilterFn::Glass` in `crates/css/src/values.rs`, no plugin needed; GPU kernel `crates/gfx/src/glass.rs`): processed-backdrop face (wide blur + one-sided detail, tone/tint per measured iOS curves), inward edge lens over 0.6 × corner radius, a light bead inside the top and bottom edges; follows `color-scheme`, frost doubles from 64 to 160px short side; shaped by `-stencil-shape`. As `filter` it does nothing |
 | P3 Living color, mesh, perimeter glow | `background-image: color-field(...)`, `mesh-gradient(...)`, `perimeter-gradient(...)`, `flux(<heat>, <color>, <color>)` (streaming energy that heats to fire; loop `-stencil-time` 0s→60s); field clock via `-stencil-time` |
 | P4 Text reveal, replacement, numeric roll | `-stencil-text-effect: reveal | morph | numeric`; retained shaped-cluster effects, no span per character |
 | P5 Subtree exit/replacement and mirror | CSS snapshot transition/duration/target plus `stencil_effects::snapshot::UiTransitions::transition_subtree_then`; `snapshot-warp(...)`, `dissolve(...)`, `-stencil-background-extension: mirror` |
@@ -30,21 +30,20 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 
 Ordinary CSS still handles fades, blur-replace, press light, shimmer, spinner rotation and SVG icon motion. Use `flip_spring` / `reveal_spring` for layout choreography, `motion::glide` for panes that retarget mid-flight, `motion::replace` for symbol/label swaps and `motion::clip_frame`/`clip_glide` for labels clipped to a moving fill. Do not replace a cheap static surface with a custom painter just because one is available.
 
-Shipped uses to copy from: the canvas app's prompt (`crates/app/styles/glass.css`: lens + finite field) and Tern (`crates/tern`): P1 liquid tab fill (`view/tabbar.rs` `liquid_frames`); P2 clear glass on the find bar, PiP chips and Carly's pill (`styles/overlays.css` `.tn-find`, `pip.css`, `carly.css`); P3 agent-working edge glow (`styles/stage.css` `.tn-glow`: masked perimeter rings, `steps()`-capped phase) and arrival washes (`update.css`, `kickoff.css`); P4 numeric counts (`view/place.rs` `GitPart`, `.tn-find-n`, `.tn-ib-pip`), status-line morph (`layouts.css` `.sl-run`) and pill reveals; P6 bell and drop ripples (`view/stage.rs` `ripple`, `stage.css` `.rip-bell`/`.rip-drop`).
+Shipped uses to copy from: the canvas app's prompt (`crates/app/styles/glass.css`: glass + finite field) and Tern (`crates/tern`): P1 liquid tab fill (`view/tabbar.rs` `liquid_frames`); P2 `glass()` on every float through `--pop-filter`/`--modal-filter` (`styles/themes.css`), `glass(clear)` on media HUDs and Carly's orb, held slider/switch thumbs and the growing workplane droplet; P3 agent-working edge glow (`styles/stage.css` `.tn-glow`: masked perimeter rings, `steps()`-capped phase) and arrival washes (`update.css`, `kickoff.css`); P4 numeric counts (`view/place.rs` `GitPart`, `.tn-find-n`, `.tn-ib-pip`), status-line morph (`layouts.css` `.sl-run`) and pill reveals; P6 bell and drop ripples (`view/stage.rs` `ripple`, `stage.css` `.rip-bell`/`.rip-drop`).
 
 ## 2. Copy-ready CSS
 
 These declarations use the gallery's actual grammar; selectors are illustrative. Lengths accept the engine's length-percentages and `calc()`. CSS times require units (`ms` or `s`); typed `Value::Time` and native descriptor lifetimes use seconds. `-stencil-time` has no implicit running clock: animate it only while the effect is active.
 
-### Shape + analytic lens
+### Shape + glass
 
 ```css
 .glass-bud {
   -stencil-shape: shape-union(12px,
     round-rect(18% 6% 64% 24% / 10px),
     round-rect(44% 18% 12% 16% / 10px));
-  background: light-dark(rgb(83 143 235 / 50%), rgb(104 153 235 / 60%));
-  backdrop-filter: analytic-lens(12px, 6px 7px 8px);
+  backdrop-filter: glass(regular, rgb(83 143 235 / 40%));
   transition: -stencil-shape 650ms spring(500ms, .15);
 }
 .glass-bud.open {
@@ -54,14 +53,15 @@ These declarations use the gallery's actual grammar; selectors are illustrative.
 }
 ```
 
-`round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. `-stencil-shape-stroke: none | <length> [inside | outside]` keeps only the band that wide just inside (default) or just outside the union's contour (necks and fillets included, the same width everywhere; `outside` is unclipped by the border box, paints only the background, and wants `pointer-events: none`), so a ring around a liquid body is a second element with the body's `-stencil-shape`, a stroke and the ring's paint as its background; animate both shapes with the same keyframes. `0` shows nothing; `none` ↔ a length is discrete. Lens grammar is `analytic-lens(positive-band, red-strength green-strength blue-strength [, nonnegative-pre-blur])`; strengths may be signed. Filter lists interpolate pairwise with identity fill-in, so `backdrop-filter: blur(0)` → `blur(30px) saturate(180%) analytic-lens(…)` materializes glass at opacity 1; zero strengths still work where a list must keep its shape.
+`round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. `-stencil-shape-stroke: none | <length> [inside | outside]` keeps only the band that wide just inside (default) or just outside the union's contour (necks and fillets included, the same width everywhere; `outside` is unclipped by the border box, paints only the background, and wants `pointer-events: none`), so a ring around a liquid body is a second element with the body's `-stencil-shape`, a stroke and the ring's paint as its background; animate both shapes with the same keyframes. `0` shows nothing; `none` ↔ a length is discrete. Glass grammar is `glass([clear | regular | frosted | <number 0..1>] [<formed %>] [, <tint color>])`: frost 0 / ½ / 1 (default `regular`), formed default 100%, the tint's alpha scaling how far the face blends toward it (default the appearance's neutral). The lens band is 0.6 × the largest corner radius (square glass has none); its outer third shows one ring smeared to the rim. Filter lists interpolate pairwise with identity fill-in, so `backdrop-filter: none` or `glass(regular 0%)` → `glass()` materializes glass at opacity 1. Don't add `-stencil-rim`, an inset highlight or a translucent `background` under glass.
 
 ### Rim, corners, sensing, scroll timelines
 
 ```css
-.float { -stencil-rim: var(--rim); -stencil-rim-width: hairline; -stencil-backdrop-sense: auto; }
+.panel { -stencil-rim: var(--rim); -stencil-rim-width: hairline; }   /* solid raised surfaces only */
+.float { backdrop-filter: var(--pop-filter); -stencil-backdrop-sense: auto; }
 .float:-stencil-backdrop-busy { box-shadow: var(--pop-shadow-busy); }
-.pill:-stencil-backdrop-dark { color: white; }
+.pill:-stencil-backdrop-dark { color-scheme: dark; color: white; }   /* the glass follows color-scheme */
 .dot { corner-shape: round; }                 /* only where a circle must stay circular */
 .tile { corner-shape: superellipse(2); }      /* n = 2^K; continuous is the house default */
 .bar { animation: edge linear both; animation-timeline: --body; animation-range: 0 24px; }

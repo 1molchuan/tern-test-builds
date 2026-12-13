@@ -126,7 +126,7 @@
 		width: 260px;
 		padding: 10px 12px;
 		border-radius: 10px;
-		background: var(--pop-glass);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 		.ed-dw-in {
@@ -632,9 +632,9 @@
 		width: 340px;
 		padding: 16px;
 		border-radius: 12px;
-		background: var(--modal-bg, var(--pop-glass));
-		backdrop-filter: var(--modal-filter, var(--pop-filter));
-		box-shadow: var(--modal-shadow, var(--pop-shadow));
+		background: var(--modal-fill);
+		backdrop-filter: var(--modal-filter);
+		box-shadow: var(--modal-shadow);
 		.ed-dw-stitle {
 			font-size: 14px;
 		}

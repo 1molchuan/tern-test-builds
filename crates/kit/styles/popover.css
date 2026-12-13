@@ -14,8 +14,7 @@
 	position: fixed;
 	pointer-events: auto;
 	overflow-y: auto;
-	/* the edge light of whatever card a host draws here (its face and shadow are the host's) */
-	-stencil-rim: var(--rim);
+	/* the host's card (its material and shadow) senses its backdrop for the busy shadow */
 	-stencil-backdrop-sense: auto;
 }
 /* a popover opened from the keyboard puts focus on its card or its first row. Neither takes the theme's ring, which is

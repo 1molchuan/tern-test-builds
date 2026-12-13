@@ -13,11 +13,19 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+- Plugin CSS: `--pop-bg`, `--pop-glass`, `--modal-bg`, `--modal-rim`, `--glass-tone`, `--glass-veil` and `analytic-lens()` are gone; float a surface on `background: var(--pop-fill)` and `backdrop-filter: var(--pop-filter)`, or on `backdrop-filter: glass()`
+
 ### Added
 
 - In Claude Code, Codex and Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
 
 ### Changed
+
+- **Liquid glass**: menus, popovers, the palette, notifications, toasts and floating bars are glass that bends what's behind it at the rim and takes on its colors while its text stays legible; larger glass frosts more
+- Phone sheets turn from glass to solid as you pull them to full height, and the knob of a switch, slider or segmented control turns to glass while you hold it
+- While Tern's window isn't focused, floating glass frosts over and working panes' glows pause
 
 #### omp & agent chats
 

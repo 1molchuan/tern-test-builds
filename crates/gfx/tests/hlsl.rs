@@ -128,7 +128,7 @@ fn modules() -> Vec<(String, String)> {
 		modules.push((name.to_owned(), source));
 	}
 	for (name, body) in [
-		("lens filter", include_str!("../../effects/src/gpu/lens.wgsl")),
+		("glass filter", include_str!("../src/shaders/glass.wgsl")),
 		("ripple filter", include_str!("../../effects/src/gpu/ripple.wgsl")),
 		("blur filter", include_str!("../../effects/src/gpu/blur.wgsl")),
 		("warp filter", include_str!("../../effects/src/gpu/warp.wgsl")),

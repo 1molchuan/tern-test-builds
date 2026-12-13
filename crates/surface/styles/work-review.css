@@ -1,5 +1,6 @@
-/* The recorded review uses the git glimpse's frame: a terminal surface,
-   compact pane header and foot, with the diff and inspector edge to edge. */
+/* The recorded review uses the git glimpse's frame: a solid terminal surface
+   (in a glass window over the popovers' opaque face), compact pane header and
+   foot, with the diff and inspector edge to edge. */
 .sf-work-review {
 	position: absolute;
 	inset: 0;
@@ -26,8 +27,7 @@
 		box-shadow: var(--modal-shadow);
 		-stencil-rim: var(--rim);
 		html.glass & {
-			background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--modal-bg);
-			backdrop-filter: var(--modal-filter);
+			background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-face);
 		}
 	}
 	.sf-wr-head,

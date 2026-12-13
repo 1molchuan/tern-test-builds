@@ -23,9 +23,9 @@
 //! [`register_paint`], [`Renderer::register_paint`], [`PaintRecord`]) and,
 //! with the `custom-gpu` feature, external render nodes (`RenderNode`,
 //! `Scene::node`) rendered offscreen (3D views: `stencil-model`) and
-//! composited like images. `stencil-effects` registers its analytic lens,
-//! ripple, variable blur, snapshot warp, dissolve, color field and
-//! perimeter paint this way.
+//! composited like images. `stencil-effects` registers its ripple,
+//! variable blur, snapshot warp, dissolve, color field and perimeter paint
+//! this way.
 //!
 //! # Adapter and backend
 //!
@@ -77,6 +77,7 @@ mod deferred;
 #[cfg(target_os = "macos")]
 mod external;
 mod filter_graph;
+mod glass;
 pub mod gpu;
 mod gpu_types;
 mod gradient;
@@ -121,6 +122,7 @@ pub use filter_graph::{
 	FilterChannel, FilterColorSpace, FilterComposite, FilterEdge, FilterGraph, FilterInput,
 	FilterKernel, FilterLight, FilterMorphology, FilterNode, FilterOp, FilterTransfer,
 };
+pub use glass::Glass;
 pub use gpu::Error;
 pub use gradient::{AlphaInterpolation, Gradient, GradientColorSpace, GradientGeometry, Spread};
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};

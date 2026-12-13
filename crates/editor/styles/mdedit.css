@@ -382,9 +382,9 @@
 }
 .mde-shifting .mde-lifted {
 	transition: none;
-	/* a block picked up floats on the host's popover shadow ladder where it names one; its face stays a plain
-	   color, which the landing eases away */
-	background: var(--pop-bg);
+	/* a block picked up floats on the host's popover shadow ladder where it names one; its face is the solid
+	   popover color, which the landing eases away */
+	background: var(--pop-face);
 	box-shadow: var(
 		--pop-shadow,
 		0 10px 28px light-dark(rgb(0 0 0/14%), rgb(0 0 0/48%)),

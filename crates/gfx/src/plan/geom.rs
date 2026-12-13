@@ -293,6 +293,7 @@ pub(super) fn identity_filter(filter: &Filter, scale: f32) -> bool {
 	match filter {
 		Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => *v == 1.0,
 		Filter::Blur(s) => *s * scale < 0.2,
+		Filter::Glass(glass) => glass.is_identity(),
 		_ => false,
 	}
 }

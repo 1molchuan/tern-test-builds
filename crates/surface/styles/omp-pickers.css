@@ -30,7 +30,6 @@
 	position: absolute;
 	inset: 0;
 	background: var(--modal-dim);
-	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
 	pointer-events: auto;
 }
@@ -48,16 +47,14 @@
 	max-height: 760px;
 	margin-top: 28px;
 	border-radius: var(--r-panel);
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	/* the host's modal glass: it lenses its edge and lights its rim */
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	/* over text or detail the host's shadow deepens (Tern: its `*-busy` shadows) */
 	-stencil-backdrop-sense: auto;
 	/* the host's modal shadow where it names one (Tern: the palette's, one ladder for all that
 	   floats); the kit palette's lift otherwise */
 	box-shadow: var(--modal-shadow);
-	/* the edge light, above the content: white only, top-weighted (dark: 6% top, 3% sides) */
-	-stencil-rim: var(--rim);
 	transform-origin: 50% 0;
 }
 .pk-sheet:-stencil-backdrop-busy {
@@ -121,16 +118,14 @@
    between an anchored sheet and its anchor (under a sheet that rises, over one that drops), and the
    scopes follow it as round buttons, every one but the active scope, whose icon leads the pill and
    whose hue (`--pk-c`) rings it. Pill and bubbles are one liquid body: its layers share a
-   `-stencil-shape` union bar.rs lays out and flows on springs (the glass face, its shadow, its
-   contact line, a rim of light, the ring), with the pill's content and the buttons over them.
+   `-stencil-shape` union bar.rs lays out and flows on springs (the glass, its shadow, its
+   contact line, the ring), with the pill's content and the buttons over them.
    Nothing here sets a box for pill or bubble: bar.rs places them in the bar's height, 6px apart */
 .pk-sbar {
 	/* the active scope's hue, and that hue as the body wears it: the pill's ring and icon (a host
 	   whose body is far from the page's color retunes `--pk-ring`) */
 	--pk-c: var(--accent);
 	--pk-ring: var(--pk-c);
-	/* the glass is the house small glass (theme.css `--glass-tone`, `--glass-veil`: the backdrop
-	   itself, barely blurred and toned, under a thin veil), bent along a band at the edge (.pk-sb-body) */
 	/* vibrant ink: the labels and symbols on the glass take the backdrop's hue (the sensed mean,
 	   `--backdrop-color`) at a fixed lightness, a little of its chroma, so they belong to the
 	   material over any backdrop. On the light face Oklab .32 is relative luminance ~.033: 4.8:1
@@ -146,12 +141,8 @@
 		oklch(from var(--backdrop-color, var(--t1)) 0.46 min(c * 0.4, 0.05) h),
 		oklch(from var(--backdrop-color, var(--t1)) 0.86 min(c * 0.4, 0.03) h)
 	);
-	/* the rim's light: top, sides, bottom */
-	--pk-sb-hi: light-dark(rgb(255 255 255/60%), rgb(255 255 255/18%));
-	--pk-sb-hi-side: light-dark(rgb(255 255 255/20%), rgb(255 255 255/5%));
-	--pk-sb-hi-low: light-dark(rgb(255 255 255/50%), rgb(255 255 255/12%));
 	/* small glass flips with what is under it, both ways, as Apple's does (menus and sheets, too
-	   big for it, never flip): the bar senses its backdrop and its scheme follows, the face, ink
+	   big for it, never flip): the bar senses its backdrop and its scheme follows, the glass, ink
 	   and pill (theme.css) with it: dark over a dark one (a terminal, a dark page), light over a
 	   light one in the dark theme */
 	-stencil-backdrop-sense: auto;
@@ -219,10 +210,12 @@
 :where(.sf-picker.sz-md.sq-bar.at-composer.drop) .pk-sheet {
 	animation-name: sf-pop;
 }
+/* the glass materializes as the sheet rises (glass(… 0%) is no glass yet) */
 @keyframes pk-rise {
 	from {
 		opacity: 0;
 		transform: scale(0.97) translateY(3px);
+		backdrop-filter: glass(regular 0%);
 	}
 }
 @keyframes pk-sb-in {
@@ -245,12 +238,10 @@
 	inset: 0;
 	pointer-events: none;
 }
-/* the face: Apple's inner refraction band is a quarter of the short side (8.5px at 34px), one
-   strength for every channel, as Apple's glass has no chromatic aberration */
+/* the glass: the popover glass in the union's shape, which lenses its edge and lights its rim */
 .pk-sb-body {
-	background: var(--glass-veil);
-	-webkit-backdrop-filter: var(--glass-tone) analytic-lens(8.5px, -6px -6px -6px);
-	backdrop-filter: var(--glass-tone) analytic-lens(8.5px, -6px -6px -6px);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 }
 /* the shadow: the caster is the union filled, the shade around it keeps only what lies outside
    the contour (a band past the shadow's reach), so nothing darkens the face: black, a tight core
@@ -273,17 +264,9 @@
 	-stencil-shape-stroke: 1px outside;
 	background: var(--pop-edge, var(--l3));
 }
-/* the edge catches light: one device pixel inside the contour (Apple's highlight is 1px at any
-   scale), a few steps over the face at the top and nearly as bright at the bottom, faint down the
-   sides; the ring lies over it on the pill, so the pill never wears two outlines */
+/* the rim layer is a hairline only where a chat style draws one (the glass lights its own rim) */
 .pk-sb-rim {
 	-stencil-shape-stroke: 0.5px;
-	background: linear-gradient(
-		180deg,
-		var(--pk-sb-hi),
-		var(--pk-sb-hi-side) 50%,
-		var(--pk-sb-hi-low)
-	);
 }
 /* in the scope's hue while one is active: it arrives on bar.rs's wipe, and fades when the scope
    is given up */
@@ -480,8 +463,9 @@
 	:is(.pk-sb-pill, .pk-sb) {
 		/* controls-lint: allow floating scope bar shape */
 		border-radius: 999px;
-		background: rgb(from var(--pop-bg) r g b/92%);
-		box-shadow: inset 0 1px 0 var(--glass-hi);
+		background: var(--pop-fill);
+		/* controls-lint: allow the floating scope bar is glass */
+		backdrop-filter: var(--pop-filter);
 	}
 	&.scoped .pk-sb-pill {
 		box-shadow: inset 0 0 0 1.5px var(--pk-ring);
@@ -655,7 +639,6 @@
 	border-radius: 0;
 	animation: none;
 	background: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: none;
 }
@@ -1580,15 +1563,14 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	height: 32px;
 	z-index: 4;
 	padding: 0 18px 7px 20px;
-	/* the sheet's glass shows through; the rows scrolling under it are frosted */
+	/* a scroll edge, not a second glass: the sheet's glass shows through, the rows scrolling under
+	   it blur */
 	background: none;
-	-webkit-backdrop-filter: var(--pop-filter);
-	backdrop-filter: var(--pop-filter);
+	backdrop-filter: blur(24px);
 	box-shadow: 0 1px 0 var(--l1);
 }
 .sf-picker.sz-screen .pk-sticky {
 	background: var(--panel);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
 /* a list reading up from its bar (`flow: "up"`) mirrors its groups: each header sits under its
@@ -1628,7 +1610,6 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	bottom: -3px;
 	width: 7px;
 	height: 7px;
-	box-shadow: 0 0 0 2px var(--pop-bg);
 }
 .pk-row.sel .pk-lead {
 	color: var(--t1);
@@ -1994,6 +1975,22 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	width: 1px;
 	margin-left: -0.5px;
 	background: var(--l2);
+	/* the rail parts around its node (the sheet is glass: no ring of a face color cuts it) */
+	mask-image: linear-gradient(
+		#000 calc(50% - var(--pk-tl-gap, 0px)),
+		transparent calc(50% - var(--pk-tl-gap, 0px)),
+		transparent calc(50% + var(--pk-tl-gap, 0px)),
+		#000 calc(50% + var(--pk-tl-gap, 0px))
+	);
+}
+.pk-lead.pk-tl:has(> .n-user) {
+	--pk-tl-gap: 8px;
+}
+.pk-lead.pk-tl:has(> .n-assistant) {
+	--pk-tl-gap: 6px;
+}
+.pk-lead.pk-tl:has(> .n-tool) {
+	--pk-tl-gap: 7px;
 }
 .pk-node {
 	position: relative;
@@ -2007,21 +2004,16 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	width: 8px;
 	height: 8px;
 	background: var(--accent);
-	box-shadow:
-		0 0 0 1.5px var(--accent),
-		0 0 0 4px var(--pop-bg);
+	box-shadow: 0 0 0 1.5px var(--accent);
 }
 .pk-node.n-assistant {
 	width: 6px;
 	height: 6px;
-	box-shadow:
-		inset 0 0 0 1.25px var(--t3),
-		0 0 0 3px var(--pop-bg);
+	box-shadow: inset 0 0 0 1.25px var(--t3);
 }
 .pk-node.n-tool {
 	width: 14px;
 	height: 14px;
-	background: var(--pop-bg);
 	color: var(--t3);
 }
 .pk-node.n-tool .ico {
@@ -2395,12 +2387,10 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	isolation: isolate;
 	pointer-events: auto;
 	border-radius: var(--r-panel);
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	-stencil-backdrop-sense: auto;
 	box-shadow: var(--modal-shadow);
-	-stencil-rim: var(--rim);
 	transform-origin: 0 100%;
 	animation: pk-rise 0.22s var(--out) 0.04s backwards;
 	&.aside-l {
@@ -2472,13 +2462,12 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	--chart-halo: var(--cn-pane);
 	border-radius: 6px;
 	background: var(--cn-pane);
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
 
 /* ---------- level (`level`, picker_level.rs): one row at the sheet's foot, the label then a pill track whose fill runs to
-   the value named in a glass chip in the middle behind the composer's thinking ring. The fill is a `flux()`
+   the value named in a dark chip in the middle behind the composer's thinking ring. The fill is a `flux()`
    shader heating up the ladder (`data-heat` 0–5): still gray, then sky, blue, violet and magenta with energy drifting
    faster and brighter, filaments and a breathing glow from 3, and fire with sparks on the top step. Its clock
    (`-stencil-time`) runs only where something moves */
@@ -2602,8 +2591,9 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 		display: none;
 	}
 }
-/* the value in a glass chip in the middle: the composer's thinking ring (kinds/effort.rs, drawn white here, gold
-   flames at the top) and the name in mono lowercase, morphing from the last one */
+/* the value in a dark chip in the middle (a readout on the sheet's glass, never a second glass): the composer's
+   thinking ring (kinds/effort.rs, drawn white here, gold flames at the top) and the name in mono lowercase,
+   morphing from the last one */
 .pk-lv-chip {
 	position: absolute;
 	left: 50%;
@@ -2617,13 +2607,7 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	border-radius: 999px;
 	/* controls-lint: allow non-interactive value label on the level slider */
 	background: light-dark(rgb(22 22 28 / 64%), rgb(11 11 15 / 42%));
-	box-shadow:
-		inset 0 0 0 1px rgb(255 255 255 / 18%),
-		inset 0 1px 0 rgb(255 255 255 / 10%);
-	/* controls-lint: allow non-interactive value label on the level slider */
-	-webkit-backdrop-filter: blur(6px);
-	/* controls-lint: allow non-interactive value label on the level slider */
-	backdrop-filter: blur(6px);
+	box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
 	transform: translate(-50%, -50%);
 	pointer-events: none;
 	white-space: nowrap;

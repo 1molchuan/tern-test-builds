@@ -179,12 +179,12 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	let (stage, t) = tile(
 		&mut ui,
 		grid,
-		"02 / Analytic refraction",
-		"CSS backdrop-filter · no displacement map or painter",
+		"02 / Liquid glass",
+		"CSS backdrop-filter: glass() · shaped by shape-union",
 	);
 	ui.add_class(stage, "fx-detail-backdrop");
-	let lens = node(&mut ui, stage, Tag::Div, "fx-lens", "");
-	button(&mut ui, t, "lens-toggle", "Change lens geometry", Gallery::toggle_shapes);
+	let glass = node(&mut ui, stage, Tag::Div, "fx-glass", "");
+	button(&mut ui, t, "glass-toggle", "Change glass geometry", Gallery::toggle_shapes);
 	let (stage, t) = tile(
 		&mut ui,
 		grid,
@@ -323,7 +323,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 		theme: Theme::Light,
 		system_dark: None,
 		reduce_button,
-		shapes: [shape, lens],
+		shapes: [shape, glass],
 		separated: false,
 		colors,
 		glyph,

@@ -94,7 +94,8 @@
 	> button:nth-of-type(8) {
 		grid-column: 8;
 	}
-	/* the flat plate, inside the outline */
+	/* the flat plate, inside the outline; held, it lifts into clear glass (the track shows through
+	   it) and settles back to the plate on release */
 	.mthumb {
 		position: relative;
 		z-index: 0;
@@ -102,6 +103,17 @@
 		grid-column: var(--seg-i, 1);
 		margin: 1px 0;
 		background: var(--l1);
+		transition:
+			background-color 0.3s var(--out),
+			backdrop-filter 0.3s var(--out);
+	}
+	&:active > .mthumb {
+		background-color: transparent;
+		/* controls-lint: allow the held thumb lifts into glass, as Apple's segmented control does */
+		backdrop-filter: glass(clear);
+		transition:
+			background-color 0.12s var(--ease),
+			backdrop-filter 0.12s var(--ease);
 	}
 	/* a group still without its plate (a host that never called slide_thumb): the chosen segment wears the fill */
 	&:not(:has(> .mthumb)) button.on {
@@ -316,11 +328,9 @@
 	min-width: 220px;
 	padding: var(--menu-pad);
 	border-radius: 12px;
-	/* the floating material: glass face, the rim above content, the float shadow (heavier over a busy backdrop) */
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	/* floating glass with the float shadow (heavier over a busy backdrop) */
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
-	-stencil-rim: var(--rim);
 	box-shadow: var(--pop-shadow);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {

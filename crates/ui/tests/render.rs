@@ -347,6 +347,66 @@ fn hidden_elements_paint_no_backdrop() {
 	assert_eq!(line_at(&mut doc, 16.0), Rgba8([0, 0, 0, 255]), "a hidden glass leaves it sharp");
 }
 
+/// `backdrop-filter: glass()` changes the backdrop under the element's
+/// rounded box alone, in its appearance; unformed, or as a `filter`, it
+/// changes nothing.
+#[test]
+fn backdrop_glass_changes_only_the_backdrop_under_its_box() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = Document::new();
+	let errors = doc.add_sheet(
+		"t.css",
+		"body{margin:0}
+		.stripes{position:absolute;left:0;top:0;width:272px;height:120px;
+			background:repeating-linear-gradient(90deg,red 0 4px,blue 4px 8px)}
+		.pane{position:absolute;left:32px;top:24px;width:160px;height:64px;border-radius:32px}
+		.glass{backdrop-filter:glass()}
+		.dark{color-scheme:dark}
+		.unformed{backdrop-filter:glass(regular 0%)}
+		.inert{filter:glass()}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(272.0, 120.0, 1.0);
+	let body = doc.body();
+	let stripes = doc.create(Tag::Div);
+	doc.add_class(stripes, "stripes");
+	doc.append(body, stripes);
+	let pane = doc.create(Tag::Div);
+	doc.add_class(pane, "pane");
+	doc.append(body, pane);
+	let mut frame = |doc: &mut Document| {
+		doc.update(0.0);
+		let scene = doc.scene(&gpu, &mut renderer).clone();
+		renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 272, 120, 1.0, Rgba::WHITE)
+	};
+	let plain = frame(&mut doc);
+	doc.add_class(pane, "inert");
+	assert_eq!(plain.pixels, frame(&mut doc).pixels, "as a filter, glass() changes nothing");
+	doc.remove_class(pane, "inert");
+	doc.add_class(pane, "unformed");
+	assert_eq!(plain.pixels, frame(&mut doc).pixels, "unformed glass leaves the backdrop");
+	doc.remove_class(pane, "unformed");
+	doc.add_class(pane, "glass");
+	let glass = frame(&mut doc);
+	let changed = plain
+		.pixels
+		.iter()
+		.zip(&glass.pixels)
+		.filter(|(a, b)| a != b)
+		.count();
+	assert!(changed > 1000, "glass changes the backdrop under the pane: {changed}");
+	assert_ne!(glass.pixel(112, 56), plain.pixel(112, 56), "the face is not the backdrop");
+	for (x, y) in [(33, 25), (190, 86), (8, 8), (240, 100)] {
+		assert_eq!(glass.pixel(x, y), plain.pixel(x, y), "({x}, {y}) lies outside the box");
+	}
+	doc.add_class(pane, "dark");
+	assert_ne!(frame(&mut doc).pixel(112, 56), glass.pixel(112, 56), "dark glass tints darker");
+}
+
 #[test]
 fn ordinary_meter_fill_clip_agrees_with_hit_testing() {
 	let Ok(gpu) = gfx::Gpu::new() else {

@@ -4,7 +4,6 @@
 
 use stencil_effects::{
 	field::ColorField,
-	lens::AnalyticLens,
 	matrix::ColorMatrix,
 	mesh::MeshGradient,
 	perimeter::PerimeterGradient,
@@ -62,7 +61,7 @@ fn complete_authoring_surface_is_typed() {
 		(shape::stroke_property(), "none"),
 		(props::progress(), "calc(1 / 2)"),
 		(props::time(), "calc(1s + 250ms)"),
-		(P::Filter, "analytic-lens(12px, 2px 3px 4px, 1px) ripple(50% 50%, 8px, 12, 2, 120)"),
+		(P::Filter, "ripple(50% 50%, 8px, 12, 2, 120)"),
 		(P::BackdropFilter, "variable-blur(12px, linear-gradient(transparent, black))"),
 		(P::Filter, "snapshot-warp(.5, 10px 20px 40px 50px, -.8) dissolve(.5, 42)"),
 		(P::Filter, "color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0)"),
@@ -100,8 +99,6 @@ fn invalid_units_ranges_topologies_and_nonfinite_values_fail() {
 		(props::progress(), "calc(2s)"),
 		(props::progress(), "calc(1 / 0)"),
 		(props::time(), "1e99s"),
-		(P::Filter, "analytic-lens(0px, 1px 1px 1px)"),
-		(P::Filter, "analytic-lens(1px, 1px 1px)"),
 		(P::Filter, "color-matrix(1 0 0)"),
 		(P::Filter, "color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0 1)"),
 		(P::Filter, "variable-blur(2px, none)"),
@@ -173,8 +170,6 @@ fn serialization_round_trips() {
 		round_trip(P::BackgroundImage, css);
 	}
 	for css in [
-		"analytic-lens(10px, 1px 2px -3px)",
-		"analytic-lens(10px, 1px 2px 3px, 2px)",
 		"ripple(50% 50%, 4px, 10, 2, 300)",
 		"color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0)",
 		"variable-blur(10px linear-gradient(black, transparent))",
@@ -183,7 +178,6 @@ fn serialization_round_trips() {
 		"snapshot-warp(0.5, 10px 20px 30px 40px, -0.2)",
 		"dissolve(0.3)",
 		"dissolve(0.3, 42)",
-		"blur(2px) analytic-lens(1px, 0 0 0)",
 	] {
 		round_trip(P::BackdropFilter, css);
 	}
@@ -271,7 +265,7 @@ fn filter_parameters_interpolate_in_list_order() {
 }
 
 #[test]
-fn shape_lens_matrix_and_mask_components_animate() {
+fn shape_blur_matrix_and_mask_components_animate() {
 	let a = value(shape::property(), "shape-union(0px,round-rect(0 0 20px 40px / 4px / 2))");
 	let b = value(shape::property(), "shape-union(8px,round-rect(10px 20px 40px 60px / 12px / 6))");
 	let mid = interpolate(&a, &b, 0.5).unwrap();
@@ -281,26 +275,14 @@ fn shape_lens_matrix_and_mask_components_animate() {
 	assert_eq!(shape.shapes[0].exponent, 4.0);
 	assert!(interpolate(&a, &value(shape::property(), "none"), 0.5).is_none());
 
-	let a = value(
-		P::Filter,
-		"analytic-lens(2px, -2px 0px 2px, 0px) variable-blur(2px,linear-gradient(black \
-		 0%,transparent 100%))",
-	);
-	let b = value(
-		P::Filter,
-		"analytic-lens(6px, 2px 4px 6px, 4px) variable-blur(6px,linear-gradient(transparent \
-		 20%,black 80%))",
-	);
+	let a =
+		value(P::BackdropFilter, "variable-blur(2px,linear-gradient(black 0%,transparent 100%))");
+	let b =
+		value(P::BackdropFilter, "variable-blur(6px,linear-gradient(transparent 20%,black 80%))");
 	let Value::Filters(filters) = interpolate(&a, &b, 0.5).unwrap() else {
 		panic!()
 	};
-	let lens: &AnalyticLens = filter_arg(&filters[0]);
-	assert!(
-		lens.band == Length::Px(4.0)
-			&& lens.strength[0] == Length::Px(0.0)
-			&& lens.pre_blur == Length::Px(2.0)
-	);
-	let FilterFn::Registered { args, .. } = &filters[1] else {
+	let FilterFn::Registered { args, .. } = &filters[0] else {
 		panic!()
 	};
 	let [Value::Length(sigma), Value::Images(mask)] = &args[..] else {
@@ -324,29 +306,22 @@ fn shape_lens_matrix_and_mask_components_animate() {
 
 #[test]
 fn house_filters_ramp_from_their_identity() {
-	// `none` → a material with a color matrix and a lens: every function
-	// ramps in from its identity.
+	// `none` → a material with a color matrix: every function ramps in from
+	// its identity.
 	let none = value(P::BackdropFilter, "none");
-	let glass = value(
-		P::BackdropFilter,
-		"blur(30px) color-matrix(0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0) analytic-lens(8px, 4px \
-		 2px 0px, 2px)",
-	);
-	let Value::Filters(mid) = interpolate(&none, &glass, 0.5).expect("ramps") else {
+	let material =
+		value(P::BackdropFilter, "blur(30px) color-matrix(0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0)");
+	let Value::Filters(mid) = interpolate(&none, &material, 0.5).expect("ramps") else {
 		panic!()
 	};
 	assert_eq!(mid[0], FilterFn::Blur(Length::Px(15.0)));
 	let ColorMatrix(rows) = filter_arg(&mid[1]);
 	assert_eq!(rows[0], [0.5, 0.0, 0.0, 0.0, 0.5]);
 	assert_eq!(rows[3], [0.0, 0.0, 0.0, 1.0, 0.0]);
-	let lens: &AnalyticLens = filter_arg(&mid[2]);
-	assert_eq!(lens.band, Length::Px(8.0), "the band is kept");
-	assert_eq!(lens.strength, [Length::Px(2.0), Length::Px(1.0), Length::Px(0.0)]);
-	assert_eq!(lens.pre_blur, Length::Px(1.0));
 
 	// A shorter list ramps out to the identity at the far end.
 	let Value::Filters(end) =
-		interpolate(&glass, &value(P::BackdropFilter, "blur(0)"), 1.0).expect("ramps out")
+		interpolate(&material, &value(P::BackdropFilter, "blur(0)"), 1.0).expect("ramps out")
 	else {
 		panic!()
 	};

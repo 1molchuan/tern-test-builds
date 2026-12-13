@@ -140,7 +140,8 @@ pub struct Chrome {
 	/// `--code-bg` and `--tbl-head`: code blocks, source cards and table
 	/// heads, a step off the background.
 	pub code:           Rgb8,
-	/// Popovers, the palette and the picker (`--pop-bg`): in the dark the
+	/// Popovers, the palette and the picker (`--tn-pop`: the opaque
+	/// `--pop-face` and the hue of the glass's `--glass-tint`): in the dark the
 	/// background lifted [`POP_LIFT`] in its own hue, since a theme's
 	/// card may be another hue (a slate card over near-black reads as a
 	/// light-blue palette); in the light the card.

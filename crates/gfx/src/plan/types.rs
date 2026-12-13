@@ -460,6 +460,8 @@ pub(super) struct BackdropJob {
 	pub(super) draws:        Option<Vec<Draw>>,
 	/// Lens placement (displacement filters).
 	pub(super) space:        DispSpace,
+	/// The region's geometry when its filters hold glass.
+	pub(super) glass:        Option<GlassShape>,
 	/// The layer's backdrop sense request, reduced where the batch runs.
 	pub(super) sense:        Option<Ticket>,
 	/// Unfiltered sense request in parent texels `[x0, y0, x1, y1]`.
@@ -732,6 +734,7 @@ impl Surf {
 }
 
 /// Where a displacement pass lives relative to the map's local space.
+#[derive(Clone, Copy)]
 pub(super) struct DispSpace {
 	/// Parent logical -> local linear part (columns).
 	pub(super) inv:        Mat2,
@@ -792,6 +795,24 @@ impl DispSpace {
 			Mat3::IDENTITY
 		};
 		Self { inv, t, fwd, project, unproject, map, origin, tex_origin, src_at: Vec2::splat(0.0) }
+	}
+
+	/// Writes the plane mapping a spatial pass reads (`filter_spatial.wgsl`)
+	/// into `p`, for a target of extent `ext` at `scale` device px per
+	/// logical px: `v0..v3`, `v5`, `v6` and `v8..v13` (`v1.zw` zero).
+	pub(super) fn write(&self, p: &mut FParams, scale: f32, ext: [u32; 2]) {
+		p.v[0] = self.inv.to_cols_array();
+		p.v[1] = [self.t.x, self.t.y, 0.0, 0.0];
+		p.v[2] = self.fwd.to_cols_array();
+		p.v[3] = self.map.to_array();
+		p.v[5] = [self.tex_origin[0], self.tex_origin[1], scale, 0.0];
+		p.v[6] = [self.origin[0], self.origin[1], ext[0] as f32, ext[1] as f32];
+		for (row, column) in p.v[8..11].iter_mut().zip(self.unproject.to_cols_array_2d()) {
+			*row = [column[0], column[1], column[2], 0.0];
+		}
+		for (row, column) in p.v[11..14].iter_mut().zip(self.project.to_cols_array_2d()) {
+			*row = [column[0], column[1], column[2], 0.0];
+		}
 	}
 }
 
@@ -906,7 +927,8 @@ pub(super) fn overwrites(op: &Op, draws: &[Draw]) -> bool {
 		| Op::Filter { target, .. }
 		| Op::Graph { target, .. }
 		| Op::Compose { target, .. }
-		| Op::Extract { target, .. } => *target,
+		| Op::Extract { target, .. }
+		| Op::Glass { target, .. } => *target,
 		Op::Copy { dst, .. } => *dst,
 	};
 	draws.iter().any(|d| d.tex == written)
@@ -918,9 +940,9 @@ pub(super) fn op_touches(op: &Op, t: Tex) -> bool {
 	match op {
 		Op::Pass { target, draws, .. } => *target == t || drawn(draws),
 		Op::Blend { target, scratch, source, .. } => [*target, *scratch, *source].contains(&t),
-		Op::Filter { target, src, aux, .. } | Op::Graph { target, src, aux, .. } => {
-			[*target, *src, *aux].contains(&t)
-		},
+		Op::Filter { target, src, aux, .. }
+		| Op::Graph { target, src, aux, .. }
+		| Op::Glass { target, src, aux, .. } => [*target, *src, *aux].contains(&t),
 		Op::Copy { src, dst, .. } => *src == t || *dst == t,
 		Op::Compose { target, slots, .. } => *target == t || slots.iter().any(|s| drawn(&s.draws)),
 		Op::Extract { target, src, .. } => *target == t || *src == t,

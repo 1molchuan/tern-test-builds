@@ -5,10 +5,10 @@
    edges behind it; an unfolded one its header and every card.
 
    A card is a macOS notification platter (the --plat-* tokens below, which
-   the Center's own cards share): its face is the backdrop processed, no
-   paint; a faint rim inside, a dark hairline and one soft shadow outside;
-   no colored ring, outline or glow. How long its item waited shows in its
-   clock's color and its eyebrow only (.t-calm .t-warn .t-late .t-past).
+   the Center's own cards share): frosted glass, a dark hairline and one
+   soft shadow outside; no colored ring, outline or glow. How long its item
+   waited shows in its clock's color and its eyebrow only (.t-calm .t-warn
+   .t-late .t-past).
 
    Motion: what follows from a state alone is here (the hover controls, the
    press, › opening a card on its grid row, the eyebrow, the clock's colors,
@@ -20,19 +20,13 @@
    .quiet (landed while typing), .armed, .sel, .xp, .done, .denied, .front;
    .held on a stack a hand drags; .tn-nd-ghost on what leaves. */
 
-/* ---------- the platter: macOS's notification material (CoreMaterial's
-   platters recipe linearized: blur 30, saturation, a luminance curve as one
-   color matrix), its geometry, edges, inks and in-card fills */
+/* ---------- the platter: a macOS notification. A card is frosted glass in
+   the theme's tint (its text dense, it never lets the backdrop's detail
+   through); a pill or round button on the stage is the floats' glass
+   (--pop-filter). Its geometry, edges, inks and in-card fills: */
 :root {
 	--plat-w: 344px;
 	--plat-r: 18px;
-	--plat-filter: blur(30px) saturate(240%)
-		color-matrix(0.499 0 0 0 0.465 0 0.499 0 0 0.465 0 0 0.499 0 0.465 0 0 0 1 0);
-	/* the light along the inside of the edge */
-	--plat-rim: linear-gradient(
-		light-dark(rgb(255 255 255/55%), rgb(255 255 255/5%)),
-		light-dark(rgb(255 255 255/55%), rgb(255 255 255/5%))
-	);
 	/* the dark hairline outside, and the one soft drop under it */
 	--plat-edge: light-dark(rgb(0 0 0/12%), rgb(0 0 0/35%));
 	--plat-shadow:
@@ -51,10 +45,6 @@
 	--plat-hl: light-dark(rgb(0 0 0/8%), rgb(255 255 255/6%));
 	/* behind text standing on the stage itself (a group's name) */
 	--plat-halo: 0 0 6px light-dark(rgb(255 255 255/70%), rgb(0 0 0/55%));
-}
-[data-theme='dark'] {
-	--plat-filter: blur(30px) saturate(140%)
-		color-matrix(0.436 0 0 0 0.134 0 0.436 0 0 0.134 0 0 0.436 0 0.134 0 0 0 1 0);
 }
 
 .tn-nd {
@@ -223,11 +213,9 @@
 		height: 24px;
 		border: none;
 		border-radius: 12px;
-		background-color: transparent;
-		-webkit-backdrop-filter: var(--plat-filter);
-		backdrop-filter: var(--plat-filter);
+		background-color: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--plat-shadow-pill);
-		-stencil-rim: var(--plat-rim);
 		color: var(--plat-ink);
 		font-size: 12px;
 		font-weight: 500;
@@ -281,11 +269,9 @@
 		position: relative;
 		box-sizing: border-box;
 		border-radius: var(--plat-r);
-		background-color: transparent;
-		-webkit-backdrop-filter: var(--plat-filter);
-		backdrop-filter: var(--plat-filter);
+		background-color: var(--pop-fill);
+		backdrop-filter: glass(frosted, var(--glass-tint));
 		box-shadow: var(--plat-shadow);
-		-stencil-rim: var(--plat-rim);
 		color: var(--plat-ink);
 		/* it stands, leans and travels on its bottom edge: the edge a folded
 		   stack shows of it */
@@ -295,6 +281,8 @@
 			opacity 220ms var(--ease),
 			background-image 0.3s var(--out);
 		@media (prefers-contrast: more) {
+			background-color: var(--pop-face);
+			backdrop-filter: none;
 			box-shadow:
 				0 0 0 1px var(--t2),
 				var(--plat-shadow);
@@ -359,7 +347,7 @@
 		padding: 0 4px;
 		border-radius: 8px;
 		background: var(--t2);
-		color: var(--pop-bg);
+		color: var(--pop-face);
 		font-size: 10px;
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
@@ -513,10 +501,8 @@
 		/* the separator style on the platter: over the stage's edge it
 		   still reads as a disc */
 		background-color: var(--plat-fill);
-		-webkit-backdrop-filter: var(--plat-filter);
-		backdrop-filter: var(--plat-filter);
+		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--plat-shadow-pill);
-		-stencil-rim: var(--plat-rim);
 		color: var(--plat-ink-2);
 		.ico {
 			width: 11px;

@@ -1443,7 +1443,7 @@ on Enter, and `open = false` on Enter or Escape.
 
 The field is 30px tall, at least 184px wide, an `--l1` well like an
 `input`, with the accent ring while open. The popover is glass
-(`--pop-bg`, blurred), 12px corners, 6px under the field, its days 32 × 30px.
+(`--pop-filter`), 12px corners, 6px under the field, its days 32 × 30px.
 
 ## `slider`
 

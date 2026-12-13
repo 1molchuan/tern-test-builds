@@ -109,7 +109,6 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	flex-direction: column;
 	overflow: visible;
 	background: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: none;
 	-stencil-rim: none;
@@ -233,11 +232,9 @@ html.lay-dock .tn-ib {
 	flex: none;
 	height: 24px;
 	border-radius: 12px;
-	background-color: transparent;
-	-webkit-backdrop-filter: var(--plat-filter);
-	backdrop-filter: var(--plat-filter);
+	background-color: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--plat-shadow-pill);
-	-stencil-rim: var(--plat-rim);
 	color: var(--plat-ink);
 	font-size: 12px;
 	font-weight: 500;
@@ -301,11 +298,9 @@ html.lay-dock .tn-ib {
 	gap: 12px;
 	padding: 12px 14px;
 	border-radius: var(--plat-r);
-	background-color: transparent;
-	-webkit-backdrop-filter: var(--plat-filter);
-	backdrop-filter: var(--plat-filter);
+	background-color: var(--pop-fill);
+	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--plat-shadow);
-	-stencil-rim: var(--plat-rim);
 	color: var(--plat-ink);
 	/* a press tints at once (a row is wider than anything that dips) and
 	   lets go slowly, as the selection does */
@@ -315,6 +310,8 @@ html.lay-dock .tn-ib {
 		transition: background-image 0s;
 	}
 	@media (prefers-contrast: more) {
+		background-color: var(--pop-face);
+		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--t2),
 			var(--plat-shadow);
@@ -455,11 +452,9 @@ html.lay-dock .tn-ib {
 	box-sizing: border-box;
 	padding: 13px 14px;
 	border-radius: var(--plat-r);
-	background-color: transparent;
-	-webkit-backdrop-filter: var(--plat-filter);
-	backdrop-filter: var(--plat-filter);
+	background-color: var(--pop-fill);
+	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--plat-shadow);
-	-stencil-rim: var(--plat-rim);
 	color: var(--plat-ink);
 	/* it stands, leans and travels on its bottom edge: the edge a folded
 	   stack shows of it (inbox.rs glide) */
@@ -476,6 +471,8 @@ html.lay-dock .tn-ib {
 			background-image 0s;
 	}
 	@media (prefers-contrast: more) {
+		background-color: var(--pop-face);
+		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--t2),
 			var(--plat-shadow);
@@ -548,7 +545,7 @@ html.lay-dock .tn-ib {
 	text-align: center;
 	font: 700 10px var(--sans);
 	font-variant-numeric: tabular-nums;
-	color: var(--pop-bg);
+	color: var(--pop-face);
 	background: var(--t2);
 	&[hidden] {
 		display: none;
@@ -660,11 +657,9 @@ html.lay-dock .tn-ib {
 	display: grid;
 	place-items: center;
 	border-radius: 50%;
-	background-color: transparent;
-	-webkit-backdrop-filter: var(--plat-filter);
-	backdrop-filter: var(--plat-filter);
+	background-color: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--plat-shadow-pill);
-	-stencil-rim: var(--plat-rim);
 	color: var(--plat-ink-2);
 	opacity: 0;
 	scale: 0.9;
@@ -860,11 +855,9 @@ html.lay-dock .tn-ib {
 	gap: 4px;
 	padding: 30px 24px 28px;
 	border-radius: var(--plat-r);
-	background-color: transparent;
-	-webkit-backdrop-filter: var(--plat-filter);
-	backdrop-filter: var(--plat-filter);
+	background-color: var(--pop-fill);
+	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--plat-shadow);
-	-stencil-rim: var(--plat-rim);
 	text-align: center;
 }
 .tn-ib-empty-ic {

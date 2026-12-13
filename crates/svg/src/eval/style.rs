@@ -627,6 +627,8 @@ pub fn filters(style: &impl Style, property: P) -> impl Iterator<Item = (usize, 
 				}
 			},
 			FilterFn::Registered { id, args } => FilterSpec::Registered { id: *id, args },
+			// Glass filters a backdrop, which SVG filter chains never see.
+			FilterFn::Glass(_) => return None,
 		}))
 	})
 }

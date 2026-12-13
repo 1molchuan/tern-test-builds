@@ -29,16 +29,16 @@ html.tn-phone {
 			border-radius: var(--ph-sheet-r);
 			transform: translateY(var(--ph-dy, 0px));
 			transform-origin: 50% 100%;
-			background: var(--ph-sheet-fill);
-			-webkit-backdrop-filter: var(--ph-sheet-filter);
-			backdrop-filter: var(--ph-sheet-filter);
+			background: var(--modal-fill);
+			backdrop-filter: var(--modal-filter);
 			box-shadow: var(--ph-sheet-shadow);
-			-stencil-rim: var(--rim);
-			/* a detent change carries the corners with it (no pop) */
+			/* a detent change carries the corners with it (no pop), and the glass turns
+			   solid or forms again on the way */
 			transition:
 				transform 0.5s var(--ph-spring),
 				border-radius 0.5s var(--ph-spring),
-				background-color 0.3s var(--ease);
+				background-color 0.3s var(--ease),
+				backdrop-filter 0.3s var(--ease);
 			animation: ph-rise 0.8s var(--ph-spring);
 		}
 		&.sz-md > .pk-sheet {
@@ -57,6 +57,8 @@ html.tn-phone {
 				max-height: none;
 				padding-bottom: var(--tn-home, 0px);
 				border-radius: var(--ph-sheet-top-r);
+				background: var(--pop-face);
+				backdrop-filter: none;
 			}
 		}
 		.pk-grab {
@@ -559,17 +561,21 @@ html.tn-phone {
 			position: absolute;
 			inset: 0;
 			background: rgb(0 0 0 / 35%);
-			-webkit-backdrop-filter: blur(18px);
 			backdrop-filter: blur(18px);
 		}
+		/* the preview is content, solid; the menu under it floats on glass */
 		.pk-pcard,
 		.pk-pmenu {
 			position: relative;
 			border-radius: 28px;
-			background: var(--pop-bg, var(--modal-bg));
+			background: var(--pop-face);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
 				0 24px 60px -16px rgb(0 0 0 / 70%);
+		}
+		.pk-pmenu {
+			background: var(--pop-fill);
+			backdrop-filter: var(--pop-filter);
 		}
 		.pk-pcard {
 			display: flex;
@@ -869,7 +875,8 @@ html.tn-phone {
 			height: 48px;
 			padding: 0 8px 0 18px;
 			border-radius: 999px;
-			background: var(--pop-bg, var(--modal-bg));
+			/* over the sheet's glass: solid, never a second glass */
+			background: var(--pop-face);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
 				0 16px 40px -12px rgb(0 0 0 / 70%);
@@ -924,9 +931,8 @@ html.tn-phone {
 		width: 180px;
 		padding: 6px;
 		border-radius: 22px;
-		background: var(--pop-bg, var(--modal-bg));
-		-webkit-backdrop-filter: var(--modal-filter);
-		backdrop-filter: var(--modal-filter);
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
 			0 20px 50px -12px rgb(0 0 0 / 70%);

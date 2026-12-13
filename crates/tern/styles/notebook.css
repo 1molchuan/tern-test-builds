@@ -1529,7 +1529,7 @@ pre.nb-raw {
    wide, scrolling past 320 (560 expanded); it follows the font size and
    inspect.rs places it in its own px */
 .nb-tip {
-	--nbo-bg: var(--pop-bg);
+	--nbo-bg: var(--pop-face);
 	position: fixed;
 	z-index: 94;
 	zoom: var(--tn-zoom, 1);
@@ -1541,8 +1541,7 @@ pre.nb-raw {
 	border-radius: var(--r-card);
 	overflow: hidden;
 	/* asked for with ⇧⇥, so it is there on the key: the popover glass, no arrival */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	&.more {

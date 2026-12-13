@@ -163,12 +163,10 @@ html.tn-phone {
 		&:is(.gp-bar, .gp-rbar) {
 			border-radius: calc(var(--ctl-r-touch) + 6px);
 		}
-		background: var(--ph-bar-bg);
-		-webkit-backdrop-filter: var(--ph-bar-filter);
+		background: var(--pop-fill);
 		/* controls-lint: allow floating bar shape */
-		backdrop-filter: var(--ph-bar-filter);
+		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--ph-bar-shadow);
-		-stencil-rim: var(--rim);
 		animation: gpBarIn 0.45s var(--out);
 		/* small glass flips with its backdrop both ways (phone.css --ph-bar-*) */
 		-stencil-backdrop-sense: auto;
@@ -963,7 +961,6 @@ html.tn-phone {
 		position: absolute;
 		inset: 0;
 		background: rgba(0, 0, 0, 0.32);
-		-webkit-backdrop-filter: blur(12px);
 		backdrop-filter: blur(12px);
 		animation: gpFade 0.2s var(--out);
 	}
@@ -994,11 +991,9 @@ html.tn-phone {
 	}
 	.gp-menu {
 		border-radius: 18px;
-		background: var(--modal-bg, var(--pop-bg));
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		overflow: hidden;
 		animation: gpBud 0.42s spring(500ms, 0.15) 40ms both;
 	}
@@ -1065,11 +1060,9 @@ html.tn-phone {
 	.gp-peek {
 		padding: 16px 18px 14px;
 		border-radius: 22px;
-		background: var(--modal-bg, var(--pop-bg));
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		.kpk-head {
 			display: flex;
 			align-items: center;
@@ -1174,11 +1167,9 @@ html.tn-phone {
 	.gp-cgroup,
 	.gp-cancelb {
 		border-radius: 20px;
-		background: var(--modal-bg, var(--pop-bg));
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
+		background: var(--modal-fill);
+		backdrop-filter: var(--modal-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		overflow: hidden;
 	}
 	.gp-cq {
@@ -1256,9 +1247,6 @@ html.tn-phone {
 	}
 	.gp-cancelb {
 		font-weight: 600;
-		box-shadow:
-			0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--glass-hi);
 	}
 }
 

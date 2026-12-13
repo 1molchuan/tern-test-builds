@@ -299,8 +299,12 @@ pub(super) fn local_visible(rect: &Rect, size: crate::Size, visible: &Rect) -> R
 /// Points the last op at `to` when it is a filter pass writing `from` (so a
 /// result lands in its cache entry without a copy); false otherwise.
 pub(super) fn retarget_last(ops: &mut [Op], from: Tex, to: Tex) -> bool {
-	if let Some(Op::Filter { target, .. } | Op::Graph { target, .. } | Op::Extract { target, .. }) =
-		ops.last_mut()
+	if let Some(
+		Op::Filter { target, .. }
+		| Op::Graph { target, .. }
+		| Op::Extract { target, .. }
+		| Op::Glass { target, .. },
+	) = ops.last_mut()
 		&& *target == from
 	{
 		*target = to;
@@ -319,10 +323,7 @@ pub(super) fn slot_spacing(filters: &[Filter], scale: f32) -> (u32, u32) {
 		let sigma = match f {
 			Filter::Blur(s) => *s,
 			Filter::Displacement { pre_blur, .. } => *pre_blur,
-			Filter::Custom { kind, params, .. } => match kind.pre_blur(params) {
-				Some(sigma) => sigma,
-				None => continue,
-			},
+			Filter::Glass(glass) => glass.sigma(),
 			_ => continue,
 		};
 		// The halvings `Canvas::blur` does (it stops at sigma 4).
@@ -513,6 +514,7 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 				3.0 * pre_blur.max(0.0) + scale.iter().fold(0.0_f32, |m, s| m.max(s.abs())) * 0.5
 			},
 			Filter::Custom { kind, params, .. } => kind.margin(params).max(0.0),
+			Filter::Glass(glass) => glass.margin(),
 			Filter::Graph(_)
 			| Filter::ColorMatrix(_)
 			| Filter::LuminanceToAlpha

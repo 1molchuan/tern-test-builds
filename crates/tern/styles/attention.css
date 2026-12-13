@@ -131,12 +131,15 @@ html.tn-phone {
 		height: 48px;
 		padding: 0 8px 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		/* controls-lint: allow floating connection banner glass */
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 		animation: lkDrop 0.5s var(--out);
+		@media (prefers-contrast: more) {
+			background: var(--pop-face);
+			backdrop-filter: none;
+		}
 		&[hidden] {
 			display: none;
 		}
@@ -196,13 +199,15 @@ html.tn-phone {
 		right: 8px;
 		padding: 12px 12px 12px 12px;
 		border-radius: 26px;
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		transition: transform 0.32s var(--out);
 		animation: lkDrop 0.5s var(--out);
+		@media (prefers-contrast: more) {
+			background: var(--pop-face);
+			backdrop-filter: none;
+		}
 		&[hidden] {
 			display: none;
 		}
@@ -242,7 +247,6 @@ html.tn-phone {
 		border-radius: 50%;
 		color: #fff;
 		background: var(--bad-fill);
-		box-shadow: 0 0 0 2px var(--pop-bg);
 		.ico {
 			width: 10px;
 			height: 10px;
@@ -307,7 +311,7 @@ html.tn-phone {
 		font-variant-numeric: tabular-nums;
 		color: var(--warn);
 		white-space: nowrap;
-		background-color: color-mix(in oklab, var(--pop-bg), var(--warn) 10%);
+		background-color: color-mix(in oklab, var(--pop-face), var(--warn) 10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/30%);
 		animation: lkUp 0.5s var(--out);
 		&[hidden] {
@@ -1099,7 +1103,7 @@ html.tn-phone {
 @keyframes lkDrop {
 	from {
 		background-color: transparent;
-		backdrop-filter: blur(0) saturate(100%);
+		backdrop-filter: none;
 		transform: translateY(-12px);
 	}
 }

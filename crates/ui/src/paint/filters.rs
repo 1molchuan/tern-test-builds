@@ -128,8 +128,9 @@ fn has_registered(style: &ComputedStyle) -> bool {
 		})
 }
 
-/// Whether an active registered filter of `style` works in border-box
-/// coordinates, or it takes a layer shape (`shaped`, [`Look::shape`]): the
+/// Whether an active registered filter or `glass()` of `style` works in
+/// border-box coordinates, or it takes a layer shape (`shaped`,
+/// [`Look::shape`]): the
 /// element's layer then draws in local space even without a transform.
 pub fn local_space(style: &ComputedStyle, shaped: bool) -> bool {
 	shaped
@@ -139,6 +140,7 @@ pub fn local_space(style: &ComputedStyle, shaped: bool) -> bool {
 				convert::filter_list(style, p).iter().any(|f| match f {
 					css::FilterFn::Registered { id, args } => functions::filter(*id)
 						.is_some_and(|paint| paint.spatial && paint.active(style, args)),
+					css::FilterFn::Glass(glass) => glass.formed > 0.0,
 					_ => false,
 				})
 			})
@@ -276,7 +278,11 @@ pub fn filters(
 	}
 	for (index, f) in filters.iter().enumerate() {
 		let css::FilterFn::Registered { id, args } = f else {
-			out.extend(convert::filter(e.doc, style, f));
+			out.extend(match f {
+				css::FilterFn::Glass(glass) => (property == Property::BackdropFilter)
+					.then(|| convert::glass(style, glass, e.doc.increased_contrast)),
+				_ => convert::filter(style, f),
+			});
 			continue;
 		};
 		let Some(paint) = functions::filter(*id) else {

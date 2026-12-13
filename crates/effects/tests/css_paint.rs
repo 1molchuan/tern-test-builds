@@ -272,7 +272,7 @@ fn css_bridge_follows_scaled_partner_and_drops_at_zero_opacity() {
 }
 
 #[test]
-fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels() {
+fn css_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;
 	};
@@ -280,14 +280,11 @@ fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels(
 	let mut doc = document(
 		r"
 		.box{position:absolute;left:16px;top:16px;width:112px;height:80px;border-radius:18px;background:repeating-linear-gradient(90deg,red 0 4px,blue 4px 8px)}
-		.lens{filter:analytic-lens(16px,8px 6px 4px)}
 		.ripple{filter:ripple(50% 50%,8px,24,1,180);-stencil-time:.3s}
-		.zero{filter:analytic-lens(16px,0 0 0) ripple(50% 50%,8px,24,1,180);-stencil-time:0s}
+		.zero{filter:ripple(50% 50%,8px,24,1,180);-stencil-time:0s}
 		.matrix{background:#4080c0;filter:color-matrix(0 0 1 0 0 0 1 0 0 0 1 0 0 0 0 0 0 0 1 0)}
 		.warp{background:red;filter:snapshot-warp(.5,144px 0 32px 40px,-.4)}
 		.gone{filter:dissolve(1,9)}
-		@media(prefers-reduced-transparency:reduce){.lens{filter:none;background:#202020}}
-		@media(prefers-contrast:more){.lens{outline:2px solid black}}
 	",
 		272.0,
 		120.0,
@@ -300,23 +297,6 @@ fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels(
 	let zero = frame(&mut doc, &gpu, &mut renderer, 272, 120);
 	assert_eq!(plain.pixels, zero.pixels, "native identity filters leave static pixels unchanged");
 	doc.remove_class(node, "zero");
-	doc.add_class(node, "lens");
-	let lens = frame(&mut doc, &gpu, &mut renderer, 272, 120);
-	assert!(changed(&plain, &lens) > 100, "analytic border-radius lens needs no map registration");
-	#[cfg(feature = "reduce-transparency")]
-	{
-		doc.set_reduced_transparency(true);
-		doc.set_increased_contrast(true);
-		let opaque = frame(&mut doc, &gpu, &mut renderer, 272, 120);
-		assert_eq!(
-			opaque.pixel(60, 50),
-			Rgba8([32, 32, 32, 255]),
-			"preference CSS provides opaque material"
-		);
-		doc.set_reduced_transparency(false);
-		doc.set_increased_contrast(false);
-	}
-	doc.remove_class(node, "lens");
 	doc.add_class(node, "ripple");
 	let ripple = frame(&mut doc, &gpu, &mut renderer, 272, 120);
 	assert!(changed(&plain, &ripple) > 100, "CSS normalized center and seconds drive ripple");
@@ -335,6 +315,35 @@ fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels(
 	doc.add_class(node, "gone");
 	let gone = frame(&mut doc, &gpu, &mut renderer, 272, 120);
 	assert_eq!(gone.pixel(60, 50), Rgba8([255, 255, 255, 255]));
+}
+
+#[test]
+fn shape_union_shapes_backdrop_glass() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = document(
+		r"
+		.stripes{position:absolute;left:0;top:0;width:272px;height:120px;background:repeating-linear-gradient(90deg,red 0 4px,blue 4px 8px)}
+		.pane{position:absolute;left:32px;top:24px;width:160px;height:64px;-stencil-shape:shape-union(0px,round-rect(0 0 100% 100% / 32px))}
+		.glass{backdrop-filter:glass()}
+	",
+		272.0,
+		120.0,
+	);
+	let body = doc.body();
+	element(&mut doc, body, "stripes");
+	let pane = element(&mut doc, body, "pane");
+	doc.update(0.0);
+	let plain = frame(&mut doc, &gpu, &mut renderer, 272, 120);
+	doc.add_class(pane, "glass");
+	let glass = frame(&mut doc, &gpu, &mut renderer, 272, 120);
+	assert!(changed(&plain, &glass) > 1000, "glass changes the backdrop under the shape");
+	assert_ne!(glass.pixel(112, 56), plain.pixel(112, 56), "the face is not the backdrop");
+	for (x, y) in [(33, 25), (190, 86), (8, 8), (240, 100)] {
+		assert_eq!(glass.pixel(x, y), plain.pixel(x, y), "({x}, {y}) lies outside the shape");
+	}
 }
 
 #[test]

@@ -4,10 +4,10 @@
 //! `omp-intro()`, `flux()`, `perimeter-gradient()`, `mesh-gradient()`),
 //! analytic geometry (`-stencil-shape: shape-union(…)`, `-stencil-bridge`)
 //! and source-matched tool panels (`-stencil-island`),
-//! analytic filters (`analytic-lens()`,
-//! `ripple()`, `variable-blur()`, `snapshot-warp()`,
-//! `dissolve()`, `color-matrix()`), CSS-described snapshot transitions and
-//! background extension, retained glyph motion (`-stencil-text-effect`),
+//! filters (`ripple()`, `variable-blur()`,
+//! `snapshot-warp()`, `dissolve()`, `color-matrix()`), CSS-described
+//! snapshot transitions and background extension, retained glyph motion
+//! (`-stencil-text-effect`),
 //! whole-screen transitions over a captured frame ([`screen`]), and the GPU
 //! passes behind them.
 //!
@@ -29,7 +29,6 @@ mod grammar;
 pub mod i18n;
 pub mod intro;
 mod island;
-pub mod lens;
 pub mod matrix;
 pub mod mesh;
 pub mod mirror;
@@ -72,7 +71,6 @@ impl Plugin for Effects {
 			flux::register();
 			perimeter::register();
 			mesh::register();
-			lens::register();
 			ripple::register();
 			blur::register();
 			warp::register();

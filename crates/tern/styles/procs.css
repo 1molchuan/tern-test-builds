@@ -496,8 +496,7 @@ html:not(.tn-phone) .pr-m {
 	height: 32px;
 	padding: 0 4px 0 10px;
 	border-radius: var(--ctl-r);
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	color: var(--t3);

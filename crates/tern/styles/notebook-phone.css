@@ -222,7 +222,7 @@ html.tn-phone {
 				position: absolute;
 				inset: 6px;
 				border-radius: 16px;
-				background: light-dark(var(--pop-bg), var(--raise));
+				background: light-dark(var(--pop-face), var(--raise));
 				box-shadow: var(--pop-shadow);
 			}
 			svg {
@@ -304,7 +304,7 @@ html.tn-phone {
 		bottom: 0;
 		display: flex;
 		flex-direction: column;
-		background: light-dark(var(--pop-bg), var(--raise));
+		background: light-dark(var(--pop-face), var(--raise));
 		box-shadow: 0 -1px 0 var(--l2);
 		&[hidden] {
 			display: none;

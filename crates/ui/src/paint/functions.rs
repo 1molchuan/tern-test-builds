@@ -99,7 +99,7 @@ impl FilterPaint {
 }
 
 /// An element's analytic layer shape, from one registrant
-/// ([`register_layer_shape`]): the element's content, backdrop and refraction
+/// ([`register_layer_shape`]): the element's content, backdrop and glass
 /// clip to it.
 #[derive(Clone, Copy, Debug)]
 pub struct LayerShape {

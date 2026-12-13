@@ -641,10 +641,6 @@ impl Sink<Dom<'_>> for Scratch {
 		filter.bind_images(images);
 	}
 
-	fn url_filter(&mut self, host: &Dom<'_>, id: &str) -> Option<Self::Filter> {
-		super::super::filter_source(host.doc, id).map(filters::Filter::native)
-	}
-
 	fn registered_filter(
 		&mut self,
 		_: &Dom<'_>,

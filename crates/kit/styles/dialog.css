@@ -10,7 +10,6 @@
 	justify-content: center;
 	padding: 48px 24px 24px;
 	background: var(--modal-dim);
-	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
 	animation: fadeIn 0.18s var(--ease);
 	/* closing fades the dim and the card together (theme motion `.closing`) */
@@ -25,11 +24,9 @@
 	max-height: 100%;
 	min-height: 0;
 	border-radius: 16px;
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	box-shadow: var(--modal-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	animation:
 		glassIn 0.34s var(--out),

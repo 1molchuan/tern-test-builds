@@ -91,7 +91,7 @@ pub(super) fn open(app: &mut Tern, id: u64, at: Vec2, preset: &str) {
 /// send button after it.
 fn mount(ui: &mut Ui<Tern>, over: NodeId, id: u64, preset: &str, sheets: bool) -> Open {
 	let r = ui!(ui, over =>
-		<div class="tn-wp-bar refract"
+		<div class="tn-wp-bar"
 			on:pointermove={|app: &mut Tern, ev: &mut Event| glint(app, ev)}
 			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.stop()}
 			on:dblclick={|_: &mut Tern, ev: &mut Event| ev.stop()}>

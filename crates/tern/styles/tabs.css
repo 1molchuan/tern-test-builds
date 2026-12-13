@@ -132,7 +132,7 @@ html.tabs-h .tn-vt-ghosts {
 		z-index: 2;
 		transition: none;
 		color: var(--t1);
-		background: rgb(from var(--pop-bg) r g b/1);
+		background: var(--pop-face);
 		box-shadow: var(--pop-shadow);
 	}
 }
@@ -149,7 +149,7 @@ html.tabs-h .tn-vt-ghosts {
 		z-index: 2;
 		transition: none;
 		border-radius: 8px;
-		background: rgb(from var(--pop-bg) r g b/1);
+		background: var(--pop-face);
 		box-shadow: var(--pop-shadow);
 	}
 }
@@ -281,18 +281,14 @@ html.lay-float.tabs-v {
 		right: auto;
 		justify-content: flex-start;
 	}
-	.tb-in,
-	.tb-in.tn-typing {
+	.tb-in {
 		flex: 1 1 auto;
 		padding: 0;
 		border-radius: 0;
 		background: none;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		box-shadow: none;
-		opacity: 1;
-		transform: none;
-		pointer-events: auto;
+		-stencil-backdrop-sense: none;
 	}
 }
 html:is(.lay-rail, .lay-float).tabs-v {
@@ -398,7 +394,7 @@ html.tabs-v:is(.lay-rail, .lay-studio, .lay-float) #tabbar {
 				max-height 0.36s var(--out),
 				padding 0.36s var(--out),
 				opacity 0.2s var(--ease);
-			background: var(--pop-bg);
+			background: var(--pop-face);
 			box-shadow: var(--pop-shadow);
 		}
 	}
@@ -415,6 +411,7 @@ html.tabs-v.tabs-auto {
 		transition:
 			transform 0.2s var(--ease),
 			background-color 0.2s var(--ease),
+			backdrop-filter 0.2s var(--ease),
 			box-shadow 0.2s var(--ease);
 		> * {
 			opacity: 0;
@@ -438,9 +435,9 @@ html.tabs-v.tabs-auto {
 		transition:
 			transform 0.3s var(--out),
 			background-color 0.2s var(--ease),
+			backdrop-filter 0.3s var(--ease),
 			box-shadow 0.2s var(--ease);
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: var(--pop-filter);
+		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
@@ -1107,7 +1104,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 			width: 1.5px;
 			height: 1.5px;
 			border-radius: 999px;
-			background: var(--pop-bg);
+			background: var(--pop-face);
 		}
 	}
 }

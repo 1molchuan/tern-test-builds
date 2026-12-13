@@ -15,9 +15,7 @@
 	flex-direction: column;
 	overflow: hidden;
 	cursor: pointer;
-	background: linear-gradient(180deg, var(--sheet-a), var(--sheet-b));
-	-webkit-backdrop-filter: blur(28px) saturate(1.6);
-	backdrop-filter: blur(28px) saturate(1.6);
+	background: var(--card);
 	box-shadow: var(--sheet-in), var(--sheet-drop);
 	font-family: var(--sans);
 	&::before {
@@ -408,9 +406,8 @@
 	padding: 0 12px 0 6px;
 	border: 0;
 	border-radius: 10px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(16px) saturate(170%);
-	backdrop-filter: blur(16px) saturate(170%);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	font: 13px var(--sans);
 	color: var(--t2);

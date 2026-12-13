@@ -369,8 +369,7 @@
 	max-width: 380px;
 	padding: 8px 11px 9px;
 	border-radius: 10px;
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	pointer-events: none;

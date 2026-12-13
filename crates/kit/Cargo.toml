@@ -13,8 +13,6 @@ license.workspace = true
 serde = ["dep:serde"]
 
 [dependencies]
-# Lens maps handed to the GPU as bytes (`lens::Lenses`).
-bytemuck.workspace = true
 stencil-hash.workspace = true
 serde = { workspace = true, optional = true }
 # Browser views: a search engine's predicted searches (`browser::predictions`).

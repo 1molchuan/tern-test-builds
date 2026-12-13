@@ -576,6 +576,8 @@
 			0 0 0 1px var(--l3),
 			var(--sf-lift);
 	}
+	/* the figure's tools: clear glass over the figure under a local dim, bold white glyphs; the
+	   glass forms as they show */
 	> .mfig-head {
 		position: absolute;
 		top: 6px;
@@ -585,14 +587,20 @@
 		height: 28px;
 		padding: 0 2px;
 		border-radius: 8px;
-		background: var(--pop-glass, var(--pop-bg));
-		-webkit-backdrop-filter: var(--pop-filter);
-		backdrop-filter: var(--pop-filter);
+		background: rgb(0 0 0 / 35%);
+		backdrop-filter: none;
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
+		color: #fff;
+		--t1: #fff;
+		--t2: #fff;
+		--t3: rgb(255 255 255 / 80%);
+		--l1: rgb(255 255 255 / 14%);
+		--l2: rgb(255 255 255 / 22%);
 		opacity: 0;
 		pointer-events: none;
-		transition: opacity 0.15s var(--ease);
+		transition:
+			opacity 0.15s var(--ease),
+			backdrop-filter 0.15s var(--ease);
 		> :is(.ico, span) {
 			display: none;
 		}
@@ -617,6 +625,7 @@
 	&:hover > .mfig-head,
 	&:focus-within > .mfig-head {
 		opacity: 1;
+		backdrop-filter: glass(clear);
 		pointer-events: auto;
 	}
 }

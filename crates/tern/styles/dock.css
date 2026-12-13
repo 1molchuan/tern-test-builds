@@ -114,17 +114,17 @@ html.lay-dock {
 		--code-bg: rgb(from var(--dock-fg) r g b/4%);
 		--tbl-head: rgb(from var(--dock-fg) r g b/5%);
 		--accent-ink: color-mix(in oklab, var(--accent), var(--dock-fg) 35%);
-		--pop-bg: var(--panel);
-		--pop-glass: var(--panel);
+		/* solid: the fill is the panel's ink, no glass behind it */
+		--pop-face: var(--panel);
+		--pop-fill: var(--panel);
 		--pop-filter: none;
 		--pop-shadow: var(--dock-shadow);
 		--pop-shadow-busy: var(--dock-shadow);
-		--modal-bg: var(--panel);
+		--modal-fill: var(--panel);
 		--modal-filter: none;
 		--modal-shadow: var(--dock-shadow);
 		--modal-shadow-busy: var(--dock-shadow);
 		--rim: var(--dock-rim);
-		--modal-rim: rgb(255 255 255/14%);
 		/* a bar pinned in an ink sheet is ink: frosting it would blur the pane's light in at its corners */
 		--ov-face: var(--panel);
 		--ov-frost: none;
@@ -149,7 +149,6 @@ html.lay-dock {
 		--ov-face: var(--dock-ink);
 		background: var(--dock-ink);
 		border-color: transparent;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		box-shadow: var(--dock-shadow);
 		-stencil-rim: var(--dock-rim);
@@ -446,7 +445,6 @@ html.lay-dock {
 	.tn-pane.foot .sf-overlay:not(.at-caret, .at-node, .at-side, .at-top) > .sf-ov-dim,
 	.tn-pane.foot .sf-prefs.sf-window {
 		background: none;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 	}
 	/* The click-away layer must not consume a press on the next tool.
@@ -634,7 +632,6 @@ html.lay-dock {
 			margin-top: auto;
 			.pk-sticky {
 				background: var(--dock-ink);
-				-webkit-backdrop-filter: none;
 				backdrop-filter: none;
 			}
 		}

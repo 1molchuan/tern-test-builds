@@ -308,8 +308,8 @@
 	}
 }
 
-/* slider: a thin bar filled to a white knob, the step's text beside it in tabular figures; the knob swells a little while held and
-   carries the focus ring */
+/* slider: a thin bar filled to a white knob, the step's text beside it in tabular figures; the knob swells a little while held,
+   lifting into clear glass that shows the bar under it, and carries the focus ring */
 .sld {
 	display: inline-flex;
 	align-items: center;
@@ -356,11 +356,13 @@
 		box-shadow:
 			0 0 0 0.5px rgba(0, 0, 0, 0.2),
 			0 1px 3px rgba(0, 0, 0, 0.18);
-		/* the grab swells fast (.drag) and lets go slowly */
+		/* the grab swells and turns to glass fast (.drag) and settles back slowly */
 		transition:
 			left 0.14s var(--ease),
 			transform 0.3s var(--out),
-			box-shadow 0.15s var(--ease);
+			box-shadow 0.15s var(--ease),
+			background-color 0.3s var(--out),
+			backdrop-filter 0.3s var(--out);
 	}
 	.sld-track:focus-visible .sld-thumb {
 		box-shadow:
@@ -368,12 +370,17 @@
 			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 	&.drag {
-		.sld-fill,
-		.sld-thumb {
+		.sld-fill {
 			transition: transform 0.1s var(--out);
 		}
 		.sld-thumb {
 			transform: scale(1.14);
+			background-color: transparent;
+			backdrop-filter: glass(clear);
+			transition:
+				transform 0.1s var(--out),
+				background-color 0.1s var(--ease),
+				backdrop-filter 0.1s var(--ease);
 		}
 	}
 	.sld-v {
@@ -722,8 +729,7 @@
 	&:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--l2),
-			0 18px 50px -12px rgba(0, 0, 0, 0.3),
-			inset 0 1px 0 var(--glass-hi);
+			0 18px 50px -12px rgba(0, 0, 0, 0.3);
 	}
 }
 .cp-none {

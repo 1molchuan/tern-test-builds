@@ -50,7 +50,8 @@ html.tn-phone {
 		bottom: 0;
 		zoom: 1;
 	}
-	/* the bar on the sheet's glass, edge to edge, square at the foot */
+	/* the bar edge to edge, square at the foot: solid, as a docked bar is,
+	   never glass (nor flipping) there */
 	.find-bar.dock {
 		position: relative;
 		top: auto;
@@ -63,9 +64,9 @@ html.tn-phone {
 		padding: 10px 12px 8px;
 		border-radius: var(--ph-sheet-top-r);
 		font: 400 var(--tp-text) / 1.3 var(--sans);
-		background: var(--ph-sheet-bg);
-		-webkit-backdrop-filter: var(--ph-sheet-filter);
-		backdrop-filter: var(--ph-sheet-filter);
+		background: var(--pop-face);
+		backdrop-filter: none;
+		-stencil-backdrop-sense: none;
 		box-shadow: var(--ph-sheet-shadow);
 		-stencil-rim: var(--rim);
 		animation: tnFindDock 0.5s var(--out);
@@ -228,7 +229,7 @@ html.tn-phone {
 		gap: 3px;
 		height: 52px;
 		padding: 0 4px;
-		background: var(--pop-bg);
+		background: var(--pop-face);
 		box-shadow: 0 -1px 0 var(--l2);
 	}
 	/* a key: a flat chip 32px tall, its target the strip's height (the
@@ -281,7 +282,7 @@ html.tn-phone {
 		padding: 0 4px 0 14px;
 		border-radius: 14px;
 		cursor: default;
-		background: var(--pop-bg);
+		background: var(--pop-face);
 		box-shadow:
 			0 0 0 1px rgb(from var(--hb-tone) r g b/38%),
 			var(--pop-shadow);

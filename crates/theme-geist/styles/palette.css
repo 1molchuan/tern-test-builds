@@ -4,7 +4,6 @@
 	inset: 0;
 	z-index: 90;
 	background: var(--modal-dim);
-	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
 	&:not(.closing) {
 		animation: fadeIn 0.18s var(--ease);
@@ -23,11 +22,9 @@
 	transform: translateX(-50%);
 	border-radius: 16px;
 	overflow: hidden;
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	box-shadow: var(--modal-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	animation:
 		glassIn 0.28s var(--out),
@@ -167,11 +164,9 @@
 	height: 40px;
 	padding: 0 16px 0 12px;
 	border-radius: 12px;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	font-size: var(--fs-chrome);
 	color: var(--t1);

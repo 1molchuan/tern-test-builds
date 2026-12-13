@@ -11,7 +11,6 @@
 
 html.tn-phone {
 	--kp-bg: var(--tv-bg);
-	--kp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 33, 41, 0.86));
 	--kp-face: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
 
 	/* ---------- pages: Changes (the inspector) over the history, the diff over both */
@@ -490,13 +489,9 @@ html.tn-phone {
 			padding: 6px 4px 8px;
 			gap: 0;
 			border-radius: 26px;
-			background: var(--kp-glass);
-			-webkit-backdrop-filter: blur(24px) saturate(180%);
-			backdrop-filter: blur(24px) saturate(180%);
-			box-shadow:
-				inset 0 0 0 1px var(--l2),
-				inset 0 1px 0 var(--glass-hi),
-				0 -10px 40px rgba(0, 0, 0, 0.35);
+			background: var(--pop-fill);
+			backdrop-filter: var(--pop-filter);
+			box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35);
 			transition:
 				margin 0.6s spring(500ms, 0.15),
 				border-radius 0.6s spring(500ms, 0.15);
@@ -591,7 +586,6 @@ html.tn-phone {
 				margin: 0 var(--ph-island) var(--ph-island);
 				padding: 0;
 				background: none;
-				-webkit-backdrop-filter: none;
 				backdrop-filter: none;
 				box-shadow: none;
 			}
@@ -626,15 +620,26 @@ html.tn-phone {
 			height: 52px;
 			padding: 0 6px 0 4px;
 			border-radius: 12px;
-			background: var(--kp-glass);
-			-webkit-backdrop-filter: blur(24px) saturate(180%);
+			/* the phone's floating bar's small glass (phone.css --ph-bar-*),
+			   flipping with what lies under it both ways */
+			background: var(--pop-fill);
 			/* controls-lint: allow folded composer is a floating bar */
-			backdrop-filter: blur(24px) saturate(180%);
+			backdrop-filter: var(--pop-filter);
 			/* controls-lint: allow folded composer is a floating bar */
-			box-shadow:
-				inset 0 0 0 1px var(--l2),
-				inset 0 1px 0 var(--glass-hi),
-				0 14px 40px -10px rgba(0, 0, 0, 0.6);
+			box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.6);
+			-stencil-backdrop-sense: auto;
+			--t1: var(--glass-t1);
+			--t2: var(--glass-t2);
+			--t3: var(--glass-t3);
+			--t4: var(--glass-t4);
+			--l1: var(--glass-l1);
+			--l2: var(--glass-l2);
+			&:-stencil-backdrop-dark {
+				color-scheme: dark;
+			}
+			&:-stencil-backdrop-light:where([data-theme='dark'] *) {
+				color-scheme: light;
+			}
 		}
 		.kp-cm-open {
 			flex: 1;
@@ -915,13 +920,25 @@ html.tn-phone {
 			padding: 0 6px;
 			/* concentric with the 8px Stage file button, 6px in */
 			border-radius: calc(var(--ctl-r-touch) + 6px);
-			/* the phone's one floating bar (phone.css --ph-bar-*) */
-			background: var(--ph-bar-bg);
-			-webkit-backdrop-filter: var(--ph-bar-filter);
+			/* the phone's one floating bar (phone.css --ph-bar-*): small glass,
+			   flipping with what lies under it both ways */
+			background: var(--pop-fill);
 			/* controls-lint: allow floating thumb bar shape */
-			backdrop-filter: var(--ph-bar-filter);
+			backdrop-filter: var(--pop-filter);
 			box-shadow: var(--ph-bar-shadow);
-			-stencil-rim: var(--rim);
+			-stencil-backdrop-sense: auto;
+			--t1: var(--glass-t1);
+			--t2: var(--glass-t2);
+			--t3: var(--glass-t3);
+			--t4: var(--glass-t4);
+			--l1: var(--glass-l1);
+			--l2: var(--glass-l2);
+			&:-stencil-backdrop-dark {
+				color-scheme: dark;
+			}
+			&:-stencil-backdrop-light:where([data-theme='dark'] *) {
+				color-scheme: light;
+			}
 			.spacer {
 				flex: 1;
 			}

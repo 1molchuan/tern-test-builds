@@ -9,7 +9,7 @@
    (mono where the content is a machine string); the action row that ends the body as its footer,
    full-bleed under a hairline and pinned while the body scrolls. A chat style retunes the card's
    corner (--ov-r) and fill (--ov-face, which the pinned footer paints over what scrolls under it,
-   frosting it with --ov-frost when the face lets the glass through) and the body's insets
+   blurring it with --ov-frost, a plain scroll-edge blur, when the face lets the glass through) and the body's insets
    (--ov-x sides, --ov-start a different left, --ov-y top, --ov-end bottom)
    instead of restating the rules. acpchat's ask overlay keeps its own action row (omp's ask docks
    in the composer's shell, `omp.editor.ask`). */
@@ -19,7 +19,7 @@
 	--ov-y: 16px;
 	--ov-end: 16px;
 	--ov-face: transparent;
-	--ov-frost: var(--pop-filter);
+	--ov-frost: blur(24px);
 	.sf-ov-card {
 		border-radius: var(--ov-r);
 		font: 13px/1.4 var(--sans);
@@ -92,9 +92,8 @@
 			calc(0px - var(--ov-start, var(--ov-x)));
 		padding: 9px 12px;
 		border-radius: 0 0 var(--ov-r) var(--ov-r);
-		/* at least 88% face under the frost, so no shape of a row survives behind the foot */
-		background: rgb(from var(--pop-face) r g b / 90%);
-		-webkit-backdrop-filter: var(--ov-frost);
+		/* a scroll edge over the card's own glass, never a second glass */
+		background: var(--ov-face);
 		backdrop-filter: var(--ov-frost);
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
@@ -197,7 +196,6 @@
 	.sf-ov-foot {
 		padding: 20px 0 0;
 		background: none;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		box-shadow: none;
 		> .sf-col {
@@ -221,10 +219,8 @@
 	margin: 0 0 8px;
 	padding: 14px 20px 16px;
 	border-radius: 14px;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
-	-stencil-rim: var(--rim);
 	box-shadow: var(--pop-shadow);
 }
 [data-role='omp.sheet.head'] {
@@ -2410,8 +2406,7 @@
 /* the ask is a form in the composer's place, not its glass (omp-composer.css): an opaque face, so
    the transcript behind it is neither frosted nor seen through it */
 .sf-col[data-role^='omp.editor.ask'] {
-	background: light-dark(rgb(from var(--pop-bg) r g b / 100%), var(--raise));
-	-webkit-backdrop-filter: none;
+	background: light-dark(var(--pop-face), var(--raise));
 	backdrop-filter: none;
 	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/hide'] {
 		color: var(--t3);
@@ -2996,7 +2991,8 @@
 	}
 	/* the groups and the Close row share one wrapping column (no wrapper to scroll on its own), so the
      row sticks to the sheet's bottom edge while the groups scroll under it; it carries the body's
-     bottom padding, and its fill (two layers of the sheet glass, near opaque) fades in over its top */
+     bottom padding, and blurs what scrolls under it (the footer's scroll edge, --ov-frost over
+     --ov-face), faded in over its top */
 	> .sf-col > .sf-row[data-role='omp.actions'] {
 		flex: 1 0 100%;
 		justify-content: flex-end;
@@ -3004,9 +3000,9 @@
 		bottom: 0;
 		z-index: 1;
 		padding: 12px 0 20px;
-		background:
-			linear-gradient(transparent, var(--pop-bg) 12px),
-			linear-gradient(transparent, var(--pop-bg) 12px);
+		background: var(--ov-face);
+		backdrop-filter: var(--ov-frost);
+		mask-image: linear-gradient(transparent, #000 12px);
 	}
 }
 [data-role='omp.hotkeys.group'] > .sf-section-head {
@@ -3443,7 +3439,6 @@
 	padding: 0;
 	border-radius: 0;
 	background: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow: none;
 	animation: none;

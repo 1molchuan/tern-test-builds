@@ -10,45 +10,45 @@
 	position: absolute;
 	inset: 0;
 	background: var(--dim);
-	-webkit-backdrop-filter: blur(3px) saturate(1.1);
 	backdrop-filter: blur(3px) saturate(1.1);
 	opacity: 0;
 }
 
-/* ---------- the glass droplet */
+/* ---------- the droplet: clear glass while it moves (.refract, xp.rs), the
+   regular glass past 55 % of the way (.frost), and once landed a solid card
+   for reading (.settled), the glass giving way as the card's face comes in.
+   Closing, it is clear glass again as it collapses */
 .wp-xp-shell {
 	position: absolute;
 	overflow: hidden;
 	border-radius: 22px;
-	background: light-dark(rgba(255, 255, 255, 0.06), rgba(20, 22, 28, 0.18));
-	-webkit-backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
-	backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
+	background: transparent;
+	backdrop-filter: glass(clear 0%, var(--glass-tint));
 	box-shadow:
-		inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
-		inset 0 0 0 1px rgba(255, 255, 255, 0.55),
-		inset 0 0 14px rgba(255, 255, 255, 0.22),
-		inset 4px 0 4px -2px rgba(255, 90, 130, 0.34),
-		inset -4px 0 4px -2px rgba(60, 140, 255, 0.42),
-		inset 0 -2px 3px -1px rgba(255, 255, 255, 0.6),
 		0 40px 100px -30px rgba(0, 0, 0, 0.36),
 		0 10px 30px -10px rgba(0, 0, 0, 0.16);
-	transition: background 0.7s var(--out);
-	/* refracting what lies under it while it moves */
+	transition:
+		background 0.7s var(--out),
+		backdrop-filter 0.7s var(--out);
 	&.refract {
-		-webkit-backdrop-filter: url(#wp-xlens) saturate(1.7) brightness(1.05);
-		backdrop-filter: url(#wp-xlens) saturate(1.7) brightness(1.05);
+		backdrop-filter: glass(clear, var(--glass-tint));
 	}
-	&.frost,
+	&.frost {
+		backdrop-filter: var(--modal-filter);
+	}
 	&.settled {
-		background: var(--xp-bg);
-		-webkit-backdrop-filter: blur(30px) saturate(1.6);
-		backdrop-filter: blur(30px) saturate(1.6);
+		background: var(--card);
+		backdrop-filter: none;
+		-stencil-rim: var(--rim);
 	}
 	[data-theme='dark'] & {
-		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.14),
-			inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-			0 40px 110px -30px rgba(0, 0, 0, 0.9);
+		box-shadow: 0 40px 110px -30px rgba(0, 0, 0, 0.9);
+	}
+}
+@media (prefers-contrast: more) {
+	.wp-xp-shell {
+		background: var(--card);
+		backdrop-filter: none;
 	}
 }
 /* the light sweeping down it as it opens */
@@ -67,26 +67,6 @@
 		rgba(255, 255, 255, 0)
 	);
 	filter: blur(6px);
-}
-/* its rim: bright on top, fading down the sides */
-.wp-xp-rim {
-	position: absolute;
-	inset: 0;
-	border-radius: inherit;
-	pointer-events: none;
-	padding: 1px;
-	background: linear-gradient(
-		175deg,
-		light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.22)),
-		light-dark(rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.05)) 18%,
-		rgba(255, 255, 255, 0) 60%,
-		light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.08))
-	);
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
 }
 
 /* ---------- its head, above the block: what it shows and its close */
@@ -165,7 +145,7 @@
 	}
 }
 
-/* ---------- the block the surface shows: on the shell's frosted glass, its
+/* ---------- the block the surface shows: on the shell (its card once landed), its
    card's look and what it wears on the plane put away, the shell's head
    standing in for its own (its program's chrome, omp's welcome and dock
    with the composer, shows again: the card hides it only off a surface,
@@ -176,7 +156,6 @@
 	border-radius: 0 0 22px 22px;
 	background: transparent;
 	box-shadow: none;
-	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	-stencil-rim: none;
 	transition: none;

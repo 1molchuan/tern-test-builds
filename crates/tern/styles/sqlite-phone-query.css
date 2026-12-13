@@ -266,11 +266,10 @@ html.tn-phone {
 		height: 58%;
 		z-index: 4;
 		border-radius: var(--ph-sheet-r);
-		background: var(--ph-sheet-fill);
-		-webkit-backdrop-filter: var(--ph-sheet-filter);
-		backdrop-filter: var(--ph-sheet-filter);
+		/* a floating sheet, never full height: the modal glass */
+		background: var(--modal-fill);
+		backdrop-filter: var(--modal-filter);
 		box-shadow: var(--ph-sheet-shadow);
-		-stencil-rim: var(--rim);
 		transition: transform 500ms spring(500ms, 0);
 		&.medium {
 			transform: translateY(0);

@@ -1,12 +1,11 @@
-/* glass arrives by ramping its material, not by fading the card: the card stays at opacity 1 while
-   its face, frost and shadow build from nothing, and its content fades in over the first part of
-   that (faceIn, on the card's children). Surfaces pair it with their own travel (cmdkMove,
-   toastMove, mdlMove, popMove) */
+/* glass materializes rather than fading the card: the card stays at opacity 1 while its glass forms
+   (from `none`, `glass()` ramps from 0% formed) and its shadow builds from nothing, and its content
+   fades in over the first part of that (faceIn, on the card's children). Surfaces pair it with
+   their own travel (cmdkMove, toastMove, mdlMove, popMove) */
 @keyframes glassIn {
 	from {
 		background-color: transparent;
-		-webkit-backdrop-filter: blur(0px) saturate(100%);
-		backdrop-filter: blur(0px) saturate(100%);
+		backdrop-filter: none;
 		box-shadow: none;
 	}
 }
@@ -27,7 +26,7 @@
 	}
 }
 /* every transient's exit (kit::motion::leave marks it `.closing` for its `--leave`): a plain fade
-   with a slight defocus while the material ramps down. `:root` outranks a surface's own arrival */
+   with a slight defocus while the glass dematerializes. `:root` outranks a surface's own arrival */
 :root .closing {
 	animation: leaveOut var(--leave, var(--leave-pop)) var(--ease) both;
 }
@@ -35,8 +34,7 @@
 	to {
 		opacity: 0;
 		filter: blur(2px);
-		-webkit-backdrop-filter: blur(0px) saturate(100%);
-		backdrop-filter: blur(0px) saturate(100%);
+		backdrop-filter: none;
 	}
 }
 @media (prefers-contrast: more) {
@@ -55,5 +53,10 @@
 		--glass-t4: var(--t4) !important;
 		--glass-l1: var(--l1) !important;
 		--glass-l2: var(--l2) !important;
+		/* floats turn opaque: the popover color, no glass */
+		--pop-fill: var(--pop-face) !important;
+		--pop-filter: none !important;
+		--modal-fill: var(--pop-face) !important;
+		--modal-filter: none !important;
 	}
 }

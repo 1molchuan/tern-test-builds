@@ -675,11 +675,6 @@ pub trait Sink<H: Host> {
 	) -> Option<Self::Filter> {
 		None
 	}
-	/// Resolves a host-registered local filter when the ID does not denote an
-	/// SVG filter element.
-	fn url_filter(&mut self, _host: &H, _id: &str) -> Option<Self::Filter> {
-		None
-	}
 	/// Whether this sink draws application-registered filter operations.
 	fn registered_filters(&self) -> bool {
 		false

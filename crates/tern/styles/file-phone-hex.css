@@ -117,7 +117,7 @@ html.tn-phone {
 	.ed-hx-opening {
 		overflow: hidden;
 	}
-	/* the inspector: docked just above the pill */
+	/* the inspector: glass floating just above the pill */
 	.ed-hx-insp {
 		position: absolute;
 		z-index: 7;
@@ -126,10 +126,9 @@ html.tn-phone {
 		bottom: calc(var(--ed-pill-clear, 96px) + 4px);
 		padding: 4px 6px 10px 14px;
 		border-radius: 16px;
-		background: var(--modal-bg);
-		backdrop-filter: var(--modal-filter);
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		&[hidden] {
 			display: none;
 		}

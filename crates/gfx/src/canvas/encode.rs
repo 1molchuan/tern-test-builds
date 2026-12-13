@@ -540,6 +540,23 @@ impl Canvas {
 						pass.draw(0..3, 0..1);
 					}
 				},
+				(Op::Glass { target, extent, src, aux, slots }, Some(frame)) => {
+					if !self.is_render_target(*target) {
+						debug_assert!(false, "planned glass renders into unresolved target {target:?}");
+						continue;
+					}
+					debug_assert!(*target != *src && *target != *aux, "glass attachment feedback");
+					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
+					passes += 1;
+					pass.pipeline(env.sh.pipes.glass(&self.device));
+					pass.bind(1, self.bind_of(env, *src), &[]);
+					pass.bind(2, self.bind_of(env, *aux), &[]);
+					for &(params, r) in slots {
+						pass.scissor(r);
+						pass.bind(0, &frame.filter, &[params]);
+						pass.draw(0..3, 0..1);
+					}
+				},
 				(Op::Copy { src, dst, extent }, _) => {
 					if !self.is_render_target(*src) || !self.is_render_target(*dst) {
 						debug_assert!(false, "planned copy between unresolved targets {src:?} {dst:?}");

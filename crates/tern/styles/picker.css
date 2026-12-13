@@ -13,7 +13,6 @@
 	/* Esc and a pick fade it out (motion::leave keeps it drawn for --leave: the card's exit, overlays.css) */
 	--leave: var(--leave-modal);
 	background: var(--modal-dim);
-	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
 	&:not(.closing) {
 		animation: fadeIn 0.18s var(--ease);
@@ -24,7 +23,6 @@
 	&.anchored {
 		--leave: var(--leave-pop);
 		background: transparent;
-		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 		&:not(.closing) {
 			animation: none;

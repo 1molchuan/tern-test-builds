@@ -51,10 +51,7 @@
 	/* Row selection, hover wash & same-token highlight (calm, de-neoned) */
 	--da-row-hover: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 3%));
 	--da-row-cur: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 4.5%));
-	--da-hl-bg: light-dark(
-		rgb(from var(--warn) r g b / 14%),
-		rgb(from var(--warn) r g b / 16%)
-	);
+	--da-hl-bg: light-dark(rgb(from var(--warn) r g b / 14%), rgb(from var(--warn) r g b / 16%));
 
 	/* Muted semantic address column tones */
 	--da-addr-code: light-dark(#52627a, #7b8ca6);
@@ -450,7 +447,7 @@
 		transition: none;
 	}
 	&.on,
-	&[aria-pressed="true"] {
+	&[aria-pressed='true'] {
 		background: var(--l2);
 		color: var(--t1);
 	}
@@ -542,11 +539,9 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t1);
 	white-space: nowrap;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
@@ -1526,7 +1521,7 @@
 		color: var(--t1);
 	}
 	&.on,
-	&[aria-pressed="true"] {
+	&[aria-pressed='true'] {
 		background: var(--l2);
 		color: var(--t1);
 	}
@@ -1983,11 +1978,9 @@
 	height: 30px;
 	padding: 0 6px;
 	border-radius: var(--r-ctl);
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
@@ -2044,11 +2037,9 @@
 	height: 124px;
 	border-radius: 10px;
 	overflow: hidden;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
+	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
-	-stencil-rim: var(--rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
@@ -2149,10 +2140,7 @@
 	align-items: center;
 	gap: 6px;
 	padding: 6px 10px;
-	background: light-dark(
-		rgb(from var(--warn) r g b / 8%),
-		rgb(from var(--warn) r g b / 10%)
-	);
+	background: light-dark(rgb(from var(--warn) r g b / 8%), rgb(from var(--warn) r g b / 10%));
 	color: var(--warn-ink);
 	font-size: 11.5px;
 	box-shadow: inset 0 -1px 0 var(--l1);
@@ -2275,7 +2263,7 @@
 	padding: 0 7px;
 	font-size: 11px;
 	&.on,
-	&[aria-pressed="true"] {
+	&[aria-pressed='true'] {
 		background: var(--l2);
 		color: var(--t1);
 	}
@@ -2390,10 +2378,7 @@
 		color: #fff;
 	}
 	&.is-editing {
-		background: light-dark(
-			rgb(from var(--warn) r g b / 16%),
-			rgb(from var(--warn) r g b / 22%)
-		);
+		background: light-dark(rgb(from var(--warn) r g b / 16%), rgb(from var(--warn) r g b / 22%));
 		color: var(--warn-ink);
 		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b / 60%);
 	}
@@ -2403,10 +2388,7 @@
 }
 
 .da-hex-cell.is-editing {
-	background: light-dark(
-		rgb(from var(--warn) r g b / 16%),
-		rgb(from var(--warn) r g b / 22%)
-	);
+	background: light-dark(rgb(from var(--warn) r g b / 16%), rgb(from var(--warn) r g b / 22%));
 	color: var(--warn-ink);
 	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b / 60%);
 }
@@ -3363,7 +3345,6 @@
 	inset: 0;
 	pointer-events: auto;
 	background: var(--modal-dim);
-	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
 	display: flex;
 	align-items: flex-start;
@@ -3378,11 +3359,9 @@
 	flex-direction: column;
 	overflow: hidden;
 	border-radius: 14px;
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
+	background: var(--modal-fill);
 	backdrop-filter: var(--modal-filter);
 	box-shadow: var(--modal-shadow);
-	-stencil-rim: var(--modal-rim);
 	-stencil-backdrop-sense: auto;
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--modal-shadow-busy);
@@ -3490,10 +3469,7 @@
 	margin: 10px 14px 0;
 	padding: 8px 10px;
 	border-radius: var(--ctl-r);
-	background: light-dark(
-		rgb(from var(--warn) r g b / 10%),
-		rgb(from var(--warn) r g b / 14%)
-	);
+	background: light-dark(rgb(from var(--warn) r g b / 10%), rgb(from var(--warn) r g b / 14%));
 	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b / 26%);
 	font-size: 11.5px;
 	line-height: 1.45;
