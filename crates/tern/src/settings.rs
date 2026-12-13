@@ -1065,34 +1065,34 @@ pub struct FileSettings {
 	/// Code wraps long lines.
 	pub wrap_code:                bool,
 	/// Prose (Markdown, plain text) wraps long lines.
-	pub wrap_prose: bool,
+	pub wrap_prose:               bool,
 	/// The code view shows line numbers (legacy toggle; synced with
 	/// [`Self::line_number_mode`]).
-	pub line_numbers: bool,
+	pub line_numbers:             bool,
 	/// Line number display mode (`off`, `absolute`, `relative`, `hybrid`).
-	pub line_number_mode: LineNumberSetting,
+	pub line_number_mode:         LineNumberSetting,
 	/// The code view pins enclosing AST scope headers at the top while
 	/// scrolling.
-	pub sticky_scroll: bool,
+	pub sticky_scroll:            bool,
 	/// Cells per tab stop, unless `.editorconfig` or per-language settings
 	/// say otherwise.
-	pub tab_width: u8,
+	pub tab_width:                u8,
 	/// Programming font ligatures (`->`, `=>`, `!=`, `===`, …) when the font
 	/// supports them.
-	pub font_ligatures: bool,
+	pub font_ligatures:           bool,
 	/// GPU-painted code minimap beside the scrollbar rail.
-	pub minimap: bool,
+	pub minimap:                  bool,
 	/// Vertical column rulers / wrap guides (e.g. `[80]` or `[100]`).
-	pub rulers: Vec<u32>,
+	pub rulers:                   Vec<u32>,
 	/// Whitespace rendering mode (`none`, `selection`, `boundary`, `trailing`,
 	/// `all`).
-	pub render_whitespace: WhitespaceSetting,
+	pub render_whitespace:        WhitespaceSetting,
 	/// Show inline git blame at the end of the primary caret's line.
-	pub git_blame_inline: bool,
+	pub git_blame_inline:         bool,
 	/// Show the age-tinted git blame lane in the gutter.
-	pub git_blame_gutter: bool,
+	pub git_blame_gutter:         bool,
 	/// Per-language setting overrides keyed by language name or file extension.
-	pub languages: BTreeMap<String, LanguageSettings>,
+	pub languages:                BTreeMap<String, LanguageSettings>,
 	/// Saving without ⌘S.
 	pub auto_save:                AutoSave,
 	/// Where images pasted into Markdown are saved, relative to the
@@ -1104,22 +1104,22 @@ pub struct FileSettings {
 	pub structured:               bool,
 	/// Data files look up package versions (npm, crates.io) and JSON
 	/// Schemas (declared ones, the `SchemaStore` catalog) online.
-	pub online: bool,
+	pub online:                   bool,
 	/// Run the language formatter before saving a file block (`⌘S`).
-	pub format_on_save: bool,
+	pub format_on_save:           bool,
 	/// Per-language formatter command overrides (language id or file extension
 	/// mapped to a command line; `{path}` expands to the file path).
-	pub formatters: std::collections::BTreeMap<String, String>,
+	pub formatters:               std::collections::BTreeMap<String, String>,
 	/// Ghost-text AI edit predictions after a typing pause in code views.
-	pub edit_predictions: bool,
+	pub edit_predictions:         bool,
 	/// Custom FIM / OpenAI-compatible / Ollama endpoint URL for edit
 	/// predictions and inline AI (empty: auto-resolve via omp / API keys).
 	pub edit_prediction_endpoint: String,
 	/// Optional model name override for edit predictions (empty: provider
 	/// default / Carly's `@smol`).
-	pub edit_prediction_model: String,
+	pub edit_prediction_model:    String,
 	/// Vim modal editing in file code views.
-	pub vim_mode: bool,
+	pub vim_mode:                 bool,
 }
 
 /// Whether this build is the phone client (iOS, Android): its file
@@ -1132,33 +1132,33 @@ impl Default for FileSettings {
 			markdown_rendered:        true,
 			// A phone reads code wrapped, and saves on its own: it has no
 			// ⌘S (the phone's file page).
-			wrap_code: PHONE,
-			wrap_prose: true,
-			line_numbers: true,
-			line_number_mode: LineNumberSetting::Absolute,
-			sticky_scroll: true,
-			tab_width: 4,
-			font_ligatures: true,
-			minimap: false,
-			rulers: Vec::new(),
-			render_whitespace: WhitespaceSetting::Selection,
-			git_blame_inline: true,
-			git_blame_gutter: false,
-			languages: BTreeMap::new(),
-			auto_save: if PHONE {
+			wrap_code:                PHONE,
+			wrap_prose:               true,
+			line_numbers:             true,
+			line_number_mode:         LineNumberSetting::Absolute,
+			sticky_scroll:            true,
+			tab_width:                4,
+			font_ligatures:           true,
+			minimap:                  false,
+			rulers:                   Vec::new(),
+			render_whitespace:        WhitespaceSetting::Selection,
+			git_blame_inline:         true,
+			git_blame_gutter:         false,
+			languages:                BTreeMap::new(),
+			auto_save:                if PHONE {
 				AutoSave::AfterDelay(1000)
 			} else {
 				AutoSave::Off
 			},
-			attachments: String::new(),
-			structured: true,
-			online: true,
-			format_on_save: false,
-			formatters: std::collections::BTreeMap::new(),
-			edit_predictions: false,
+			attachments:              String::new(),
+			structured:               true,
+			online:                   true,
+			format_on_save:           false,
+			formatters:               std::collections::BTreeMap::new(),
+			edit_predictions:         false,
 			edit_prediction_endpoint: String::new(),
-			edit_prediction_model: String::new(),
-			vim_mode: false,
+			edit_prediction_model:    String::new(),
+			vim_mode:                 false,
 		}
 	}
 }

@@ -1591,6 +1591,8 @@ fn adds_two() {
 	assert_eq!(app.runs[0].kind, crate::RunnableKind::Test);
 	assert_eq!(app.runs[0].symbol, "adds_two");
 	assert_eq!(app.runs[0].command, "cargo test adds_two -- --exact --nocapture");
+}
+
 #[test]
 fn ghost_text_single_line_pushes_trailing_chars_without_mutating_doc() {
 	let (mut app, _) = app("fn foo() {}\n", Layout::Block, 480.0, 200.0);
@@ -1865,6 +1867,8 @@ fn inline_ai_accept_all_followup_refinement_and_reject_all() {
 		assert!(!view.has_inline_ai());
 	}
 	assert_eq!(app.doc.text.to_string(), "const V: i32 = 3;\n");
+}
+
 #[test]
 fn vim_mode_updates_caret_shape_facts_and_edits() {
 	use stencil_kit::caret::CaretShape;

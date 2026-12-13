@@ -995,7 +995,6 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("shift+f12", Action::Run(Command::LspFindReferences)),
 	("apple:cmd+.", Action::Run(Command::LspCodeActions)),
 	("pc:ctrl+.", Action::Run(Command::LspCodeActions)),
-	("alt+shift+f", Action::Run(Command::LspFormatDocument)),
 	("ctrl+space", Action::Run(Command::LspTriggerCompletion)),
 	("alt+k", Action::Run(Command::LspHover)),
 	// Git keys, in a git block or the Files pane's Changes and Refs tabs.
@@ -2549,7 +2548,6 @@ mod tests {
 				| Command::LspHover
 				| Command::LspNextDiagnostic
 				| Command::LspPrevDiagnostic
-				| Command::LspFormatDocument
 				| Command::LspTriggerCompletion
 				| Command::InlineAiEdit
 				| Command::TriggerEditPrediction,

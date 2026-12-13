@@ -564,7 +564,6 @@ pub(super) fn run_command(app: &mut Tern, cmd: Command) {
 		Command::LspRenameSymbol => request_rename(app),
 		Command::LspCodeActions => request_code_actions(app),
 		Command::LspHover => request_hover_at_caret(app),
-		Command::LspFormatDocument => request_format(app),
 		Command::LspTriggerCompletion => {
 			if let Some(id) = focused(app) {
 				trigger_completion(app, id, CompletionTriggerKind::Invoked, None);
@@ -719,12 +718,15 @@ fn request_hover_at_caret(app: &mut Tern) {
 	}
 }
 
-fn request_format(app: &mut Tern) {
+/// Requests LSP document formatting for the focused code block, returning
+/// whether a request started (LSP disabled or no context: `false`, so the
+/// caller can fall back to the external formatter).
+pub(crate) fn request_format(app: &mut Tern) -> bool {
 	if !app.session.settings.lsp.enabled {
-		return;
+		return false;
 	}
 	let Some((block, doc, _host, _byte)) = focused_code_context(app) else {
-		return;
+		return false;
 	};
 	let (tab_size, insert_spaces) =
 		app.files
@@ -748,6 +750,9 @@ fn request_format(app: &mut Tern) {
 			.lsp
 			.pending
 			.insert(ticket, Pending::Format { block, doc });
+		true
+	} else {
+		false
 	}
 }
 

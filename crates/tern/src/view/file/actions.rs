@@ -180,7 +180,6 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 			| Command::LspHover
 			| Command::LspNextDiagnostic
 			| Command::LspPrevDiagnostic
-			| Command::LspFormatDocument
 			| Command::LspTriggerCompletion => {
 				lsp::run_command(app, command);
 			},
@@ -330,7 +329,6 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 		| Command::LspHover
 		| Command::LspNextDiagnostic
 		| Command::LspPrevDiagnostic
-		| Command::LspFormatDocument
 		| Command::LspTriggerCompletion => {
 			lsp::run_command(app, command);
 		},

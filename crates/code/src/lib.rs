@@ -125,8 +125,8 @@ mod scrollbar;
 pub mod select;
 mod selection;
 mod settings;
-pub mod sticky;
 pub mod snippet;
+pub mod sticky;
 pub mod swatch;
 mod tags;
 #[cfg(test)]
@@ -172,8 +172,8 @@ pub use self::{
 	input::{command, run_chord},
 	kind::{COMPOUND_EXT_TABLE, CompoundExtEntry, EXT_TABLE, ExtEntry, Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
-	snippet::{DateVars, SnippetDef, SnippetEnv, SnippetSession},
 	settings::{LineNumberMode, WhitespaceMode},
+	snippet::{DateVars, SnippetDef, SnippetEnv, SnippetSession},
 	wrap::WrapMode,
 };
 use self::{
@@ -488,23 +488,23 @@ pub struct CodeView {
 	/// Whether the minimap is enabled.
 	minimap_on: bool,
 	/// The host's diagnostics and their note.
-	diags:     diag::Diagnostics,
+	diags:      diag::Diagnostics,
 	/// The host's inline inlay hints.
-	inlays:    inlay::InlayHints,
+	inlays:     inlay::InlayHints,
 	/// The host's atoms and their occurrences.
-	atoms:     atom::Atoms,
+	atoms:      atom::Atoms,
 	/// Active ghost-text edit prediction at the primary caret.
-	ghost:     ghost::GhostState,
+	ghost:      ghost::GhostState,
 	/// Active inline AI edit session and floating diff bar.
-	inline_ai: Option<inline_ai::InlineAiSession>,
+	inline_ai:  Option<inline_ai::InlineAiSession>,
 	/// Highlighting of an inline view and the caches read off highlighting.
 	highlight:  Highlight,
 	/// Background and deferred work.
-	work:      Work,
+	work:       Work,
 	/// Vim modal editing controller.
-	vim:       vim::VimController,
+	vim:        vim::VimController,
 	/// Active TextMate/LSP snippet tabstop session, if any.
-	snippet:   Option<snippet::SnippetSession>,
+	snippet:    Option<snippet::SnippetSession>,
 }
 
 /// A code view's elements, fixed at mount.
@@ -556,20 +556,20 @@ struct TextLayout {
 	/// hold).
 	pending:       Option<(gfx::Vec2, f64)>,
 	/// Where soft wrap breaks lines ([`WrapMode::Never`]: off).
-	wrap: WrapMode,
+	wrap:          WrapMode,
 	/// How line numbers render in the gutter.
-	line_numbers: LineNumberMode,
+	line_numbers:  LineNumberMode,
 	/// Sticky Scroll scope headers are pinned at the top of the viewport.
 	sticky_scroll: bool,
 	/// The line number of the first line shown (`None`: document line `n`
 	/// shows `n + 1`).
-	first_number: Option<usize>,
+	first_number:  Option<usize>,
 	/// Which whitespace characters render visibly (`·` / `→`).
-	whitespace: WhitespaceMode,
+	whitespace:    WhitespaceMode,
 	/// Vertical column rulers / wrap guides (display columns).
-	rulers: SmallVec<[u32; 4]>,
+	rulers:        SmallVec<[u32; 4]>,
 	/// Programming font ligatures enabled (`->`, `=>`, `!=`, …).
-	ligatures: bool,
+	ligatures:     bool,
 	/// The block is a `PiP` glance (no gutter).
 	glance:        bool,
 }

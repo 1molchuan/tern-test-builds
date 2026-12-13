@@ -140,6 +140,7 @@ pub use handles::{
 	revert_document, save_document,
 };
 use loading::*;
+pub(crate) use lsp::request_format;
 use notes::*;
 pub use notes::{new_note, note_undo_pending, reopen_last_note, seeded_note};
 pub(super) use opening::open_source;
@@ -194,10 +195,10 @@ pub struct Files {
 	/// Byte fetches for other things than a document's own bytes.
 	fetches:              Vec<Fetch>,
 	/// Downloads of the web images rendered Markdown shows.
-	web: web::Downloads,
+	web:                  web::Downloads,
 	/// On-demand Tree-sitter WebAssembly grammar downloads.
 	#[cfg_attr(not(native), allow(dead_code))]
-	grammars: grammars::GrammarDownloads,
+	grammars:             grammars::GrammarDownloads,
 	/// Files opened lately, newest first (the Files scope lists them on
 	/// top).
 	recent:               Vec<FileRef>,
@@ -246,23 +247,23 @@ pub struct Files {
 	/// Files opened beside a data view, waiting to reveal a key.
 	reveals:              Vec<data::Reveal>,
 	/// Rules files' censuses and workflows' runs under way.
-	probes: gitfiles::GitFiles,
+	probes:               gitfiles::GitFiles,
 	/// Window-side LSP state (overlays, diagnostics cache, server status).
-	lsp: lsp::LspState,
+	lsp:                  lsp::LspState,
 	/// In-flight format requests (`Format Document`, `Format Selection`,
 	/// `Format on Save`).
-	formats: Vec<format::PendingFormat>,
+	formats:              Vec<format::PendingFormat>,
 	/// Debounced FIM edit prediction worker and cross-file context.
-	pub(super) predict: predict::PredictEngine,
+	pub(super) predict:   predict::PredictEngine,
 	/// Active streaming Inline AI edit requests.
 	pub(super) inline_ai: inline_ai::InlineAiEngine,
 	/// Workspace-wide global navigation jump history (`⌃-` / `⌃⇧-`, Vim `⌃O` /
 	/// `⌃I`).
-	jumps: nav::JumpHistory,
+	jumps:                nav::JumpHistory,
 	/// Off-thread git blame loader and per-document cache.
-	blame: blame::BlameManager,
+	blame:                blame::BlameManager,
 	/// Per-document `.editorconfig` overrides (cached on first lookup).
-	editorconfigs: HashMap<u64, Option<crate::settings::EditorConfigOverrides>>,
+	editorconfigs:        HashMap<u64, Option<crate::settings::EditorConfigOverrides>>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

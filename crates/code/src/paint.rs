@@ -654,25 +654,25 @@ pub struct Frame {
 	pub tab:            u32,
 	/// Gutter width in cells (0: no gutter; see [`gutter_cols`]): the
 	/// numbers end [`GUTTER_PAD`] cells before the text.
-	pub gutter: u32,
+	pub gutter:         u32,
 	/// Leftmost cells of the gutter reserved for the blame lane (0 when off).
-	pub blame_cols: u32,
+	pub blame_cols:     u32,
 	/// Line number display mode (`Off`, `Absolute`, `Relative`, `Hybrid`).
-	pub line_numbers: LineNumberMode,
+	pub line_numbers:   LineNumberMode,
 	/// 0-based document line of the primary caret (for relative/hybrid numbers).
-	pub primary_line: usize,
+	pub primary_line:   usize,
 	/// Whitespace rendering mode.
-	pub whitespace: WhitespaceMode,
+	pub whitespace:     WhitespaceMode,
 	/// Vertical column rulers / wrap guides (display columns).
-	pub rulers: SmallVec<[u32; 4]>,
+	pub rulers:         SmallVec<[u32; 4]>,
 	/// Whether programming font ligatures are enabled.
-	pub ligatures: bool,
+	pub ligatures:      bool,
 	/// Inline git blame annotation `(visual_row, start_col, text)` on the
 	/// primary caret's line.
-	pub inline_blame: Option<(u64, u32, String)>,
+	pub inline_blame:   Option<(u64, u32, String)>,
 	/// Added to every line number (0: document line `n` shows `n + 1`; an
 	/// inline view numbering its lines from a host's first number).
-	pub number_offset: isize,
+	pub number_offset:  isize,
 	/// Document lines showing a caret (numbers in the current ink).
 	pub current:        SmallVec<[usize; 4]>,
 	/// Visual rows filled as the current line (focused, nothing selected).

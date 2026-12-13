@@ -928,21 +928,22 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			clear_preedit(app, id, slot);
 			// Preserve active ghost text across prefix-matching typing so it
 			// shrinks smoothly without flickering.
-			let saved_ghost = match app.code(id, slot) {
-				Some(CodeMut { view, .. }) => {
-					if !overwrite
-						&& view.sels.len() == 1
-						&& view.sels.primary().is_empty()
-						&& view.ghost.active.as_ref().is_some_and(|g| {
-							g.anchor == view.sels.primary().head && g.matches_prefix(&s)
-						}) {
-						view.ghost.active.take()
-					} else {
-						None
-					}
-				},
-				None => None,
-			};
+			let saved_ghost =
+				match app.code(id, slot) {
+					Some(CodeMut { view, .. }) => {
+						if !overwrite
+							&& view.sels.len() == 1
+							&& view.sels.primary().is_empty()
+							&& view.ghost.active.as_ref().is_some_and(|g| {
+								g.anchor == view.sels.primary().head && g.matches_prefix(&s)
+							}) {
+							view.ghost.active.take()
+						} else {
+							None
+						}
+					},
+					None => None,
+				};
 			if vim_on && let Some(CodeMut { view, .. }) = app.code(id, slot) {
 				if s == "\n" || s == "\r" {
 					view

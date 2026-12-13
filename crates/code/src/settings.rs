@@ -279,6 +279,7 @@ impl CodeView {
 	pub const fn sticky_scroll(&self) -> bool {
 		self.text.sticky_scroll
 	}
+
 	/// The current gutter line-number display mode.
 	pub const fn line_number_mode(&self) -> LineNumberMode {
 		self.text.line_numbers

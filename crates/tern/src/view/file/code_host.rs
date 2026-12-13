@@ -452,10 +452,18 @@ impl CodeHost for Tern {
 					.as_deref()
 					.and_then(|p| linked_file(self, id, p))
 					.or_else(|| {
-						self.session.pane(id).and_then(Pane::file).map(|b| b.file.clone())
+						self
+							.session
+							.pane(id)
+							.and_then(Pane::file)
+							.map(|b| b.file.clone())
 					});
 				if let Some(file) = target {
-					let how = if vertical { Where::Beside } else { Where::Below };
+					let how = if vertical {
+						Where::Beside
+					} else {
+						Where::Below
+					};
 					open(self, Open::new(file, how));
 				}
 			},

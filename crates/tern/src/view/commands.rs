@@ -2102,15 +2102,6 @@ define_commands! {
 		keywords: &["lsp", "error", "warning", "diagnostic", "problem"],
 		localized_keywords: "core.commands.previous_change",
 	}],
-	/// Format the focused document via LSP.
-	LspFormatDocument => [{
-		id: "lsp_format_document",
-		label: "Format Document",
-		localized: Cow::Borrowed("Format Document"),
-		icon: Icon::FileCode,
-		keywords: &["lsp", "format", "pretty", "rustfmt", "prettier"],
-		localized_keywords: "core.commands.toggle_wrap",
-	}],
 	/// Trigger LSP autocomplete popup at the caret.
 	LspTriggerCompletion => [{
 		id: "lsp_trigger_completion",
@@ -2562,7 +2553,6 @@ impl Command {
 			| Self::LspRenameSymbol
 			| Self::LspCodeActions
 			| Self::LspHover
-			| Self::LspFormatDocument
 			| Self::LspTriggerCompletion => {
 				app.session.settings.lsp.enabled && file.is_some_and(|b| b.mode.is_code())
 			},
@@ -3572,7 +3562,11 @@ impl Command {
 			},
 			Self::FormatDocument => {
 				palette::close(app);
-				if let Some(id) = super::file::focused(app) {
+				// The language server formats first when enabled; the external
+				// formatter (rustfmt, prettier, …) is the fallback.
+				if !super::file::request_format(app)
+					&& let Some(id) = super::file::focused(app)
+				{
 					super::file::format_document(app, id);
 				}
 				return;
@@ -3676,6 +3670,8 @@ impl Command {
 			| Self::ToggleSource
 			| Self::GoToLine
 			| Self::ToggleWrap
+			| Self::ToggleStickyScroll
+			| Self::DownloadGrammar
 			| Self::InsertSnippet
 			| Self::NavigateBack
 			| Self::NavigateForward
@@ -3706,7 +3702,6 @@ impl Command {
 			| Self::LspHover
 			| Self::LspNextDiagnostic
 			| Self::LspPrevDiagnostic
-			| Self::LspFormatDocument
 			| Self::LspTriggerCompletion => {
 				palette::close(app);
 				super::file::command(app, self);

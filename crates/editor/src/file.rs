@@ -104,46 +104,70 @@ const PROSE_LINE_HEIGHT: f32 = 1.55;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
 	/// The shared text size (CSS px; the terminal's).
-	pub font:          u16,
+	pub font:              u16,
 	/// The code view's row height as a multiple of `font` (the terminal's
 	/// row, so terminals and files read alike); Markdown source keeps the
 	/// prose line height.
-	pub line_height:   f32,
+	pub line_height:       f32,
 	/// The code view's cells' width over the face's advance (the
 	/// terminal's Cell width, so terminals and files share a grid).
-	pub cell_width:    CellAdjust,
+	pub cell_width:        CellAdjust,
 	/// Soft wrap for this block's kind (code or prose).
-	pub wrap: bool,
+	pub wrap:              bool,
 	/// Line numbers in the gutter.
-	pub line_numbers: bool,
+	pub line_numbers:      bool,
 	/// Pin enclosing AST scope headers at the top of the code view.
-	pub sticky_scroll: bool,
+	pub sticky_scroll:     bool,
 	/// Gutter line-number display mode (`Off`, `Absolute`, `Relative`,
 	/// `Hybrid`).
-	pub line_number_mode: Option<LineNumberMode>,
+	pub line_number_mode:  Option<LineNumberMode>,
 	/// Optional tab width override (cells per tab stop).
-	pub tab_width: Option<u8>,
+	pub tab_width:         Option<u8>,
 	/// Programming font ligatures (`->`, `=>`, `!=`, …).
-	pub font_ligatures: bool,
+	pub font_ligatures:    bool,
 	/// GPU-painted code minimap beside the scrollbar rail.
-	pub minimap: bool,
+	pub minimap:           bool,
 	/// Vertical column rulers / wrap guides (display columns).
-	pub rulers: Vec<u32>,
+	pub rulers:            Vec<u32>,
 	/// Whitespace rendering mode (`None`, `Selection`, `Boundary`, `Trailing`,
 	/// `All`).
 	pub render_whitespace: WhitespaceMode,
 	/// Show inline git blame at the end of the primary caret's line.
-	pub blame_inline: bool,
+	pub blame_inline:      bool,
 	/// Show the age-tinted git blame lane in the gutter.
-	pub blame_gutter: bool,
+	pub blame_gutter:      bool,
 	/// How carets look and move in the code view and the Markdown editor
 	/// (shape, blink, glide, trails and pulses).
-	pub cursor:        CursorStyle,
+	pub cursor:            CursorStyle,
 	/// Input methods (IME) compose in the code view and the Markdown
 	/// editor; off, keys type what the keyboard layout has on them.
-	pub ime: bool,
+	pub ime:               bool,
 	/// Vim modal editing in the code view.
-	pub vim_mode: bool,
+	pub vim_mode:          bool,
+}
+
+impl Default for Prefs {
+	fn default() -> Self {
+		Self {
+			font:              12,
+			line_height:       1.42,
+			cell_width:        CellAdjust::NONE,
+			wrap:              false,
+			line_numbers:      true,
+			line_number_mode:  None,
+			tab_width:         None,
+			font_ligatures:    true,
+			minimap:           false,
+			rulers:            Vec::new(),
+			render_whitespace: WhitespaceMode::Selection,
+			blame_inline:      false,
+			blame_gutter:      false,
+			sticky_scroll:     false,
+			cursor:            CursorStyle::PLAIN,
+			ime:               true,
+			vim_mode:          false,
+		}
+	}
 }
 
 /// The phone's parts of the toolbar ([`FileView::set_touch`]): there the

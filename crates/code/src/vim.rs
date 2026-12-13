@@ -14,7 +14,9 @@ use stencil_vim::{
 	VimMode, VimMods, VimOption, VimState, VimStatus,
 };
 
-use crate::{CodeHost, CodeMut, CodeView, Document, WrapMode, comments, eol_str};
+use crate::{
+	CodeHost, CodeMut, CodeView, Document, WrapMode, comments, eol_str, settings::LineNumberMode,
+};
 
 /// Floating bottom glass command bar (`:` / `/` / `?` and status messages).
 struct VimBar {
@@ -112,17 +114,28 @@ impl CodeView {
 			Some(VimBar { root: r.root, prompt: r.prompt, text: r.text, msg: r.msg });
 	}
 
+	/// The line-number mode the gutter shows: Vim's `relativenumber` overlays
+	/// [`LineNumberMode::Hybrid`] while Vim mode is enabled, else the view's
+	/// configured [`LineNumberMode`].
+	pub(crate) const fn effective_line_numbers(&self) -> LineNumberMode {
+		if self.vim.enabled && self.vim.state.relative_numbers() {
+			LineNumberMode::Hybrid
+		} else {
+			self.text.line_numbers
+		}
+	}
+
 	/// Syncs caret shape, overwrite mode, relative line numbers, and the command
 	/// bar.
 	pub(crate) fn sync_vim_chrome<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let shape = self.effective_cursor_shape();
-		let rel = self.vim.enabled && self.vim.state.relative_numbers();
+		let mode = self.effective_line_numbers();
 		self.carets.overwrite = self.vim.enabled && self.vim.state.mode() == VimMode::Replace;
 		{
 			let mut frame = self.rows.frame.borrow_mut();
-			let changed = frame.shape != shape || frame.relative_numbers != rel;
+			let changed = frame.shape != shape || frame.line_numbers != mode;
 			frame.shape = shape;
-			frame.relative_numbers = rel;
+			frame.line_numbers = mode;
 			if changed {
 				ui.mark_paint(self.nodes.text);
 			}
