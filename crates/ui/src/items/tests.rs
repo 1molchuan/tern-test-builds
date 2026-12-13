@@ -1,6 +1,6 @@
 //! Virtual containers over laid-out documents: pulled and closure-driven.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use stencil_hash::{HashMap, HashSet};
 
@@ -251,6 +251,37 @@ fn a_mounted_window_holds_while_it_covers_the_view() {
 	d.flush();
 	let far = d.wanted_items(c);
 	assert!(far.contains(&750) && !far.contains(&held.start), "a far move replaces it: {far:?}");
+}
+
+/// 2000 stored 40px items, keyed by index, mounted halfway down:
+/// `(doc, container, mounted window)`.
+fn mounted_halfway() -> (Document, NodeId, Range<usize>) {
+	let (mut d, s, c) = scroller("");
+	d.sync_items(c, ItemSelection::Stored, (0..2000).map(|k| (k, 0)), |_, _| 40.0);
+	d.scroll_to(s, 0.0, 40_000.0, ScrollBehavior::Instant);
+	d.flush();
+	mount(&mut d, c, &mut HashMap::default(), "r");
+	let window = d.mounted_items(c);
+	assert!(window.contains(&1000) && window.len() > 6, "{window:?}");
+	(d, c, window)
+}
+
+#[test]
+fn a_mounted_item_moved_far_leaves_the_rest_of_the_window_mounted() {
+	let (mut d, c, before) = mounted_halfway();
+	let moved = before.start as u64;
+	let order = std::iter::once(moved).chain((0..2000).filter(|&k| k != moved));
+	d.sync_items(c, ItemSelection::Stored, order.map(|k| (k, 0)), |_, _| 40.0);
+	assert_eq!(d.mounted_items(c), before.start + 1..before.end);
+}
+
+#[test]
+fn a_long_run_inserted_inside_the_window_keeps_its_larger_side_mounted() {
+	let (mut d, c, before) = mounted_halfway();
+	let split = before.start as u64 + 3;
+	let order = (0..split).chain(2000..2600).chain(split..2000);
+	d.sync_items(c, ItemSelection::Stored, order.map(|k| (k, 0)), |_, _| 40.0);
+	assert_eq!(d.mounted_items(c), before.start + 603..before.end + 600);
 }
 
 #[test]

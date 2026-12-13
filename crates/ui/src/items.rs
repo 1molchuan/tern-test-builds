@@ -199,6 +199,22 @@ fn batch_window(wanted: Range<usize>, held: Range<usize>, len: usize) -> Range<u
 	}
 	wanted.start.min(held.start)..wanted.end.max(held.end)
 }
+/// The narrowest range at most `width` items wide holding the most of the
+/// ascending indices `at`, the earliest of equals; empty for none.
+fn densest(at: &[usize], width: usize) -> Range<usize> {
+	let (mut best, mut most, mut from) = (0..0, 0, 0);
+	for (to, &last) in at.iter().enumerate() {
+		while last - at[from] >= width {
+			from += 1;
+		}
+		if to - from + 1 > most {
+			most = to - from + 1;
+			best = at[from]..last + 1;
+		}
+	}
+	best
+}
+
 
 /// The index of the `stride`-px item at `y`, 0 above the first.
 fn stride_index(y: f32, stride: f32) -> usize {
@@ -848,9 +864,12 @@ impl Virtual {
 	}
 
 	/// Follows the mounted items through a change of the sequence until the
-	/// app mounts again: keyed items' window spans where their keys are now;
-	/// a uniform window past the end is laid out clamped (its elements stay
-	/// the app's to release).
+	/// app mounts again: keyed items' window spans where their keys are now,
+	/// or, should edits spread them wider than [`WINDOW_LIMIT`] (one moved
+	/// far, a long run arrived between them), the densest part of it, which
+	/// an app remounting the window as it stands can still mount; a uniform
+	/// window past the end is laid out clamped (its elements stay the app's
+	/// to release).
 	fn follow(&mut self) {
 		// Until the next check, what was wanted stays within the items.
 		let len = self.model.len();
@@ -872,7 +891,15 @@ impl Virtual {
 					self.displaced.entry(key).or_insert(place);
 				}
 			}
-			self.window = if first < end { first..end } else { 0..0 };
+			self.window = if first >= end {
+				0..0
+			} else if contiguous || end - first <= WINDOW_LIMIT {
+				first..end
+			} else {
+				let mut at: Vec<usize> = self.keys.iter().filter_map(|k| e.index(k)).collect();
+				at.sort_unstable();
+				densest(&at, WINDOW_LIMIT)
+			};
 		}
 		if self.pinned.is_some_and(|p| p >= self.model.len()) {
 			self.pinned = None;
