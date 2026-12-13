@@ -684,6 +684,7 @@ pub fn tool_name(tool: &Tool) -> Cow<'static, str> {
 		return Cow::Borrowed(alias(&given.to_ascii_lowercase(), tool));
 	}
 	Cow::Borrowed(match tool.kind {
+		_ if tool.title == "Run invoke_subagent" => "task",
 		acp::ToolKind::Think if tool.title == "Compact conversation" => "compaction",
 		acp::ToolKind::Edit if adds_one_file(tool) => "write",
 		acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move => "edit",

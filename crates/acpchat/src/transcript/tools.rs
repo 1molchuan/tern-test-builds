@@ -6,7 +6,7 @@ use super::*;
 impl Transcript {
 	/// Runs `f` on call `id`, bumping its entry's revision (and its
 	/// ancestors' entries').
-	pub(super) fn with_tool<R>(&mut self, id: &str, f: impl FnOnce(&mut Tool) -> R) -> Option<R> {
+	pub(crate) fn with_tool<R>(&mut self, id: &str, f: impl FnOnce(&mut Tool) -> R) -> Option<R> {
 		let loc = *self.tools.get(id)?;
 		let item = self.items.get_mut(loc.entry)?;
 		let Entry::Turn(turn) = &mut item.entry else {
@@ -37,7 +37,7 @@ impl Transcript {
 
 	/// Places a new call: a child of `parent` when that call is known, else
 	/// a block of the turn updates land in.
-	pub(super) fn place(&mut self, mut tool: Tool, parent: Option<String>, now: u64) {
+	pub(crate) fn place(&mut self, mut tool: Tool, parent: Option<String>, now: u64) {
 		let id = tool.id.clone();
 		if let Some(parent) = self.known_parent(parent) {
 			let entry = self.tools[&parent].entry;
@@ -115,6 +115,10 @@ impl Transcript {
 			self.place(Tool::new(id.clone(), now), parent, now);
 		}
 		let live = self.live.is_some();
+		// Once a launch resolves, only the child can settle its card. The
+		// adapter can repeat the launch status while patching the result.
+		let observed = update.fields.status.is_some()
+			&& self.agents.iter().any(|a| a.log.is_some() && a.call == id);
 		let threads = self.with_tool(&id, |tool| {
 			let f = update.fields;
 			let content_changed = f.content.is_some();
@@ -139,7 +143,9 @@ impl Transcript {
 			if f.raw_output.is_some() {
 				tool.raw_output = f.raw_output;
 			}
-			if let Some(status) = f.status {
+			if let Some(status) = f.status
+				&& !observed
+			{
 				tool.status = ToolStatus::from_acp(status);
 				if tool.status.settled() && tool.took.is_none() {
 					tool.took = Some(now.saturating_sub(tool.started));

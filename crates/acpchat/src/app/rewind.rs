@@ -41,6 +41,7 @@ impl App {
 		}
 		match self.transcript.rewind_point(entry) {
 			Some(Rewind::Start) => {
+				self.session.observer = None;
 				self.transcript.clear();
 				self.transcript.push(Entry::Welcome);
 				self.new_session();

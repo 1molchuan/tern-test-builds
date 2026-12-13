@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- In Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
+
 ### Changed
 
 #### omp & agent chats

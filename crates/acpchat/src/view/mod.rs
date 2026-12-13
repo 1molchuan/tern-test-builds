@@ -26,6 +26,7 @@
 pub mod dock;
 pub mod tools;
 pub mod transcript;
+mod tray;
 pub mod welcome;
 
 use std::path::Path;
@@ -36,7 +37,7 @@ use tern_sdk::ui::{self, Node, Span};
 use crate::{
 	model::{Attachment, CardAction, Entry},
 	msg::Msg,
-	transcript::{Cost, Item, Transcript},
+	transcript::{Cost, Item, Observed, Transcript},
 };
 
 /// What a transcript node asks of the app.
@@ -84,24 +85,39 @@ pub struct Context<'a> {
 #[derive(Default)]
 pub struct Main {
 	/// `(id, rev)` of the entry each of `blocks` was built from, in order.
-	built:   Vec<(u64, u64)>,
+	built:      Vec<(u64, u64)>,
+	/// A child's assignment is context, not an editable prompt.
+	assignment: Option<Node<Msg>>,
 	/// Each entry's blocks, in transcript order.
-	blocks:  Vec<Vec<Node<Msg>>>,
+	blocks:     Vec<Vec<Node<Msg>>>,
 	/// The `main` root over `blocks`, rebuilt only when one of them changes.
-	root:    Option<Node<Msg>>,
+	root:       Option<Node<Msg>>,
 	/// The [`Context::rewind`] the cached nodes were built with.
-	rewind:  bool,
+	rewind:     bool,
 	/// The name, version and logo the welcome card was built with.
-	welcome: Option<(String, String, Option<String>)>,
+	welcome:    Option<(String, String, Option<String>)>,
 	/// Entries built by the last [`Main::nodes`].
 	#[cfg(test)]
-	rebuilt: usize,
+	rebuilt:    usize,
 }
 
 impl Main {
 	/// An empty cache.
 	pub fn new() -> Self {
 		Self::default()
+	}
+
+	/// The observed child's conversation starts with its read-only assignment.
+	pub(crate) fn child(child: Observed<'_>) -> Self {
+		let assignment = (!child.prompt.is_empty()).then(|| {
+			ui::card()
+				.key("assignment")
+				.role("omp.user")
+				.tone("user")
+				.child(ui::md(child.prompt).key("body"))
+				.into()
+		});
+		Self { assignment, ..Self::default() }
 	}
 
 	/// The `main` root: a `col` of every entry's blocks, keyed from `e<id>`.
@@ -174,7 +190,14 @@ impl Main {
 		match &self.root {
 			Some(root) if !changed => root.clone(),
 			_ => {
-				let root = Node::from(self.blocks.iter().flatten().cloned().collect::<Vec<_>>());
+				let root = Node::from(
+					self
+						.assignment
+						.iter()
+						.chain(self.blocks.iter().flatten())
+						.cloned()
+						.collect::<Vec<_>>(),
+				);
 				self.root = Some(root.clone());
 				root
 			},

@@ -59,6 +59,13 @@ interface. Settings › Agents › Custom agents adds any command that
 speaks ACP over stdio, and Settings › Agents › MCP servers gives agents in
 Tern's chat more tools.
 
+In local **Antigravity** chats, each subagent gets a card above the composer.
+Click one to follow its tool calls and replies, or type `/agents` to pick
+from the list. The transcript is read-only. Click **Back** or press Esc to
+return to your draft without stopping the parent. Finished cards fold into
+dots. Tern reads the child transcripts Antigravity saves on the machine
+running the chat.
+
 ### When an agent needs you
 
 An agent that waits for you (an approval, a question, a plan to review, a

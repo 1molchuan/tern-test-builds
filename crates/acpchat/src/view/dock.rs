@@ -7,12 +7,16 @@
 //! Tern's composer styles apply.
 
 use stencil_acp::ext::{AuthKind, AuthStatus, LimitStatus, RateLimit};
-use tern_sdk::{Node, ui, wire::Edit};
+use tern_sdk::{
+	Node,
+	ui::{self, Actions},
+	wire::Edit,
+};
 
 use crate::{
 	composer::{Attachment, Composer},
 	msg::Msg,
-	transcript::Cost,
+	transcript::{Cost, Observed, Transcript},
 	view::{self, compact},
 };
 
@@ -64,6 +68,12 @@ pub enum Action {
 	Detach(usize),
 	/// Open the subagent roster.
 	Agents,
+	/// Open the transcript of this launch call.
+	View(String),
+	/// Switch by the unique name the tray and composer show.
+	Focus(String),
+	/// Return to the parent's draft.
+	Back,
 }
 
 /// The working row's state.
@@ -94,8 +104,14 @@ pub struct Dock<'a> {
 	pub account:     Option<&'a AuthStatus>,
 	/// The latest rate-limit state.
 	pub limit:       Option<&'a RateLimit>,
-	/// Running subagents.
-	pub agents:      usize,
+	/// The parent, whose subagents stay accessible in a child.
+	pub transcript:  &'a Transcript,
+	/// The host can display a live tray above the composer.
+	pub tray:        bool,
+	/// The read-only child being viewed, if any.
+	pub child:       Option<Observed<'a>>,
+	/// Wall-clock time for the tray's elapsed clocks.
+	pub now:         u64,
 	/// The model chip's text.
 	pub model:       &'a str,
 	/// The thought level, when the agent has one.
@@ -121,18 +137,35 @@ const fn msg(action: Action) -> Msg {
 /// edge, where the context meter's labels are.
 pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
 	let mut nodes = Vec::new();
-	if cx.agents > 0 {
-		nodes.push(agents(cx.agents));
+	let observed = cx.transcript.observed().next().is_some();
+	let tray = cx.tray && observed;
+	let running = cx.transcript.running_subagents();
+	if !tray && (running > 0 || observed) {
+		nodes.push(agents(running));
 	}
-	if !cx.queued.is_empty() || cx.steering.is_some() {
+	if cx.child.is_none() && (!cx.queued.is_empty() || cx.steering.is_some()) {
 		nodes.push(queue(cx.steering, cx.queued));
 	}
-	if cx.busy.is_some() || cx.agents > 0 {
+	if cx.busy.is_some() || running > 0 || observed {
 		let mut status = ui::col().key("hud").role("omp.hud.status");
-		if let Some(busy) = &cx.busy {
+		if cx.child.is_none()
+			&& let Some(busy) = &cx.busy
+		{
 			status = status.child(working(busy));
 		}
-		nodes.push(status.into());
+		if tray {
+			nodes.push(
+				ui::row()
+					.key("activity")
+					.role("omp.hud.activity")
+					.align("center")
+					.child(status)
+					.into(),
+			);
+			nodes.push(super::tray::node(cx.transcript, cx.now));
+		} else {
+			nodes.push(status.into());
+		}
 	}
 	nodes.push(composer(cx));
 	nodes
@@ -141,7 +174,11 @@ pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
 /// The running-work counter (`omp.hud.pill`) with its agents segment, opening
 /// the roster.
 fn agents(count: usize) -> Node<Msg> {
-	let label = stencil_i18n::tr!("view_dock.running_agents", count = count);
+	let label = if count == 0 {
+		stencil_i18n::tr!("overlays_roster.agents").into_owned()
+	} else {
+		stencil_i18n::tr!("view_dock.running_agents", count = count)
+	};
 	ui::row()
 		.gap("sm")
 		.justify("end")
@@ -160,9 +197,15 @@ fn agents(count: usize) -> Node<Msg> {
 						.role("omp.hud.seg")
 						.title(label.clone())
 						.aria(label)
+						.actions(Actions::new().click("agents.open"))
 						.on_click(msg(Action::Agents))
 						.child(ui::icon("users").key("icon").tone("accent"))
-						.child(ui::text(count.to_string()).key("count").wrap("none")),
+						.child(
+							ui::text(count.to_string())
+								.key("count")
+								.hidden(count == 0)
+								.wrap("none"),
+						),
 				),
 		)
 		.into()
@@ -277,6 +320,13 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 		.prop("composerPart", "composer")
 		.prop("markdown", true)
 		.prop("foldUnfocused", true);
+	for agent in cx.transcript.observed() {
+		col =
+			col.on_action(format!("focus:{}", agent.name), msg(Action::View(agent.tool.id.clone())));
+	}
+	if let Some(child) = cx.child {
+		return col.child(super::tray::header(child)).into();
+	}
 	if let Some((used, size)) = cx.context.filter(|(_, size)| *size > 0) {
 		let share = used as f64 / size as f64;
 		let percent = (share * 100.0).round();

@@ -360,6 +360,8 @@ struct Dom {
 	index:  NodeId,
 	/// The counts per state (`◆1 ▲2 ●4 ✓1`, [`counts`]).
 	counts: NodeId,
+	/// The time explorer, unavailable on a read-only tray.
+	tape:   NodeId,
 	/// The dots tier's dots (`.sf-deco` in the status row) and its `…`.
 	dots:   NodeId,
 	more:   NodeId,
@@ -500,6 +502,8 @@ pub struct Tray {
 	folded:      bool,
 	/// Nothing needs the user, is queued, running or failed (`quiet`).
 	quiet:       bool,
+	/// The program can show transcripts, but controls neither jobs nor agents.
+	readonly:    bool,
 	/// When [`Tray::want`] last changed (ms).
 	want_since:  f64,
 	/// The cards are wanted: the tray has been live long enough
@@ -771,9 +775,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	t.cards = drawn;
 	t.phone = phone;
+	t.readonly = p.flag("readonly");
 	arrange(ui, t, strip);
 	if let Some(d) = &t.dom {
 		ui.toggle_class(d.root, "phone", phone);
+		ui.toggle_class(d.tape, "sf-hidden", t.readonly);
 	}
 	// The closer look the program sent: its card is the selection, and the
 	// panel opens when there is room for it.
@@ -961,8 +967,9 @@ fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		}
 		if let Some(i) = at {
 			let name = &t.cards[i].name;
-			let title = tr!("tray.agent_recipient", name = name);
-			ui.set_attr(t.cards[i].el, "title", title);
+			if !t.readonly {
+				ui.set_attr(t.cards[i].el, "title", tr!("tray.agent_recipient", name = name));
+			}
 		}
 		t.titled = el;
 	}
@@ -975,7 +982,8 @@ fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		.as_ref()
 		.is_some_and(|d| !ui.has_class(d.root, "sf-hidden"));
 	let carded = shown && !t.phone && matches!(t.tier, Tier::Full | Tier::Row);
-	ui.toggle_class(dock, "sf-tray-viewed", carded && at.is_some() && !t.nested);
+	// Read-only views keep their caption and exit instead of an input field.
+	ui.toggle_class(dock, "sf-tray-viewed", carded && at.is_some() && !t.nested && !t.readonly);
 }
 
 /// Gives card element `el` its closer look's cue, once: a chevron-up at its
@@ -1529,6 +1537,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		word,
 		index,
 		counts,
+		tape,
 		dots,
 		more,
 		float,
@@ -1669,6 +1678,9 @@ fn card_menu(t: &Tray, card: NodeId, now: f64) -> Option<Vec<MenuItem>> {
 		tr!("tray.open")
 	};
 	let mut items = vec![item(format!("tray.open={r}"), label, "open")];
+	if t.readonly {
+		return Some(items);
+	}
 	let live = matches!(c.status, Status::Running | Status::Queued);
 	if live && c.agent {
 		items.push(item(format!("agent.steer={r}"), tr!("tray.steer"), "message"));

@@ -2,6 +2,54 @@
 //! cards.
 
 use super::*;
+use crate::agy;
+
+/// A task with its own local transcript, borrowed by the tray and child view.
+#[derive(Clone, Copy)]
+pub struct Observed<'a> {
+	/// Unique label used by the tray and the phone's agent switcher.
+	pub name:   &'a str,
+	/// Launch card, showing the child's lifetime rather than the spawn duration.
+	pub tool:   &'a Tool,
+	/// The child's assignment.
+	pub prompt: &'a str,
+	/// Its visible conversation, never submitted to the parent.
+	pub log:    &'a Transcript,
+}
+
+impl Observed<'_> {
+	/// Number of tools launched, including calls still running.
+	pub fn tools(&self) -> usize {
+		self.log.tools.len()
+	}
+
+	/// Latest activity, keeping reports in order with the calls that preceded
+	/// them.
+	pub fn activity(&self) -> &str {
+		for item in self.log.items.iter().rev() {
+			match &item.entry {
+				Entry::Notice { text, .. } => return text,
+				Entry::Turn(turn) => {
+					for block in turn.blocks.iter().rev() {
+						match block {
+							Block::Text(text, _) => return text,
+							Block::Tool(tool) => {
+								let args = tool.raw_input.as_ref();
+								return ["toolSummary", "CommandLine", "Path", "Query"]
+									.iter()
+									.find_map(|key| args?.get(*key)?.as_str())
+									.unwrap_or(&tool.title);
+							},
+							_ => {},
+						}
+					}
+				},
+				_ => {},
+			}
+		}
+		self.prompt
+	}
+}
 
 impl Transcript {
 	/// A subagent spawned or settled. `owner`: `None` = the open session,
@@ -44,6 +92,7 @@ impl Transcript {
 				self.place(tool, parent.clone(), now);
 				self.threads.insert(id.clone(), call.clone());
 				self.agents.push(Agent {
+					log: None,
 					id,
 					call,
 					owner: parent,
@@ -82,6 +131,148 @@ impl Transcript {
 		}
 	}
 
+	/// Antigravity's `completed` refers to the launch, not its child. A
+	/// successful message to an existing child can wake it again.
+	pub(crate) fn agy_launch(&mut self, id: &str) -> Option<String> {
+		let tool = self.tool(id)?;
+		if tool.status != ToolStatus::Done {
+			return None;
+		}
+		let input = |key: &str| {
+			tool
+				.raw_input
+				.as_ref()?
+				.get(key)?
+				.as_str()
+				.filter(|s| !s.is_empty())
+		};
+		let given = tool
+			.given
+			.as_deref()
+			.or_else(|| tool.title.strip_prefix("Run "))?;
+		if given == "send_message" {
+			let recipient = input("Recipient")?;
+			return self
+				.agents
+				.iter()
+				.find(|a| a.log.is_some() && a.id == recipient)
+				.map(|a| a.call.clone());
+		}
+		if given != "invoke_subagent" || self.agents.iter().any(|a| a.call == id) {
+			return None;
+		}
+
+		// `focus:<name>` and the tray's `ref` use the same display name.
+		let role = input("Role")
+			.or_else(|| input("TypeName"))
+			.map(str::trim)
+			.filter(|name| !name.is_empty())
+			.unwrap_or(id)
+			.replace('>', ".");
+		let mut name = role.clone();
+		let mut n = 1;
+		while matches!(name.as_str(), "done" | "Main") || self.agents.iter().any(|a| a.name == name) {
+			n += 1;
+			name = format!("{role} ({n})");
+		}
+		let task = input("Prompt").unwrap_or_default().to_owned();
+		self.agents.push(Agent {
+			log: Some(Box::default()),
+			id: String::new(),
+			call: id.to_owned(),
+			owner: None,
+			name,
+			task,
+			depth: 0,
+			state: None,
+			cancellable: false,
+			prompted: false,
+		});
+		self.with_tool(id, |tool| {
+			tool.status = ToolStatus::Running;
+			tool.took = None;
+		});
+		Some(id.to_owned())
+	}
+
+	/// Append only to the verified launch. A lost observation is not a
+	/// successful result and must not leave the tray ticking indefinitely.
+	pub(crate) fn observe(&mut self, parent: &str, update: agy::Update, now: u64) {
+		let Some(tool) = self.tool(&update.call) else {
+			return;
+		};
+		let old_status = tool.status;
+		let Some(agent) = self.agents.iter_mut().find(|a| a.call == update.call) else {
+			return;
+		};
+		let Some(log) = &mut agent.log else { return };
+		if !agent.id.is_empty() && agent.id != update.session {
+			return;
+		}
+		agent.id = update.session;
+		for step in update.steps {
+			log.apply_step(step, parent, &agent.id);
+		}
+		let disconnected = update.status == ToolStatus::Pending;
+		let status = if disconnected {
+			ToolStatus::Cancelled
+		} else {
+			update.status
+		};
+		if status.settled() {
+			for item in &mut log.items {
+				if let Entry::Turn(turn) = &mut item.entry {
+					settle(turn, status, &HashSet::new(), now);
+					item.rev += 1;
+				}
+			}
+		}
+		// The separate log updates the tray and the child view. Rebuild the
+		// parent's whole turn only when the launch card itself changes.
+		if old_status == status && !status.settled() {
+			return;
+		}
+		let report = if status.settled() {
+			log.last_assistant_text()
+		} else {
+			None
+		};
+		self.with_tool(&update.call, |tool| {
+			tool.status = status;
+			tool.note = disconnected.then_some("disconnected");
+			tool.took = status.settled().then(|| now.saturating_sub(tool.started));
+			tool.said = report.unwrap_or_default();
+		});
+	}
+
+	/// The tasks that can open a dedicated transcript.
+	pub(crate) fn observed(&self) -> impl Iterator<Item = Observed<'_>> {
+		self.agents.iter().filter_map(|a| {
+			Some(Observed {
+				name:   &a.name,
+				tool:   self.tool(&a.call)?,
+				prompt: &a.task,
+				log:    a.log.as_deref()?,
+			})
+		})
+	}
+
+	/// Fold state belongs to the displayed conversation, not its parent.
+	pub(crate) fn observed_mut(&mut self, call: &str) -> Option<&mut Self> {
+		self
+			.agents
+			.iter_mut()
+			.find(|a| a.call == call)?
+			.log
+			.as_deref_mut()
+	}
+
+	/// Stop observing when switching to a different session without a replay.
+	pub(crate) fn forget_observed(&mut self) {
+		self.agent_gone(now_ms());
+		self.agents.retain(|a| a.log.is_none());
+	}
+
 	/// The subagents of the open session (roster), depth-first: each one
 	/// right after its owner, siblings in spawn order.
 	pub fn subagents(&self) -> Vec<SubagentRow> {
@@ -109,13 +300,18 @@ impl Transcript {
 	/// The roster row of `agent`.
 	pub(super) fn subagent_row(&self, agent: &Agent) -> SubagentRow {
 		let tool = self.tool(&agent.call);
-		let tools = tool.map_or_default(|tool| {
-			tool
-				.children
-				.iter()
-				.filter(|child| !self.agents.iter().any(|a| &a.call == *child))
-				.count()
-		});
+		let tools = agent.log.as_ref().map_or_else(
+			|| {
+				tool.map_or_default(|tool| {
+					tool
+						.children
+						.iter()
+						.filter(|child| !self.agents.iter().any(|a| &a.call == *child))
+						.count()
+				})
+			},
+			|log| log.tools.len(),
+		);
 		let status = tool.map_or(ToolStatus::Pending, |tool| tool.status);
 		SubagentRow {
 			id: agent.call.clone(),
@@ -126,7 +322,10 @@ impl Transcript {
 			took: tool.and_then(|tool| tool.took),
 			tools,
 			depth: agent.depth,
-			output: tool.map_or_default(|tool| tool.said.clone()),
+			output: match &agent.log {
+				Some(log) if !status.settled() => log.last_assistant_text().unwrap_or_default(),
+				_ => tool.map_or_default(|tool| tool.said.clone()),
+			},
 			session: agent.id.clone(),
 			cancellable: agent.cancellable && !status.settled(),
 		}

@@ -299,9 +299,15 @@ impl App {
 		self.overlays.open(roster);
 	}
 
-	/// Unfolds subagent `id`'s card, its contents and every card it sits in,
-	/// then scrolls it to the top.
+	/// Opens a separately recorded child without replacing the parent session.
+	/// Native ACP children live inside their enclosing transcript cards.
 	pub(super) fn reveal(&mut self, ui: &mut Ui, id: &str) {
+		if let Some(child) = self.transcript.observed().find(|a| a.tool.id == id) {
+			self.screen.child = Some((id.to_owned(), view::Main::child(child)));
+			self.draft.escaped = None;
+			return;
+		}
+		self.screen.child = None;
 		for key in self.transcript.reveal_folds(id) {
 			self.transcript.toggle(&key, false);
 		}

@@ -2,6 +2,90 @@
 
 use super::*;
 
+#[test]
+fn agy_launch_completion_does_not_finish_the_child_or_mix_parallel_reports() {
+	use crate::agy::Update;
+
+	let mut t = Transcript::new();
+	t.submit("Review both changes", 0, 1000);
+	for call in ["one", "two"] {
+		apply(
+			&mut t,
+			json!({
+				"sessionUpdate": "tool_call", "toolCallId": call, "status": "in_progress",
+				"title": "Run invoke_subagent", "name": "invoke_subagent",
+				"rawInput": {"Role": "Review", "TypeName": "worker", "Prompt": call}
+			}),
+			1100,
+		);
+		assert!(t.agy_launch(call).is_none());
+		apply(
+			&mut t,
+			json!({
+				"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed", "rawOutput": {}
+			}),
+			1200,
+		);
+		assert_eq!(t.agy_launch(call).as_deref(), Some(call));
+		apply(
+			&mut t,
+			json!({
+				"sessionUpdate":"tool_call_update", "toolCallId":call, "status":"completed"
+			}),
+			1300,
+		);
+		assert!(t.agy_launch(call).is_none());
+	}
+	t.end_turn(End::Response(json!({"stopReason":"end_turn"})), 1400);
+	assert_eq!(t.running_subagents(), 2);
+
+	let update = |status, content| Update {
+		call: "two".into(),
+		session: "child".into(),
+		status,
+		steps: vec![
+			serde_json::from_value(json!({
+				"type": "PLANNER_RESPONSE", "step_index": 1, "created_at": "2026-01-02T03:04:05Z",
+				"content": content
+			}))
+			.expect("step"),
+		],
+	};
+	t.observe("parent", update(ToolStatus::Running, "Checking signatures"), 1500);
+	let mut children = t.observed();
+	let first = children.next().expect("first");
+	let second = children.next().expect("second");
+	assert_ne!(first.name, second.name, "each tray action identifies a single launch");
+	assert_eq!(first.activity(), "one");
+	assert_eq!(second.activity(), "Checking signatures");
+	assert_eq!(t.subagents()[1].output, "Checking signatures");
+	assert!(t.last_assistant_text().is_none(), "child text is not a parent answer");
+	drop(children);
+
+	t.observe("parent", update(ToolStatus::Done, "Types agree"), 2000);
+	assert_eq!(t.running_subagents(), 1);
+	let rows = t.subagents();
+	assert_eq!(rows[1].output, "Checking signatures\n\nTypes agree");
+	assert!(!rows[1].cancellable);
+	assert_eq!(rows[1].took, Some(900));
+	apply(
+		&mut t,
+		json!({
+			"sessionUpdate": "tool_call", "toolCallId": "msg", "status": "completed",
+			"name": "send_message", "title": "Run send_message", "rawInput": {"Recipient": "child"}
+		}),
+		2100,
+	);
+	assert_eq!(t.agy_launch("msg").as_deref(), Some("two"));
+	t.observe("parent", update(ToolStatus::Running, "Checking again"), 2200);
+	assert_eq!(t.running_subagents(), 2);
+	t.observe("parent", update(ToolStatus::Pending, ""), 2300);
+	assert_eq!(t.running_subagents(), 1, "unavailable records stop the clock");
+	t.clear();
+	t.observe("parent", update(ToolStatus::Done, "Late"), 2400);
+	assert!(t.subagents().is_empty());
+}
+
 /// A Claude child's calls and text land once under
 /// its card, by its session, not by the `parentToolUseId` they carry.
 #[test]

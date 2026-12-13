@@ -308,6 +308,8 @@ impl App {
 		self.session.moving = (!here && (load || resume)).then(|| (id.clone(), place.clone()));
 		self.session.opening = Some(id.clone());
 		if load {
+			self.session.observer = None;
+			self.screen.child = None;
 			self.transcript.clear();
 			self.transcript.push(Entry::Welcome);
 			let (servers, dirs) = self.extras(&place.add_dirs);
@@ -424,6 +426,16 @@ impl App {
 	) {
 		ui.raw(&osc::session(&self.launch.agent.id, &id.0));
 		self.session.opening = None;
+		if self
+			.session
+			.observer
+			.as_ref()
+			.is_some_and(|(parent, _)| *parent != id)
+		{
+			self.session.observer = None;
+			self.screen.child = None;
+			self.transcript.forget_observed();
+		}
 		if let Some(old) = self.session.id.take_if(|old| *old != id) {
 			self.close_session(old);
 			self.status.clear(ui);

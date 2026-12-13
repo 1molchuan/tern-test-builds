@@ -60,9 +60,10 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	let kind = input(tool, "subagent_type")
 		.or_else(|| field("subagentType").and_then(Value::as_str))
 		.or_else(|| input(tool, "TypeName"));
+	let observed = cx.transcript.observed().find(|a| a.tool.id == tool.id);
 	let description = input(tool, "description").or_else(|| input(tool, "Role"));
 	card.target = description.map(one_line).or_else(|| plain_title(tool));
-	let children = tool.children.len() as u64;
+	let children = observed.map_or(tool.children.len(), |a| a.tools()) as u64;
 	let tools = field("totalToolUseCount")
 		.and_then(Value::as_u64)
 		.or_else(|| (children > 0).then_some(children));
@@ -92,36 +93,60 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if let Some(prompt) = prompt {
 		body.push(assignment(prompt));
 	}
-	body.extend(cx.children(tool).map(|child| super::node(child, cx)));
-	match tool.status {
-		ToolStatus::Done => {
-			if let Some(report) = report(tool, prompt) {
-				body.push(output(&report, false));
-			}
-		},
-		ToolStatus::Error => {
-			card.tone = Some("error");
-			let message = error_message(tool).map_or_else(
-				|| stencil_i18n::tr!("view_tools_agents.task_failed").into_owned(),
-				|m| strip_trailers(&m),
-			);
-			body.push(error_text(&message));
-		},
-		_ => {
-			if !tool.thought.trim().is_empty() && tool.said.trim().is_empty() {
-				body.push(thought(&tool.thought));
-			}
-			if !tool.said.trim().is_empty() {
-				body.push(output(&tool.said, !tool.status.settled()));
-			}
-		},
+	if observed.is_some() {
+		body.push(
+			ui::row()
+				.key("open")
+				.gap("xs")
+				.align("center")
+				.role("omp.btn")
+				.on_click(Msg::Dock(crate::view::dock::Action::View(tool.id.clone())))
+				.child(ui::icon("eye").key("icon"))
+				.child(
+					ui::text(stencil_i18n::tr!("overlays_roster.open_transcript").into_owned())
+						.key("label"),
+				)
+				.into(),
+		);
+		if !tool.said.is_empty() {
+			body.push(output(&tool.said, false));
+		}
+	} else {
+		body.extend(cx.children(tool).map(|child| super::node(child, cx)));
+		match tool.status {
+			ToolStatus::Done => {
+				if let Some(report) = report(tool, prompt) {
+					body.push(output(&report, false));
+				}
+			},
+			ToolStatus::Error => {
+				card.tone = Some("error");
+				let message = error_message(tool).map_or_else(
+					|| stencil_i18n::tr!("view_tools_agents.task_failed").into_owned(),
+					|m| strip_trailers(&m),
+				);
+				body.push(error_text(&message));
+			},
+			_ => {
+				if !tool.thought.trim().is_empty() && tool.said.trim().is_empty() {
+					body.push(thought(&tool.thought));
+				}
+				if !tool.said.trim().is_empty() {
+					body.push(output(&tool.said, !tool.status.settled()));
+				}
+			},
+		}
 	}
-	let name = input(tool, "name").or(kind).unwrap_or("agent");
+	let name = observed
+		.map(|a| a.name)
+		.or_else(|| input(tool, "name"))
+		.or(kind)
+		.unwrap_or("agent");
 	let mut agent = ui::agent(name).status(agent_status(tool.status));
 	if let Some(kind) = kind.filter(|k| *k != name) {
 		agent = agent.agent(kind);
 	}
-	if let Some(task) = row_task(description.or(prompt), prompt) {
+	if let Some(task) = row_task(description.or(prompt), prompt).filter(|task| task != name) {
 		agent = agent.task(task);
 	}
 	if let Some(model) = input(tool, "model") {

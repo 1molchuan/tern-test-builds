@@ -44,7 +44,15 @@ impl App {
 		if !ui.tern.is_open(ui.sf) {
 			return;
 		}
-		let modal = self.overlays.modal();
+		let child = self
+			.screen
+			.child
+			.as_ref()
+			.and_then(|(id, _)| self.transcript.observed().find(|a| a.tool.id == *id));
+		if child.is_none() {
+			self.screen.child = None;
+		}
+		let modal = self.overlays.modal() || child.is_some();
 		if modal {
 			self.draft.completion.dismiss();
 		} else {
@@ -70,7 +78,7 @@ impl App {
 			self.agent.version.clone()
 		};
 		let rewind = self.can_rewind();
-		let main = self.screen.main.nodes(&self.transcript, &Context {
+		let cx = Context {
 			cwd: &self.launch.cwd,
 			now,
 			terminal: &terminal,
@@ -78,7 +86,11 @@ impl App {
 			version: &version,
 			logo: self.screen.logo.as_ref().map(|(_, id)| id.as_str()),
 			rewind,
-		});
+		};
+		let main = match (child, &mut self.screen.child) {
+			(Some(child), Some((_, cache))) => cache.nodes(child.log, &cx),
+			_ => self.screen.main.nodes(&self.transcript, &cx),
+		};
 		let age = self.prompts.turn.as_mut().map(|turn| {
 			*turn
 				.age
@@ -140,7 +152,10 @@ impl App {
 				.map(|s| s.prompt.text.as_str()),
 			account: self.sign_in.account.as_ref(),
 			limit: self.transcript.session.rate_limit.as_ref(),
-			agents: self.transcript.running_subagents(),
+			transcript: &self.transcript,
+			tray: ui.tern.caps().has_feature("tray"),
+			child,
+			now,
 			model,
 			effort,
 			mode,
@@ -157,7 +172,10 @@ impl App {
 			tracing::warn!(%err, "rendering the chat failed");
 			return;
 		}
-		let focus = self.overlays.focus(INPUT_ID);
+		let focus = self
+			.overlays
+			.focus(INPUT_ID)
+			.filter(|id| child.is_none() || id != INPUT_ID);
 		if focus != ui.focus {
 			if let Err(err) = ui.tern.focus(ui.sf, focus.as_deref()) {
 				tracing::warn!(%err, "moving the caret failed");

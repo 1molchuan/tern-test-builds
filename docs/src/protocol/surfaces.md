@@ -402,6 +402,10 @@ What the user does arrives as actions on the `omp.tray` node
 
 Buttons inside `omp.tray.peek` send their own `actions` as any button does.
 
+Set `readonly:true` on `omp.tray` when you can show transcripts but can't
+control the agents. The card menu offers only Open, Tape stays hidden, and
+the viewing header stays visible in place of an editable composer.
+
 ## Tape
 
 With the `tray` feature, the Work Tape shows the tray's items over time. Send

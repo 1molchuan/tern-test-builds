@@ -153,6 +153,7 @@ impl App {
 			Input::Key(key) => self.key(ui, &key),
 			Input::Msg(msg, _) => self.msg(ui, msg),
 			Input::Event(event) => self.tern_event(ui, &event),
+			Input::Clipboard(_) if self.screen.child.is_some() => {},
 			Input::Clipboard(bytes) => {
 				for step in self.draft.paste.feed(&bytes) {
 					match step {
@@ -177,13 +178,23 @@ impl App {
 	/// A key: Ctrl+C, the top overlay, completion, the chat's keys, then
 	/// the composer.
 	fn key(&mut self, ui: &mut Ui, key: &Key) {
-		if key.is("ctrl+c") {
+		if key.is("ctrl+c") && self.screen.child.is_none() {
 			return self.ctrl_c(ui);
 		}
 		match self.overlays.key_press(key) {
 			Outcome::Taken(Some(effect)) => return self.effect(ui, effect),
 			Outcome::Taken(None) => return,
 			Outcome::Pass => {},
+		}
+		if let Some((call, _)) = &self.screen.child {
+			if key.is("escape") {
+				self.screen.child = None;
+			} else if key.is("ctrl+o")
+				&& let Some(log) = self.transcript.observed_mut(call)
+			{
+				log.expand_all();
+			}
+			return;
 		}
 		if self
 			.draft
@@ -285,7 +296,13 @@ impl App {
 	fn msg(&mut self, ui: &mut Ui, msg: Msg) {
 		match msg {
 			Msg::Transcript(view::Action::Toggle { key, collapsed }) => {
-				self.transcript.toggle(&key, collapsed);
+				if let Some((call, _)) = &self.screen.child {
+					if let Some(log) = self.transcript.observed_mut(call) {
+						log.toggle(&key, collapsed);
+					}
+				} else {
+					self.transcript.toggle(&key, collapsed);
+				}
 			},
 			Msg::Transcript(view::Action::Copy(index)) => {
 				if let Some(text) = self.transcript.user_text(index) {
@@ -355,6 +372,20 @@ impl App {
 	/// A dock node's action.
 	fn dock(&mut self, ui: &mut Ui, action: dock::Action) {
 		match action {
+			dock::Action::Agents => self.open_roster(),
+			dock::Action::View(id) => self.reveal(ui, &id),
+			dock::Action::Focus(name) => {
+				let call = self
+					.transcript
+					.observed()
+					.find(|a| a.name == name)
+					.map(|a| a.tool.id.clone());
+				if let Some(call) = call {
+					self.reveal(ui, &call);
+				}
+			},
+			dock::Action::Back => self.screen.child = None,
+			_ if self.screen.child.is_some() => {},
 			dock::Action::Edit(edit) => self.draft.composer.edit(&edit),
 			dock::Action::Undo => self.draft.composer.undo(),
 			dock::Action::Send(text) => {
@@ -373,7 +404,6 @@ impl App {
 			dock::Action::Mode => self.open_mode(),
 			dock::Action::Unqueue => self.unqueue(),
 			dock::Action::Detach(i) => self.draft.composer.detach(i),
-			dock::Action::Agents => self.open_roster(),
 		}
 	}
 

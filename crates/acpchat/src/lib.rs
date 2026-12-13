@@ -4,6 +4,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use stencil_acp::{Dirs, acp, catalog::Agent};
 
+mod agy;
 mod app;
 mod composer;
 mod config;

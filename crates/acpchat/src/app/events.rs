@@ -6,6 +6,7 @@ use std::time::Instant;
 use serde_json::Value;
 use stencil_acp::{
 	Event, RpcError, acp,
+	catalog::Source,
 	ext::{self, cursor},
 };
 
@@ -14,7 +15,8 @@ use super::{
 	requests::{Cancel, Pending, Scope, Sheet, Waiting, withdrawn_error},
 };
 use crate::{
-	model::CardAction,
+	agy,
+	model::{CardAction, ToolStatus},
 	osc,
 	overlay::Feed,
 	overlays::{auth, roster::Roster},
@@ -68,10 +70,17 @@ impl App {
 			return;
 		};
 		let events = client.poll();
-		let changed = !events.is_empty();
+		let mut changed = !events.is_empty();
 		for event in events {
 			self.screen.dirty = true;
 			self.event(ui, event);
+		}
+		if let Some((parent, observer)) = &self.session.observer {
+			for update in observer.updates() {
+				self.transcript.observe(&parent.0, update, now_ms());
+				self.screen.dirty = true;
+				changed = true;
+			}
 		}
 		if changed && self.overlays.contains(Roster::KEY) {
 			self
@@ -116,7 +125,22 @@ impl App {
 						}
 					},
 				}
+				let agy_call =
+					if self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn {
+						match &note.update {
+							acp::SessionUpdate::ToolCall(c) => Some(c.tool_call_id.clone()),
+							acp::SessionUpdate::ToolCallUpdate(u) => Some(u.tool_call_id.clone()),
+							_ => None,
+						}
+					} else {
+						None
+					};
 				let effect = self.transcript.apply(note.update, now, &mut blob);
+				if let Some(id) = agy_call
+					&& let Some(call) = self.transcript.agy_launch(&id.0)
+				{
+					self.observe_launch(&note.session_id, call, now);
+				}
 				if effect == transcript::Effect::Title
 					&& let Some(title) = self.transcript.session.title.clone()
 				{
@@ -403,6 +427,34 @@ impl App {
 		self.drain_queue(ui);
 	}
 
+	/// A completed launcher is not a completed task. Follow its own records,
+	/// without loading or sending a prompt to the child's ACP session.
+	fn observe_launch(&mut self, parent: &acp::SessionId, call: String, now: u64) {
+		if self
+			.session
+			.observer
+			.as_ref()
+			.is_none_or(|(id, _)| id != parent)
+		{
+			self.session.observer =
+				agy::Observer::start(&parent.0, self.wake()).map(|observer| (parent.clone(), observer));
+		}
+		if let Some((_, observer)) = &self.session.observer {
+			observer.track(call);
+		} else {
+			self.transcript.observe(
+				&parent.0,
+				agy::Update {
+					call,
+					session: String::new(),
+					status: ToolStatus::Pending,
+					steps: Vec::new(),
+				},
+				now,
+			);
+		}
+	}
+
 	/// The agent exited: an exit card with its stderr tail and Restart.
 	fn closed(&mut self, ui: &mut Ui, status: Option<std::process::ExitStatus>, stderr: &[String]) {
 		if let Some(client) = self.agent.client.take() {
@@ -421,6 +473,8 @@ impl App {
 			self.transcript.end_turn(End::Interrupted, now_ms());
 			ui.raw(osc::IDLE);
 		}
+		self.session.observer = None;
+		self.screen.child = None;
 		self.transcript.agent_gone(now_ms());
 		self.status.clear(ui);
 		let status = status.map_or_else(|| "killed".to_owned(), |s| s.to_string());

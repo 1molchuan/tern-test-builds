@@ -305,26 +305,28 @@ struct SignIn {
 /// models, and how the sessions picker lists the others.
 struct SessionState {
 	/// The open session.
-	id:      Option<acp::SessionId>,
+	id:       Option<acp::SessionId>,
+	/// Local Antigravity work belongs to one parent, even during session/load.
+	observer: Option<(acp::SessionId, crate::agy::Observer)>,
 	/// The session a load or resume is opening.
-	opening: Option<acp::SessionId>,
+	opening:  Option<acp::SessionId>,
 	/// The folder and directories the chat moves to once the session being
 	/// loaded opens.
-	moving:  Option<(acp::SessionId, Place)>,
+	moving:   Option<(acp::SessionId, Place)>,
 	/// Which sessions the sessions picker lists.
-	scope:   overlay::Scope,
+	scope:    overlay::Scope,
 	/// Tern's session index, for an agent that loads sessions but can't list
 	/// them.
-	index:   Option<Index>,
+	index:    Option<Index>,
 	/// The session's modes (the current one is the transcript's).
-	modes:   Option<acp::SessionModeState>,
+	modes:    Option<acp::SessionModeState>,
 	/// The legacy `models` state (Gemini, Qwen, `OpenCode`; Grok's
 	/// `initialize._meta.modelState`), used when no model option exists.
-	legacy:  Option<legacy::Models>,
+	legacy:   Option<legacy::Models>,
 	/// The once-per-chat notices about launch options the agent can't take.
-	noticed: Noticed,
+	noticed:  Noticed,
 	/// The first session's `--model`/`--mode`/`--prompt` are applied.
-	started: bool,
+	started:  bool,
 }
 
 /// The user's turns: the running one, the prompts waiting for it and the
@@ -373,6 +375,8 @@ struct Draft {
 struct Screen {
 	/// The `main` region's node cache.
 	main:  Main,
+	/// Launch call and a separate node cache while reading its transcript.
+	child: Option<(String, Main)>,
 	/// The welcome logo's bytes and blob id.
 	logo:  Option<(Vec<u8>, String)>,
 	/// Something changed since the last render.
@@ -463,15 +467,16 @@ impl App {
 			agent: Agent::default(),
 			sign_in: SignIn::default(),
 			session: SessionState {
-				id:      None,
-				opening: None,
-				moving:  None,
-				scope:   overlay::Scope::Here,
-				index:   None,
-				modes:   None,
-				legacy:  None,
-				noticed: Noticed::default(),
-				started: false,
+				id:       None,
+				observer: None,
+				opening:  None,
+				moving:   None,
+				scope:    overlay::Scope::Here,
+				index:    None,
+				modes:    None,
+				legacy:   None,
+				noticed:  Noticed::default(),
+				started:  false,
 			},
 			requests: Requests::default(),
 			prompts: Prompts::default(),
@@ -488,7 +493,7 @@ impl App {
 				paste:      Paste::new(),
 				escaped:    None,
 			},
-			screen: Screen { main: Main::new(), logo, dirty: true },
+			screen: Screen { main: Main::new(), child: None, logo, dirty: true },
 			leave: Leave::default(),
 			launch,
 		}

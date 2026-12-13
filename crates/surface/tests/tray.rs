@@ -1051,6 +1051,24 @@ fn hold(p: &mut Pane, el: NodeId) -> Option<(String, Vec<String>)> {
 }
 
 #[test]
+fn a_read_only_tray_opens_live_and_finished_chats_without_offering_control() {
+	let mut p =
+		pane_with(json!({"role": "omp.tray", "readonly": true}), &[("a", "running"), ("b", "done")]);
+	for id in ["a", "b"] {
+		no_look(&mut p, id);
+		let el = p.el(id).expect("agent");
+		let (_, acts) = hold(&mut p, el).expect("agent menu");
+		assert_eq!(acts, [format!("tray.open={id}")]);
+		assert_eq!(click(&mut p, id), [act("tray.open", id)]);
+	}
+	let tape = p.app.ui.query_all(".sf-tray-tape").expect("selector")[0];
+	assert_eq!(p.app.ui.rect(tape).w, 0.0);
+	view(&mut p, "a", &[]);
+	assert_eq!(viewed(&p).as_deref(), Some("a"));
+	assert!(header_shows(&mut p), "the only read-only caption must stay visible");
+}
+
+#[test]
 fn a_cards_menu_opens_stops_kills_and_dismisses() {
 	let mut p = pane(&[("a", "running"), ("b", "done"), ("done", "done")]);
 	no_look(&mut p, "b");

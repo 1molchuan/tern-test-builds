@@ -110,6 +110,7 @@ use crate::model::{
 mod plans;
 mod relays;
 mod subagents;
+pub use subagents::Observed;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -228,10 +229,11 @@ pub struct SubagentRow {
 	pub cancellable: bool,
 }
 
-/// A subagent (`subagent_spawned`, `subagent_update`) and the synthetic call
-/// drawing it.
-#[derive(Clone, Debug)]
+/// A native subagent's synthetic call or an observed Antigravity launch.
+#[derive(Debug)]
 struct Agent {
+	/// Antigravity records the child's work separately from the launch.
+	log:         Option<Box<Transcript>>,
 	/// Its session id: the thread its updates arrive on.
 	id:          String,
 	/// Its card's call id (the session id, `<id>#<n>` for a re-spawn).
