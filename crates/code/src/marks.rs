@@ -36,14 +36,36 @@ impl CodeView {
 			Some(DragMode::Move(at)) => at,
 			_ => None,
 		};
-		let Frame { rows, carets, current, lines, brackets, link, drop, .. } = &mut *frame;
+		let Frame {
+			rows,
+			carets,
+			current,
+			lines,
+			brackets,
+			link,
+			drop,
+			primary_line,
+			inline_blame,
+			..
+		} = &mut *frame;
 		carets.clear();
 		current.clear();
 		lines.clear();
 		brackets.clear();
 		link.clear();
 		*drop = None;
+		*inline_blame = None;
+		let primary_doc_line = text.byte_to_line(self.sels.primary().head.min(text.len()));
+		*primary_line = primary_doc_line;
 		let primary = self.sels.primary_index();
+		let now_secs = if (self.blame.inline || self.blame.gutter) && !self.blame.entries.is_empty() {
+			crate::blame::now_unix_secs()
+		} else {
+			0
+		};
+		let gutter_blame =
+			self.blame.gutter && self.layout == Layout::Block && !self.blame.entries.is_empty();
+		let mut primary_last_row: Option<(u64, u32)> = None;
 		// Word marks (byte ranges of a line) as display columns of a row.
 		let word_cols = |row: &mut Row, line_start: usize, marks: Option<&git::Marks>| {
 			row.words.clear();
@@ -72,6 +94,8 @@ impl CodeView {
 			row.diag_gutter = 0;
 			row.atoms.clear();
 			row.snippets.clear();
+			row.blame_label.clear();
+			row.blame_heat = None;
 			if row.line == usize::MAX {
 				row.inlays.clear();
 				continue;
@@ -341,6 +365,41 @@ impl CodeView {
 					row.snippets.push((a, b, *active));
 				}
 			}
+			// Gutter blame heat & hunk label.
+			if gutter_blame
+				&& row.sub == 0
+				&& let Some(entry) = self.blame.line(row.line)
+			{
+				row.blame_heat = Some((self.blame.heat(entry), entry.uncommitted));
+				let hunk_start = row.line == 0
+					|| i == 0
+					|| self
+						.blame
+						.line(row.line - 1)
+						.is_none_or(|prev| !prev.same_hunk(entry));
+				if hunk_start {
+					let max_cols = crate::blame::BLAME_GUTTER_COLS.saturating_sub(2) as usize;
+					row.blame_label = crate::blame::format_gutter(entry, now_secs, max_cols);
+				}
+			}
+			// Track the end column of the primary caret's line for inline blame.
+			if row.line == primary_doc_line && at_end && row.chip.is_none() {
+				let mut col = row.col0;
+				for (_, cluster) in Clusters::from(&row.text, 0) {
+					col += advance(cluster, col, tab);
+				}
+				let end_col = col - row.col0 + row.x0;
+				primary_last_row = Some((vis_row, end_col));
+			}
+		}
+		if self.blame.inline
+			&& self.layout == Layout::Block
+			&& !self.blame.entries.is_empty()
+			&& let Some((vis_row, end_col)) = primary_last_row
+			&& let Some(entry) = self.blame.line(primary_doc_line)
+		{
+			let text = crate::blame::format_inline(entry, now_secs);
+			*inline_blame = Some((vis_row, end_col + 3, text));
 		}
 		// The bracket pair at or around a lone caret.
 		if self.sels.len() == 1

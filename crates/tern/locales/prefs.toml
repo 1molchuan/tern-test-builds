@@ -54134,9 +54134,74 @@ vi = "Tệp JSON, YAML và TOML mở dưới dạng đề cương, package.json 
 zh-Hans = "JSON、YAML 和 TOML 文件以大纲形式打开,package.json 和 Cargo.toml 以表单形式打开,锁文件、justfile 和忽略文件以列表形式打开。关闭后,它们将以纯文本形式打开。"
 zh-Hant = "JSON、YAML 和 TOML 檔案以大綱開啟，package.json 和 Cargo.toml 以表單開啟，鎖定檔、justfile 和忽略檔案以清單開啟。關閉後，這些檔案會以純文字開啟。"
 
-
 [prefs.files.sticky_scroll]
 en = "Sticky scroll"
 
 [prefs.files.sticky_scroll_hint]
 en = "Pin enclosing function, class, and block headers at the top of the code editor while scrolling."
+
+[prefs.files.line_number_off]
+en = "Off"
+
+[prefs.files.line_number_absolute]
+en = "Absolute"
+
+[prefs.files.line_number_relative]
+en = "Relative"
+
+[prefs.files.line_number_hybrid]
+en = "Hybrid"
+
+[prefs.files.font_ligatures]
+en = "Font ligatures"
+
+[prefs.files.font_ligatures_hint]
+en = "Render programming ligatures (->, =>, !=, ===) when the font supports them."
+
+[prefs.files.minimap]
+en = "Code minimap"
+
+[prefs.files.minimap_hint]
+en = "Show a miniature syntax overview beside the scrollbar."
+
+[prefs.files.whitespace]
+en = "Render whitespace"
+
+[prefs.files.whitespace_hint]
+en = "Draw dots for spaces and arrows for tabs."
+
+[prefs.files.whitespace_none]
+en = "None"
+
+[prefs.files.whitespace_selection]
+en = "Selection"
+
+[prefs.files.whitespace_boundary]
+en = "Boundary"
+
+[prefs.files.whitespace_trailing]
+en = "Trailing"
+
+[prefs.files.whitespace_all]
+en = "All"
+
+[prefs.files.rulers]
+en = "Column rulers"
+
+[prefs.files.rulers_hint]
+en = "Comma-separated column numbers for vertical wrap guides (e.g. 80, 100)."
+
+[prefs.files.rulers_placeholder]
+en = "80, 100"
+
+[prefs.files.git_blame_inline]
+en = "Inline git blame"
+
+[prefs.files.git_blame_inline_hint]
+en = "Show author, age, and commit summary at the end of the current line."
+
+[prefs.files.git_blame_gutter]
+en = "Git blame gutter"
+
+[prefs.files.git_blame_gutter_hint]
+en = "Show an age-tinted blame column in the gutter with commit hover cards."

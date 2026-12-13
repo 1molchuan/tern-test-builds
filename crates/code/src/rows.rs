@@ -78,6 +78,7 @@ impl CodeView {
 		self.fill_rows(doc, first, last);
 		self.rows.filled = first..last;
 		let gutter = self.gutter_cols(doc);
+		let blame_cols = self.blame_gutter_cols();
 		{
 			let mut frame = self.rows.frame.borrow_mut();
 			frame.first = first;
@@ -86,6 +87,11 @@ impl CodeView {
 			frame.scroll_x = ((self.scroll.x * f64::from(scale)).round() / f64::from(scale)) as f32;
 			frame.tab = self.text.map.tab();
 			frame.gutter = gutter;
+			frame.blame_cols = blame_cols;
+			frame.line_numbers = self.text.line_numbers;
+			frame.whitespace = self.text.whitespace;
+			frame.rulers.clone_from(&self.text.rulers);
+			frame.ligatures = self.text.ligatures;
 			frame.number_offset = self.number_offset();
 			frame.unit = match doc.meta.indent {
 				Indent::Tabs => self.text.map.tab(),
@@ -120,11 +126,15 @@ impl CodeView {
 		self.rows.frame.borrow_mut().marks_fade = self.search.find.fade();
 		self.marks(doc);
 		self.sync_bar(ui, doc);
+		self.sync_minimap(ui, doc);
 		if self.git.peek.is_some() {
 			self.place_peek(ui, doc);
 		}
 		if self.git.hover.is_some() {
 			self.place_hover(ui, doc);
+		}
+		if self.blame.card.is_some() {
+			self.place_blame_card(ui, doc);
 		}
 		if self.input.hunk_bar.is_some() {
 			self.place_hunk_bar(ui);
@@ -423,11 +433,27 @@ impl CodeView {
 				}
 			}
 		}
-		// Trailing whitespace (shown when selected).
+		// Leading and trailing whitespace boundaries (for WhitespaceMode
+		// rendering).
+		row.leading = if row.byte0 == 0 {
+			row.text
+				.as_bytes()
+				.iter()
+				.take_while(|&&b| b == b' ' || b == b'\t')
+				.count() as u32
+		} else {
+			0
+		};
 		row.trailing = row.text.len() as u32;
 		if row.byte0 + row.text.len() == len {
 			let trimmed = row.text.trim_end_matches([' ', '\t']).len();
 			row.trailing = trimmed as u32;
+		}
+		// Inline color swatches on visible rows (skip huge files and windowed
+		// long lines).
+		if doc.meta.tier() == limits::Tier::Full && !row.window {
+			row.swatches =
+				crate::swatch::scan_swatches(&row.text, row.col0, row.x0, self.text.map.tab());
 		}
 		row.lossy = doc.meta.lossy && row.text.contains('\u{fffd}');
 		// IME composition at the primary caret.

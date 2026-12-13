@@ -90,6 +90,7 @@
 mod i18n;
 
 mod atom;
+pub mod blame;
 mod carets;
 pub mod cells;
 mod changes;
@@ -114,6 +115,7 @@ mod kill;
 mod kind;
 pub mod limits;
 mod marks;
+pub mod minimap;
 mod occur;
 pub mod paint;
 mod quote;
@@ -125,6 +127,7 @@ mod selection;
 mod settings;
 pub mod sticky;
 pub mod snippet;
+pub mod swatch;
 mod tags;
 #[cfg(test)]
 mod tests;
@@ -158,6 +161,7 @@ pub use stencil_vim::{ExCommand as VimExCommand, VimMode, VimStatus};
 
 pub use self::{
 	atom::{Atom, AtomKind},
+	blame::BlameEntry,
 	diag::{Diagnostic, Severity},
 	display::{DisplayMap, Slot},
 	document::{Document, FileMeta},
@@ -169,6 +173,7 @@ pub use self::{
 	kind::{COMPOUND_EXT_TABLE, CompoundExtEntry, EXT_TABLE, ExtEntry, Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
 	snippet::{DateVars, SnippetDef, SnippetEnv, SnippetSession},
+	settings::{LineNumberMode, WhitespaceMode},
 	wrap::WrapMode,
 };
 use self::{
@@ -448,34 +453,40 @@ struct PairCache {
 /// One mounted code view (see the module docs).
 pub struct CodeView {
 	/// The host's block id.
-	id:        u64,
+	id:         u64,
 	/// Which code view of the block (0: its own).
-	slot:      u32,
+	slot:       u32,
 	/// Where it lives.
-	layout:    Layout,
+	layout:     Layout,
 	/// Its elements.
-	nodes:     ViewNodes,
+	nodes:      ViewNodes,
 	/// The selections.
-	sels:      Selections,
+	sels:       Selections,
 	/// The painted rows and the buffers a layout rebuilds them from.
-	rows:      Rows,
+	rows:       Rows,
 	/// How document lines become visual rows: the display map, the box, wrap
 	/// and the gutter.
-	text:      TextLayout,
+	text:       TextLayout,
 	/// The font and the cell measured in it.
-	font:      Font,
+	font:       Font,
 	/// Where the view is scrolled and the motions moving it.
-	scroll:    Scroll,
+	scroll:     Scroll,
 	/// Pointer, finger and IME input in progress.
-	input:     Input,
+	input:      Input,
 	/// How the carets show: focus, blink, style, glide.
-	carets:    Carets,
+	carets:     Carets,
 	/// Find, occurrences and the selection runs that grow from the text.
-	search:    Search,
+	search:     Search,
 	/// The scrollbar's marks and fade.
-	rail:      Rail,
+	rail:       Rail,
 	/// The git changes and the elements showing them.
-	git:       GitView,
+	git:        GitView,
+	/// Per-line git blame state, inline/gutter toggles, and hover card.
+	blame:      blame::BlameState,
+	/// Painted code minimap state.
+	minimap:    Rc<RefCell<minimap::MinimapFrame>>,
+	/// Whether the minimap is enabled.
+	minimap_on: bool,
 	/// The host's diagnostics and their note.
 	diags:     diag::Diagnostics,
 	/// The host's inline inlay hints.
@@ -487,7 +498,7 @@ pub struct CodeView {
 	/// Active inline AI edit session and floating diff bar.
 	inline_ai: Option<inline_ai::InlineAiSession>,
 	/// Highlighting of an inline view and the caches read off highlighting.
-	highlight: Highlight,
+	highlight:  Highlight,
 	/// Background and deferred work.
 	work:      Work,
 	/// Vim modal editing controller.
@@ -499,13 +510,15 @@ pub struct CodeView {
 /// A code view's elements, fixed at mount.
 struct ViewNodes {
 	/// The root (the `EditContext` node).
-	root:  NodeId,
+	root:    NodeId,
 	/// The painted text element.
-	text:  NodeId,
+	text:    NodeId,
 	/// The cell probe.
-	probe: NodeId,
+	probe:   NodeId,
 	/// The scrollbar: kit's rail.
-	bar:   NodeId,
+	bar:     NodeId,
+	/// The painted code minimap.
+	minimap: NodeId,
 }
 
 /// The frame the painter draws and what a layout reuses to rebuild it:
@@ -543,14 +556,20 @@ struct TextLayout {
 	/// hold).
 	pending:       Option<(gfx::Vec2, f64)>,
 	/// Where soft wrap breaks lines ([`WrapMode::Never`]: off).
-	wrap:          WrapMode,
-	/// Line numbers are on.
-	numbers:       bool,
+	wrap: WrapMode,
+	/// How line numbers render in the gutter.
+	line_numbers: LineNumberMode,
 	/// Sticky Scroll scope headers are pinned at the top of the viewport.
 	sticky_scroll: bool,
 	/// The line number of the first line shown (`None`: document line `n`
 	/// shows `n + 1`).
-	first_number:  Option<usize>,
+	first_number: Option<usize>,
+	/// Which whitespace characters render visibly (`·` / `→`).
+	whitespace: WhitespaceMode,
+	/// Vertical column rulers / wrap guides (display columns).
+	rulers: SmallVec<[u32; 4]>,
+	/// Programming font ligatures enabled (`->`, `=>`, `!=`, …).
+	ligatures: bool,
 	/// The block is a `PiP` glance (no gutter).
 	glance:        bool,
 }
@@ -816,12 +835,13 @@ impl CodeView {
 				}}>
 				<div ref=text class="ed-text" aria-hidden="true"/>
 				<span ref=probe class="ed-probe" aria-hidden="true">{probe}</span>
+				<div ref=minimap class="ed-minimap" aria-hidden="true"/>
 				<div ref=bar class="ed-sbar" aria-hidden="true"/>
 				<div ref=find class="ed-findhost"/>
 			</div>
 		);
 		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: false }));
-		input::wire(ui, r.root, r.text, r.bar, id, slot);
+		input::wire(ui, r.root, r.text, r.bar, r.minimap, id, slot);
 		let mut initial_frame = Frame::default();
 		if layout == Layout::Block {
 			initial_frame
@@ -830,6 +850,8 @@ impl CodeView {
 		}
 		let frame = Rc::new(RefCell::new(initial_frame));
 		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
+		let minimap = Rc::new(RefCell::new(minimap::MinimapFrame::default()));
+		ui.set_painted(r.minimap, minimap::MinimapPainted(Rc::clone(&minimap)));
 		rail::install(ui, r.bar, None);
 		let find = FindBar::mount(
 			ui,
@@ -847,7 +869,13 @@ impl CodeView {
 			id,
 			slot,
 			layout,
-			nodes: ViewNodes { root: r.root, text: r.text, probe: r.probe, bar: r.bar },
+			nodes: ViewNodes {
+				root:    r.root,
+				text:    r.text,
+				probe:   r.probe,
+				bar:     r.bar,
+				minimap: r.minimap,
+			},
 			sels: Selections::caret(0),
 			rows: Rows {
 				frame,
@@ -865,9 +893,16 @@ impl CodeView {
 				size:          gfx::Vec2::ZERO,
 				pending:       None,
 				wrap:          WrapMode::Never,
-				numbers:       layout == Layout::Block,
+				line_numbers:  if layout == Layout::Block {
+					LineNumberMode::Absolute
+				} else {
+					LineNumberMode::Off
+				},
 				sticky_scroll: layout == Layout::Block,
 				first_number:  None,
+				whitespace:    WhitespaceMode::Selection,
+				rulers:        SmallVec::new(),
+				ligatures:     true,
 				glance:        false,
 			},
 			font: Font {
@@ -940,6 +975,9 @@ impl CodeView {
 				peek:     None,
 				hover:    None,
 			},
+			blame: blame::BlameState::default(),
+			minimap,
+			minimap_on: false,
 			diags: diag::Diagnostics::default(),
 			inlays: inlay::InlayHints::default(),
 			atoms: atom::Atoms::default(),

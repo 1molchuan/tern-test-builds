@@ -72,13 +72,48 @@ pub fn sync(app: &mut Tern) {
 		view.set_touch(ui, phone_on);
 		view.status(ui, &status, now);
 		let settings = &session.settings;
+		let ext = block.file.path.extension().and_then(|e| e.to_str());
+		let lang_name = doc.text.as_ref().and_then(|t| {
+			let t = t.borrow();
+			t.meta.language.clone().or_else(|| {
+				#[cfg(native)]
+				{
+					stencil_highlight::language(&t.meta.path).map(|l| l.name().to_owned())
+				}
+				#[cfg(not(native))]
+				{
+					None
+				}
+			})
+		});
+		let prose =
+			matches!(block.kind, Kind::Markdown | Kind::Markup) || is_prose(Some(&block.file.path));
+		let ec = files.editorconfigs.get(&shown.doc).and_then(Option::as_ref);
+		let resolved = settings
+			.files
+			.resolve_for(lang_name.as_deref(), ext, prose, ec);
+		if let Some(text) = &doc.text {
+			let mut text = text.borrow_mut();
+			text.meta.tab_width = resolved.tab_width;
+			if let Some(indent) = resolved.indent {
+				text.meta.indent = indent;
+			}
+		}
 		let prefs = stencil_editor::Prefs {
 			font: settings.font_size,
 			line_height,
 			cell_width: settings.adjust_cell_width,
-			wrap: wraps_block(settings, block),
-			line_numbers: settings.files.line_numbers,
+			wrap: resolved.wrap,
+			line_numbers: resolved.line_numbers.shows_gutter(),
 			sticky_scroll: settings.files.sticky_scroll,
+			line_number_mode: Some(resolved.line_numbers),
+			tab_width: Some(resolved.tab_width),
+			font_ligatures: resolved.font_ligatures,
+			minimap: settings.files.minimap,
+			rulers: resolved.rulers,
+			render_whitespace: resolved.render_whitespace,
+			blame_inline: settings.files.git_blame_inline,
+			blame_gutter: settings.files.git_blame_gutter,
 			cursor: settings.cursor.style(settings.cursor.editors),
 			ime: settings.editor_ime,
 			vim_mode: settings.files.vim_mode,
@@ -311,6 +346,17 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 				let text = d.text.as_ref().map(|t| t.borrow());
 				view.set_git_bases(ui, text.as_deref(), d.git.clone());
 			}
+			if let Some(entries) = files.blame.entries(doc) {
+				view.set_blame(ui, entries.to_vec());
+			}
+		}
+		if !files.editorconfigs.contains_key(&doc) {
+			let ec = if crate::session::hosts::on_this_machine(file.host) && !file.is_note() {
+				crate::settings::EditorConfigOverrides::for_path(&file.path)
+			} else {
+				None
+			};
+			files.editorconfigs.insert(doc, ec);
 		}
 		let shown =
 			Shown { id, epoch, doc, placed: false, first: FirstChange::Off, kind: None, net: false };

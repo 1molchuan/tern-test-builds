@@ -451,6 +451,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					b.save = SaveState::Saved { created };
 				}
 			}
+			app.files.blame.invalidate(doc);
 			true
 		},
 		FileEvent::SaveFailed { doc, failure } => {

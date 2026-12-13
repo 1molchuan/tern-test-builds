@@ -162,6 +162,9 @@ pub trait CodeHost: HasUi + Sized + 'static {
 	fn clipboard_text(&self) -> Option<String> {
 		None
 	}
+	/// Opens commit `sha` (from a git blame hover card) in the host's git
+	/// block. Hosts without a git view ignore it.
+	fn open_commit(&mut self, _id: u64, _sha: &str) {}
 }
 
 /// The atom under the pointer ([`CodeHost::atom_hover`]).

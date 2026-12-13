@@ -51,8 +51,8 @@ pub use location::{
 	drive_path, fragment_position, has_scheme, location_target, path_link, split_position,
 };
 use stencil_code::{
-	Anchor, CodeView, Document, Kind, Layout as CodeLayout, MenuContext, Mode, OpenTarget, WrapMode,
-	git, work,
+	Anchor, BlameEntry, CodeView, Document, Kind, Layout as CodeLayout, LineNumberMode, MenuContext,
+	Mode, OpenTarget, WhitespaceMode, WrapMode, git, work,
 };
 use stencil_i18n::tr;
 use stencil_icons::Icon;
@@ -101,7 +101,7 @@ const DIAGRAM_REDRAW_MS: f64 = 150.0;
 const PROSE_LINE_HEIGHT: f32 = 1.55;
 
 /// What the host's settings say about text views ([`FileView::set_prefs`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
 	/// The shared text size (CSS px; the terminal's).
 	pub font:          u16,
@@ -113,11 +113,29 @@ pub struct Prefs {
 	/// terminal's Cell width, so terminals and files share a grid).
 	pub cell_width:    CellAdjust,
 	/// Soft wrap for this block's kind (code or prose).
-	pub wrap:          bool,
+	pub wrap: bool,
 	/// Line numbers in the gutter.
-	pub line_numbers:  bool,
+	pub line_numbers: bool,
 	/// Pin enclosing AST scope headers at the top of the code view.
 	pub sticky_scroll: bool,
+	/// Gutter line-number display mode (`Off`, `Absolute`, `Relative`,
+	/// `Hybrid`).
+	pub line_number_mode: Option<LineNumberMode>,
+	/// Optional tab width override (cells per tab stop).
+	pub tab_width: Option<u8>,
+	/// Programming font ligatures (`->`, `=>`, `!=`, …).
+	pub font_ligatures: bool,
+	/// GPU-painted code minimap beside the scrollbar rail.
+	pub minimap: bool,
+	/// Vertical column rulers / wrap guides (display columns).
+	pub rulers: Vec<u32>,
+	/// Whitespace rendering mode (`None`, `Selection`, `Boundary`, `Trailing`,
+	/// `All`).
+	pub render_whitespace: WhitespaceMode,
+	/// Show inline git blame at the end of the primary caret's line.
+	pub blame_inline: bool,
+	/// Show the age-tinted git blame lane in the gutter.
+	pub blame_gutter: bool,
 	/// How carets look and move in the code view and the Markdown editor
 	/// (shape, blink, glide, trails and pulses).
 	pub cursor:        CursorStyle,
@@ -496,10 +514,12 @@ struct Fed {
 	pending_anchor: Option<(usize, f32, Option<stencil_textbuf::Selection>)>,
 }
 
-/// The git bases and what the git chip shows of them.
+/// The git bases, blame entries, and what the git chip shows of them.
 struct GitState {
 	/// The git bases, for the text views (and views mounted later).
 	bases: Option<git::Bases>,
+	/// Per-line git blame entries, for the code view (and one mounted later).
+	blame: Vec<BlameEntry>,
 	/// What the git chip shows: baseline and change count.
 	shown: Option<(git::Baseline, usize)>,
 }
@@ -751,7 +771,7 @@ impl FileView {
 			},
 			waker,
 			prefs: None,
-			git: GitState { bases: None, shown: None },
+			git: GitState { bases: None, blame: Vec::new(), shown: None },
 			atoms: Vec::new(),
 			touch: Touch { on: false, parts: touch_parts },
 			disk: Disk {
@@ -995,6 +1015,23 @@ impl FileView {
 		}
 		if let Some(md) = self.views.markdown.as_mut() {
 			md.set_git_bases(ui, doc, self.git.bases.clone());
+		}
+	}
+
+	/// Feeds per-line git blame entries to the code view (and keeps them for
+	/// a code view mounted later on a mode switch).
+	pub fn set_blame<A: 'static>(&mut self, ui: &mut Ui<A>, entries: Vec<BlameEntry>) {
+		self.git.blame = entries;
+		if let Some(code) = self.views.code.as_mut() {
+			code.set_blame(ui, self.git.blame.clone());
+		}
+	}
+
+	/// Clears any git blame data from this view.
+	pub fn clear_blame<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		self.git.blame.clear();
+		if let Some(code) = self.views.code.as_mut() {
+			code.clear_blame(ui);
 		}
 	}
 
@@ -1789,13 +1826,27 @@ fn apply_prefs<A: 'static>(
 	ui: &mut Ui<A>,
 	code: &mut CodeView,
 	doc: &Document,
-	prefs: Prefs,
+	prefs: &Prefs,
 	kind: Kind,
 ) {
 	code.set_font(ui, prefs.font);
 	code.set_cell_width(ui, prefs.cell_width);
-	code.set_line_numbers(ui, prefs.line_numbers);
+	let ln_mode = prefs.line_number_mode.unwrap_or(if prefs.line_numbers {
+		LineNumberMode::Absolute
+	} else {
+		LineNumberMode::Off
+	});
+	code.set_line_number_mode(ui, ln_mode);
 	code.set_sticky_scroll(ui, prefs.sticky_scroll);
+	if let Some(tab) = prefs.tab_width {
+		code.set_tab_width(ui, doc, u32::from(tab.max(1)));
+	}
+	code.set_font_ligatures(ui, prefs.font_ligatures);
+	code.set_minimap(ui, doc, prefs.minimap);
+	code.set_rulers(ui, &prefs.rulers);
+	code.set_whitespace(ui, prefs.render_whitespace);
+	code.set_blame_inline(ui, prefs.blame_inline);
+	code.set_blame_gutter(ui, doc, prefs.blame_gutter);
 	code.set_cursor(ui, prefs.cursor);
 	code.set_vim_mode(ui, prefs.vim_mode);
 	ui.set_ime(code.root(), prefs.ime);

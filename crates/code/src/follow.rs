@@ -65,16 +65,23 @@ impl CodeView {
 							self.diags.map(cs);
 							self.inlays.map(cs);
 							self.atoms.map(cs);
+							self
+								.blame
+								.apply_splices(splices, crate::blame::now_unix_secs());
 							self.splice(splices);
 							self.edit_inline_tracker(doc, splices);
 						},
 						Change::Append { at, len, splice } => {
 							self.atoms.appended(*at..*at + *len);
+							self
+								.blame
+								.apply_splices(std::slice::from_ref(splice), crate::blame::now_unix_secs());
 							self.splice(std::slice::from_ref(splice));
 						},
 						Change::Reset => {
 							self.diags.list.clear();
 							self.inlays.clear();
+							self.blame.clear();
 							self.atoms.rescan(doc.text.len());
 							self.reset(doc);
 						},
@@ -85,6 +92,7 @@ impl CodeView {
 			Since::Lost => {
 				self.diags.list.clear();
 				self.inlays.clear();
+				self.blame.clear();
 				self.atoms.rescan(doc.text.len());
 				self.reset(doc);
 			},

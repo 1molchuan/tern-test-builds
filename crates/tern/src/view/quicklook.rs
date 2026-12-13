@@ -1157,20 +1157,21 @@ fn present_text(
 			.rsplit_once('.')
 			.is_none_or(|(_, e)| e.eq_ignore_ascii_case("txt"));
 	let prefs = stencil_editor::Prefs {
-		font:          settings.font_size,
-		line_height:   row / f32::from(settings.font_size),
-		cell_width:    settings.adjust_cell_width,
-		wrap:          if prose {
+		font: settings.font_size,
+		line_height: row / f32::from(settings.font_size),
+		cell_width: settings.adjust_cell_width,
+		wrap: if prose {
 			settings.files.wrap_prose
 		} else {
 			settings.files.wrap_code
 		},
-		line_numbers:  settings.files.line_numbers,
-		sticky_scroll: settings.files.sticky_scroll,
+		line_numbers: settings.files.line_numbers,
+		font_ligatures: settings.files.font_ligatures,
 		// A preview, never edited: the plain caret, the default input method.
 		cursor: stencil_kit::caret::CursorStyle::PLAIN,
 		ime: true,
 		vim_mode: false,
+		..stencil_editor::Prefs::default()
 	};
 	{
 		let Tern { ui, quicklook, .. } = app;

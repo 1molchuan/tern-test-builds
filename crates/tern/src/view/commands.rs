@@ -1947,6 +1947,48 @@ define_commands! {
 		localized: Cow::Borrowed("Navigate forward"),
 		icon: Icon::ChevR,
 	}],
+	/// Toggle inline git blame annotations in code views.
+	ToggleGitBlame => [{
+		id: "toggle_git_blame",
+		label: "Toggle Git Blame",
+		localized: stencil_i18n::tr!("core.commands.toggle_git_blame"),
+		icon: Icon::Commit,
+	}],
+	/// Toggle the age-tinted git blame gutter lane in code views.
+	ToggleGitBlameGutter => [{
+		id: "toggle_git_blame_gutter",
+		label: "Toggle Git Blame Gutter",
+		localized: stencil_i18n::tr!("core.commands.toggle_git_blame_gutter"),
+		icon: Icon::Commit,
+	}],
+	/// Toggle the GPU-painted code minimap beside the scrollbar rail.
+	ToggleMinimap => [{
+		id: "toggle_minimap",
+		label: "Toggle Minimap",
+		localized: stencil_i18n::tr!("core.commands.toggle_minimap"),
+		icon: Icon::FileCode,
+	}],
+	/// Toggle programming font ligatures in code views.
+	ToggleFontLigatures => [{
+		id: "toggle_font_ligatures",
+		label: "Toggle Font Ligatures",
+		localized: stencil_i18n::tr!("core.commands.toggle_font_ligatures"),
+		icon: Icon::Type,
+	}],
+	/// Cycle gutter line number mode (Absolute → Relative → Hybrid → Off).
+	CycleLineNumberMode => [{
+		id: "cycle_line_number_mode",
+		label: "Cycle Line Number Mode",
+		localized: stencil_i18n::tr!("core.commands.cycle_line_number_mode"),
+		icon: Icon::Hash,
+	}],
+	/// Cycle whitespace rendering mode (None → Selection → Boundary → Trailing → All).
+	CycleWhitespaceMode => [{
+		id: "cycle_whitespace_mode",
+		label: "Cycle Whitespace Rendering",
+		localized: stencil_i18n::tr!("core.commands.cycle_whitespace_mode"),
+		icon: Icon::Type,
+	}],
 	/// Go to the focused file's next git change (wrapping).
 	NextChange => [{
 		id: "next_change",
@@ -2481,6 +2523,12 @@ impl Command {
 			| Self::ToggleWrap
 			| Self::ToggleStickyScroll
 			| Self::InsertSnippet
+			| Self::ToggleGitBlame
+			| Self::ToggleGitBlameGutter
+			| Self::ToggleMinimap
+			| Self::ToggleFontLigatures
+			| Self::CycleLineNumberMode
+			| Self::CycleWhitespaceMode
 			| Self::FoldAll
 			| Self::UnfoldAll => file.is_some_and(|b| b.mode.is_code()),
 			Self::ToggleVimMode => true,
@@ -3628,11 +3676,15 @@ impl Command {
 			| Self::ToggleSource
 			| Self::GoToLine
 			| Self::ToggleWrap
-			| Self::ToggleStickyScroll
-			| Self::DownloadGrammar
 			| Self::InsertSnippet
 			| Self::NavigateBack
 			| Self::NavigateForward
+			| Self::ToggleGitBlame
+			| Self::ToggleGitBlameGutter
+			| Self::ToggleMinimap
+			| Self::ToggleFontLigatures
+			| Self::CycleLineNumberMode
+			| Self::CycleWhitespaceMode
 			| Self::NextChange
 			| Self::PrevChange
 			| Self::FoldAll

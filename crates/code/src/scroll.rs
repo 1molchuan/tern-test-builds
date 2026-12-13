@@ -69,16 +69,24 @@ impl CodeView {
 		(Self::content_cols(doc) * f64::from(m.w) - text_w).max(0.0)
 	}
 
-	/// Gutter width in cells (numbers plus padding; 0 without numbers).
+	/// Gutter width in cells (blame lane + numbers + padding; 0 when both off).
 	pub(crate) fn gutter_cols(&self, doc: &Document) -> u32 {
-		if !self.text.numbers || self.text.glance {
+		if self.text.glance {
 			return 0;
+		}
+		let blame = self.blame_gutter_cols();
+		if !self.text.line_numbers.shows_gutter() {
+			return if blame > 0 {
+				blame + paint::GUTTER_PAD
+			} else {
+				0
+			};
 		}
 		let last = match self.layout {
 			Layout::Block => doc.text.len_lines(),
 			Layout::Inline => self.text.map.lines().end,
 		};
-		paint::gutter_cols((last as isize + self.number_offset()).max(0) as usize)
+		blame + paint::gutter_cols((last as isize + self.number_offset()).max(0) as usize)
 	}
 
 	/// Turns the jump that just centered byte `at` into a glide from offset

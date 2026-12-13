@@ -38745,9 +38745,26 @@ vi = "Máy tính này"
 zh-Hans = "这台电脑"
 zh-Hant = "這臺電腦"
 
-
 [core.commands.toggle_sticky_scroll]
 en = "Toggle sticky scroll"
 
 [core.commands.download_grammar]
 en = "Download Tree-sitter grammar"
+
+[core.commands.toggle_git_blame]
+en = "Toggle Git Blame"
+
+[core.commands.toggle_git_blame_gutter]
+en = "Toggle Git Blame Gutter"
+
+[core.commands.toggle_minimap]
+en = "Toggle Minimap"
+
+[core.commands.toggle_font_ligatures]
+en = "Toggle Font Ligatures"
+
+[core.commands.cycle_line_number_mode]
+en = "Cycle Line Number Mode"
+
+[core.commands.cycle_whitespace_mode]
+en = "Cycle Whitespace Rendering"

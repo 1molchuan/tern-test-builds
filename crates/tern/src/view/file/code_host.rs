@@ -251,6 +251,10 @@ impl CodeHost for Tern {
 		record_soon(self);
 	}
 
+	fn open_commit(&mut self, id: u64, sha: &str) {
+		super::blame::open_commit(self, id, sha);
+	}
+
 	fn stage(&mut self, id: u64, hunk: String) {
 		if crate::view::git::editor::hosts(self, id) {
 			crate::view::git::editor::stage(self, id, hunk);

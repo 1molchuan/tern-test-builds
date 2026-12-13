@@ -55,12 +55,11 @@ impl FileView {
 		doc: Option<&Document>,
 		prefs: Prefs,
 	) {
-		if self.prefs == Some(prefs) {
+		if self.prefs.as_ref() == Some(&prefs) {
 			return;
 		}
-		self.prefs = Some(prefs);
 		if let (Some(code), Some(doc)) = (self.views.code.as_mut(), doc) {
-			apply_prefs(ui, code, doc, prefs, self.kind);
+			apply_prefs(ui, code, doc, &prefs, self.kind);
 		}
 		if let Some(md) = self.views.markdown.as_mut() {
 			md.set_cursor(ui, prefs.cursor);
@@ -69,6 +68,7 @@ impl FileView {
 		if let Some(hex) = self.views.hex.as_mut() {
 			hex.set_font(ui, prefs.font);
 		}
+		self.prefs = Some(prefs);
 	}
 
 	/// Shows `doc` (text kinds; `None` until its metadata arrived) in the
@@ -132,7 +132,7 @@ impl FileView {
 				if fresh && self.git.bases.is_some() {
 					md.set_git_bases(ui, doc, self.git.bases.clone());
 				}
-				if fresh && let Some(prefs) = self.prefs {
+				if fresh && let Some(ref prefs) = self.prefs {
 					md.set_cursor(ui, prefs.cursor);
 					md.set_ime(ui, prefs.ime);
 				}
@@ -153,16 +153,21 @@ impl FileView {
 			},
 			Mode::Text | Mode::Source => {
 				let fresh = self.views.code.is_none();
-				let (id, kind, prefs) = (self.id, self.kind, self.prefs);
+				let (id, kind, prefs) = (self.id, self.kind, self.prefs.clone());
 				let pending = self.fed.pending_anchor.take();
 				let git = if fresh { self.git.bases.clone() } else { None };
+				let blame = if fresh && !self.git.blame.is_empty() {
+					Some(self.git.blame.clone())
+				} else {
+					None
+				};
 				let atoms = if fresh && !self.atoms.is_empty() {
 					Some(self.atoms.clone())
 				} else {
 					None
 				};
 				let code = self.ensure_code(ui);
-				if fresh && let Some(prefs) = prefs {
+				if fresh && let Some(prefs) = prefs.as_ref() {
 					apply_prefs(ui, code, doc, prefs, kind);
 				}
 				if let Some(atoms) = atoms {
@@ -170,6 +175,9 @@ impl FileView {
 				}
 				if git.is_some() {
 					code.set_git_bases(ui, doc, git);
+				}
+				if let Some(blame) = blame {
+					code.set_blame(ui, blame);
 				}
 				code.show(ui, doc);
 				match pending {
@@ -250,7 +258,7 @@ impl FileView {
 				self.fed.hex_seen = Some(doc.version);
 				self.fed.hex_source = None;
 				let waker = self.waker.clone();
-				let font = self.prefs.map(|p| p.font);
+				let font = self.prefs.as_ref().map(|p| p.font);
 				let hex = self.ensure_hex(ui);
 				if let Some(font) = font {
 					hex.set_font(ui, font);
@@ -370,7 +378,7 @@ impl FileView {
 				self.fed.hex_bytes = Some(Arc::clone(bytes));
 				self.fed.hex_source = None;
 				let waker = self.waker.clone();
-				let font = self.prefs.map(|p| p.font);
+				let font = self.prefs.as_ref().map(|p| p.font);
 				let hex = self.ensure_hex(ui);
 				if let Some(font) = font {
 					hex.set_font(ui, font);
@@ -431,7 +439,7 @@ impl FileView {
 		self.fed.hex_source = Some(Arc::clone(source));
 		self.fed.hex_bytes = None;
 		let waker = self.waker.clone();
-		let font = self.prefs.map(|p| p.font);
+		let font = self.prefs.as_ref().map(|p| p.font);
 		let hex = self.ensure_hex(ui);
 		if let Some(font) = font {
 			hex.set_font(ui, font);
@@ -716,6 +724,7 @@ impl FileView {
 		self.fed.svg_since = None;
 		self.fed.diagram_since = None;
 		self.git.bases = None;
+		self.git.blame.clear();
 		self.git.shown = None;
 		ui.remove_class(self.head.git_chip, "on");
 	}

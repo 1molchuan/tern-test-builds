@@ -65,6 +65,7 @@ use crate::{
 
 mod actions;
 mod bind;
+mod blame;
 mod close;
 mod code_host;
 mod content;
@@ -258,6 +259,10 @@ pub struct Files {
 	/// Workspace-wide global navigation jump history (`⌃-` / `⌃⇧-`, Vim `⌃O` /
 	/// `⌃I`).
 	jumps: nav::JumpHistory,
+	/// Off-thread git blame loader and per-document cache.
+	blame: blame::BlameManager,
+	/// Per-document `.editorconfig` overrides (cached on first lookup).
+	editorconfigs: HashMap<u64, Option<crate::settings::EditorConfigOverrides>>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file
@@ -1081,7 +1086,8 @@ impl Files {
 
 	/// Closes the documents no block shows and no handle binds.
 	fn close_unused(&mut self) {
-		let Self { client, blocks, handles, docs, doc_index, peeked, .. } = self;
+		let Self { client, blocks, handles, docs, doc_index, peeked, blame, editorconfigs, .. } =
+			self;
 		let before = docs.len();
 		docs.retain(|d| {
 			let used = blocks.iter().any(|s| s.doc == d.id)
@@ -1097,6 +1103,8 @@ impl Files {
 			for (i, d) in docs.iter().enumerate() {
 				doc_index.insert(d.id, i);
 			}
+			blame.retain(docs);
+			editorconfigs.retain(|id, _| doc_index.contains_key(id));
 		}
 	}
 

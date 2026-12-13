@@ -81,10 +81,92 @@ pub const fn control_picture(c: char) -> Option<char> {
 	}
 }
 
-/// Whether a cluster is whitespace (drawn only as `·`/`→` when trailing
-/// and selected).
+/// Whether a cluster is whitespace (drawn as `·`/`→` according to the
+/// whitespace rendering mode).
 pub fn is_blank(cluster: &str) -> bool {
 	cluster == " " || cluster == "\t"
+}
+
+/// Whether ASCII byte `b` can participate in a programming font ligature
+/// (e.g. `->`, `=>`, `!=`, `===`, `<=`, `>=`, `::`, `&&`, `||`, `..=`).
+#[inline]
+#[must_use]
+pub const fn is_ligature_byte(b: u8) -> bool {
+	matches!(
+		b,
+		b'!'
+			| b'#'
+			| b'$'
+			| b'%'
+			| b'&'
+			| b'*'
+			| b'+'
+			| b'-'
+			| b'.'
+			| b'/'
+			| b':'
+			| b';'
+			| b'<'
+			| b'='
+			| b'>'
+			| b'?'
+			| b'@'
+			| b'\\'
+			| b'^'
+			| b'|'
+			| b'~'
+	)
+}
+
+/// Fast-path check for programming ligature candidates in `text`.
+///
+/// Returns `true` only when `text` contains at least one run of 2 or more
+/// consecutive ligature-candidate ASCII bytes. Rows without any candidate run
+/// stay on the O(1) per-cluster cell grid path.
+#[inline]
+#[must_use]
+pub fn has_ligature_candidate(text: &str) -> bool {
+	let mut prev = false;
+	for &b in text.as_bytes() {
+		let cur = is_ligature_byte(b);
+		if cur && prev {
+			return true;
+		}
+		prev = cur;
+	}
+	false
+}
+
+/// Finds all maximal runs `(start_byte, end_byte)` of length `2..=max_len`
+/// consisting of consecutive [`is_ligature_byte`] ASCII bytes in `text`.
+#[must_use]
+pub fn ligature_runs(text: &str, max_len: usize) -> Vec<(usize, usize)> {
+	let bytes = text.as_bytes();
+	let max_len = max_len.max(2);
+	let mut out = Vec::new();
+	let mut i = 0;
+	while i < bytes.len() {
+		if !is_ligature_byte(bytes[i]) {
+			i += 1;
+			continue;
+		}
+		let start = i;
+		while i < bytes.len() && is_ligature_byte(bytes[i]) {
+			i += 1;
+		}
+		let len = i - start;
+		if len >= 2 {
+			// Split very long punctuation runs (e.g. `========`) into bounded
+			// chunks so the cluster cache never grows unboundedly.
+			let mut pos = start;
+			while pos + 2 <= i {
+				let end = (pos + max_len).min(i);
+				out.push((pos, end));
+				pos = end;
+			}
+		}
+	}
+	out
 }
 
 /// Logical column of byte `byte` of `line` (snapped down to its cluster),
@@ -280,5 +362,21 @@ mod tests {
 			let from = index.before_col(x);
 			assert_eq!(byte_from(&line, from, x, tab), byte_from(&line, (0, 0), x, tab), "{x}");
 		}
+	}
+
+	#[test]
+	fn ligature_fast_path_and_run_detection() {
+		assert!(!has_ligature_candidate("let count = 1 + 2;"));
+		assert!(!has_ligature_candidate("fn foo(x: i32)"));
+		assert!(has_ligature_candidate("fn foo(x: i32) -> Result<()>"));
+		assert!(has_ligature_candidate("if a !== b && c <= d || e >= f {}"));
+		assert!(has_ligature_candidate("match x { 0..=10 => std::fmt::Result }"));
+
+		let line = "a -> b => c === d && e != f :: g ..= h";
+		let runs: Vec<&str> = ligature_runs(line, 6)
+			.into_iter()
+			.map(|(a, b)| &line[a..b])
+			.collect();
+		assert_eq!(runs, ["->", "=>", "===", "&&", "!=", "::", "..="]);
 	}
 }

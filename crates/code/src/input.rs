@@ -39,6 +39,7 @@ pub fn wire<A: CodeHost>(
 	root: NodeId,
 	text: NodeId,
 	bar: NodeId,
+	minimap: NodeId,
 	id: u64,
 	slot: u32,
 ) {
@@ -59,6 +60,7 @@ pub fn wire<A: CodeHost>(
 				return;
 			};
 			view.close_hover(ui);
+			view.hover_blame(ui, &doc, None);
 			view.hover_diagnostic(ui, &doc, None);
 			view.input.pointer = None;
 			if let Some(prev) = view.input.hover_timer.take() {
@@ -88,6 +90,15 @@ pub fn wire<A: CodeHost>(
 	ui.on(bar, EventKind::PointerLeave, move |app: &mut A, _| {
 		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
 			rail::hover(ui, view.nodes.bar, None);
+		}
+	});
+	ui.on(minimap, EventKind::PointerDown, move |app: &mut A, ev| minimap_down(app, id, slot, ev));
+	ui.on(minimap, EventKind::PointerMove, move |app: &mut A, ev| minimap_move(app, id, slot, ev));
+	ui.on(minimap, EventKind::PointerUp, move |app: &mut A, ev| minimap_up(app, id, slot, ev));
+	ui.on(minimap, EventKind::PointerLeave, move |app: &mut A, _| {
+		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
+			view.minimap.borrow_mut().hovered = false;
+			ui.mark_paint(view.nodes.minimap);
 		}
 	});
 }
@@ -2160,6 +2171,19 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	if view.input.drag.is_none() {
 		let gutter = view.point_at(ui, &doc, ev.x, ev.y, ev.mods);
 		view.hover_gutter(ui, gutter);
+		if view.blame.gutter
+			&& let Some(m) = view.font.metrics
+		{
+			let origin = ui.rect(view.nodes.text);
+			let lane_w = view.blame_gutter_cols() as f32 * m.w;
+			let over_blame = ev.x >= origin.x && ev.x < origin.x + lane_w;
+			let blame_line = if over_blame {
+				view.row_at(ui, ev.y).map(|r| view.text.map.line_of(r).0)
+			} else {
+				None
+			};
+			view.hover_blame(ui, &doc, blame_line);
+		}
 		if view.layout == Layout::Block && !view.git.changes.hunks().is_empty() {
 			let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
 			view.hover_hunk(ui, &doc, hunk);
@@ -2611,6 +2635,52 @@ fn bar_up<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	if moved {
 		app.selection_changed(id);
 	}
+}
+
+/// Press on the minimap: captures the pointer and scrubs to the clicked line.
+fn minimap_down<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	ev.prevent();
+	ev.stop();
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	ui.set_pointer_capture(view.nodes.minimap);
+	{
+		let mut mm = view.minimap.borrow_mut();
+		mm.dragging = true;
+		mm.hovered = true;
+	}
+	view.scrub_minimap(ui, &doc, ev.y);
+}
+
+/// Motion over the minimap: drags scrub smoothly; free hover highlights the
+/// slider.
+fn minimap_move<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	ev.stop();
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	let dragging = {
+		let mut mm = view.minimap.borrow_mut();
+		mm.hovered = true;
+		mm.dragging
+	};
+	if dragging {
+		view.scrub_minimap(ui, &doc, ev.y);
+	} else {
+		ui.mark_paint(view.nodes.minimap);
+	}
+}
+
+/// Release on the minimap: ends the scrub drag.
+fn minimap_up<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	ev.stop();
+	let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
+		return;
+	};
+	view.minimap.borrow_mut().dragging = false;
+	ui.release_pointer_capture();
+	ui.mark_paint(view.nodes.minimap);
 }
 
 #[cfg(test)]

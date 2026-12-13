@@ -220,6 +220,49 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 		Command::NavigateForward => {
 			nav::step(app, true);
 		},
+		Command::ToggleGitBlame => {
+			let files = &mut app.session.settings.files;
+			files.git_blame_inline = !files.git_blame_inline;
+			let on = files.git_blame_inline;
+			app.session.save_settings();
+			stencil_kit::toast(&mut app.ui, "Inline Git Blame", if on { "On" } else { "Off" });
+		},
+		Command::ToggleGitBlameGutter => {
+			let files = &mut app.session.settings.files;
+			files.git_blame_gutter = !files.git_blame_gutter;
+			let on = files.git_blame_gutter;
+			app.session.save_settings();
+			stencil_kit::toast(&mut app.ui, "Git Blame Gutter", if on { "On" } else { "Off" });
+		},
+		Command::ToggleMinimap => {
+			let files = &mut app.session.settings.files;
+			files.minimap = !files.minimap;
+			let on = files.minimap;
+			app.session.save_settings();
+			stencil_kit::toast(&mut app.ui, "Code Minimap", if on { "On" } else { "Off" });
+		},
+		Command::ToggleFontLigatures => {
+			let files = &mut app.session.settings.files;
+			files.font_ligatures = !files.font_ligatures;
+			let on = files.font_ligatures;
+			app.session.save_settings();
+			stencil_kit::toast(&mut app.ui, "Font Ligatures", if on { "On" } else { "Off" });
+		},
+		Command::CycleLineNumberMode => {
+			let files = &mut app.session.settings.files;
+			let next = files.effective_line_number_mode().cycle();
+			files.line_number_mode = next;
+			files.line_numbers = next.is_on();
+			app.session.save_settings();
+			stencil_kit::toast(&mut app.ui, "Line Numbers", next.label());
+		},
+		Command::CycleWhitespaceMode => {
+			let files = &mut app.session.settings.files;
+			let next = files.render_whitespace.cycle();
+			files.render_whitespace = next;
+			app.session.save_settings();
+			stencil_kit::toast(&mut app.ui, "Render Whitespace", next.label());
+		},
 		Command::NextChange | Command::PrevChange => {
 			stencil_editor::file::step_change(app, id, command == Command::PrevChange);
 		},

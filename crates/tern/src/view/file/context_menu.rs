@@ -144,6 +144,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				items.push(send_item(&file, true));
 			}
 			items.push(item(Command::GoToLine));
+			if app.stage.file(id).is_some_and(|v| v.mode().is_code()) {
+				items.push(item(Command::ToggleGitBlameGutter));
+			}
 			if let Some(target) = target.clone() {
 				let (label, icon) = if matches!(target, OpenTarget::Url(_)) {
 					(stencil_i18n::tr!("files_carly.file_context_menu.open_link"), Icon::Link)

@@ -17,6 +17,10 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+pub use files::{
+	EditorConfigOverrides, IndentSetting, LanguageSettings, LineNumberSetting, ResolvedFileSettings,
+	WhitespaceSetting, format_rulers, parse_rulers,
+};
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
 pub use layout::{
 	Layout, PaneHeaders, ProgramSettings, TabOrientation, WelcomeIntro, random_intro,
@@ -1061,15 +1065,34 @@ pub struct FileSettings {
 	/// Code wraps long lines.
 	pub wrap_code:                bool,
 	/// Prose (Markdown, plain text) wraps long lines.
-	pub wrap_prose:               bool,
-	/// The code view shows line numbers.
+	pub wrap_prose: bool,
+	/// The code view shows line numbers (legacy toggle; synced with
+	/// [`Self::line_number_mode`]).
 	pub line_numbers: bool,
+	/// Line number display mode (`off`, `absolute`, `relative`, `hybrid`).
+	pub line_number_mode: LineNumberSetting,
 	/// The code view pins enclosing AST scope headers at the top while
 	/// scrolling.
 	pub sticky_scroll: bool,
-	/// Cells per tab stop, unless `.editorconfig` or detection says
-	/// otherwise.
-	pub tab_width:                u8,
+	/// Cells per tab stop, unless `.editorconfig` or per-language settings
+	/// say otherwise.
+	pub tab_width: u8,
+	/// Programming font ligatures (`->`, `=>`, `!=`, `===`, …) when the font
+	/// supports them.
+	pub font_ligatures: bool,
+	/// GPU-painted code minimap beside the scrollbar rail.
+	pub minimap: bool,
+	/// Vertical column rulers / wrap guides (e.g. `[80]` or `[100]`).
+	pub rulers: Vec<u32>,
+	/// Whitespace rendering mode (`none`, `selection`, `boundary`, `trailing`,
+	/// `all`).
+	pub render_whitespace: WhitespaceSetting,
+	/// Show inline git blame at the end of the primary caret's line.
+	pub git_blame_inline: bool,
+	/// Show the age-tinted git blame lane in the gutter.
+	pub git_blame_gutter: bool,
+	/// Per-language setting overrides keyed by language name or file extension.
+	pub languages: BTreeMap<String, LanguageSettings>,
 	/// Saving without ⌘S.
 	pub auto_save:                AutoSave,
 	/// Where images pasted into Markdown are saved, relative to the
@@ -1112,8 +1135,16 @@ impl Default for FileSettings {
 			wrap_code: PHONE,
 			wrap_prose: true,
 			line_numbers: true,
+			line_number_mode: LineNumberSetting::Absolute,
 			sticky_scroll: true,
 			tab_width: 4,
+			font_ligatures: true,
+			minimap: false,
+			rulers: Vec::new(),
+			render_whitespace: WhitespaceSetting::Selection,
+			git_blame_inline: true,
+			git_blame_gutter: false,
+			languages: BTreeMap::new(),
 			auto_save: if PHONE {
 				AutoSave::AfterDelay(1000)
 			} else {
@@ -1921,6 +1952,7 @@ pub mod carly;
 #[cfg(desktop)]
 pub mod cloud;
 pub mod disasm;
+pub mod files;
 mod keybinds;
 mod layout;
 pub mod lsp;

@@ -10,6 +10,119 @@ use stencil_ui::{NodeId, Ui};
 
 use crate::{Anchor, CodeHost, CodeView, Document, FONT_RANGE, Layout, WrapMode, paint};
 
+/// How line numbers display in the gutter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineNumberMode {
+	/// No line numbers.
+	Off,
+	/// 1-based absolute line numbers (`1`, `2`, `3`, …).
+	#[default]
+	Absolute,
+	/// Distance from the primary caret's line (`0` on the caret's line).
+	Relative,
+	/// Absolute line number on the primary caret's line; relative distances
+	/// above and below (ideal for Vim & keyboard navigation).
+	Hybrid,
+}
+
+impl LineNumberMode {
+	/// Whether this mode draws the line-number gutter column.
+	#[must_use]
+	pub const fn shows_gutter(self) -> bool {
+		!matches!(self, Self::Off)
+	}
+
+	/// Cycles to the next line number mode: `Absolute -> Relative -> Hybrid ->
+	/// Off -> Absolute`.
+	#[must_use]
+	pub const fn cycle(self) -> Self {
+		match self {
+			Self::Absolute => Self::Relative,
+			Self::Relative => Self::Hybrid,
+			Self::Hybrid => Self::Off,
+			Self::Off => Self::Absolute,
+		}
+	}
+
+	/// Computes the number to paint for 0-based `line`, given the primary
+	/// caret's 0-based `caret_line` and `number_offset`.
+	#[must_use]
+	pub const fn display_number(
+		self,
+		line: usize,
+		caret_line: usize,
+		number_offset: isize,
+	) -> Option<usize> {
+		let abs = line as isize + 1 + number_offset;
+		let abs = if abs < 0 { 0 } else { abs as usize };
+		match self {
+			Self::Off => None,
+			Self::Absolute => Some(abs),
+			Self::Relative => Some(line.abs_diff(caret_line)),
+			Self::Hybrid => {
+				if line == caret_line {
+					Some(abs)
+				} else {
+					Some(line.abs_diff(caret_line))
+				}
+			},
+		}
+	}
+}
+
+/// Which whitespace characters render visibly (`·` for spaces, `→` for tabs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhitespaceMode {
+	/// Never render whitespace indicators.
+	None,
+	/// Render whitespace inside selections (default).
+	#[default]
+	Selection,
+	/// Render leading indentation, trailing whitespace, and multi-space runs
+	/// (everything except single spaces between words).
+	Boundary,
+	/// Render only trailing whitespace at the end of lines.
+	Trailing,
+	/// Render every space and tab.
+	All,
+}
+
+impl WhitespaceMode {
+	/// Cycles to the next whitespace mode:
+	/// `None -> Selection -> Boundary -> Trailing -> All -> None`.
+	#[must_use]
+	pub const fn cycle(self) -> Self {
+		match self {
+			Self::None => Self::Selection,
+			Self::Selection => Self::Boundary,
+			Self::Boundary => Self::Trailing,
+			Self::Trailing => Self::All,
+			Self::All => Self::None,
+		}
+	}
+
+	/// Whether a whitespace character at byte offset `at` in a row (with
+	/// leading indentation `0..leading_end` and trailing whitespace
+	/// `trailing_start..`) should be painted.
+	#[must_use]
+	pub const fn should_render(
+		self,
+		at: usize,
+		leading_end: usize,
+		trailing_start: usize,
+		in_selection: bool,
+		adjacent_ws: bool,
+	) -> bool {
+		match self {
+			Self::None => false,
+			Self::Selection => in_selection,
+			Self::Trailing => at >= trailing_start,
+			Self::Boundary => at < leading_end || at >= trailing_start || adjacent_ws,
+			Self::All => true,
+		}
+	}
+}
+
 impl CodeView {
 	/// The root element (focus, measurement).
 	pub const fn root(&self) -> NodeId {
@@ -130,10 +243,24 @@ impl CodeView {
 		}
 	}
 
-	/// Turns line numbers on or off.
+	/// Turns line numbers on (`Absolute`) or off (`Off`).
 	pub fn set_line_numbers<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
-		if on != self.text.numbers {
-			self.text.numbers = on;
+		let mode = if on {
+			if self.text.line_numbers.shows_gutter() {
+				self.text.line_numbers
+			} else {
+				LineNumberMode::Absolute
+			}
+		} else {
+			LineNumberMode::Off
+		};
+		self.set_line_number_mode(ui, mode);
+	}
+
+	/// Sets the gutter line-number display mode ([`LineNumberMode`]).
+	pub fn set_line_number_mode<A: 'static>(&mut self, ui: &mut Ui<A>, mode: LineNumberMode) {
+		if mode != self.text.line_numbers {
+			self.text.line_numbers = mode;
 			self.rows.stale = true;
 			ui.mark_paint(self.nodes.text);
 		}
@@ -151,6 +278,59 @@ impl CodeView {
 	/// Whether Sticky Scroll is enabled.
 	pub const fn sticky_scroll(&self) -> bool {
 		self.text.sticky_scroll
+	}
+	/// The current gutter line-number display mode.
+	pub const fn line_number_mode(&self) -> LineNumberMode {
+		self.text.line_numbers
+	}
+
+	/// Sets which whitespace characters draw visibly (`·` / `→`).
+	pub fn set_whitespace<A: 'static>(&mut self, ui: &mut Ui<A>, mode: WhitespaceMode) {
+		if mode != self.text.whitespace {
+			self.text.whitespace = mode;
+			self.rows.frame.borrow_mut().whitespace = mode;
+			ui.mark_paint(self.nodes.text);
+		}
+	}
+
+	/// The current whitespace rendering mode.
+	pub const fn whitespace(&self) -> WhitespaceMode {
+		self.text.whitespace
+	}
+
+	/// Sets vertical column rulers / wrap guides (display columns, e.g. `&[80,
+	/// 100]`).
+	pub fn set_rulers<A: 'static>(&mut self, ui: &mut Ui<A>, rulers: &[u32]) {
+		if self.text.rulers.as_slice() != rulers {
+			self.text.rulers.clear();
+			self.text.rulers.extend_from_slice(rulers);
+			self
+				.rows
+				.frame
+				.borrow_mut()
+				.rulers
+				.clone_from(&self.text.rulers);
+			ui.mark_paint(self.nodes.text);
+		}
+	}
+
+	/// Configured vertical column rulers (display columns).
+	pub fn rulers(&self) -> &[u32] {
+		&self.text.rulers
+	}
+
+	/// Turns programming font ligatures (`->`, `=>`, `!=`, `===`, …) on or off.
+	pub fn set_font_ligatures<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if self.text.ligatures != on {
+			self.text.ligatures = on;
+			self.rows.frame.borrow_mut().ligatures = on;
+			ui.mark_paint(self.nodes.text);
+		}
+	}
+
+	/// Whether programming font ligatures are enabled.
+	pub const fn font_ligatures(&self) -> bool {
+		self.text.ligatures
 	}
 
 	/// Numbers the first line shown `n` and the rest on from it (a hunk's
@@ -293,5 +473,54 @@ impl CodeView {
 	/// the text, fading in while scrolling. The text's box is the view's.
 	pub fn set_railed<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
 		ui.toggle_class(self.nodes.root, "railed", on);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn line_number_modes_compute_absolute_relative_and_hybrid() {
+		// Caret on 0-based line 5 (1-based line 6).
+		assert_eq!(LineNumberMode::Off.display_number(5, 5, 0), None);
+		assert_eq!(LineNumberMode::Absolute.display_number(5, 5, 0), Some(6));
+		assert_eq!(LineNumberMode::Absolute.display_number(2, 5, 0), Some(3));
+		assert_eq!(LineNumberMode::Absolute.display_number(2, 5, 10), Some(13));
+
+		assert_eq!(LineNumberMode::Relative.display_number(5, 5, 0), Some(0));
+		assert_eq!(LineNumberMode::Relative.display_number(2, 5, 0), Some(3));
+		assert_eq!(LineNumberMode::Relative.display_number(9, 5, 0), Some(4));
+
+		// Hybrid shows real 1-based line on caret line, relative distances
+		// elsewhere.
+		assert_eq!(LineNumberMode::Hybrid.display_number(5, 5, 0), Some(6));
+		assert_eq!(LineNumberMode::Hybrid.display_number(5, 5, 10), Some(16));
+		assert_eq!(LineNumberMode::Hybrid.display_number(2, 5, 0), Some(3));
+		assert_eq!(LineNumberMode::Hybrid.display_number(8, 5, 0), Some(3));
+	}
+
+	#[test]
+	fn whitespace_modes_classify_leading_interior_trailing_and_selected() {
+		// Row: "  a b  c  " -> leading_end = 2, trailing_start = 8.
+		assert!(!WhitespaceMode::None.should_render(0, 2, 8, true, true));
+
+		// Selection mode: only selected blanks.
+		assert!(WhitespaceMode::Selection.should_render(3, 2, 8, true, false));
+		assert!(!WhitespaceMode::Selection.should_render(0, 2, 8, false, true));
+
+		// Trailing mode: only trailing blanks.
+		assert!(!WhitespaceMode::Trailing.should_render(0, 2, 8, true, true));
+		assert!(WhitespaceMode::Trailing.should_render(8, 2, 8, false, true));
+
+		// Boundary mode: leading, trailing, and multi-space interior runs, NOT
+		// single interior space.
+		assert!(WhitespaceMode::Boundary.should_render(0, 2, 8, false, true));
+		assert!(!WhitespaceMode::Boundary.should_render(3, 2, 8, false, false));
+		assert!(WhitespaceMode::Boundary.should_render(5, 2, 8, false, true));
+		assert!(WhitespaceMode::Boundary.should_render(8, 2, 8, false, true));
+
+		// All mode: every blank.
+		assert!(WhitespaceMode::All.should_render(3, 2, 8, false, false));
 	}
 }

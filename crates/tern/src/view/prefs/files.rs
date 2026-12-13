@@ -7,7 +7,7 @@ use stencil_kit::prefs::{Steps, section, segmented, stepper, switch, text};
 
 use super::Tern;
 use crate::{
-	settings::{self, AutoSave},
+	settings::{self, AutoSave, LineNumberSetting, WhitespaceSetting, format_rulers, parse_rulers},
 	view::{
 		commands::Command,
 		keymap::{chord_label, command_label as key},
@@ -187,13 +187,78 @@ fn reading(app: &mut Tern) {
 		|s| s.files.markdown_rendered,
 		|s, v| s.files.markdown_rendered = v,
 	);
-	switch(
+	segmented(
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.files.line_numbers"),
 		&stencil_i18n::tr!("prefs.files.line_numbers_hint"),
-		|s| s.files.line_numbers,
-		|s, v| s.files.line_numbers = v,
+		&[
+			(LineNumberSetting::Off, &stencil_i18n::tr!("prefs.files.line_number_off")),
+			(LineNumberSetting::Absolute, &stencil_i18n::tr!("prefs.files.line_number_absolute")),
+			(LineNumberSetting::Relative, &stencil_i18n::tr!("prefs.files.line_number_relative")),
+			(LineNumberSetting::Hybrid, &stencil_i18n::tr!("prefs.files.line_number_hybrid")),
+		],
+		|s| s.files.effective_line_number_mode(),
+		|s, v| {
+			s.files.line_number_mode = v;
+			s.files.line_numbers = v.is_on();
+		},
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.font_ligatures"),
+		&stencil_i18n::tr!("prefs.files.font_ligatures_hint"),
+		|s| s.files.font_ligatures,
+		|s, v| s.files.font_ligatures = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.minimap"),
+		&stencil_i18n::tr!("prefs.files.minimap_hint"),
+		|s| s.files.minimap,
+		|s, v| s.files.minimap = v,
+	);
+	segmented(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.whitespace"),
+		&stencil_i18n::tr!("prefs.files.whitespace_hint"),
+		&[
+			(WhitespaceSetting::None, &stencil_i18n::tr!("prefs.files.whitespace_none")),
+			(WhitespaceSetting::Selection, &stencil_i18n::tr!("prefs.files.whitespace_selection")),
+			(WhitespaceSetting::Boundary, &stencil_i18n::tr!("prefs.files.whitespace_boundary")),
+			(WhitespaceSetting::Trailing, &stencil_i18n::tr!("prefs.files.whitespace_trailing")),
+			(WhitespaceSetting::All, &stencil_i18n::tr!("prefs.files.whitespace_all")),
+		],
+		|s| s.files.render_whitespace,
+		|s, v| s.files.render_whitespace = v,
+	);
+	text(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.rulers"),
+		&stencil_i18n::tr!("prefs.files.rulers_hint"),
+		&stencil_i18n::tr!("prefs.files.rulers_placeholder"),
+		|s| format_rulers(&s.files.rulers),
+		|s, v| s.files.rulers = parse_rulers(&v),
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.git_blame_inline"),
+		&stencil_i18n::tr!("prefs.files.git_blame_inline_hint"),
+		|s| s.files.git_blame_inline,
+		|s, v| s.files.git_blame_inline = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.git_blame_gutter"),
+		&stencil_i18n::tr!("prefs.files.git_blame_gutter_hint"),
+		|s| s.files.git_blame_gutter,
+		|s, v| s.files.git_blame_gutter = v,
 	);
 	switch(
 		app,

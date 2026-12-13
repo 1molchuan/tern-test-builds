@@ -27,6 +27,7 @@ pub mod ai;
 pub mod ai_stage;
 pub mod asset;
 pub mod avatars;
+pub mod blame;
 #[cfg(desktop)]
 pub mod cache;
 pub mod diff;
