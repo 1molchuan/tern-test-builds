@@ -473,6 +473,7 @@ impl Files {
 		Opts {
 			hidden:         session_settings.hidden,
 			search_ignored: session_settings.search_ignored,
+			metadata:       false,
 		}
 	}
 }

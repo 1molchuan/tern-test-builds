@@ -356,6 +356,9 @@ pub enum World {
 	/// The Files pane ([`super::filesworld`]).
 	#[op(flatten)]
 	Files(super::filesworld::Files),
+	/// Files (Explorer) blocks ([`super::explorer::world`]).
+	#[op(flatten)]
+	Explorer(super::explorer::world::Script),
 	/// File blocks ([`super::fileworld`]).
 	#[op(flatten)]
 	File(super::fileworld::File),
@@ -969,6 +972,7 @@ impl scenario::World for World {
 			},
 			Self::Pip(script) => return script.run(app),
 			Self::Files(command) => return command.run(app),
+			Self::Explorer(command) => return super::explorer::world::run(app, command.clone()),
 			Self::File(command) => return command.run(app),
 			Self::Crumbs(script) => return script.run(app),
 			Self::Procs(script) => {

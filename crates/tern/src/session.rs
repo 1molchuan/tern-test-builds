@@ -4148,6 +4148,7 @@ mod closed;
 #[cfg(native)]
 mod control;
 pub mod disasm;
+pub mod explorer;
 pub mod file;
 pub mod fullscreen;
 pub mod git;
@@ -4182,6 +4183,7 @@ pub use board::BoardBlock;
 pub use canvas::CanvasBlock;
 pub use closed::ClosedTab;
 pub use disasm::DisasmBlock;
+pub use explorer::ExplorerBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use glimpse::Glimpse;

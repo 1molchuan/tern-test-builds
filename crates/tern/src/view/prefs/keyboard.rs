@@ -1075,6 +1075,7 @@ const fn topic(command: Command) -> usize {
 		| Command::NewWorkplane
 		| Command::NewCarlyBlock
 		| Command::NewGitBlock
+		| Command::NewFilesBlock
 		| Command::ReviewChanges
 		| Command::NewDatabase
 		| Command::NewMemoryDatabase

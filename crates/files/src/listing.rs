@@ -50,6 +50,8 @@ impl Flags {
 	/// Ignored by git (`.gitignore`s, `info/exclude`, `core.excludesFile`),
 	/// or inside an ignored folder.
 	pub const IGNORED: u8 = 1;
+	/// Entry carries `size`, `mtime` and `mode` metadata.
+	pub const META: u8 = 8;
 
 	/// Whether `bit` is set.
 	pub const fn has(self, bit: u8) -> bool {
@@ -64,6 +66,12 @@ struct Rec {
 	off:   u32,
 	/// Name length.
 	len:   u32,
+	/// Size in bytes (valid when `flags.has(Flags::META)`).
+	size:  u64,
+	/// Modification time in Unix seconds (valid when `flags.has(Flags::META)`).
+	mtime: i64,
+	/// POSIX permission mode bits (valid when `flags.has(Flags::META)`).
+	mode:  u32,
 	/// What it is.
 	kind:  Kind,
 	/// Facts.
@@ -79,6 +87,12 @@ pub struct EntryRef<'a> {
 	pub kind:  Kind,
 	/// Facts.
 	pub flags: Flags,
+	/// Size in bytes (when `flags.has(Flags::META)`).
+	pub size:  u64,
+	/// Modification time in Unix seconds (when `flags.has(Flags::META)`).
+	pub mtime: i64,
+	/// POSIX permission mode bits (when `flags.has(Flags::META)`).
+	pub mode:  u32,
 }
 
 /// A folder's entries, sorted by [`sort::order`].
@@ -99,9 +113,29 @@ impl Listing {
 	/// Appends an entry (call [`sort`](Self::sort) after pushing out of
 	/// order).
 	pub fn push(&mut self, name: &[u8], kind: Kind, flags: Flags) {
-		self
-			.entries
-			.push(Rec { off: self.names.len() as u32, len: name.len() as u32, kind, flags });
+		self.push_meta(name, kind, flags, 0, 0, 0);
+	}
+
+	/// Appends an entry with metadata (call [`sort`](Self::sort) after pushing
+	/// out of order).
+	pub fn push_meta(
+		&mut self,
+		name: &[u8],
+		kind: Kind,
+		flags: Flags,
+		size: u64,
+		mtime: i64,
+		mode: u32,
+	) {
+		self.entries.push(Rec {
+			off: self.names.len() as u32,
+			len: name.len() as u32,
+			size,
+			mtime,
+			mode,
+			kind,
+			flags,
+		});
 		self.names.extend_from_slice(name);
 	}
 
@@ -143,6 +177,9 @@ impl Listing {
 			name:  &self.names[rec.off as usize..(rec.off + rec.len) as usize],
 			kind:  rec.kind,
 			flags: rec.flags,
+			size:  rec.size,
+			mtime: rec.mtime,
+			mode:  rec.mode,
 		}
 	}
 
@@ -191,13 +228,18 @@ impl Listing {
 				},
 				Ordering::Greater => {
 					let b = new.get(j);
-					added.push(b.name, b.kind, b.flags);
+					added.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
 					j += 1;
 				},
 				Ordering::Equal => {
 					let (a, b) = (self.get(i), new.get(j));
-					if a.kind != b.kind || a.flags != b.flags {
-						added.push(b.name, b.kind, b.flags);
+					if a.kind != b.kind
+						|| a.flags != b.flags
+						|| a.size != b.size
+						|| a.mtime != b.mtime
+						|| a.mode != b.mode
+					{
+						added.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
 					}
 					(i, j) = (i + 1, j + 1);
 				},
@@ -238,18 +280,18 @@ impl Listing {
 				Ordering::Less => {
 					let a = self.get(i);
 					if !gone(a) {
-						out.push(a.name, a.kind, a.flags);
+						out.push_meta(a.name, a.kind, a.flags, a.size, a.mtime, a.mode);
 					}
 					i += 1;
 				},
 				Ordering::Greater => {
 					let b = added.get(j);
-					out.push(b.name, b.kind, b.flags);
+					out.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
 					j += 1;
 				},
 				Ordering::Equal => {
 					let b = added.get(j);
-					out.push(b.name, b.kind, b.flags);
+					out.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
 					(i, j) = (i + 1, j + 1);
 				},
 			}
@@ -288,6 +330,32 @@ pub fn read(
 	parent_ignored: bool,
 	ignored: &mut dyn FnMut(&[u8], bool) -> bool,
 ) -> std::io::Result<Listing> {
+	read_inner(dir, rel, parent_ignored, false, ignored)
+}
+
+/// Like [`read`], additionally reading per-entry metadata (`size`, `mtime`,
+/// `mode`) and setting [`Flags::META`].
+///
+/// # Errors
+/// The folder can't be read (missing, permission, not a folder).
+#[cfg(native)]
+pub fn read_meta(
+	dir: &std::path::Path,
+	rel: &[u8],
+	parent_ignored: bool,
+	ignored: &mut dyn FnMut(&[u8], bool) -> bool,
+) -> std::io::Result<Listing> {
+	read_inner(dir, rel, parent_ignored, true, ignored)
+}
+
+#[cfg(native)]
+fn read_inner(
+	dir: &std::path::Path,
+	rel: &[u8],
+	parent_ignored: bool,
+	with_meta: bool,
+	ignored: &mut dyn FnMut(&[u8], bool) -> bool,
+) -> std::io::Result<Listing> {
 	let _list = tracing::trace_span!("list_dir").entered();
 	let mut out = Listing::with_capacity(64);
 	let mut path = Vec::with_capacity(rel.len() + 64);
@@ -306,15 +374,22 @@ pub fn read(
 		let Ok(file_type) = entry.file_type() else {
 			continue;
 		};
+		let mut link_meta = None;
 		let kind = if file_type.is_dir() {
 			Kind::Dir
 		} else if file_type.is_file() {
 			Kind::File
 		} else if file_type.is_symlink() {
-			if std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()) {
-				Kind::SymlinkDir
-			} else {
-				Kind::SymlinkFile
+			match std::fs::metadata(entry.path()) {
+				Ok(m) if m.is_dir() => {
+					link_meta = Some(m);
+					Kind::SymlinkDir
+				},
+				Ok(m) => {
+					link_meta = Some(m);
+					Kind::SymlinkFile
+				},
+				Err(_) => Kind::SymlinkFile,
 			}
 		} else {
 			Kind::Other
@@ -328,13 +403,55 @@ pub fn read(
 		if parent_ignored || ignored(&path, kind.is_dir()) {
 			flags |= Flags::IGNORED;
 		}
-		if kind == Kind::File && needs_exec_bit(&name) && is_exec(&entry) {
-			flags |= Flags::EXEC;
+		if with_meta {
+			let meta = link_meta.or_else(|| entry.metadata().ok());
+			if let Some(m) = meta {
+				let mode = unix_mode(&m);
+				if kind == Kind::File && mode & 0o111 != 0 && needs_exec_bit(&name) {
+					flags |= Flags::EXEC;
+				}
+				flags |= Flags::META;
+				let size = if kind.is_dir() { 0 } else { m.len() };
+				let mtime = m
+					.modified()
+					.ok()
+					.and_then(|t| match t.duration_since(std::time::UNIX_EPOCH) {
+						Ok(d) => i64::try_from(d.as_secs()).ok(),
+						Err(e) => i64::try_from(e.duration().as_secs()).ok().map(|s| -s),
+					})
+					.unwrap_or(0);
+				out.push_meta(&name, kind, Flags(flags), size, mtime, mode);
+			} else {
+				out.push(&name, kind, Flags(flags));
+			}
+		} else {
+			if kind == Kind::File && needs_exec_bit(&name) && is_exec(&entry) {
+				flags |= Flags::EXEC;
+			}
+			out.push(&name, kind, Flags(flags));
 		}
-		out.push(&name, kind, Flags(flags));
 	}
 	out.sort();
 	Ok(out)
+}
+
+/// POSIX mode bits of `meta` (0 on non-Unix).
+#[cfg(native)]
+#[cfg_attr(
+	not(unix),
+	expect(clippy::missing_const_for_fn, reason = "only Unix reads the entry's mode")
+)]
+fn unix_mode(meta: &std::fs::Metadata) -> u32 {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt as _;
+		meta.permissions().mode()
+	}
+	#[cfg(not(unix))]
+	{
+		let _ = meta;
+		0
+	}
 }
 
 /// Whether a file's icon depends on its executable bit (its name alone
@@ -445,5 +562,29 @@ mod tests {
 		assert!(asked.contains(&String::from("target")));
 		let inner = read(&root.join("src"), b"src", false, &mut |_, _| false).unwrap();
 		assert!(inner.is_empty(), ".git is never listed");
+	}
+
+	#[test]
+	fn read_meta_populates_size_mtime_and_diffs_changes() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		std::fs::create_dir(root.join("sub")).unwrap();
+		std::fs::write(root.join("hello.txt"), "hello world").unwrap();
+		let first = read_meta(root, b"", false, &mut |_, _| false).unwrap();
+		let file = first.get(first.find(b"hello.txt", false).unwrap());
+		assert!(file.flags.has(Flags::META));
+		assert_eq!(file.size, 11);
+		assert!(file.mtime > 0);
+		let sub = first.get(first.find(b"sub", true).unwrap());
+		assert!(sub.flags.has(Flags::META));
+		assert_eq!(sub.size, 0);
+
+		std::fs::write(root.join("hello.txt"), "hello world, updated!").unwrap();
+		let second = read_meta(root, b"", false, &mut |_, _| false).unwrap();
+		let (added, removed) = first.diff(&second);
+		assert!(removed.is_empty());
+		assert_eq!(added.len(), 1);
+		assert_eq!(added.get(0).size, 21);
+		assert_eq!(first.patched(&added, &removed), second);
 	}
 }

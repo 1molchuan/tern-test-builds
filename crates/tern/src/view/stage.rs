@@ -585,6 +585,8 @@ enum BodyView {
 	Chooser(Box<super::chooser::ChooserView>),
 	/// A persistent Project Search & Replace block.
 	Search(Box<super::search::SearchView>),
+	/// A Files (Explorer/Finder) block.
+	Explorer(Box<super::explorer::ExplorerView>),
 	/// A Workplane's plane ([`super::workplane`]).
 	Workplane(Box<super::workplane::WorkplaneView>),
 }
@@ -746,6 +748,22 @@ impl BodyView {
 	fn search_mut(&mut self) -> Option<&mut super::search::SearchView> {
 		match self {
 			Self::Search(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The Files (Explorer) view.
+	fn explorer(&self) -> Option<&super::explorer::ExplorerView> {
+		match self {
+			Self::Explorer(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The Files (Explorer) view, mutably.
+	fn explorer_mut(&mut self) -> Option<&mut super::explorer::ExplorerView> {
+		match self {
+			Self::Explorer(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -1229,6 +1247,21 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.search())
 	}
 
+	/// Files (Explorer) block `id`'s view.
+	pub fn explorer(&self, id: u64) -> Option<&super::explorer::ExplorerView> {
+		self.pane(id).and_then(|v| v.body.explorer())
+	}
+
+	/// Files (Explorer) block `id`'s view, mutably.
+	pub fn explorer_mut(&mut self, id: u64) -> Option<&mut super::explorer::ExplorerView> {
+		self.pane_mut(id).and_then(|v| v.body.explorer_mut())
+	}
+
+	/// All mounted Files (Explorer) views, mutably.
+	pub fn explorer_views(&mut self) -> impl Iterator<Item = &mut super::explorer::ExplorerView> {
+		self.panes.iter_mut().filter_map(|v| v.body.explorer_mut())
+	}
+
 	/// Carly block `id`'s view.
 	pub fn carly(&self, id: u64) -> Option<&super::carly::block::CarlyView> {
 		self.pane(id).and_then(|v| v.body.carly())
@@ -1636,6 +1669,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		let block = p.search()?.clone();
 		Some((crate::session::hosts::host_of(p.id), p.dir.path.clone(), block))
 	});
+	let explorer = app.session.pane(id).and_then(|p| p.explorer().cloned());
 	let canvas_seed = super::canvas::seed(app, id);
 	let file = app
 		.session
@@ -1773,6 +1807,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Search, ui, r.glyph);
 		ui.add_class(r.root, "search");
 		BodyView::Search(Box::new(super::search::mount(ui, r.body, id, host, dir, &block)))
+	} else if let Some(block) = explorer {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Folder, ui, r.glyph);
+		ui.add_class(r.root, "explorer");
+		BodyView::Explorer(Box::new(super::explorer::mount(ui, r.body, id, &block)))
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -2931,6 +2970,7 @@ pub fn sync(app: &mut Tern) {
 	super::workplane::sync(app);
 	super::profiler::sync(app);
 	super::disasm::sync(app);
+	super::explorer::sync_all(app);
 	super::carly::block::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
@@ -4528,6 +4568,12 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
+	if let Some(view) = stage.explorer(id) {
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
 	if let Some(view) = stage.carly(id) {
 		// A Carly block: its field takes the keys unless something in the
 		// block (a disclosure, a bubble's selection) holds them.
@@ -4695,6 +4741,7 @@ pub fn fit(app: &mut Tern) {
 	for git in app.stage.gits_mut() {
 		git.editor.fit(&mut app.ui);
 	}
+	super::explorer::fit_all(app);
 	super::carly::block::fit(app);
 	// The composer as the frame laid it out, for the host's text system.
 	super::composer::publish(app);
@@ -4840,6 +4887,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	frames |= super::file::tick(app, &visible, window);
 	frames |= super::sqlite::tick(app, window);
 	frames |= super::notebook::tick(app, window);
+	frames |= super::explorer::tick_all(app, window);
 	frames
 }
 

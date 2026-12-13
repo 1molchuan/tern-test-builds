@@ -36,6 +36,8 @@ message Opts {
   bool hidden = 1;
   // Ignored folders are descended by the filter index.
   bool search_ignored = 2;
+  // Include per-entry metadata (`size`, `mtime`, `mode`) in listings.
+  bool metadata = 3;
 }
 
 // How urgent a listing is (lower first). A folder the user opened is the
@@ -92,6 +94,12 @@ message Entry {
   bool hidden = 4;
   // Ignored by git, or inside an ignored folder.
   bool ignored = 5;
+  // Size in bytes (when `Opts.metadata` is set).
+  optional uint64 size = 6;
+  // Modification time in seconds since the Unix epoch (when `Opts.metadata` is set).
+  optional sint64 mtime = 7;
+  // POSIX permission bits (when `Opts.metadata` is set; 0 where unavailable).
+  optional uint32 mode = 8;
 }
 
 // A folder's entries, in listing order.

@@ -76,7 +76,7 @@ impl Bits {
 	const OPEN: u8 = 1;
 }
 
-/// One entry (32 bytes).
+/// One entry (48 bytes).
 #[derive(Clone, Copy, Debug)]
 struct Node {
 	/// Its folder (`NONE` for the root).
@@ -91,6 +91,12 @@ struct Node {
 	kids_start: u32,
 	/// Children: count.
 	kids_len:   u32,
+	/// Size in bytes (when `flags.has(Flags::META)`).
+	size:       u64,
+	/// Modification time in Unix seconds (when `flags.has(Flags::META)`).
+	mtime:      i64,
+	/// POSIX permission bits (when `flags.has(Flags::META)`).
+	mode:       u32,
 	/// What it is.
 	kind:       Kind,
 	/// Listing state (folders).
@@ -154,6 +160,9 @@ impl Tree {
 			depth:      0,
 			kids_start: 0,
 			kids_len:   0,
+			size:       0,
+			mtime:      0,
+			mode:       0,
 			kind:       Kind::Dir,
 			load:       Load::Unloaded,
 			flags:      Flags(0),
@@ -220,9 +229,29 @@ impl Tree {
 		self.nodes[ix.at()].kind
 	}
 
-	/// Its listing facts (ignored, hidden, executable).
+	/// Its listing facts (ignored, hidden, executable, metadata).
 	pub fn flags(&self, ix: NodeIx) -> Flags {
 		self.nodes[ix.at()].flags
+	}
+
+	/// Whether per-entry metadata (`size`, `mtime`, `mode`) was populated.
+	pub fn has_meta(&self, ix: NodeIx) -> bool {
+		self.nodes[ix.at()].flags.has(Flags::META)
+	}
+
+	/// Its file size in bytes (0 for folders or when `!has_meta`).
+	pub fn size(&self, ix: NodeIx) -> u64 {
+		self.nodes[ix.at()].size
+	}
+
+	/// Its modification time in Unix seconds (0 when `!has_meta`).
+	pub fn mtime(&self, ix: NodeIx) -> i64 {
+		self.nodes[ix.at()].mtime
+	}
+
+	/// Its POSIX permission mode bits (0 when unavailable or `!has_meta`).
+	pub fn mode(&self, ix: NodeIx) -> u32 {
+		self.nodes[ix.at()].mode
 	}
 
 	/// Its listing state.
@@ -473,6 +502,9 @@ impl Tree {
 						depth,
 						kids_start: 0,
 						kids_len: 0,
+						size: e.size,
+						mtime: e.mtime,
+						mode: e.mode,
 						kind: e.kind,
 						load: Load::Unloaded,
 						flags: e.flags,
@@ -490,6 +522,9 @@ impl Tree {
 					let node = &mut self.nodes[o.at()];
 					node.kind = e.kind;
 					node.flags = e.flags;
+					node.size = e.size;
+					node.mtime = e.mtime;
+					node.mode = e.mode;
 					self.kids.push(o);
 					(i, j) = (i + 1, j + 1);
 				},
@@ -639,6 +674,9 @@ impl Tree {
 					},
 					kids_start: 0,
 					kids_len:   0,
+					size:       0,
+					mtime:      0,
+					mode:       0,
 					kind:       if dir { Kind::Dir } else { Kind::File },
 					load:       Load::Loaded,
 					flags:      Flags(if part.first() == Some(&b'.') {

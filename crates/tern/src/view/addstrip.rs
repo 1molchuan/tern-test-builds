@@ -39,8 +39,9 @@ const LEAVE_MS: f64 = 250.0;
 
 /// The blocks the strip offers, in its order: one icon per block type (no
 /// agents), + standing for the first ([`LEAD`]).
-pub const BLOCKS: [(&str, Command); 10] = [
+pub const BLOCKS: [(&str, Command); 11] = [
 	("stage.addstrip.terminal", Command::NewShellBlock),
+	("stage.crumbs.files", Command::NewFilesBlock),
 	("stage.addstrip.browser", Command::NewBrowserBlock),
 	("stage.addstrip.note", Command::NewNote),
 	("stage.addstrip.database", Command::NewMemoryDatabase),

@@ -670,6 +670,7 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("shift+cmd+b", Action::Run(Command::NewBrowserBlock)),
 	("alt+shift+cmd+b", Action::Run(Command::NewBrowserPip)),
 	("alt+cmd+g", Action::Run(Command::NewGitBlock)),
+	("alt+cmd+f", Action::Run(Command::NewFilesBlock)),
 	#[cfg(native)]
 	("alt+cmd+k", Action::Run(Command::NewBoardBlock)),
 	("alt+cmd+e", Action::Run(Command::NewCanvasBlock)),

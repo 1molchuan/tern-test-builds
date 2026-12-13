@@ -515,6 +515,14 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.new_git_block"),
 		icon: Icon::Branch,
 	}],
+	/// Open a Files (Explorer/Finder) block in the focused pane's directory
+	/// ([`super::explorer`]).
+	NewFilesBlock => [{
+		id: "new_files_block",
+		label: "New files block",
+		localized: Cow::Borrowed("New files block"),
+		icon: Icon::Folder,
+	}],
 	/// Review the focused pane's checkout's changes over the tab, or close
 	/// the review showing (the Branch widget's click,
 	/// [`super::git::review`]).
@@ -2718,6 +2726,7 @@ impl Command {
 				stencil_git::IN_PROCESS
 					|| !crate::session::hosts::on_this_machine(app.session.current_host())
 			},
+			Self::NewFilesBlock => true,
 			// As a git block, over a desktop window (the phone has no glimpses).
 			Self::ReviewChanges => Self::NewGitBlock.available(app) && !super::phone::on(app),
 			// Databases open on any host: new and opened ones ask for a path
@@ -3002,6 +3011,10 @@ impl Command {
 			},
 			Self::NewGitBlock => {
 				super::git::open(app);
+				return;
+			},
+			Self::NewFilesBlock => {
+				super::explorer::open(app);
 				return;
 			},
 			Self::ReviewChanges => {

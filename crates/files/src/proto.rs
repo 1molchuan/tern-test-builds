@@ -36,11 +36,13 @@ pub struct Opts {
 	pub hidden:         bool,
 	/// Ignored folders are descended by the filter index.
 	pub search_ignored: bool,
+	/// Listings carry per-entry metadata (`size`, `mtime`, `mode`).
+	pub metadata:       bool,
 }
 
 impl Default for Opts {
 	fn default() -> Self {
-		Self { hidden: true, search_ignored: false }
+		Self { hidden: true, search_ignored: false, metadata: false }
 	}
 }
 
@@ -395,13 +397,21 @@ impl From<pb::Status> for Status {
 
 impl From<Opts> for pb::Opts {
 	fn from(opts: Opts) -> Self {
-		Self { hidden: opts.hidden, search_ignored: opts.search_ignored }
+		Self {
+			hidden:         opts.hidden,
+			search_ignored: opts.search_ignored,
+			metadata:       opts.metadata,
+		}
 	}
 }
 
 impl From<pb::Opts> for Opts {
 	fn from(opts: pb::Opts) -> Self {
-		Self { hidden: opts.hidden, search_ignored: opts.search_ignored }
+		Self {
+			hidden:         opts.hidden,
+			search_ignored: opts.search_ignored,
+			metadata:       opts.metadata,
+		}
 	}
 }
 
@@ -410,12 +420,18 @@ impl From<&Listing> for pb::Listing {
 		Self {
 			entries: listing
 				.iter()
-				.map(|e| pb::Entry {
-					name:    e.name.to_vec(),
-					kind:    pb::Kind::from(e.kind) as i32,
-					exec:    e.flags.has(Flags::EXEC),
-					hidden:  e.flags.has(Flags::HIDDEN),
-					ignored: e.flags.has(Flags::IGNORED),
+				.map(|e| {
+					let has_meta = e.flags.has(Flags::META);
+					pb::Entry {
+						name:    e.name.to_vec(),
+						kind:    pb::Kind::from(e.kind) as i32,
+						exec:    e.flags.has(Flags::EXEC),
+						hidden:  e.flags.has(Flags::HIDDEN),
+						ignored: e.flags.has(Flags::IGNORED),
+						size:    has_meta.then_some(e.size),
+						mtime:   has_meta.then_some(e.mtime),
+						mode:    has_meta.then_some(e.mode),
+					}
 				})
 				.collect(),
 		}
@@ -437,7 +453,19 @@ impl TryFrom<pb::Listing> for Listing {
 					flags.0 |= bit;
 				}
 			}
-			listing.push(&e.name, kind, flags);
+			if e.size.is_some() || e.mtime.is_some() || e.mode.is_some() {
+				flags.0 |= Flags::META;
+				listing.push_meta(
+					&e.name,
+					kind,
+					flags,
+					e.size.unwrap_or(0),
+					e.mtime.unwrap_or(0),
+					e.mode.unwrap_or(0),
+				);
+			} else {
+				listing.push(&e.name, kind, flags);
+			}
 		}
 		Ok(listing)
 	}
@@ -944,7 +972,10 @@ mod tests {
 	fn every_request_round_trips() {
 		let requests = [
 			Request::Resolve { dir: "/w".into() },
-			Request::Open { root: "/w/p".into(), opts: Opts { hidden: false, search_ignored: true } },
+			Request::Open {
+				root: "/w/p".into(),
+				opts: Opts { hidden: false, search_ignored: true, metadata: true },
+			},
 			Request::List { dir: b"src/x".to_vec(), prio: Prio::Prefetch },
 			Request::List { dir: Vec::new(), prio: Prio::Visible },
 			Request::Forget { dir: b"src".to_vec() },

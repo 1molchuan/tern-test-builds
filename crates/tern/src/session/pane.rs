@@ -116,6 +116,8 @@ pub enum Body {
 	/// A persistent Project Search & Replace block ([`search`]); runs no
 	/// program.
 	Search(Box<search::SearchBlock>),
+	/// A Files (Explorer/Finder) block ([`explorer`]); runs no program.
+	Explorer(Box<ExplorerBlock>),
 }
 
 impl Body {
@@ -144,6 +146,7 @@ impl Body {
 			Self::Workplane(_) => stencil_tern_icons::Icon::Diagram,
 			Self::Chooser => stencil_tern_icons::Icon::Plus,
 			Self::Search(_) => stencil_tern_icons::Icon::Search,
+			Self::Explorer(_) => stencil_tern_icons::Icon::Folder,
 		}
 	}
 }
@@ -691,6 +694,7 @@ impl Pane {
 			Body::Workplane(_) => return Some(workplane::TITLE),
 			Body::Chooser => return Some(chooser::TITLE),
 			Body::Search(_) => return Some(search::TITLE),
+			Body::Explorer(block) => return Some(block.name()),
 			Body::Program => {},
 		}
 		self

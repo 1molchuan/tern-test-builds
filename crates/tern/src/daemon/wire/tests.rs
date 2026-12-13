@@ -871,7 +871,7 @@ fn files_tree_messages_round_trip_with_their_session_and_are_not_pane_scoped() {
 	let requests = [
 		fs::Request::Open {
 			root: PathBuf::from("/srv/ü"),
-			opts: Opts { hidden: false, search_ignored: true },
+			opts: Opts { hidden: false, search_ignored: true, metadata: true },
 		},
 		fs::Request::List { dir: b"src/a b".to_vec(), prio: Prio::Prefetch },
 		fs::Request::Filter { generation: 7, query: String::from("mod rs") },

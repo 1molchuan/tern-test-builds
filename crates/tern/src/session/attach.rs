@@ -584,6 +584,10 @@ pub struct SavedPane {
 	/// disassembler block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) disasm:         Option<super::DisasmBlock>,
+	/// A Files (Explorer) block's directory and view state (`None`: not a
+	/// Files block; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) explorer:       Option<super::ExplorerBlock>,
 	/// It is a Carly block (older structures have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) carly:          bool,
@@ -687,6 +691,7 @@ impl SavedPane {
 			screen: p.screen().cloned(),
 			profiler: p.profile().cloned(),
 			disasm: p.disasm().cloned(),
+			explorer: p.explorer().cloned(),
 			carly: p.is_carly(),
 			chooser: p.is_chooser(),
 			workplane: p.workplane().copied(),
@@ -723,6 +728,8 @@ impl SavedPane {
 			Pane::profile_block(id, cwd, profiler.clone())
 		} else if let Some(disasm) = &self.disasm {
 			Pane::disasm_block(id, cwd, disasm.clone())
+		} else if let Some(explorer) = &self.explorer {
+			Pane::explorer_block(id, explorer.clone())
 		} else if let Some(canvas) = &self.canvas {
 			Pane::canvas_block(id, cwd, canvas.clone())
 		} else if self.carly {
@@ -758,6 +765,7 @@ impl SavedPane {
 			&& self.screen.is_none()
 			&& self.profiler.is_none()
 			&& self.disasm.is_none()
+			&& self.explorer.is_none()
 			&& self.workplane.is_none()
 			&& self.plugin.is_none()
 			&& !self.carly
@@ -3214,6 +3222,16 @@ fn restore_pane(
 			if let (Some(block), Some(disasm)) = (pane.disasm_mut(), saved.disasm) {
 				*block = disasm;
 			}
+			// Another window navigated its Files block or changed its view.
+			if let Some(explorer) = saved.explorer
+				&& pane.is_explorer()
+			{
+				let dir = explorer.dir.clone();
+				if let Some(block) = pane.explorer_mut() {
+					*block = explorer;
+				}
+				pane.dir.path = dir;
+			}
 			// Another window looked elsewhere: where this one's view
 			// looks stays its own until it moves.
 			if let (Some(block), Some(canvas)) = (pane.canvas_mut(), saved.canvas) {
@@ -3282,6 +3300,8 @@ fn saved_label(saved: &SavedPane) -> String {
 		"Profile block"
 	} else if saved.disasm.is_some() {
 		"Disassembler block"
+	} else if saved.explorer.is_some() {
+		"Files block"
 	} else if saved.carly {
 		"Carly block"
 	} else if saved.chooser {

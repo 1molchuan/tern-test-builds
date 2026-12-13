@@ -261,6 +261,8 @@ enum JobKind {
 		/// Exclude matchers older than this are rebuilt (a `.gitignore`
 		/// changed).
 		excludes:       u64,
+		/// Whether to collect per-entry metadata (`size`, `mtime`, `mode`).
+		metadata:       bool,
 	},
 	/// Find a directory's project.
 	Resolve(PathBuf),
@@ -347,6 +349,7 @@ fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 				root,
 				repo,
 				excludes: generation,
+				metadata,
 			} => {
 				let result = if link && is_loop(&root, &path) {
 					Err(crate::proto::LIST_LOOP.to_owned())
@@ -366,16 +369,19 @@ fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 							.as_mut()
 							.map(|(_, _, e)| (e, repo.prefix.as_slice()))
 					});
+					let reader = if metadata {
+						listing::read_meta
+					} else {
+						listing::read
+					};
 					match matcher {
-						Some((ex, prefix)) => {
-							listing::read(&path, &dir, parent_ignored, &mut |rel, is_dir| {
-								path_buf.clear();
-								path_buf.extend_from_slice(prefix);
-								path_buf.extend_from_slice(rel);
-								ex.is_ignored(&path_buf, is_dir)
-							})
-						},
-						None => listing::read(&path, &dir, parent_ignored, &mut |_, _| false),
+						Some((ex, prefix)) => reader(&path, &dir, parent_ignored, &mut |rel, is_dir| {
+							path_buf.clear();
+							path_buf.extend_from_slice(prefix);
+							path_buf.extend_from_slice(rel);
+							ex.is_ignored(&path_buf, is_dir)
+						}),
+						None => reader(&path, &dir, parent_ignored, &mut |_, _| false),
 					}
 					.map_err(|e| io_message(&e))
 				};
@@ -740,10 +746,20 @@ impl Main {
 				});
 			},
 			Request::SetOpts(opts) => {
-				let reindex = opts != self.opts;
+				let reindex =
+					opts.hidden != self.opts.hidden || opts.search_ignored != self.opts.search_ignored;
+				let relist = opts.metadata && !self.opts.metadata;
 				self.opts = opts;
-				if reindex && let Some(root) = self.root.as_mut() {
-					root.index = None;
+				if let Some(root) = self.root.as_mut() {
+					if reindex {
+						root.index = None;
+					}
+					if relist {
+						let now = Instant::now();
+						for dir in root.cache.keys() {
+							root.due.entry(dir.clone()).or_insert(now);
+						}
+					}
 				}
 			},
 			Request::Shown(on) => self.shown(on),
@@ -793,7 +809,14 @@ impl Main {
 		if let Some(i) = self.warm.iter().position(|r| r.root.path == path) {
 			let mut root = self.warm.remove(i).root;
 			if root.opts != opts {
-				root.index = None;
+				if root.opts.hidden != opts.hidden || root.opts.search_ignored != opts.search_ignored {
+					root.index = None;
+				}
+				if opts.metadata && !root.opts.metadata {
+					for dir in root.cache.keys() {
+						root.due.entry(dir.clone()).or_insert(now);
+					}
+				}
 				root.opts = opts;
 			}
 			root.replay = root.cache.keys().cloned().collect();
@@ -992,6 +1015,7 @@ impl Main {
 			root: root.path.clone(),
 			repo: root.repo.clone(),
 			excludes: root.excludes_generation,
+			metadata: self.opts.metadata,
 		};
 		self.push(prio, kind);
 	}

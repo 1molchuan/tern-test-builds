@@ -78,6 +78,7 @@ pub mod disasm;
 pub mod dock;
 pub mod draft;
 mod edge_panel;
+pub mod explorer;
 pub mod extrakeys;
 #[cfg(native)]
 mod favicons;
@@ -390,6 +391,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("carly-block.css", "../../styles/carly-block.css"),
 	sheet!("chooser.css", "../../styles/chooser.css"),
 	sheet!("search.css", "../../styles/search.css"),
+	sheet!("explorer.css", "../../styles/explorer.css"),
 	sheet!("workplane.css", "../../styles/workplane.css"),
 	sheet!("workplane-ring.css", "../../styles/workplane-ring.css"),
 	sheet!("workplane-xp.css", "../../styles/workplane-xp.css"),
@@ -648,6 +650,8 @@ pub struct Tern {
 	pub profiles:       profiler::Profiles,
 	/// The disassembler blocks' worker sessions and probes.
 	pub disasm:         disasm::DisasmManager,
+	/// Shared thumbnail cache and clipboard for Files (Explorer) blocks.
+	pub explorer:       explorer::ExplorerManager,
 	/// The force-click peek over a file block.
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
@@ -905,6 +909,10 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Canvases], poll: canvas::poll },
 	Producer { wakes: &[Source::Profiles, Source::Files], poll: profiler::poll },
 	Producer { wakes: &[Source::Disasm], poll: disasm::poll },
+	Producer {
+		wakes: &[Source::Explorer, Source::FileTree, Source::Files],
+		poll:  explorer::poll_producer,
+	},
 	Producer { wakes: &[Source::Termlinks, Source::Files], poll: termlinks::poll },
 	#[cfg(native)]
 	Producer { wakes: &[Source::Hosts], poll: hosts::poll },
@@ -1100,6 +1108,7 @@ impl Tern {
 			screen_hold: screen::WindowHold::default(),
 			profiles: profiler::Profiles::default(),
 			disasm: disasm::DisasmManager::default(),
+			explorer: explorer::ExplorerManager::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			annotator: annotate::Annotator::default(),
@@ -1406,7 +1415,7 @@ impl Tern {
 	}
 
 	/// Gives a view-owned job its own source, retaining headless session wakes.
-	fn source_wake(&self, source: Source) -> stencil_thread::Wake {
+	pub(crate) fn source_wake(&self, source: Source) -> stencil_thread::Wake {
 		self
 			.wakes
 			.woken

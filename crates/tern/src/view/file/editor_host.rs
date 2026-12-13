@@ -16,6 +16,9 @@ impl EditorHost for Tern {
 		if crate::view::git::editor::hosts(self, id) {
 			return crate::view::git::editor::editor(self, id);
 		}
+		if crate::view::explorer::hosts_preview(self, id) {
+			return crate::view::explorer::editor(self, id);
+		}
 		let Self { ui, stage, files, .. } = self;
 		let view = stage.file_mut(id)?;
 		let doc = files
@@ -112,6 +115,10 @@ impl EditorHost for Tern {
 	fn mode(&mut self, id: u64, mode: Mode) {
 		if id == crate::view::draft::BLOCK {
 			crate::view::draft::mode(self, mode);
+			return;
+		}
+		if crate::view::explorer::hosts_preview(self, id) {
+			crate::view::explorer::set_preview_mode(self, id, mode);
 			return;
 		}
 		if mode == Mode::Table {

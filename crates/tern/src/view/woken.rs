@@ -49,6 +49,8 @@ pub enum Source {
 	Profiles,
 	/// Disassembler worker sessions.
 	Disasm,
+	/// Files (Explorer) block workers and thumbnail decoding.
+	Explorer,
 	/// Account avatar reads.
 	#[cfg(native)]
 	Picture,
