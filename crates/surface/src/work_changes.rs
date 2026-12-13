@@ -313,7 +313,8 @@ impl Capture<'_> {
 		let changed = !matches!(p.str("status"), Some("error" | "cancelled"))
 			&& (matches!(name, "edit" | "write") || (patch_tool && meta != Stat::default()));
 		// What the call's patches do without a header saying otherwise. omp's
-		// edit titles a call that creates its file `Create`.
+		// edit, never translated, titles a call that creates its file `Create`;
+		// Tern's own agent cards put a `/dev/null` header on the patch instead.
 		let edit = changed.then(|| {
 			if p.str("title") == Some("Create") {
 				FileChange::Added

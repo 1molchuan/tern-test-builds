@@ -601,14 +601,51 @@ impl Change {
 		None
 	}
 
-	/// The `diff` node (omp's `nativeDiff`: hunks, the file's grammar, no
-	/// header: the head or section names the file).
-	fn diff(&self, key: &str) -> Node<Msg> {
-		let mut diff = ui::diff().key(key).hunks(self.hunks.clone());
+	/// The `diff` node (omp's `nativeDiff`: hunks and the file's grammar; the
+	/// head or section names the file). A created or deleted file goes out as
+	/// a unified patch whose `/dev/null` header says so in every language:
+	/// the work review badges it from that, not from the translated title.
+	fn diff(&self, key: &str, cx: &Cx<'_>) -> Node<Msg> {
+		let diff = ui::diff().key(key);
+		let mut diff = match self.op {
+			Op::Edit => diff.hunks(self.hunks.clone()),
+			Op::Create => diff
+				.text(self.patch(format!("--- /dev/null\n+++ b/{}", display_path(&self.path, cx.cwd)))),
+			Op::Delete => diff
+				.text(self.patch(format!("--- a/{}\n+++ /dev/null", display_path(&self.path, cx.cwd)))),
+		};
 		if let Some(lang) = lang_of(&self.path) {
 			diff = diff.lang(lang);
 		}
 		diff.into()
+	}
+
+	/// The hunks as a unified patch under `header`, each `@@` head counted
+	/// from its lines.
+	fn patch(&self, header: String) -> String {
+		let mut out = header;
+		for hunk in &self.hunks {
+			let side = |other: u8| {
+				hunk
+					.lines
+					.iter()
+					.filter(|l| l.as_bytes().first() != Some(&other))
+					.count()
+			};
+			let _ = write!(
+				out,
+				"\n@@ -{},{} +{},{} @@",
+				hunk.old_start.unwrap_or(1),
+				side(b'+'),
+				hunk.new_start.unwrap_or(1),
+				side(b'-')
+			);
+			for line in &hunk.lines {
+				out.push('\n');
+				out.push_str(line);
+			}
+		}
+		out
 	}
 }
 
@@ -760,7 +797,7 @@ pub(super) fn edit(tool: &Tool, cx: &Cx<'_>) -> Card {
 			// (next to its `+a −r`) from it.
 			card.href = Some(file_href(&one.path, cx.cwd));
 			push_stats(&mut card, &changes);
-			card.body.push(one.diff("diff"));
+			card.body.push(one.diff("diff", cx));
 			card
 		},
 		many => {
@@ -868,7 +905,7 @@ fn file_section(change: &Change, cx: &Cx<'_>) -> Node<Msg> {
 		.key(path)
 		.role("omp.tool.edit.file")
 		.head(head)
-		.child(change.diff("diff"))
+		.child(change.diff("diff", cx))
 		.into()
 }
 
@@ -892,7 +929,7 @@ pub(super) fn write(tool: &Tool, cx: &Cx<'_>) -> Card {
 		card.href = Some(file_href(&change.path, cx.cwd));
 		if !failed {
 			push_stats(&mut card, std::slice::from_ref(change));
-			card.body.push(change.diff("diff"));
+			card.body.push(change.diff("diff", cx));
 		}
 		return card;
 	}
@@ -1295,6 +1332,14 @@ mod tests {
 							.as_array()
 							.map(Vec::len),
 						Some(2)
+					);
+					let text = |i: usize| p(&sections[i].child_nodes()[0], "text").as_str().unwrap();
+					assert!(text(1).starts_with("--- /dev/null\n+++ b/new.txt\n@@ "), "{}", text(1));
+					assert!(text(1).ends_with(" +1,2 @@\n+x\n+y"), "{}", text(1));
+					assert!(
+						text(2).starts_with("--- a/old.txt\n+++ /dev/null\n@@ -1,1 "),
+						"{}",
+						text(2)
 					);
 				},
 			},
