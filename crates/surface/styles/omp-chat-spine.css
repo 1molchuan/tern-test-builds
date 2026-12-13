@@ -549,7 +549,8 @@
 	}
 
 	/* ---------- tools: frameless rows, the head icon is the node */
-	:scope.sf-main > .sf-tool.card {
+	:scope.sf-main > .sf-tool.card,
+	:scope.sf-main > .sf-tool.card.st-ask {
 		border-radius: 0;
 		background: transparent;
 		box-shadow: none;

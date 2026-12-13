@@ -416,7 +416,8 @@
 	:scope .sf-tool.card,
 	:scope .sf-tool.card.st-running,
 	:scope .sf-tool.card.st-pending,
-	:scope .sf-tool.card.st-error {
+	:scope .sf-tool.card.st-error,
+	:scope .sf-tool.card.st-ask {
 		border-radius: 0;
 		background: none;
 		box-shadow: none;
