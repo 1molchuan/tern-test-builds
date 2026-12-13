@@ -1299,7 +1299,8 @@ fn follow_numbers_event(doc: &mut Document, ev: &mut Event) {
 		return;
 	}
 	let down = ev.kind == EventKind::KeyDown;
-	super::defer(doc, move |app| follow_numbers(app, &press, down));
+	// The tab lists restyle themselves ([`tabbar::hold_numbers`]).
+	super::defer_tracked(doc, move |app| follow_numbers(app, &press, down));
 }
 
 /// The document's capture-phase key listener: follows ⌥ alone held for the
@@ -1315,7 +1316,8 @@ fn follow_numbers(app: &mut Tern, press: &KeyPress, down: bool) {
 
 fn interrupt_event(doc: &mut Document, ev: &mut Event) {
 	let press = ev.key_press();
-	super::defer(doc, move |app| interrupt(app, press.as_ref()));
+	// Only the taps under way change; nothing shows them.
+	super::defer_tracked(doc, move |app| interrupt(app, press.as_ref()));
 }
 
 /// The document's capture-phase key and pointer press listener: ends the
@@ -1427,7 +1429,9 @@ fn keydown_event(doc: &mut Document, ev: &mut Event) {
 	}
 	let mods = ev.mods;
 	let time = ev.time;
-	super::defer(doc, move |app| keydown_app(app, &press, mods, time));
+	// A key that only types re-renders nothing: [`keydown_app`] marks the
+	// window edited where the keymap or the chrome acted.
+	super::defer_tracked(doc, move |app| keydown_app(app, &press, mods, time));
 }
 
 /// What the document keydown listener has the app do with `press`
@@ -1435,23 +1439,29 @@ fn keydown_event(doc: &mut Document, ev: &mut Event) {
 /// having claimed them ([`claims`]).
 pub(super) fn keydown_app(app: &mut Tern, press: &KeyPress, mods: Modifiers, time: f64) {
 	let _span = tracing::trace_span!("keymap_dispatch").entered();
+	if keydown_acts(app, press, mods, time) {
+		app.edited();
+	}
+}
+
+/// [`keydown_app`]'s dispatch; whether it acted, beyond what the hovered
+/// links, a picture in picture's see-through, the taps and the key
+/// sequence follow by themselves.
+fn keydown_acts(app: &mut Tern, press: &KeyPress, mods: Modifiers, time: f64) -> bool {
 	let key = press.key;
 	super::termlinks::modifiers(app, mods);
 	if matches!(key, OPTION) {
 		super::pip::option(app, true);
 	}
 	if local_keys(app) {
-		if matches!(key, Key::Escape) {
-			let _ = stencil_kit::dismiss_top_layer(&mut app.ui);
-		}
-		return;
+		return matches!(key, Key::Escape) && stencil_kit::dismiss_top_layer(&mut app.ui);
 	}
 	if matches!(key, Key::Escape)
 		&& press.mods == Modifiers::default()
 		&& app.ui.layer_owns_back()
 		&& dismiss_chrome(app)
 	{
-		return;
+		return true;
 	}
 	// A web page in the focused chat has the keyboard (a click into it):
 	// Escape hands it back to the chat, and no other key that reaches the
@@ -1460,8 +1470,9 @@ pub(super) fn keydown_app(app: &mut Tern, press: &KeyPress, mods: Modifiers, tim
 	if super::surface::web_focused(app) {
 		if matches!(key, Key::Escape) && press.mods == Modifiers::default() {
 			super::surface::leave_web(app);
+			return true;
 		}
-		return;
+		return false;
 	}
 	// A surface `doc` being edited (an omp plan) has the keyboard: its own
 	// handlers took what it reads, Escape ends the editing, and no other key
@@ -1470,21 +1481,21 @@ pub(super) fn keydown_app(app: &mut Tern, press: &KeyPress, mods: Modifiers, tim
 	if super::surface::doc_editing(app) {
 		if matches!(key, Key::Escape) && press.mods == Modifiers::default() {
 			super::surface::leave_doc(app);
-			return;
+			return true;
 		}
 		if !mods.primary && !mods.secondary {
-			return;
+			return false;
 		}
 	}
 	// omp's way back from a subagent (Esc on an empty draft; ←← is
 	// `surface::tray_keys`'), taken here so it never depends on the keys
 	// reaching omp as it reads them.
 	if super::surface::leave_agent(app, press) {
-		return;
+		return true;
 	}
 	app.input.taps.arm(press, time);
 	let (resolved, after) = advance(app, press);
-	let _ = prefs::key(app, &key, mods) || {
+	prefs::key(app, &key, mods) || {
 		after.store(&mut app.ui);
 		match resolved {
 			Some(Resolved::Sequence(action)) => {
@@ -1510,14 +1521,15 @@ pub(super) fn keydown_app(app: &mut Tern, press: &KeyPress, mods: Modifiers, tim
 					}
 			},
 		}
-	};
+	}
 }
 
 fn keyup_event(doc: &mut Document, ev: &mut Event) {
 	let mods = ev.mods;
 	let time = ev.time;
 	let up = ev.key_press();
-	super::defer(doc, move |app| keyup_app(app, mods, time, up.as_ref()));
+	// Marks the window edited only when a modifier tap ran an action.
+	super::defer_tracked(doc, move |app| keyup_app(app, mods, time, up.as_ref()));
 }
 
 /// The document keyup listener: tracks ⌥ for pictures in picture and the
@@ -1537,6 +1549,7 @@ pub(super) fn keyup_app(app: &mut Tern, mods: Modifiers, time: f64, up: Option<&
 	if let Some(action) = ran {
 		Sequence::default().store(&mut app.ui);
 		pressed(app, action);
+		app.edited();
 	}
 }
 

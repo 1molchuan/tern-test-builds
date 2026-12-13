@@ -1501,7 +1501,13 @@ pub(super) fn wire_grid_actions(doc: &mut Document, grid: GridHandle, id: u64) {
 	doc.set_state(grid.root(), GridOwner { id, grid });
 	doc.on_action::<TermAction>(grid.root(), move |doc, action| {
 		let action = action.clone();
-		defer(doc, move |app| handle_term_action(app, id, action));
+		// Typing and scrubbing restyle what they touch; the rest may
+		// change what any view shows.
+		if matches!(action, TermAction::Typed | TermAction::Scrubbed(_)) {
+			defer_tracked(doc, move |app| handle_term_action(app, id, action));
+		} else {
+			defer(doc, move |app| handle_term_action(app, id, action));
+		}
 		true
 	});
 }
@@ -1620,17 +1626,18 @@ fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) {
 			term.write(text.as_bytes());
 		}
 	});
+	// The summoned stack and the composer show what was sent themselves.
 	match input {
 		Sending::Key(key, mods) => {
-			defer(doc, move |app| grid_sending(app, id, Sending::Key(key, mods)))
+			defer_tracked(doc, move |app| grid_sending(app, id, Sending::Key(key, mods)))
 		},
 		Sending::Text(text) => {
 			let text = text.to_owned();
-			defer(doc, move |app| grid_sending(app, id, Sending::Text(&text)));
+			defer_tracked(doc, move |app| grid_sending(app, id, Sending::Text(&text)));
 		},
 		Sending::Paste(text) => {
 			let text = text.to_owned();
-			defer(doc, move |app| grid_sending(app, id, Sending::Paste(&text)));
+			defer_tracked(doc, move |app| grid_sending(app, id, Sending::Paste(&text)));
 		},
 	}
 }
