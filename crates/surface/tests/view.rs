@@ -1416,7 +1416,7 @@ fn shell_code(pane: &Pane, row: NodeId) -> NodeId {
 }
 
 #[test]
-fn shell_ordinary_card_is_one_command_segment_with_only_a_switch_and_menu() {
+fn shell_ordinary_card_is_one_command_segment_with_only_a_switch() {
 	for (frame, view) in [(0, "raw"), (1, "pseudo")] {
 		let mut pane = Pane::new();
 		pane.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(frame)}})]);
@@ -1432,7 +1432,6 @@ fn shell_ordinary_card_is_one_command_segment_with_only_a_switch_and_menu() {
 			Some(view)
 		);
 		assert_eq!(with_class(&pane, "sf-shell-view-toggle").len(), 1);
-		assert_eq!(with_class(&pane, "sf-shell-menu-trigger").len(), 1);
 		for part in [
 			"sf-shell-control",
 			"sf-shell-replay",
@@ -1604,52 +1603,14 @@ fn shell_ordinary_code_click_and_drag_select_text_without_actions_or_decorations
 }
 
 #[test]
-fn shell_options_menu_floats_layers_split_and_inspect_and_replay_stays_in_the_inspector() {
+fn shell_replay_stays_in_the_inspector() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1)}})]);
 	pane.sync();
-	let root = pane.el("cmd").expect("shell");
-	let height = pane.app.ui.rect(root).h;
-	let trigger = with_class(&pane, "sf-shell-menu-trigger")[0];
-	let pop = all(&pane, ".sf-shell-menu > .sf-menu-pop")[0];
-	assert!(!pane.shown(pop));
-	pane.click(trigger);
-	pane.sync();
-	assert!(pane.shown(pop));
-	let acts: Vec<String> = all(&pane, ".sf-shell-menu .sf-menu-item")
-		.iter()
-		.filter_map(|row| {
-			pane
-				.app
-				.ui
-				.attr(*row, "data-act")
-				.and_then(|value| value.text())
-				.map(|act| act.into_owned())
-		})
-		.collect();
-	assert_eq!(acts, [
-		"layer:color",
-		"layer:inline",
-		"layer:idioms",
-		"layer:effects",
-		"layer:unwrap",
-		"split",
-		"inspect"
-	]);
-	assert_eq!(pane.app.ui.rect(root).h, height, "the menu floats; the card keeps its rows");
 	assert!(
 		with_class(&pane, "sf-shell-control").is_empty(),
 		"no playback controls in an ordinary card"
 	);
-	pane.app.ui.focus(trigger);
-	Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
-		key:      stencil_ui::Key::Escape,
-		mods:     Modifiers::default(),
-		repeat:   false,
-		physical: Default::default(),
-	});
-	pane.sync();
-	assert!(!pane.shown(pop));
 	pane.frame(json!([["set", "cmd", {"inspector": true}]]));
 	pane.sync();
 	assert!(pane.shown(with_class(&pane, "sf-shell-replay")[0]));
@@ -1728,6 +1689,12 @@ fn shell_first_row_code_notes_and_meta_stop_before_the_controls() {
 			pane.app.ui.rect(text_id),
 		);
 		assert!((toolbar.y - row.y).abs() < 0.5, "{width}/{view}: the controls sit on the first row");
+		let toggle_id = with_class(&pane, "sf-shell-view-toggle")[0];
+		let toggle = pane.app.ui.rect(toggle_id);
+		assert!(
+			toggle.x >= toolbar.x - 0.5,
+			"{width}/{view}: the switch fits the room the first row leaves: {toggle:?} in {toolbar:?}"
+		);
 		for (part, rect) in [("code", text), ("notes", notes), ("meta", meta)] {
 			assert!(
 				rect.x + rect.w <= toolbar.x + 0.5,
@@ -2574,44 +2541,11 @@ fn shell_controls_route_to_shell_and_chip_hover_crosslinks_opposite_pane() {
 			.iter()
 			.any(|event| event["id"] == "cmd" && event["value"] == "view:pseudo")
 	);
-	for value in [
-		"layer:inline",
-		"layer:idioms",
-		"layer:effects",
-		"layer:unwrap",
-		"layer:color",
-		"split",
-		"inspect",
-		"play",
-		"pause",
-		"step",
-		"reset",
-		"live",
-		"speed:0.5",
-		"speed:1",
-		"speed:2",
-		"speed:4",
-	] {
-		let menu_row = value.starts_with("layer:") || matches!(value, "split" | "inspect");
-		if menu_row {
-			let menu = with_class(&pane, "sf-shell-menu-trigger")[0];
-			pane.click(menu);
-			pane.sync();
-		}
-		let selector = if menu_row {
-			format!(".sf-shell-menu .sf-menu-item[data-act='{value}']")
-		} else {
-			format!(".sf-shell-control[data-value='{value}']")
-		};
-		let button = all(&pane, &selector)[0];
+	for value in
+		["play", "pause", "step", "reset", "live", "speed:0.5", "speed:1", "speed:2", "speed:4"]
+	{
+		let button = all(&pane, &format!(".sf-shell-control[data-value='{value}']"))[0];
 		pane.click(button);
-		if menu_row {
-			pane.sync();
-			assert!(
-				!pane.shown(all(&pane, ".sf-shell-menu > .sf-menu-pop")[0]),
-				"choosing a row closes the menu"
-			);
-		}
 		assert!(
 			pane.events().iter().any(|event| event["ev"] == "action"
 				&& event["id"] == "cmd"

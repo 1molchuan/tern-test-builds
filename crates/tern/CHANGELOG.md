@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 ### Removed
 
 - Tern 0.9.8 and earlier can no longer reach a host by its endpoint id, only by its address
+- The menu beside a bash command's Raw/Pseudo switch in omp chats (layers, split and inspect)
 
 ## 0.9.54
 

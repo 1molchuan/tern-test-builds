@@ -563,13 +563,12 @@ default; parsing follows compiled-unit announcements, never an upfront full-scri
 parse. Uncompiled source remains verbatim. Inactive code keeps its syntax hues at
 lower opacity, with one playhead on the executing visual part. All source ranges are
 outer-script UTF-16 offsets. Native controls send
-`action {id = shellId, act = "shell-viz", value = "view:pseudo"}` (or
-`layer:inline`, `split`, `play`, `pause`, `step`, `reset`, `live`, `speed:2`,
-`seek:42`, `select:31`, `expand:31`, `inspect`); update preferences and resend
-presentation. Successful commands have no marker; `×` marks failed executable
-parts, including failures inside a successful pipeline/list. There is no header:
-one Raw/Pseudo switch plus a menu sit on the first code line; layers/split/Inspect
-stay in the menu, replay only in an explicit inspector, with no event counter.
+`action {id = shellId, act = "shell-viz", value = "view:pseudo"}` (or `play`,
+`pause`, `step`, `reset`, `live`, `speed:2`, `seek:42`, `select:31`,
+`expand:31`); update preferences and resend presentation. Successful commands
+have no marker; `×` marks failed executable parts, including failures inside a
+successful pipeline/list. There is no header: one Raw/Pseudo switch sits on the
+first code line, replay only in an explicit inspector, with no event counter.
 `preview: {lines}` clamps the command under Expand while folded, the window following the
 write head while `stream`, then the playhead, with the enclosing scope heads pinned. Ordinary code
 clicks/drags select text normally, without AST actions or source underlines.

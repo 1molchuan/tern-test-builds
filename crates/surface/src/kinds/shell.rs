@@ -8,10 +8,9 @@
 //!
 //! In a transcript the node is the command segment of omp's run box: it draws
 //! no frame, fill or output of its own (the box's output segment and foot
-//! follow it). Its only chrome is a Raw/Pseudo switch and an options menu
-//! (layers, split, inspect) at the first line's right edge. With the
-//! `inspector` prop it also mounts replay controls, the replay message and the
-//! output retained up to the replay cursor.
+//! follow it). Its only chrome is a Raw/Pseudo switch at the first line's
+//! right edge. With the `inspector` prop it also mounts replay controls, the
+//! replay message and the output retained up to the replay cursor.
 //!
 //! `steps` turns the command into a stream selector: every segment with an
 //! execution node (`executionNode`, else its `node`, else its row's) is a
@@ -33,9 +32,8 @@
 //! at most, so deep nesting never crowds out the commands.
 //!
 //! DOM: `div.sf-shell[data-view] > [div.sf-shell-main > [div.sf-shell-toolbar >
-//! [button.sf-shell-view-toggle, div.sf-shell-menu >
-//! [button.sf-shell-menu-trigger, div.sf-menu-pop]], div.sf-shell-pins >
-//! div.sf-shell-row*, div.sf-shell-panes >
+//! button.sf-shell-view-toggle, div.sf-shell-pins > div.sf-shell-row*,
+//! div.sf-shell-panes >
 //! [div.sf-shell-original?, div.sf-shell-visual] > div.sf-shell-row*],
 //! button.sf-shell-more, div.sf-shell-details (empty in step mode),
 //! (inspector) div.sf-shell-replay, div.sf-shell-message,
@@ -53,23 +51,12 @@ use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
 
-use super::{chips, layout, menu};
+use super::{chips, layout};
 use crate::{
 	props::Props,
 	text,
 	view::{Cx, FitWhen, Mounted, Pass, State, place},
 };
-
-/// Presentation layers the options menu toggles, with their labels.
-fn layer_labels() -> [(&'static str, std::borrow::Cow<'static, str>); 5] {
-	[
-		("color", tr!("shell.color")),
-		("inline", tr!("shell.inline_vars")),
-		("idioms", tr!("shell.idioms")),
-		("effects", tr!("shell.effects")),
-		("unwrap", tr!("shell.unwrap")),
-	]
-}
 
 /// Replay controls the inspector offers, with their labels.
 fn replay_labels() -> [(std::borrow::Cow<'static, str>, &'static str); 9] {
@@ -85,9 +72,6 @@ fn replay_labels() -> [(std::borrow::Cow<'static, str>, &'static str); 9] {
 		(std::borrow::Cow::Borrowed("4×"), "speed:4"),
 	]
 }
-
-/// Width the options menu opens at; it hangs from the trigger's right edge.
-const MENU_WIDTH: f32 = 200.0;
 
 /// The panes a clamped window scrolls, in [`Window::off`] order.
 const PANES: [&str; 2] = ["original", "visual"];
@@ -139,7 +123,7 @@ struct Window {
 	/// Lines hide below the window.
 	below: bool,
 	/// The [`Shell::rows`] key of the row drawing the first visible line,
-	/// which keeps the switch and menu's room.
+	/// which keeps the switch's room.
 	lead:  Option<String>,
 }
 
@@ -252,61 +236,56 @@ struct DrawnRow {
 
 #[derive(Default)]
 struct Shell {
-	local:        Rc<RefCell<Local>>,
-	toolbar:      Option<NodeId>,
-	view_toggle:  Option<NodeId>,
-	menu:         Option<NodeId>,
-	menu_trigger: Option<NodeId>,
-	menu_pop:     Option<NodeId>,
-	/// What the drawn menu's marks show: view, split and layers.
-	menu_shape:   Value,
-	body:         Option<NodeId>,
-	inspector:    Option<Inspector>,
+	local:       Rc<RefCell<Local>>,
+	toolbar:     Option<NodeId>,
+	view_toggle: Option<NodeId>,
+	body:        Option<NodeId>,
+	inspector:   Option<Inspector>,
 	/// Inspector replay buttons and their action values.
-	buttons:      Vec<(NodeId, String)>,
-	rows:         HashMap<String, DrawnRow>,
-	row_key:      String,
-	panes:        [Option<NodeId>; 2],
-	titles:       [Option<NodeId>; 2],
+	buttons:     Vec<(NodeId, String)>,
+	rows:        HashMap<String, DrawnRow>,
+	row_key:     String,
+	panes:       [Option<NodeId>; 2],
+	titles:      [Option<NodeId>; 2],
 	/// Reused scratch for the DOM order, including the optional pane title.
-	order:        [Vec<NodeId>; 2],
-	seen:         bool,
-	playhead:     Option<NodeId>,
-	trails:       Trails,
+	order:       [Vec<NodeId>; 2],
+	seen:        bool,
+	playhead:    Option<NodeId>,
+	trails:      Trails,
 	/// What the panes were drawn for: raw view, split panes, step mode.
-	shape:        Option<(bool, bool, bool)>,
-	selection:    Option<String>,
-	/// The first visual row's trailing spacer: the switch and menu's room,
-	/// a flex item so the row's code, notes and meta all stop before them.
-	tools_gap:    Option<NodeId>,
+	shape:       Option<(bool, bool, bool)>,
+	selection:   Option<String>,
+	/// The first visual row's trailing spacer: the switch's room, a flex
+	/// item so the row's code, notes and meta all stop before it.
+	tools_gap:   Option<NodeId>,
 	/// The preview's "N more lines" / "Show less" button.
-	more:         Option<NodeId>,
+	more:        Option<NodeId>,
 	/// Drawn lines the command shows while folded (`preview.lines`); never
 	/// in the inspector.
-	preview:      Option<usize>,
+	preview:     Option<usize>,
 	/// The user expanded the clamped preview.
-	expanded:     bool,
+	expanded:    bool,
 	/// The folded disclosure the preview button opens instead (last fit).
-	fold:         Option<String>,
+	fold:        Option<String>,
 	/// What the preview button offers: `Some(false)` Expand, `Some(true)`
 	/// Show less, `None` hidden.
-	note:         Option<bool>,
+	note:        Option<bool>,
 	/// The pinned scope heads' container, over the panes.
-	pins:         Option<NodeId>,
+	pins:        Option<NodeId>,
 	/// What the clamped window keeps in sight (last props pass).
-	follow:       Follow,
+	follow:      Follow,
 	/// The clamped window (last fit).
-	window:       Window,
+	window:      Window,
 	/// The window may glide (not streaming; last props pass).
-	glide:        bool,
+	glide:       bool,
 	/// The last fit clamped the command: a first placement never glides.
-	clamped:      bool,
+	clamped:     bool,
 }
 
 impl Shell {
 	/// The row drawing the command's first visible line, which keeps the
-	/// switch and menu's room: the window's, else the visual pane's first
-	/// row; none in split panes (their titles keep it).
+	/// switch's room: the window's, else the visual pane's first row; none
+	/// in split panes (their titles keep it).
 	fn lead<A: 'static>(&self, ui: &Ui<A>, split: bool) -> Option<NodeId> {
 		if split {
 			return None;
@@ -658,12 +637,6 @@ fn view_label<A: 'static>(ui: &mut Ui<A>, toggle: NodeId, raw: bool) {
 	);
 }
 
-/// Opens or closes the options menu `menu` of trigger `trigger`.
-fn show_menu<A: 'static>(ui: &mut Ui<A>, menu: NodeId, trigger: NodeId, open: bool) {
-	ui.toggle_class(menu, "open", open);
-	ui.set_attr(trigger, "aria-expanded", if open { "true" } else { "false" });
-}
-
 fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str) {
 	cx.ui.set_attr(root, "role", "group");
 	cx.ui
@@ -685,56 +658,7 @@ fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str
 		action(st, &key, if raw { "view:raw" } else { "view:pseudo" });
 	});
 	shell.view_toggle = Some(toggle);
-	let menu = el(cx.ui, toolbar, Tag::Div, "sf-shell-menu");
-	let trigger = el(cx.ui, menu, Tag::Button, "sf-shell-menu-trigger");
-	chips::append_icon(cx.ui, trigger, Icon::AlignJustify);
-	cx.ui.set_attr(trigger, "type", "button");
-	cx.ui
-		.set_attr(trigger, "aria-label", tr!("shell.visualization_options"));
-	cx.ui
-		.set_attr(trigger, "title", tr!("shell.layers_split_and_inspector"));
-	cx.ui.set_attr(trigger, "aria-haspopup", "menu");
-	cx.ui.set_attr(trigger, "aria-expanded", "false");
-	let rc = Rc::clone(cx.rc);
-	cx.on(trigger, EventKind::Click, move |st: &mut State, ui, ev| {
-		ev.stop();
-		let open = !ui.has_class(menu, "open");
-		show_menu(ui, menu, trigger, open);
-		st.dirty = true;
-		if !open {
-			return;
-		}
-		// Fixed, so the run box's clip never cuts the menu off: the trigger's
-		// window px in the region's zoomed CSS px.
-		let anchor = ui.rect(trigger);
-		let x = (anchor.right() - MENU_WIDTH * st.zoom).max(4.0);
-		let y = anchor.bottom() + 4.0 * st.zoom;
-		ui.style(menu).var("--sv-menu-x", Length::Px(st.css(x)));
-		ui.style(menu).var("--sv-menu-y", Length::Px(st.css(y)));
-		let rc = Rc::clone(&rc);
-		ui.light_dismiss(menu, Some(trigger), move |app: &mut A| {
-			let ui = app.ui();
-			if !ui.contains(menu) || !ui.has_class(menu, "open") {
-				return;
-			}
-			show_menu(ui, menu, trigger, false);
-			if let Ok(mut st) = rc.try_borrow_mut() {
-				st.dirty = true;
-			}
-		});
-	});
-	cx.on(menu, EventKind::KeyDown, move |st: &mut State, ui, ev| {
-		if ev.key == Some(Key::Escape) && ui.has_class(menu, "open") {
-			show_menu(ui, menu, trigger, false);
-			ui.focus(trigger);
-			ev.prevent();
-			ev.stop();
-			st.dirty = true;
-		}
-	});
 	shell.toolbar = Some(toolbar);
-	shell.menu = Some(menu);
-	shell.menu_trigger = Some(trigger);
 	let pins = el(cx.ui, main, Tag::Div, "sf-shell-pins");
 	// Copies of rows the panes draw as well.
 	cx.ui.set_attr(pins, "aria-hidden", "true");
@@ -811,7 +735,7 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<bool>) {
 /// inspector, shows every line. Each pane scrolls on its own; scrolled down,
 /// the visual pane (unsplit) pins the scope heads enclosing its first line,
 /// the innermost third of the window's lines at most. Only the panes clip:
-/// the switch and menu stay on the first visible line.
+/// the switch stays on the first visible line.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let opened = cx.opened(node);
 	let fold = cx.folded(node);
@@ -1069,53 +993,6 @@ fn unpin<A: 'static>(ui: &mut Ui<A>, s: &mut Shell) {
 	};
 	ui.clear_children(pins);
 	s.rows.retain(|key, _| !key.starts_with("pin/"));
-}
-
-/// Draws the options menu's rows for the current view, split and layers.
-fn draw_menu<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	shell: &mut Shell,
-	id: &str,
-	raw: bool,
-	split: bool,
-	layers: Option<Props<'_>>,
-) {
-	let (Some(anchor), Some(trigger)) = (shell.menu, shell.menu_trigger) else {
-		return;
-	};
-	let labels = layer_labels();
-	let on: Vec<bool> = labels
-		.iter()
-		.map(|(layer, _)| layers.is_some_and(|l| l.flag(layer)))
-		.collect();
-	let shape = json!([raw, split, &on]);
-	if shell.menu_shape == shape {
-		return;
-	}
-	shell.menu_shape = shape;
-	if let Some(pop) = shell.menu_pop.take()
-		&& cx.ui.contains(pop)
-	{
-		cx.ui.remove(pop);
-	}
-	let mut entries = vec![json!({"header": tr!("shell.layers")})];
-	for ((layer, name), checked) in labels.into_iter().zip(on) {
-		entries.push(json!({"id": format!("layer:{layer}"), "label": name, "checked": checked}));
-	}
-	entries.push(json!("-"));
-	let mut split_row = json!({"id": "split", "label": tr!("shell.split"), "checked": split});
-	if raw {
-		split_row["disabled"] = json!(tr!("shell.raw_is_always_a_single_exact"));
-	}
-	entries.push(split_row);
-	entries.push(json!({"id": "inspect", "label": tr!("shell.inspect")}));
-	let key = id.to_owned();
-	let pick = move |st: &mut State, ui: &mut Ui<A>, act: &str, _| {
-		show_menu(ui, anchor, trigger, false);
-		action(st, &key, act);
-	};
-	let opts = menu::Opts { variant: menu::Variant::Dense, end: true, ..menu::Opts::default() };
-	shell.menu_pop = Some(menu::open(cx, anchor, &menu::items(&entries), opts, pick));
 }
 
 /// Mounts the inspector's replay controls, replay message and output.
@@ -1709,7 +1586,7 @@ fn cells(cell: f32, n: usize) -> f32 {
 	f32::from(u16::try_from(n).unwrap_or(u16::MAX)) * cell
 }
 
-/// Keeps the switch and menu's room at the end of row `lead` ([`Shell::lead`];
+/// Keeps the switch's room at the end of row `lead` ([`Shell::lead`];
 /// a redrawn row loses its spacer, so it is re-added). Split panes reserve it
 /// in CSS instead.
 fn reserve_tools<A: 'static>(ui: &mut Ui<A>, shell: &mut Shell, lead: Option<NodeId>) {
@@ -1819,7 +1696,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		view_label(cx.ui, toggle, view == "raw");
 	}
 	let layers = prefs.and_then(|p| p.obj("layers"));
-	draw_menu(cx, shell, id, view == "raw", split, layers);
 	let timeline = p.obj("timeline");
 	let length = timeline.and_then(|t| t.count("length")).unwrap_or(0);
 	let cursor = timeline.and_then(|t| t.count("cursor")).unwrap_or(length);

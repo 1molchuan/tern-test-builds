@@ -1060,11 +1060,11 @@
    In a run box (omp.run, omp-tools.css) the shell is the command segment, exactly where the plain
    command code sat: no fill, ring, padding or output of its own; the box's segment padding and
    hairlines frame it and the box's own output segment and foot follow. Its only chrome is the
-   Raw/Pseudo switch and the options trigger, on the first line's right edge (the first line
-   leaves them room, --sv-tools-w); markers hang in the segment's left padding, so code starts at
-   the same edge the plain command did. */
+   Raw/Pseudo switch, on the first line's right edge (the first line leaves it room,
+   --sv-tools-w); markers hang in the segment's left padding, so code starts at the same edge the
+   plain command did. */
 .sf-shell {
-	--sv-tools-w: 76px;
+	--sv-tools-w: 56px;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -1086,7 +1086,6 @@
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 2px;
 	/* exactly the corner the first row reserves (.sf-shell-tools-gap) */
 	box-sizing: border-box;
 	width: var(--sv-tools-w);
@@ -1105,8 +1104,7 @@
 	user-select: none;
 	-webkit-user-select: none;
 }
-.sf-shell-view-toggle,
-.sf-shell-menu-trigger {
+.sf-shell-view-toggle {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -1119,43 +1117,16 @@
 	font: inherit;
 	white-space: nowrap;
 	cursor: pointer;
-}
-.sf-shell-view-toggle {
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
-.sf-shell-menu-trigger {
-	width: 18px;
-	padding: 0;
-}
-.sf-shell-menu-trigger .ico {
-	width: 12px;
-	height: 12px;
-}
 .sf-shell-view-toggle:hover,
-.sf-shell-view-toggle:focus-visible,
-.sf-shell-menu-trigger:hover,
-.sf-shell-menu-trigger:focus-visible,
-.sf-shell-menu.open > .sf-shell-menu-trigger {
+.sf-shell-view-toggle:focus-visible {
 	color: var(--t1);
 	background: var(--l1);
 }
-.sf-shell-view-toggle:focus-visible,
-.sf-shell-menu-trigger:focus-visible {
+.sf-shell-view-toggle:focus-visible {
 	outline: 1px solid var(--accent);
 	outline-offset: 1px;
-}
-/* the menu kind's popover (menu.css), fixed so the run box's clip never cuts it off */
-.sf-shell .sf-shell-menu > .sf-menu-pop {
-	display: none;
-	position: fixed;
-	top: var(--sv-menu-y, 28px);
-	left: var(--sv-menu-x, 4px);
-	right: auto;
-	width: 200px;
-	min-width: 0;
-}
-.sf-shell .sf-shell-menu.open > .sf-menu-pop {
-	display: flex;
 }
 /* Panes keep their natural height (flex-start) so a clamp measures what it hides. */
 .sf-shell-panes {

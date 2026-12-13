@@ -869,13 +869,12 @@ remain verbatim. The node receives no raw syntax archive or execution journal.
 The node draws no frame, fill or header of its own: inside a run box (`col`
 with role `omp.run`) it is the **command segment**, where a plain `code`
 command would sit, and the box's own output segment and foot follow it. Its
-only chrome is a small Raw/Pseudo switch and a menu trigger on the first code
-line's right edge (the first line leaves them room). The menu (the `menu`
-kind's popover) holds Color, Inline vars, Idioms, Effects, Unwrap, Split and
-Inspect. Failure `×` and the playhead hang in the segment's left padding, so
-code starts at the same edge as a plain command; long lines wrap under their
-own indent. Replay controls, the replay message and replay output exist only
-with `inspector: true`; there is no visible event counter.
+only chrome is a small Raw/Pseudo switch on the first code line's right edge
+(the first line leaves it room). Failure `×` and the playhead hang in the
+segment's left padding, so code starts at the same edge as a plain command;
+long lines wrap under their own indent. Replay controls, the replay message
+and replay output exist only with `inspector: true`; there is no visible event
+counter.
 
 ```lua
 return {
@@ -901,7 +900,7 @@ Check `supports("shell")`; unsupported hosts can use `code` with `lang = "bash"`
 | `stream` | `true` while the command text is still streaming in: its last line is provisional, a caret marks the write head and the preview follows it. Like `md`'s `stream` |
 | `steps` | `true` makes the command a stream selector: every segment with an execution node (`executionNode`, else `node`, else its row's `node`) is a button emitting `select:<that node>`, and hovering one washes every segment of its step. Chips with `expanded` still emit only `expand:<node>`. No details panel and no gutter inspect button; tips, effects and notes are tooltips. The host decides what a selection shows (omp: that step's output) |
 | `focus` | Execution-node keys of the step whose output the host shows now; their segments are tinted and underlined (`.sv-focus`, `aria-current`). A changed `focus` re-marks them even when no row changed |
-| `preview` | `{lines}`: clamp the command to that many drawn lines (wrapped lines count) under an Expand button. The window follows a cursor: the write head while `stream`, the playhead while the command runs, the first failed command once it ends, else the top, keeping two lines around it. Scrolled down, it pins the scope heads (`for`, `if`, …) enclosing its first line above itself, the innermost third of its lines at most. Inside a folded tool/card the button opens it; elsewhere it expands in place, then offers "Show less". The switch and menu stay on the first visible line; an open disclosure and the inspector show every line. omp passes `{lines: 6}`, as for a plain command |
+| `preview` | `{lines}`: clamp the command to that many drawn lines (wrapped lines count) under an Expand button. The window follows a cursor: the write head while `stream`, the playhead while the command runs, the first failed command once it ends, else the top, keeping two lines around it. Scrolled down, it pins the scope heads (`for`, `if`, …) enclosing its first line above itself, the innermost third of its lines at most. Inside a folded tool/card the button opens it; elsewhere it expands in place, then offers "Show less". The switch stays on the first visible line; an open disclosure and the inspector show every line. omp passes `{lines: 6}`, as for a plain command |
 
 **Code and source links.** Normal code clicks and drags perform ordinary text
 selection; they do not select AST nodes, draw underlines/borders or open details.
@@ -1033,8 +1032,6 @@ Controls emit ordinary TSP actions **on the shell node id**:
 | Value | Operation |
 | --- | --- |
 | `view:raw`, `view:pseudo` | Toggle the representation |
-| `layer:color`, `layer:inline`, `layer:idioms`, `layer:effects`, `layer:unwrap` | Toggle a layer from the hamburger |
-| `split`, `inspect` | Toggle original/Pseudo split or open the focused inspector |
 | `play`, `pause`, `step`, `reset`, `live` | Inspector/Advanced replay only |
 | `speed:0.5`, `speed:1`, `speed:2`, `speed:4` | Replay timestamp multiplier |
 | `seek:42` | Apply 42 retained records; update `replayEpoch` |
@@ -1046,8 +1043,7 @@ Producer preferences remain canonical; no local fake playback.
 
 **Children:** none.
 
-**Styling:** `.sf-shell-toolbar`, `.sf-shell-view-toggle`,
-`.sf-shell-menu-trigger`, `.sf-shell-options`, `.sf-shell-replay`,
+**Styling:** `.sf-shell-toolbar`, `.sf-shell-view-toggle`, `.sf-shell-replay`,
 `.sf-shell-seek`, `.sf-shell-panes.split`, `.sf-shell-original`,
 `.sf-shell-visual`, `.sf-shell-row`, `.sf-shell-line`, `.sf-shell-segment`,
 `.sf-shell-segment.active`, `.sf-shell-trail`, `.sf-shell-playhead`,
