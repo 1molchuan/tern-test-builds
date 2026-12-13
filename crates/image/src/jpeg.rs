@@ -134,6 +134,16 @@ fn reduced(
 	let first = walk
 		.next_scan()?
 		.ok_or_else(|| malformed(stencil_i18n::tr!("error.jpeg_without_a_scan")))?;
+	reduced_scan(walk, first, limits, shift, hardware)
+}
+
+fn reduced_scan(
+	mut walk: Walk<'_>,
+	first: Scan,
+	limits: Limits,
+	shift: u32,
+	hardware: bool,
+) -> Result<Option<Reduced>, Error> {
 	let frame = walk
 		.frame
 		.clone()
@@ -155,7 +165,7 @@ fn reduced(
 	let orientation = walk.orientation();
 	#[cfg(target_vendor = "apple")]
 	if hardware {
-		if let Some(bitmap) = imageio(bytes, &frame, shift) {
+		if let Some(bitmap) = imageio(walk.bytes, &frame, shift) {
 			return Ok(Some(Reduced { bitmap: orient(bitmap, orientation), shift }));
 		}
 		tracing::debug!(shift, "ImageIO cannot decode this JPEG reduced: decoding in software");
@@ -241,11 +251,48 @@ pub fn thumbnail(format: Format, bytes: &[u8]) -> Option<Bitmap> {
 	}
 	let mut walk = Walk::new(bytes).ok()?;
 	walk.next_scan().ok()?;
+	embedded(&walk, Limits::NONE, 0)
+}
+
+/// Take an embedded image when it supplies the requested resolution; otherwise
+/// use the coarsest DCT scale that still resolves the preview.
+pub(super) fn preview(bytes: &[u8], side: u32, limits: Limits) -> Option<Bitmap> {
+	let mut walk = Walk::new(bytes).ok()?;
+	let first = walk.next_scan().ok()??;
+	let frame = walk.frame.as_ref()?;
+	let (w, h) = (frame.width as u32, frame.height as u32);
+	if !limits.allow(w, h) || w == 0 || h == 0 {
+		return None;
+	}
+	let long = w.max(h);
+	if long > side {
+		if let Some(bitmap) = embedded(&walk, limits, side) {
+			return Some(bitmap);
+		}
+		let shift = (long / side).ilog2().min(3);
+		if shift > 0
+			&& let Some(reduced) = reduced_scan(walk, first, limits, shift, true).ok()?
+		{
+			return Some(reduced.bitmap);
+		}
+	}
+	crate::decode(Format::Jpeg, bytes, limits).ok()
+}
+
+fn embedded(walk: &Walk<'_>, limits: Limits, min_side: u32) -> Option<Bitmap> {
 	let frame = walk.frame.as_ref()?;
 	let block = walk.exif?;
 	let exif = exif::parse(block);
 	let thumb = block.get(exif.thumbnail?)?;
-	let limits = Limits { side: 2048, pixels: 2048 * 2048 };
+	let limits = Limits { side: limits.side.min(2048), pixels: limits.pixels.min(2048 * 2048) };
+	if min_side > 0 {
+		let mut header = Walk::new(thumb).ok()?;
+		header.next_scan().ok()??;
+		let frame = header.frame?;
+		if frame.width.max(frame.height) < min_side as usize {
+			return None;
+		}
+	}
 	let small = crate::decode(Format::Jpeg, thumb, limits)
 		.inspect_err(|e| tracing::debug!(error = %e, "cannot decode the EXIF thumbnail"))
 		.ok()?;
@@ -1980,6 +2027,10 @@ pub mod tests {
 		assert!(t.pixels.iter().all(|p| p.0[0] > 150), "no bar left");
 		let r = software(&jpeg, 1);
 		assert_eq!((r.bitmap.width, r.bitmap.height), (16, 32), "the reduced decode is upright too");
+		let p = crate::preview(&jpeg, 30, Limits::EMBEDDED).unwrap();
+		assert_eq!((p.width, p.height), (15, 30));
+		assert!(p.pixels.iter().all(|p| p.0[0] > 150), "upright, cropped embedded preview");
+		assert!(crate::preview(&jpeg, 30, Limits { side: 32, pixels: 1024 }).is_none());
 		assert!(thumbnail(Format::Jpeg, &encode(w, h, &photo, Enc::ycc(1, 1), &[])).is_none());
 		assert!(thumbnail(Format::Png, &jpeg).is_none());
 	}

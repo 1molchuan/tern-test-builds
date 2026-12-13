@@ -165,13 +165,18 @@ use super::*;
 /// ask the daemon that owns a pane for its plugin UI's directory
 /// capabilities ([`Request::CapCall`], [`Reply::CapAnswer`],
 /// [`NAMED_UI_LEVEL`]).
+/// 79: the file hub serves media preview PNGs ([`THUMBNAIL_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 78;
+pub const VERSION: u32 = 79;
+
+/// First level whose file hub answers
+/// [`crate::files::wire::Request::Thumbnail`].
+pub const THUMBNAIL_LEVEL: u32 = 79;
 
 /// First level whose catalogs carry named UI entries and whose daemons
 /// answer [`Request::CapCall`]: an older window gets those plugins failed

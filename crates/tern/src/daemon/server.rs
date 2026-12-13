@@ -2807,6 +2807,7 @@ impl Daemon {
 		let (files::wire::Request::Open { id, .. }
 		| files::wire::Request::Resume { id, .. }
 		| files::wire::Request::Bytes { id, .. }
+		| files::wire::Request::Thumbnail { id, .. }
 		| files::wire::Request::Stat { id, .. }
 		| files::wire::Request::Search { id, .. }
 		| files::wire::Request::Replace { id, .. }

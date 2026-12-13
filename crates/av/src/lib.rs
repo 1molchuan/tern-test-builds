@@ -16,6 +16,7 @@
 pub mod audio;
 pub mod error;
 pub mod source;
+pub mod thumbnail;
 pub mod video;
 
 pub use audio::{AudioInfo, AudioMetadata, AudioPlayer, AudioState, extract_waveform, probe_audio};

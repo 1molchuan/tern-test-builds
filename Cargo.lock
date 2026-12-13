@@ -6955,10 +6955,12 @@ dependencies = [
 name = "stencil-av"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "flume",
  "libloading",
  "objc2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation",
@@ -6966,9 +6968,11 @@ dependencies = [
  "parking_lot",
  "sqzer-rav1d",
  "stencil-color",
+ "stencil-filetype",
  "stencil-gfx",
  "stencil-hash",
  "stencil-image",
+ "stencil-io",
  "stencil-math",
  "stencil-platform",
  "stencil-thread",
@@ -6976,6 +6980,7 @@ dependencies = [
  "symphonia-opus",
  "thiserror 2.0.21",
  "tracing",
+ "windows",
  "zune-jpeg",
 ]
 
@@ -8618,6 +8623,7 @@ dependencies = [
  "stencil-archive",
  "stencil-ask",
  "stencil-ast",
+ "stencil-av",
  "stencil-board",
  "stencil-canvas",
  "stencil-carly",

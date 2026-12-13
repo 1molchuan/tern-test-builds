@@ -82,39 +82,39 @@ struct InFlightOp {
 
 /// Per-Explorer-block filesystem session.
 pub struct ExplorerBackend {
-	host:        HostId,
-	engine:      Option<Engine>,
+	pub(super) host: HostId,
+	engine:          Option<Engine>,
 	/// Index options sent with the current open request, including while it is
 	/// in flight.
-	options:     Option<Opts>,
+	options:         Option<Opts>,
 	/// The root directory currently opened on `engine`.
-	pub root:    PathBuf,
+	pub root:        PathBuf,
 	/// The directory the user is currently browsing (`>= root`).
-	pub current: PathBuf,
+	pub current:     PathBuf,
 	/// Whether the engine opened `root` cleanly.
-	pub opened:  bool,
+	pub opened:      bool,
 	/// Error opening `root`, if any.
-	pub error:   Option<String>,
+	pub error:       Option<String>,
 	/// Git repository root (if `root` is inside one).
-	pub repo:    Option<PathBuf>,
+	pub repo:        Option<PathBuf>,
 	/// Git worktree summary (branch, ahead/behind, counts).
-	pub git:     Option<WorktreeSummary>,
+	pub git:         Option<WorktreeSummary>,
 	/// Whether filesystem events arrive live.
-	pub live:    bool,
+	pub live:        bool,
 	/// Arena tree of listed folders under `root`.
-	pub tree:    Tree,
+	pub tree:        Tree,
 	/// Recursive search state.
-	pub search:  SearchState,
+	pub search:      SearchState,
 	/// Next operation id.
-	next_op:     u32,
+	next_op:         u32,
 	/// In-flight operation metadata.
-	in_flight:   Vec<InFlightOp>,
+	in_flight:       Vec<InFlightOp>,
 	/// Undo stack.
-	undo_stack:  Vec<UndoRecord>,
+	undo_stack:      Vec<UndoRecord>,
 	/// Redo stack.
-	redo_stack:  Vec<UndoRecord>,
+	redo_stack:      Vec<UndoRecord>,
 	/// Bumps whenever listings, statuses, or search results change.
-	pub rev:     u64,
+	pub rev:         u64,
 }
 
 impl ExplorerBackend {
@@ -433,7 +433,7 @@ impl ExplorerBackend {
 		let err = self.tree.error(ix).map(str::to_owned);
 		let mut items = Vec::with_capacity(self.tree.kids(ix).len());
 		for &kid in self.tree.kids(ix) {
-			let item = EntryItem::from_tree(&self.root, &self.tree, kid);
+			let item = EntryItem::from_tree(self.host, &self.root, &self.tree, kid);
 			if !show_hidden && item.is_hidden() {
 				continue;
 			}

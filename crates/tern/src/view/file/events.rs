@@ -614,8 +614,8 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				let page = matches!(app.files.fetches[at].what, Fetching::Page(_));
 				#[cfg(not(native))]
 				let page = false;
-				if page {
-					tracing::debug!(id = ticket, error = %error, "page file unread");
+				if page || matches!(app.files.fetches[at].what, Fetching::Thumbnail(_)) {
+					tracing::debug!(id = ticket, error = %error, "preview or page file unread");
 				} else {
 					tracing::warn!(id = ticket, error = %error, "cannot fetch file bytes");
 				}
@@ -625,6 +625,10 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 						answer_asset(app, block, &path, Err(error.to_string()));
 					},
 					Fetching::Read(_, reply) => reply(app, Err(error)),
+					Fetching::Thumbnail(reply) => {
+						reply(app, None);
+						return false;
+					},
 					Fetching::Disk(_) | Fetching::Note(_) => {},
 					Fetching::Block(block, key) => {
 						app.files.arrived.push((block, key, Err(error.to_string())));

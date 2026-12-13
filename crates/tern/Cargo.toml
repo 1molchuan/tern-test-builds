@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 stencil-xml.workspace = true
 stencil-hash.workspace = true
+stencil-av.workspace = true
 flume.workspace = true
 # The devtools (`devtools` in the keymap) and the FPS meter (`devtools`
 # feature); on the web the crate is the FPS meter alone.

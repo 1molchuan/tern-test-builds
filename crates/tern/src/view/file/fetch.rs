@@ -281,6 +281,7 @@ pub(super) fn fetch_hex(app: &mut Tern, id: u64) {
 pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
 	match fetch.what {
 		Fetching::Read(_, reply) => reply(app, Ok((fetch.bytes, fetch.size))),
+		Fetching::Thumbnail(reply) => reply(app, Some(fetch.bytes)),
 		Fetching::Asset(block, path) => answer_asset(app, block, &path, Ok(Arc::from(fetch.bytes))),
 		Fetching::Disk(block) => {
 			let Tern { ui, stage, files, .. } = app;
@@ -436,6 +437,22 @@ pub(in crate::view) fn workspace_symbols(
 /// Stops workspace symbol query `ticket`.
 pub(in crate::view) fn end_workspace_symbols(app: &mut Tern, ticket: u64) {
 	app.files.client.end_workspace_symbols(ticket);
+}
+
+/// Asks the owning host for a bounded PNG preview, or `None` if the host
+/// is unavailable or cannot generate it. No media bytes cross the link.
+pub fn fetch_thumbnail(
+	app: &mut Tern,
+	file: &FileRef,
+	reply: impl FnOnce(&mut Tern, Option<Vec<u8>>) + 'static,
+) {
+	let ticket = app.files.client.thumbnail(file);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Thumbnail(Box::new(reply)),
+		bytes: Vec::new(),
+		size: 0,
+	});
 }
 
 /// Reads `file` whole through its host's hub for block `block`: the bytes,

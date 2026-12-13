@@ -819,19 +819,9 @@ fn content_hash(bytes: &[u8]) -> u64 {
 
 /// A small premultiplied rendition of image `bytes` (DB4S's preview).
 fn thumbnail(bytes: &[u8]) -> Option<Thumb> {
-	let format = stencil_image::Format::sniff(bytes)?;
 	let limits = stencil_image::Limits { side: 8192, pixels: 32 * 1024 * 1024 };
-	let mut small = stencil_image::decode(format, bytes, limits)
-		.ok()?
-		.premultiply();
-	while small.width.max(small.height) > THUMB_SIDE {
-		small = stencil_image::halve(&small);
-	}
-	Some(Thumb {
-		width:  small.width,
-		height: small.height,
-		bytes:  small.pixels.iter().flat_map(|px| px.0).collect(),
-	})
+	let small = stencil_image::preview(bytes, THUMB_SIDE, limits)?;
+	Some(Thumb { width: small.width, height: small.height, bytes: small.into_bytes() })
 }
 
 /// Column `column` of `table`'s row with rowid `rowid`, and the rows

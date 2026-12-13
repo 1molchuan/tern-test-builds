@@ -244,7 +244,9 @@ pub(super) use fetch::{
 	end_search, end_workspace_symbols, read_profile, replace, search, search_with_options,
 	workspace_symbols,
 };
-pub use fetch::{fetch_bytes, fetch_range, fetched_bytes, fetched_bytes_under, stat};
+pub use fetch::{
+	fetch_bytes, fetch_range, fetch_thumbnail, fetched_bytes, fetched_bytes_under, stat,
+};
 pub use format::{format_document, format_selection};
 #[cfg(native)]
 pub(super) use gitfiles::{parse_runs, set_synthetic_runs};
@@ -586,6 +588,8 @@ enum Fetching {
 	/// The disk version of block `id`'s file, for the phone's
 	/// changed-on-disk card ([`disk::fetched`]).
 	Note(u64),
+	/// A host-generated PNG; the caller owns its lifetime, not a pane.
+	Thumbnail(ThumbnailReply),
 	/// A bounded read for a viewer; the callback receives the file's whole size.
 	Read(ReadOwner, ReadReply),
 	/// Bytes block `block` asked for under a key ([`fetch_bytes`]).
@@ -604,6 +608,7 @@ enum Fetching {
 }
 
 type ReadReply = Box<dyn FnOnce(&mut Tern, Result<(Vec<u8>, u64), wire::Error>)>;
+type ThumbnailReply = Box<dyn FnOnce(&mut Tern, Option<Vec<u8>>)>;
 type IoDone = Box<dyn FnOnce(&mut Tern)>;
 type IoPoll = Box<dyn FnMut() -> Option<IoDone>>;
 

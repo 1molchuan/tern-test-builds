@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
+- Files shows photo and video thumbnails in Grid and Gallery, including on remote hosts without downloading the whole movie
 - Plugin and program stylesheets can adapt to block size with `@container`, confine rules with `@scope`, and animate elements as they appear with `@starting-style`
 - Plugin blocks can pair a host service with a restricted UI bundle using native text fields, layers and virtual lists
 - Plugins can show their UI in the sidebar, the widget bar, a popover, a dialog, a menu or their command lens blocks without opening a pane (`tern.ui.mount`), and it stays put when you switch tabs

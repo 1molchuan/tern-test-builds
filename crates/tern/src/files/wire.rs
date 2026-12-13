@@ -26,6 +26,8 @@
 //!   [`Request::Bytes`] → [`Reply::Bytes`], and no buffer is kept;
 //!   [`Request::Watch`] follows it on disk instead ([`Reply::Stat`] now and
 //!   after every change the watcher sees), until [`Request::Unwatch`].
+//! - [`Request::Thumbnail`] → [`Reply::Bytes`] of a bounded preview PNG, never
+//!   bytes of the original media.
 //! - [`Request::Edit`] carries a window's change against the hub version it
 //!   last saw (`base`) with its sequence number; the hub transforms it over the
 //!   changes sequenced since, applies it and relays it to every window holding
@@ -85,6 +87,10 @@ pub const REPLACE: u64 = u64::MAX;
 
 /// Bytes of text per [`Reply::Chunk`] and of file per [`Reply::Bytes`].
 pub const CHUNK: usize = 1 << 20;
+
+/// Maximum PNG bytes accepted for a thumbnail: room for a 512 × 512
+/// RGBA image including filtering, compression and container overhead.
+pub const MAX_THUMBNAIL_BYTES: u64 = 2 << 20;
 
 /// The path prefix naming a note (`note:<id>`).
 pub const NOTE_PREFIX: &str = "note:";
@@ -333,6 +339,14 @@ pub enum Request {
 		/// How many bytes.
 		len:    u64,
 	},
+	/// A bounded PNG preview of media on this host. [`Reply::Bytes`]
+	/// offsets and size describe the PNG, not `path`.
+	Thumbnail {
+		/// The window's id for the answer.
+		id:   u64,
+		/// The file.
+		path: String,
+	},
 	/// A change to `handle` made against hub version `base`.
 	Edit {
 		/// The file.
@@ -541,15 +555,15 @@ pub enum Reply {
 		/// The last piece: the text is complete.
 		last:   bool,
 	},
-	/// A piece of the bytes [`Request::Bytes`] `id` asked for.
+	/// A piece of what [`Request::Bytes`] or [`Request::Thumbnail`] asked for.
 	Bytes {
 		/// The request.
 		id:     u64,
-		/// Where they sit in the file.
+		/// Where they sit in the file or preview PNG.
 		offset: u64,
 		/// The bytes (a slice of the frame they came in).
 		bytes:  Bytes,
-		/// The file's size.
+		/// The whole file's or PNG's size.
 		size:   u64,
 		/// The last piece.
 		last:   bool,
@@ -616,7 +630,7 @@ pub enum Reply {
 		reason: String,
 	},
 	/// Request `id` ([`Request::Open`], [`Request::Resume`],
-	/// [`Request::Bytes`], [`Request::Search`]) failed.
+	/// [`Request::Bytes`], [`Request::Thumbnail`], [`Request::Search`]) failed.
 	Failed {
 		/// The request.
 		id:    u64,
@@ -747,6 +761,9 @@ impl From<&Request> for pb::Request {
 				offset: *offset,
 				len:    *len,
 			}),
+			Request::Thumbnail { id, path } => {
+				Kind::Thumbnail(w::Thumbnail { id: *id, path: path.clone() })
+			},
 			Request::Edit { handle, base, seq, changes } => Kind::Edit(w::Edit {
 				handle:  *handle,
 				base:    *base,
@@ -843,6 +860,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Bytes(m) => {
 				Self::Bytes { id: m.id, path: m.path, offset: m.offset, len: m.len }
 			},
+			Kind::Thumbnail(m) => Self::Thumbnail { id: m.id, path: m.path },
 			Kind::Edit(m) => Self::Edit {
 				handle:  m.handle,
 				base:    m.base,
@@ -1662,6 +1680,7 @@ mod tests {
 				version: 5,
 			},
 			Request::Bytes { id: 6, path: String::from("/b"), offset: 7, len: 8 },
+			Request::Thumbnail { id: 25, path: String::from("~/movie.mp4") },
 			Request::Edit { handle: 9, base: 10, seq: 11, changes: change(20, 3..7, "✓ new") },
 			Request::Save {
 				handle:      12,

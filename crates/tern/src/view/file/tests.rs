@@ -691,6 +691,34 @@ fn the_explorer_inspector_reads_a_text_named_picture_beyond_the_text_limit() {
 	}
 }
 
+#[test]
+fn a_disconnected_thumbnail_wakes_files_and_completes_without_a_pane() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+	let (wake, woke) = flume::bounded(1);
+	app.files.set_wake(stencil_thread::Wake::new(move || {
+		let _ = wake.try_send(());
+	}));
+	let file = FileRef { host: 1, path: PathBuf::from("/photos/portrait.jpg") };
+	for connected in [false, true] {
+		if connected {
+			app.files
+				.client
+				.connect(file.host, &Client::replaying(crate::daemon::wire::VERSION));
+		}
+		let (reply, result) = flume::bounded(1);
+		fetch_thumbnail(&mut app, &file, move |_, png| reply.send(png).unwrap());
+		if connected {
+			app.files.client.disconnect(file.host);
+		}
+		woke
+			.try_recv()
+			.expect("a failed request wakes Files even without a hub reply");
+		poll(&mut app);
+		assert!(result.try_recv().expect("callback delivered").is_none());
+	}
+}
+
 /// A file `name` holding `text` in `dir`, by its canonical path.
 fn file_in(dir: &Path, name: &str, text: &str) -> FileRef {
 	let path = dir.join(name);

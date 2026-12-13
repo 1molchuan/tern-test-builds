@@ -137,15 +137,15 @@ pub enum FileEvent {
 		/// The replica held text the disk did not: unsaved, or never sent.
 		dirty:   bool,
 	},
-	/// Bytes [`Files::bytes`] asked for.
+	/// Bytes [`Files::bytes`] or [`Files::thumbnail`] asked for.
 	Bytes {
 		/// The request.
 		ticket: u64,
-		/// Where they sit in the file.
+		/// Where they sit in the file or preview PNG.
 		offset: u64,
 		/// The bytes.
 		bytes:  bytes::Bytes,
-		/// The file's size.
+		/// The whole file's or PNG's size.
 		size:   u64,
 		/// The last piece.
 		last:   bool,
@@ -398,6 +398,8 @@ enum Ticket {
 	Resume(u64),
 	/// Bytes of a file on a host.
 	Bytes(HostId),
+	/// A preview PNG on a host and how many bytes have been accepted.
+	Thumbnail(HostId, u64),
 	/// A stat of a path on a host.
 	Stat(HostId),
 	/// A binary document's file followed on a host ([`Files::watch`]), by
@@ -421,6 +423,7 @@ impl Ticket {
 	const fn read_on(&self) -> Option<HostId> {
 		match self {
 			Self::Bytes(host)
+			| Self::Thumbnail(host, _)
 			| Self::Stat(host)
 			| Self::Search(host)
 			| Self::Lsp(host)
@@ -664,6 +667,24 @@ impl Files {
 		let path = path_string(&file.path);
 		let len = range.end.saturating_sub(range.start);
 		self.ask(file.host, ticket, Request::Bytes { id: ticket, path, offset: range.start, len });
+		ticket
+	}
+
+	/// Asks the owning host for `file`'s preview PNG, never its source
+	/// bytes. An older daemon would ignore the request, so fail it locally.
+	pub fn thumbnail(&mut self, file: &FileRef) -> u64 {
+		let ticket = self.ticket();
+		self.tickets.insert(ticket, Ticket::Thumbnail(file.host, 0));
+		if let Some(Link::Daemon { client, .. }) = self.links.get(&file.host)
+			&& client.level() < crate::daemon::wire::THUMBNAIL_LEVEL
+		{
+			self.fail(ticket, Error::Io(String::from("the host does not support thumbnails")));
+		} else {
+			self.ask(file.host, ticket, Request::Thumbnail {
+				id:   ticket,
+				path: path_string(&file.path),
+			});
+		}
 		ticket
 	}
 
@@ -922,10 +943,16 @@ impl Files {
 
 	/// Ends request `ticket` with `error`.
 	fn fail(&mut self, ticket: u64, error: Error) {
-		if matches!(self.tickets.remove(&ticket), Some(Ticket::Open)) {
+		let what = self.tickets.remove(&ticket);
+		if matches!(what, Some(Ticket::Open)) {
 			self.forget(ticket);
 		}
 		self.events.push(FileEvent::Failed { ticket, error });
+		if matches!(what, Some(Ticket::Thumbnail(..))) {
+			// A disconnected or older host never sends a reply to wake the
+			// Files subscriber that delivers this thumbnail's callback.
+			Wake::Later(self.wake.clone()).wake();
+		}
 	}
 
 	/// Drops document `doc`'s state.
@@ -1309,8 +1336,22 @@ impl Files {
 				}
 			},
 			Reply::Bytes { id, offset, bytes, size, last } => {
-				if !matches!(self.tickets.get(&id), Some(Ticket::Bytes(_))) {
-					return;
+				match self.tickets.get_mut(&id) {
+					Some(Ticket::Thumbnail(owner, received)) if *owner == host => {
+						let end = *received + bytes.len() as u64;
+						if offset != *received
+							|| size > super::wire::MAX_THUMBNAIL_BYTES
+							|| bytes.is_empty()
+							|| end > size
+							|| last != (end == size)
+						{
+							self.fail(id, Error::Io(String::from("invalid thumbnail response")));
+							return;
+						}
+						*received = end;
+					},
+					Some(Ticket::Bytes(owner)) if *owner == host => {},
+					_ => return,
 				}
 				if last {
 					self.tickets.remove(&id);

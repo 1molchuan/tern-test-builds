@@ -307,6 +307,94 @@ fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 	}
 }
 
+#[test]
+fn a_read_only_client_gets_bounded_thumbnail_pngs_not_source_media() {
+	use stencil_av::thumbnail::MAX_SIDE;
+	use stencil_color::Rgba8;
+	use stencil_image::{Format, Limits};
+	use stencil_tern::{
+		files::{
+			client::{FileEvent, Files},
+			wire::Error,
+		},
+		session::{file::FileRef, hosts::LOCAL},
+	};
+
+	let d = daemon("thumbnail");
+	let (client, _) = connect_cli(&d.socket);
+	let mut files = Files::new();
+	files.connect(LOCAL, &client);
+	let mut fetch = |path: &Path| -> Result<Vec<u8>, Error> {
+		let ticket = files.thumbnail(&FileRef::local(path));
+		let mut png = Vec::new();
+		eventually("thumbnail response", || {
+			for event in files.poll() {
+				match event {
+					FileEvent::Bytes { ticket: id, offset, bytes, size, last } if id == ticket => {
+						assert_eq!(offset, png.len() as u64);
+						png.extend_from_slice(&bytes);
+						if last {
+							assert_eq!(size, png.len() as u64);
+							return Some(Ok(std::mem::take(&mut png)));
+						}
+					},
+					FileEvent::Failed { ticket: id, error } if id == ticket => return Some(Err(error)),
+					_ => {},
+				}
+			}
+			None
+		})
+	};
+
+	let dir = tempfile::tempdir().unwrap();
+	let mut check_green = |path: &Path| {
+		let png = fetch(path).unwrap();
+		assert_eq!(Format::sniff(&png), Some(Format::Png));
+		let limits = Limits { side: MAX_SIDE, pixels: u64::from(MAX_SIDE).pow(2) };
+		let bitmap = stencil_image::decode(Format::Png, &png, limits).expect("bounded PNG");
+		let center = (bitmap.height / 2 * bitmap.width + bitmap.width / 2) as usize;
+		let [r, g, b, a] = bitmap.pixels[center].0;
+		assert!(a > 220 && g > r.max(b).saturating_add(100), "{path:?}: center {r},{g},{b},{a}");
+	};
+	let bmp = dir.path().join("wide.bmp");
+	let width = MAX_SIDE * 2;
+	let green = vec![Rgba8::new(30, 220, 60, 255); (width * 96) as usize];
+	stencil_image::encode_bmp(width, 96, &green, std::fs::File::create(&bmp).unwrap()).unwrap();
+	check_green(&bmp);
+
+	if Command::new("ffmpeg")
+		.arg("-version")
+		.output()
+		.is_ok_and(|o| o.status.success())
+	{
+		let movie = dir.path().join("clip.mp4");
+		let made = Command::new("ffmpeg")
+			.args([
+				"-hide_banner",
+				"-loglevel",
+				"error",
+				"-f",
+				"lavfi",
+				"-i",
+				"color=c=0x22CC44:s=64x64:d=0.5:r=15",
+				"-c:v",
+				"libx264",
+				"-pix_fmt",
+				"yuv420p",
+			])
+			.arg(&movie)
+			.output()
+			.unwrap();
+		assert!(made.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&made.stderr));
+		check_green(&movie);
+	}
+
+	let text = dir.path().join("not-media.txt");
+	std::fs::write(&text, b"this is not a picture").unwrap();
+	assert!(fetch(&text).is_err());
+	assert!(fetch(&dir.path().join("absent.mp4")).is_err());
+}
+
 /// Pane `pane`'s screen as the daemon has it, as text, once it satisfies
 /// `done`.
 fn capture_until(client: &Client, pane: u64, what: &str, done: impl Fn(&str) -> bool) -> String {

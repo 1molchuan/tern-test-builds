@@ -35,7 +35,7 @@
 //! Pictures decode off the window's thread (once per blob while the editor
 //! is open; [`poll`] takes them in).
 
-use std::{cmp::Reverse, sync::Arc};
+use std::cmp::Reverse;
 
 use stencil_code::{Atom, AtomHover, AtomKind, Mode};
 use stencil_editor::{FileHandle, Position};
@@ -270,17 +270,7 @@ struct Watch {
 }
 
 /// A decoded picture coming from a worker: the blob id, its pixels.
-type Decoded = (String, Option<Raster>);
-
-/// A decoded picture: premultiplied RGBA rows.
-struct Raster {
-	/// Width (px).
-	w:      u32,
-	/// Height (px).
-	h:      u32,
-	/// The pixels.
-	pixels: Vec<u8>,
-}
+type Decoded = (String, Option<stencil_image::PremulBitmap>);
 
 /// An uploaded picture painted contained in its element, centered.
 #[derive(Clone, Copy, PartialEq)]
@@ -773,7 +763,7 @@ fn ensure_thumb(app: &mut Tern, blob: &str) {
 	let (tx, id) = (tx.clone(), blob.to_owned());
 	let job = move || {
 		let _span = tracing::debug_span!("draft_thumb").entered();
-		let raster = decode(&bytes);
+		let raster = stencil_image::preview(&bytes, THUMB_SIDE, LIMITS);
 		if tx.send((id, raster)).is_ok() {
 			wake.wake();
 		}
@@ -783,24 +773,6 @@ fn ensure_thumb(app: &mut Tern, blob: &str) {
 	// No threads on the web: decode now, and `poll` takes it in as usual.
 	#[cfg(not(native))]
 	job();
-}
-
-/// Picture `bytes` decoded, halved until its longest side fits
-/// [`THUMB_SIDE`]; `None` for no picture this decodes.
-fn decode(bytes: &Arc<[u8]>) -> Option<Raster> {
-	let format = stencil_image::Format::sniff(bytes)?;
-	let bitmap = stencil_image::decode(format, bytes, LIMITS)
-		.inspect_err(|error| tracing::debug!(%error, "draft editor: picture not decoded"))
-		.ok()?;
-	let mut small = bitmap.premultiply();
-	while small.width.max(small.height) > THUMB_SIDE {
-		small = stencil_image::halve(&small);
-	}
-	Some(Raster {
-		w:      small.width,
-		h:      small.height,
-		pixels: small.pixels.iter().flat_map(|p| p.0).collect(),
-	})
 }
 
 /// Takes in decoded pictures: uploads them and re-patches the strip and
@@ -822,14 +794,15 @@ pub(super) fn poll(app: &mut Tern) {
 			open.att.thumbs.insert(blob, Thumb::Missing);
 			continue;
 		};
+		let (width, height) = (raster.width, raster.height);
 		let key = ui.add_image_for(open.att.strip, ImageData {
-			width:  raster.w,
-			height: raster.h,
+			width,
+			height,
 			format: ImageFormat::Rgba8Premul,
-			bytes:  raster.pixels,
+			bytes: raster.into_bytes(),
 		});
 		#[expect(clippy::cast_precision_loss, reason = "a picture's side, well under 2^24")]
-		let pic = Pic { key, w: raster.w as f32, h: raster.h as f32 };
+		let pic = Pic { key, w: width as f32, h: height as f32 };
 		open.att.thumbs.insert(blob.clone(), Thumb::Ready(pic));
 		any_ready = true;
 		if let Some(node) = open.att.peek.node

@@ -12,6 +12,7 @@ flume.workspace = true
 parking_lot.workspace = true
 rav1d.workspace = true
 stencil-color.workspace = true
+stencil-filetype.workspace = true
 stencil-gfx.workspace = true
 stencil-hash.workspace = true
 stencil-image.workspace = true
@@ -24,9 +25,14 @@ thiserror.workspace = true
 tracing.workspace = true
 zune-jpeg.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+stencil-io.workspace = true
+
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2.workspace = true
 objc2.workspace = true
 objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
 objc2-core-media.workspace = true
 objc2-core-video.workspace = true
 objc2-foundation.workspace = true
@@ -34,6 +40,7 @@ objc2-io-surface.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 libloading.workspace = true
+windows.workspace = true
 
 [lints]
 workspace = true

@@ -260,6 +260,27 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
 	}
 }
 
+/// Sends only the generated PNG, with offsets and size relative to it.
+fn thumbnail(sink: &Sink, id: u64, path: &Path) -> Result<(), Error> {
+	let bitmap = stencil_av::thumbnail::file(path)
+		.ok_or_else(|| Error::Io(String::from("no thumbnail available")))?
+		.unpremultiply();
+	let mut png = Vec::new();
+	stencil_image::encode_png(bitmap.width, bitmap.height, &bitmap.pixels, &mut png)?;
+	let png = Bytes::from(png);
+	for offset in (0..png.len()).step_by(CHUNK) {
+		let end = (offset + CHUNK).min(png.len());
+		sink.send(Reply::Bytes {
+			id,
+			offset: offset as u64,
+			bytes: png.slice(offset..end),
+			size: png.len() as u64,
+			last: end == png.len(),
+		});
+	}
+	Ok(())
+}
+
 /// Runs [`Request::Search`] `id` (on its own thread): `query` in the
 /// project holding `dir`, its finds to `sink` as they come, until `stop`.
 fn search(
@@ -1661,6 +1682,13 @@ impl State {
 					if let Err(error) = result {
 						tracing::warn!(path = %path.display(), error = %error, "cannot read file range");
 						sink.send(Reply::Failed { id, error: error.into() });
+					}
+				});
+			},
+			Request::Thumbnail { id, path } => {
+				self.pool.run(move || {
+					if let Err(error) = thumbnail(&sink, id, &expand_home(&path)) {
+						sink.send(Reply::Failed { id, error });
 					}
 				});
 			},

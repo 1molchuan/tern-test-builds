@@ -43,6 +43,39 @@ pub fn halve_premul(bitmap: &Bitmap) -> PremulBitmap {
 	halve_with(bitmap, Rgba8::premultiply)
 }
 
+/// Fit an upright bitmap in a square without upscaling, filtering only
+/// premultiplied samples. After the cheap half steps each final footprint
+/// spans at most three source pixels per axis.
+pub(super) fn fit(bitmap: Bitmap, side: u32) -> PremulBitmap {
+	let (w, h) = (bitmap.width, bitmap.height);
+	let long = w.max(h);
+	if long <= side {
+		return bitmap.premultiply();
+	}
+	// After k halvings the long edge is ceil(long / 2^k) <= 2 * side.
+	// Thus each axis ceil(n / 2^k) <= 2 * ceil(n * side / long), even
+	// for a one-pixel short edge: its final filter needs at most three taps.
+	let scaled = |n| (u64::from(n) * u64::from(side)).div_ceil(u64::from(long)) as u32;
+	let (dw, dh) = (scaled(w), scaled(h));
+	if long.div_ceil(2) > side {
+		let mut small = halve_premul(&bitmap);
+		drop(bitmap);
+		while small.width.max(small.height).div_ceil(2) > side {
+			small = halve(&small);
+		}
+		if (small.width, small.height) == (dw, dh) {
+			return small;
+		}
+		let pixels = filter_area(&small.pixels, [small.width, small.height, dw, dh], |px| px);
+		return Bitmap { width: dw, height: dh, pixels };
+	}
+	if (w.div_ceil(2), h.div_ceil(2)) == (dw, dh) {
+		return halve_premul(&bitmap);
+	}
+	let pixels = filter_area(&bitmap.pixels, [w, h, dw, dh], Rgba8::premultiply);
+	Bitmap { width: dw, height: dh, pixels }
+}
+
 /// [`halve`] over pixels premultiplied by `load` as they are read.
 fn halve_with<P: Copy>(bitmap: &Bitmap<P>, load: impl Fn(P) -> PremulRgba8 + Copy) -> PremulBitmap {
 	let (w, h) = (bitmap.width, bitmap.height);
@@ -53,7 +86,7 @@ fn halve_with<P: Copy>(bitmap: &Bitmap<P>, load: impl Fn(P) -> PremulRgba8 + Cop
 	let pixels = if w.is_multiple_of(2) && h.is_multiple_of(2) {
 		halve_even(&bitmap.pixels, w as usize, load)
 	} else {
-		halve_any(&bitmap.pixels, [w, h, dw, dh], load)
+		filter_area(&bitmap.pixels, [w, h, dw, dh], load)
 	};
 	Bitmap { width: dw, height: dh, pixels }
 }
@@ -80,7 +113,7 @@ fn halve_even<P: Copy>(src: &[P], w: usize, load: impl Fn(P) -> PremulRgba8) -> 
 /// Any sides: each output pixel is the weighted sum over its `≤ 3 × 3`
 /// footprint.
 #[expect(clippy::cast_possible_truncation, reason = "weighted means of bytes are bytes")]
-fn halve_any<P: Copy>(
+fn filter_area<P: Copy>(
 	src: &[P],
 	[w, h, dw, dh]: [u32; 4],
 	load: impl Fn(P) -> PremulRgba8,
@@ -215,7 +248,7 @@ mod tests {
 			let a = rng.next() as u8;
 			[a / 3, a / 2, a, a]
 		});
-		let general = halve_any(&src.pixels, [6, 4, 3, 2], |px| px);
+		let general = filter_area(&src.pixels, [6, 4, 3, 2], |px| px);
 		assert_eq!(halve(&src).pixels, general);
 	}
 

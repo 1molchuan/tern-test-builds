@@ -1509,6 +1509,7 @@ fn search_entries(backend: &ExplorerBackend) -> Vec<EntryItem> {
 				super::model::classify_kind(&raw_name, kind, false);
 			let icon = super::model::entry_icon(&name, m.dir, false);
 			EntryItem {
+				host: backend.host,
 				path: stencil_files::proto::join(&backend.root, &m.path),
 				rel: m.path.clone(),
 				name,

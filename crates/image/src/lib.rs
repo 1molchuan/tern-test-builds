@@ -172,6 +172,12 @@ impl Bitmap<Rgba8> {
 }
 
 impl PremulBitmap {
+	/// Transfers top-down, premultiplied RGBA bytes to a texture or thumbnail
+	/// reply without copying.
+	pub fn into_bytes(self) -> Vec<u8> {
+		bytemuck::allocation::cast_vec(self.pixels)
+	}
+
 	/// The bitmap with its color channels divided by alpha (straight alpha,
 	/// what PNG files and clipboards hold), converted in place (no
 	/// allocation).
@@ -503,6 +509,29 @@ impl Format {
 	}
 }
 
+/// An upright, premultiplied preview decoded solely from `bytes`, fitted to
+/// `side` without upscaling. Does not use OS thumbnail services or a disk
+/// cache. `limits` bound source dimensions, not just the resulting texture.
+pub fn preview(bytes: &[u8], side: u32, limits: Limits) -> Option<PremulBitmap> {
+	Format::sniff(bytes)?.preview(bytes, side, limits)
+}
+
+impl Format {
+	/// [`preview`] for a known format (including rasters identified by their
+	/// extension rather than a signature).
+	pub fn preview(self, bytes: &[u8], side: u32, limits: Limits) -> Option<PremulBitmap> {
+		if side == 0 {
+			return None;
+		}
+		let image = if self == Self::Jpeg {
+			jpeg::preview(bytes, side, limits)?
+		} else {
+			decode(self, bytes, limits).ok()?
+		};
+		(image.width != 0 && image.height != 0).then(|| mips::fit(image, side))
+	}
+}
+
 /// The largest image a decoder accepts, checked against the header before
 /// any pixel is allocated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -604,6 +633,18 @@ mod tests {
 			assert_eq!(limits.probe(&png), None);
 			assert!(limits.decode_premul(&png).is_none());
 		}
+	}
+
+	#[test]
+	fn preview_fits_odd_edges_and_filters_transparent_pixels_before_resizing() {
+		let mut png = Vec::new();
+		let red = Rgba8([255, 0, 0, 255]);
+		let clear = Rgba8([0, 255, 0, 0]);
+		encode_png(3, 1, &[red, clear, red], &mut png).unwrap();
+		let image = preview(&png, 2, Limits::EMBEDDED).unwrap();
+		assert_eq!((image.width, image.height), (2, 1));
+		assert_eq!(image.pixels, [PremulRgba8([170, 0, 0, 170]); 2]);
+		assert!(preview(&png, 0, Limits::EMBEDDED).is_none());
 	}
 
 	#[test]

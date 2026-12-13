@@ -44,7 +44,8 @@ pub enum Script {
 	/// Sets the inline filter query.
 	#[op("explorer filter {query...}")]
 	Filter(String),
-	/// Waits until the focused Files block's listing and preview have settled.
+	/// Waits until the focused Files block's listing, thumbnails and preview
+	/// have settled.
 	#[op("explorer wait")]
 	Wait,
 }
@@ -163,5 +164,8 @@ fn wait_settled(app: &Tern) -> bool {
 		)
 	});
 	let preview_ready = view.preview.target.is_none() || view.preview.loaded;
-	dir_ready && (listed || view.backend.error.is_some()) && preview_ready
+	dir_ready
+		&& (listed || view.backend.error.is_some())
+		&& preview_ready
+		&& !app.explorer.thumbs.pending(&view.backend)
 }

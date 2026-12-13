@@ -64,13 +64,6 @@ pub(super) struct GripDrag {
 	pub(super) start_width: u16,
 }
 
-/// Address used by descendants that read files from this pane's host.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct PaneContext {
-	id:   u64,
-	host: HostId,
-}
-
 /// Mounted Files (Explorer) block view inside a stage pane.
 pub struct ExplorerView {
 	/// The retained component owner and keyboard navigation surface.
@@ -221,7 +214,7 @@ fn mount(
 /// Local listings and decoded thumbnails, remote file sessions, and preview
 /// or thumbnail reads from the file hub all feed the same window cache.
 pub(in crate::view) fn install(app: &mut Tern) {
-	app.subscribe(
+	app.subscribe_tracked(
 		app.stage.root(),
 		&[Capability::Explorer, Capability::FileTree, Capability::Files],
 		poll_producer,
@@ -238,7 +231,7 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, cx.pane.dir.path.clone(), waker))
 	},
 	sync:    Some(sync),
-	detach:  Some(ThumbCache::detach),
+	detach:  None,
 	focus:   Some(|app, id| {
 		super::block::take_keys(app, id, ExplorerView::holds_focus, ExplorerView::focus);
 	}),
@@ -263,7 +256,6 @@ pub fn sync(app: &mut Tern, pane_id: u64) {
 		.stage
 		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
 	{
-		app.ui.provide(view.root, PaneContext { id: pane_id, host });
 		if let Some(handle) = view.preview.view {
 			let doc = view.preview.doc.borrow();
 			if let Some(doc) = doc.as_ref() {
@@ -295,13 +287,10 @@ pub fn poll(app: &mut Tern) -> bool {
 		.filter(|p| p.is_explorer())
 		.map(|p| p.id)
 		.collect();
-	let mut changed = app
-		.explorer
-		.thumbs
-		.poll_decoded(&mut app.ui, app.stage.root());
+	ThumbCache::poll(app);
+	let mut changed = false;
 
 	for id in ids {
-		ThumbCache::poll_remote(app, id);
 		let (ev_changed, ops_done) = app
 			.stage
 			.registered_mut::<crate::view::explorer::ExplorerView>(id)

@@ -407,6 +407,47 @@ fn binary_content_is_refused_as_text_and_read_by_range() {
 }
 
 #[test]
+fn thumbnail_reads_reject_oversized_or_overlapping_replies() {
+	use crate::daemon::{client::Client, wire as daemon};
+
+	let client = Client::replaying(daemon::THUMBNAIL_LEVEL);
+	let mut files = Files::new();
+	files.connect(LOCAL, &client);
+	let file = FileRef::local("movie.mp4");
+	for invalid in [(1, super::wire::MAX_THUMBNAIL_BYTES + 1, false), (0, 2, true)] {
+		let ticket = files.thumbnail(&file);
+		for (offset, size, last) in [(0, 2, false), invalid] {
+			client.replay(daemon::Reply::File(super::wire::Reply::Bytes {
+				id: ticket,
+				offset,
+				bytes: bytes::Bytes::from_static(b"x"),
+				size,
+				last,
+			}));
+		}
+		let events: Vec<_> = files.poll().collect();
+		assert!(matches!(&events[..], [
+			FileEvent::Bytes { ticket: first, last: false, .. },
+			FileEvent::Failed { ticket: failed, .. },
+		] if *first == ticket && *failed == ticket));
+	}
+}
+
+#[test]
+fn an_older_daemon_fails_a_thumbnail_without_waiting_for_a_reply() {
+	use crate::daemon::{client::Client, wire as daemon};
+
+	let mut files = Files::new();
+	files.connect(LOCAL, &Client::replaying(daemon::THUMBNAIL_LEVEL - 1));
+	let ticket = files.thumbnail(&FileRef::local("picture.png"));
+	assert!(
+		files
+			.poll()
+			.any(|e| matches!(e, FileEvent::Failed { ticket: id, .. } if id == ticket))
+	);
+}
+
+#[test]
 fn a_pdf_with_no_nul_up_front_is_refused_as_text() {
 	// Its first stream is a long, readable XMP packet (tern-sdk#59).
 	let dir = tempfile::tempdir().unwrap();

@@ -26,6 +26,8 @@ use crate::session::{
 /// One entry in a directory listing shown by the Files block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryItem {
+	/// Host that supplied the listing, including when a tile mounts detached.
+	pub host:       HostId,
 	/// Full absolute path on the block's host.
 	pub path:       PathBuf,
 	/// Relative path inside the backend's active root (for tree/column lookups).
@@ -61,7 +63,7 @@ pub struct EntryItem {
 
 impl EntryItem {
 	/// Builds an entry from a `Tree` node under `root`.
-	pub fn from_tree(root: &Path, tree: &Tree, ix: NodeIx) -> Self {
+	pub fn from_tree(host: HostId, root: &Path, tree: &Tree, ix: NodeIx) -> Self {
 		let rel = tree.rel(ix);
 		let raw = tree.name(ix).to_vec();
 		let name = String::from_utf8_lossy(&raw).into_owned();
@@ -81,6 +83,7 @@ impl EntryItem {
 		let (kind_label, kind_group, file_type) = classify_kind(&raw, kind, exec);
 		let icon = entry_icon(&name, kind.is_dir(), exec);
 		Self {
+			host,
 			path,
 			rel,
 			name,
@@ -119,12 +122,9 @@ impl EntryItem {
 		self.flags.has(Flags::IGNORED)
 	}
 
-	/// Whether this entry is a raster image that can be thumbnailed.
+	/// Whether the media service can produce a picture for this entry.
 	pub fn is_thumbnailable(&self) -> bool {
-		self
-			.file_type
-			.and_then(stencil_image::Format::from_file_type)
-			.is_some()
+		self.file_type.is_some_and(stencil_av::thumbnail::supports)
 	}
 }
 
@@ -599,6 +599,7 @@ mod tests {
 	#[test]
 	fn sort_and_group_respect_folders_first_and_descending() {
 		let mk = |name: &str, dir: bool, size: u64, mtime: i64| EntryItem {
+			host: hosts::LOCAL,
 			path: PathBuf::from(format!("/{name}")),
 			rel: name.as_bytes().to_vec(),
 			name: name.to_owned(),
