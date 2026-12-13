@@ -21,7 +21,7 @@ use stencil_ui::{
 	Sheet, Tag, css::HighlightName, input::FieldIdentity, sheet,
 };
 
-use crate::Glyphs;
+use crate::{Glyphs, Kbd};
 
 /// What every field shares: the wrapper and its input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -619,7 +619,7 @@ impl<A: 'static> SearchField<A> {
 			ui.add_class(kbd, "fld-kbd");
 			ui.set_attr(kbd, "part", "kbd");
 			ui.set_attr(kbd, "aria-hidden", "true");
-			ui.append_text(kbd, keys);
+			Kbd::default().key(keys.as_str()).mount_into(ui, kbd);
 			ui.append(root, kbd);
 		}
 		if let Some(status) = &self.status {

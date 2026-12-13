@@ -9,7 +9,7 @@ use stencil_ui::{
 	Sheet, Tag, sheet,
 };
 
-use super::Kbd;
+use super::Kbds;
 
 /// The [`Listbox`] component sheet (`:host`/`::part`).
 pub const LISTBOX_SHEET: Sheet = sheet!("kit-listbox.css", "../../styles/listbox.css");
@@ -142,9 +142,7 @@ fn fill_listbox_row(
 	if !row.keys.is_empty() {
 		let hint = ui.create(Tag::Span);
 		ui.add_class(hint, "ck-hint");
-		for key in &row.keys {
-			Kbd::default().key(key).mount_in(ui, hint);
-		}
+		Kbds::default().keys(&row.keys).mount_into(ui, hint);
 		ui.append(node, hint);
 	}
 	if row.selected {

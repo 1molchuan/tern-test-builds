@@ -136,11 +136,12 @@
 		font-size: 12px;
 	}
 }
-/* keycaps (Kbd, Kbds): flat, a fill and nothing else */
+/* keycaps (Kbd, Kbds): flat, a fill and nothing else; one cap per chord */
 .kbd {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	gap: 0.3em;
 	min-width: 18px;
 	height: 18px;
 	padding: 0 4px;
@@ -149,17 +150,45 @@
 	color: var(--t2);
 	background: var(--l1);
 }
+/* a chord PCs name in words keeps its keys apart inside the cap, a hairline between them (`Ctrl | ⇧ | T`); the
+   Windows key is its logo at the text's size */
+.kbd-cap {
+	display: inline-flex;
+	align-items: center;
+	> svg {
+		width: 0.85em;
+		height: 0.85em;
+	}
+}
+.kbd-cap + .kbd-cap {
+	padding-left: 0.3em;
+	border-left: 1px solid var(--l3);
+}
 .kbds {
 	display: inline-flex;
 	gap: 3px;
 }
-/* a chord as one glyph string (Kbds::plain): menus and dense rows, where text does the rest */
+/* chords drawn flat (Kbds::plain): menus and dense rows, where text does the rest. A sequence's chords and a PC
+   chord's keys stand a space apart (`Ctrl ⇧ T`) */
 .kbds.plain {
-	gap: 0;
+	gap: 0.3em;
 	font: 400 var(--fs-chrome)/var(--lh-chrome) var(--sans);
 	letter-spacing: 0.02em;
 	color: var(--t3);
 	white-space: nowrap;
+	.kbd {
+		min-width: 0;
+		height: auto;
+		padding: 0;
+		border-radius: 0;
+		font: inherit;
+		color: inherit;
+		background: none;
+	}
+	.kbd-cap + .kbd-cap {
+		padding-left: 0;
+		border-left: 0;
+	}
 }
 .kbd-then {
 	display: inline-flex;
@@ -306,6 +335,10 @@
 		background: none;
 		box-shadow: none;
 	}
+	.kbd-cap + .kbd-cap {
+		padding-left: 0;
+		border-left: 0;
+	}
 }
 .icon-btn {
 	width: var(--ctl-h-sm);
@@ -422,15 +455,16 @@ body > .pop.closing {
 			font: var(--fs-meta) var(--sans);
 			color: var(--t3);
 		}
-		/* a row's shortcut is one plain glyph string (Kbds::plain) in --t3, beside any note still written as text; a
-		   host's boxed caps flatten to the same string */
+		/* a row's shortcut is drawn flat (Kbds::plain) in --t3, beside any note still written as text; a host's boxed
+		   caps flatten the same way */
 		> .sub {
 			display: inline-flex;
 			align-items: center;
 			gap: 8px;
 			padding-left: 20px;
-			.kbds {
-				gap: 0;
+			.kbd-cap + .kbd-cap {
+				padding-left: 0;
+				border-left: 0;
 			}
 			.kbd {
 				min-width: 0;

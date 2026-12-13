@@ -48,6 +48,7 @@
 //! [`Settings::quick_autohide`]: crate::settings::Settings::quick_autohide
 
 use stencil_i18n::tr;
+use stencil_kit::Kbd;
 use stencil_platform::{Chrome, Display, Host, Level, Material, Rect, Size, Vec2, WindowOptions};
 use stencil_term::Prompt;
 use stencil_termview::{ContentFit, Grid};
@@ -229,12 +230,12 @@ pub fn sync_classes(app: &mut Tern) {
 			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.keep_this_terminal_as_a_tab_of")}
 				on:click={|doc, _| crate::view::defer(doc, |app| Command::KeepQuick.run(app))}>
 				<i:tabs-h/><span class="tn-qf-lbl">{tr!("stage.quick.keep_tab")}</span>
-				<span class="kbd">{keymap::command_label(Command::KeepQuick, "cmd+enter")}</span>
+				<Kbd key={keymap::command_label(Command::KeepQuick, "cmd+enter")}/>
 			</button>
 			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.clear_the_screen_and_scrollback")}
 				on:click={|doc, _| crate::view::defer(doc, |app| Command::Clear.run(app))}>
 				<i:eraser/><span class="tn-qf-lbl">{tr!("stage.quick.clear")}</span>
-				<span class="kbd">{keymap::command_label(Command::Clear, "shift+cmd+k")}</span>
+				<Kbd key={keymap::command_label(Command::Clear, "shift+cmd+k")}/>
 			</button>
 		</div>
 	);

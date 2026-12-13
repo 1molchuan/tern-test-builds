@@ -276,7 +276,7 @@ fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2, banded: bool) ->
 ///
 /// DOM: `<div class="tooltip [above]" role="tooltip" aria-hidden="true">
 /// <span class="tt-lbl">New branch</span><span class="kbds"><span
-/// class="kbd">⌘</span><span class="kbd">B</span></span></div>`, a
+/// class="kbd">⌘B</span></span></div>`, a
 /// native-view hole (`Document::set_native_hole`); a
 /// multi-line title adds `rows` and wraps each line's parts in a
 /// `<div class="tt-row">`. It sits last under
@@ -438,12 +438,7 @@ fn fill_parts(doc: &mut Document, node: NodeId, parts: Vec<TooltipPart<'_>>) {
 			},
 			TooltipPart::Keys(keys) => {
 				doc.add_class(span, "kbds");
-				for key in keys {
-					let cap = doc.create(Tag::Span);
-					doc.add_class(cap, "kbd");
-					doc.append_text(cap, key);
-					doc.append(span, cap);
-				}
+				super::kbd::fill(doc, span, &keys, false, false);
 			},
 		}
 		doc.append(node, span);

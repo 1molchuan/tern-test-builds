@@ -664,15 +664,11 @@ fn build(
 				let span = doc.create(Tag::Span);
 				doc.add_class(span, "sub");
 				doc.add_class(span, "kbds");
+				doc.add_class(span, "plain");
 				doc.set_attr(span, "aria-hidden", "true");
 				doc.set_attr(span, "part", "keys");
 				doc.append(node, span);
-				for cap in caps {
-					let k = doc.create(Tag::Span);
-					doc.add_class(k, "kbd");
-					doc.append_text(k, cap);
-					doc.append(span, k);
-				}
+				super::kbd::fill(doc, span, &caps, false, true);
 			}
 		}
 		if disabled {

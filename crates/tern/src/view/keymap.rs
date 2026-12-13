@@ -1691,17 +1691,26 @@ fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<Cow<'static, str>> {
 	caps
 }
 
+/// Whether `keyboard` labels keys by name as PCs do (`Ctrl`, `Shift`,
+/// `+`-joined) rather than in macOS's glyphs (`⌃⇧T`): Windows and Linux. A
+/// Mac with Ctrl and ⌘ swapped reads keys as PCs do but labels them as
+/// macOS does, which reports and draws its Ctrl key as ⌘ everywhere.
+const fn names_keys(keyboard: Keyboard) -> bool {
+	matches!(keyboard, Keyboard::Windows | Keyboard::Linux)
+}
+
 /// `shortcut` as keycaps on `keyboard`: macOS's glyphs in its order on
-/// Apple keyboards ([`Shortcut::caps`]: `⌃`, `⇧`, `T`); on PCs the modifiers
-/// by name in Windows' order, Ctrl for `primary` and Win (Linux: Super, a
-/// swapped Mac: Cmd) for `secondary`, and named keys by name (`Ctrl`, `Shift`,
-/// `Enter`). A tap shows its modifier (`⌘`, on PCs `Ctrl`).
+/// Apple keyboards, swapped ones too ([`Shortcut::caps`]: `⌃`, `⇧`, `T`);
+/// on PCs ([`names_keys`]) the modifiers by name in Windows' order, Ctrl
+/// for `primary` and Win (Linux: Super) for `secondary`, and named keys by
+/// name (`Ctrl`, `Shift`, `Enter`). A tap shows its modifier (`⌘`, on PCs
+/// `Ctrl`).
 fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>> {
 	if let Some(flag) = shortcut.tapped() {
 		return modifier_caps_on(keyboard, flag);
 	}
 	let mut caps = shortcut.caps();
-	if !keyboard.is_pc() {
+	if !names_keys(keyboard) {
 		return caps;
 	}
 	let key = pc_key(shortcut.key)
@@ -1709,11 +1718,7 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>>
 		.or_else(|| caps.pop())
 		.unwrap_or(Cow::Borrowed("?"));
 	let m = shortcut.mods;
-	let win = match keyboard {
-		Keyboard::Linux => "Super",
-		Keyboard::Swapped => "Cmd",
-		_ => "Win",
-	};
+	let win = if matches!(keyboard, Keyboard::Linux) { "Super" } else { "Win" };
 	caps.clear();
 	caps.extend(
 		[(m.primary, "Ctrl"), (m.secondary, win), (m.alt, "Alt"), (m.shift, "Shift")]
@@ -1789,7 +1794,7 @@ pub fn shown_caps(action: &Action) -> Vec<Cow<'static, str>> {
 /// keyboards (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`), a sequence's
 /// chords spaced (`⌃B %`).
 pub fn label(caps: &[Cow<'static, str>]) -> String {
-	let pc = keyboard().is_pc();
+	let pc = names_keys(keyboard());
 	let mut label = String::new();
 	let mut joined = false;
 	for cap in caps {
@@ -2272,6 +2277,16 @@ mod tests {
 		assert_eq!(modifier_caps_on(Keyboard::Apple, mods), ["⇧", "⌘"]);
 		assert_eq!(modifier_caps_on(Keyboard::Windows, mods), ["Ctrl", "Shift"]);
 		assert_eq!(modifier_caps_on(Keyboard::Linux, keys("ctrl+a")[0].mods), ["Super"]);
+	}
+
+	#[test]
+	fn a_swapped_mac_shows_its_pc_chords_in_macos_glyphs() {
+		// The Ctrl key reaches Tern (and every menu macOS draws) as ⌘.
+		let (map, _) = Keymap::on(Keyboard::Swapped, &Settings::default(), &[]);
+		let first = map.keys(&Action::Run(Command::NewTab)).next().expect("bound");
+		assert_eq!(caps_on(Keyboard::Swapped, first), ["⇧", "⌘", "T"]);
+		let secondary = keybind_keys(Keyboard::Swapped, "cmd+k").expect("parses");
+		assert_eq!(caps_on(Keyboard::Swapped, &secondary), ["⌃", "K"]);
 	}
 
 	#[test]

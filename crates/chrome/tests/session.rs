@@ -141,11 +141,11 @@ fn tooltips_show_after_a_rest_switch_warm_and_hide_on_press() {
 	run(&mut session, "wait 400");
 	assert_eq!(shown_keys(&mut session), None, "still resting");
 	run(&mut session, "wait 200");
-	assert_eq!(shown_keys(&mut session), Some(vec!["⌘".to_owned(), "B".to_owned()]));
+	assert_eq!(shown_keys(&mut session), Some(vec!["⌘B".to_owned()]));
 
 	run(&mut session, "hover .b");
 	run(&mut session, "wait 16");
-	assert_eq!(shown_keys(&mut session), Some(vec!["⌘".to_owned(), "Z".to_owned()]), "warm");
+	assert_eq!(shown_keys(&mut session), Some(vec!["⌘Z".to_owned()]), "warm");
 
 	run(&mut session, "click .b");
 	run(&mut session, "wait 1000");

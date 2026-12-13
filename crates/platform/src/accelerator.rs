@@ -198,7 +198,8 @@ impl Accelerator {
 
 	/// The shortcut as a menu shows it under `keymap`: `⌥⇧⌘Z` on Apple
 	/// keyboards, `Ctrl+Alt+Shift+Z` elsewhere (the Windows, web and drawn
-	/// Linux menus; AppKit draws its own); a double tap `⌘⌘`, `Ctrl Ctrl`.
+	/// Linux menus; AppKit draws its own), the Windows key `Win` (`Super` on
+	/// Linux and Android); a double tap `⌘⌘`, `Ctrl Ctrl`.
 	pub fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
 		let (mods, separator, repeat_separator) = match keymap {
@@ -208,7 +209,7 @@ impl Accelerator {
 			Keymap::Pc => (
 				[
 					(m.primary, "accelerator.ctrl"),
-					(m.secondary, "accelerator.win"),
+					(m.secondary, WIN),
 					(m.alt, "accelerator.alt"),
 					(m.shift, "accelerator.shift"),
 				],
@@ -240,6 +241,14 @@ impl Accelerator {
 		label
 	}
 }
+
+/// The message naming the Windows key in PC labels: Super where the
+/// desktop calls it that.
+const WIN: &str = if cfg!(any(target_os = "linux", target_os = "android")) {
+	"accelerator.super"
+} else {
+	"accelerator.win"
+};
 
 /// A key as Apple menus draw it.
 fn apple_key_label(key: Key) -> Cow<'static, str> {
@@ -517,7 +526,8 @@ mod tests {
 		assert_eq!(accel.label(Keymap::Apple), "⌥⇧⌘Z");
 		assert_eq!(accel.label(Keymap::Pc), "Ctrl+Alt+Shift+Z");
 		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Apple), "⌃⌘⌫");
-		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Pc), "Ctrl+Win+Backspace");
+		let win = if cfg!(any(target_os = "linux", target_os = "android")) { "Super" } else { "Win" };
+		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Pc), format!("Ctrl+{win}+Backspace"));
 		assert_eq!(parse("F11").label(Keymap::Pc), "F11");
 		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Apple), "⌘+");
 		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Pc), "Ctrl+Plus");

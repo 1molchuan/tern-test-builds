@@ -295,11 +295,11 @@ mod tests {
 		doc.update(0.0);
 	}
 
-	/// Each row as its reader sees it: its label, and the plain glyph string
-	/// of its shortcut (none without one).
+	/// Each row as its reader sees it: its label, and the keys its shortcut
+	/// draws apart, as PCs name them (none without one).
 	fn rows(doc: &mut Document) -> Vec<(String, Vec<String>)> {
 		let rows = query(doc, ".mi").expect("selector");
-		let caps = query(doc, ".mi > .sub .kbds.plain").expect("selector");
+		let caps = query(doc, ".mi > .sub .kbds.plain .kbd-cap").expect("selector");
 		let ui = &*doc;
 		rows
 			.into_iter()
@@ -353,8 +353,8 @@ mod tests {
 			(label.to_owned(), caps.iter().map(|&cap| cap.to_owned()).collect::<Vec<_>>())
 		};
 		assert_eq!(rows(&mut doc), [
-			row("Cut", &["Ctrl+X"]),
-			row("Wrap", &["Ctrl+Shift+W"]),
+			row("Cut", &["Ctrl", "X"]),
+			row("Wrap", &["Ctrl", "⇧", "W"]),
 			row("Off", &[]),
 			row("More", &[]),
 			row("Deep", &[]),

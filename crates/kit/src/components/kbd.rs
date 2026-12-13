@@ -1,71 +1,158 @@
 //! Keycaps (`.kbd`, `.kbds`).
+//!
+//! A chord is one cap. macOS's modifier glyphs run into its key (`⇧⌘C`); a
+//! chord PCs name in words draws each key apart (`.kbd-cap`: `Ctrl`, `⇧`,
+//! `V`), Shift and Enter as the symbols on their keys and the Windows key as
+//! its logo ([`chord`]).
 
+use stencil_icons::{Icon, IconHandle};
 use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, sheet};
 
 /// The [`Kbd`]/[`Kbds`] component sheet (`:host`/`::part`).
 pub const KBD_SHEET: Sheet =
 	sheet!("kit-kbd.css", "../../styles/kbd.css", tokens = "styles/sheets.tokens");
 
-/// One keycap: `<span class="kbd">⌘</span>`.
+/// One keycap: a key or a whole chord written as one label (`esc`, `⇧⌘C`,
+/// `Ctrl+Shift+T`; [`written_caps`]), drawn as [`chord`] draws it:
+/// `<span class="kbd">⇧⌘C</span>`.
 #[derive(Clone, Debug, Default)]
 pub struct Kbd {
-	/// The key's glyph.
+	/// The key or chord as written.
 	key: String,
 }
 
 impl Kbd {
-	/// Sets the key glyph.
+	/// Sets the key or chord, written as one label.
 	#[must_use]
 	pub fn key(mut self, key: impl Into<String>) -> Self {
 		self.key = key.into();
 		self
 	}
 
-	/// Sets the keycap glyph in an existing element.
 	/// Appends the keycap `<span class="kbd">` under `parent`.
 	pub fn mount_in(self, doc: &mut stencil_ui::Document, parent: NodeId) -> NodeId {
 		doc.mount_component::<Kbd>(parent, self)
 	}
 
-	/// Sets the keycap glyph in an existing element.
+	/// Draws the keycap into an existing `span.kbd`.
 	pub fn mount_into(self, doc: &mut Document, root: NodeId) -> NodeId {
-		Self::write(doc, root, &self.key);
+		chord(doc, root, &written_caps(&self.key));
 		root
-	}
-
-	/// Writes the keycap glyph into an existing `span.kbd`.
-	fn write(doc: &mut Document, root: NodeId, key: &str) {
-		doc.set_text(root, key);
 	}
 }
 
 impl RetainedComponent for Kbd {
 	type Action = std::convert::Infallible;
 	type Props<'a> = Kbd;
-	type State = ();
+	type State = String;
 
 	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("kbd", &KBD_SHEET));
 
-	fn mount(doc: &mut Document, parent: NodeId, props: Kbd) -> (NodeId, ()) {
+	fn mount(doc: &mut Document, parent: NodeId, props: Kbd) -> (NodeId, String) {
 		let root = doc.create(Tag::Span);
 		doc.add_class(root, "kbd");
 		doc.set_attr(root, "part", "key");
-		doc.append_text(root, &props.key);
 		doc.append(parent, root);
-		(root, ())
+		chord(doc, root, &written_caps(&props.key));
+		(root, props.key)
 	}
 
-	fn patch(doc: &mut Document, root: NodeId, _state: &mut (), props: Kbd) {
-		Self::write(doc, root, &props.key);
+	fn patch(doc: &mut Document, root: NodeId, state: &mut String, props: Kbd) {
+		if *state != props.key {
+			chord(doc, root, &written_caps(&props.key));
+			*state = props.key;
+		}
+	}
+}
+
+/// How PCs name the Windows key; its cap draws the logo.
+const WIN: &str = "Win";
+
+/// macOS's modifier glyphs, which run into the next cap (`⇧⌘C`).
+const MODIFIER_GLYPHS: [&str; 4] = ["⌃", "⌥", "⇧", "⌘"];
+
+/// What cap `cap` shows: the symbols PC keyboards print on Shift and Enter
+/// (`⇧`, `↵`), else the cap as written.
+fn face(cap: &str) -> &str {
+	match cap {
+		"Shift" => "⇧",
+		"Enter" => "↵",
+		cap => cap,
+	}
+}
+
+/// Draws one chord's `caps` into `.kbd` `root`, replacing what it held.
+///
+/// A chord of macOS's modifier glyphs and a key, or a lone key, is one run
+/// of text (`⇧⌘C`, `esc`). A chord PCs name in words gets a `.kbd-cap` per
+/// key ([`face`]: `Ctrl`, `⇧`, `V`), the Windows key's holding its logo, so
+/// the caps stand apart.
+fn chord(doc: &mut Document, root: NodeId, caps: &[impl AsRef<str>]) {
+	let run = caps.split_last().is_none_or(|(key, mods)| {
+		key.as_ref() != WIN && mods.iter().all(|m| MODIFIER_GLYPHS.contains(&m.as_ref()))
+	});
+	if run {
+		let text: String = caps.iter().map(|cap| face(cap.as_ref())).collect();
+		doc.set_text(root, &text);
+		return;
+	}
+	for child in doc.children(root).to_vec() {
+		doc.remove(child);
+	}
+	for cap in caps {
+		let cap = cap.as_ref();
+		let span = doc.create(Tag::Span);
+		doc.add_class(span, "kbd-cap");
+		if cap == WIN {
+			doc.set_attr(span, "aria-label", WIN);
+			IconHandle::mount(Icon::KeyWindows, doc, span);
+		} else {
+			doc.append_text(span, face(cap));
+		}
+		doc.append(root, span);
+	}
+}
+
+/// Draws `keys` (caps with [`Kbds::THEN`] between a sequence's chords, or
+/// one chord whose keys may include `›` when `literal_then`) into `.kbds`
+/// `root`, replacing what it held: a `.kbd` per chord ([`chord`]), with a
+/// `.kbd-then` between chords unless `plain` (where CSS spaces them).
+pub(crate) fn fill(
+	doc: &mut Document,
+	root: NodeId,
+	keys: &[impl AsRef<str>],
+	literal_then: bool,
+	plain: bool,
+) {
+	for child in doc.children(root).to_vec() {
+		doc.remove(child);
+	}
+	let chords = keys
+		.split(|key| !literal_then && key.as_ref() == Kbds::THEN)
+		.filter(|caps| !caps.is_empty());
+	for (nth, caps) in chords.enumerate() {
+		if nth > 0 && !plain {
+			let then = doc.create(Tag::Span);
+			doc.add_class(then, "kbd-then");
+			doc.set_attr(then, "part", "then");
+			doc.append_text(then, Kbds::THEN);
+			doc.append(root, then);
+		}
+		let kbd = doc.create(Tag::Span);
+		doc.add_class(kbd, "kbd");
+		doc.set_attr(kbd, "part", "key");
+		doc.append(root, kbd);
+		chord(doc, kbd, caps);
 	}
 }
 
 /// A key chord, or a sequence of them.
 ///
-/// Each chord is `<span class="kbds"><span class="kbd">⌘</span>…</span>`, with
-/// [`Kbds::THEN`] between chords (`<span class="kbd-then">›</span>`).
-/// [`Kbds::plain`] draws it as one glyph string instead (`<span class="kbds
-/// plain">⇧⌘C</span>`), the way menus and dense rows show shortcuts.
+/// Each chord is one cap ([`chord`]) in `<span class="kbds"><span
+/// class="kbd">⇧⌘C</span>…</span>`, with [`Kbds::THEN`] between chords
+/// (`<span class="kbd-then">›</span>`). [`Kbds::plain`] draws them flat
+/// (`<span class="kbds plain">`), the way menus and dense rows show
+/// shortcuts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Kbds {
 	/// The keys in order.
@@ -174,33 +261,12 @@ impl Kbds {
 		self
 	}
 
-	/// Draws the chord as one plain glyph string (`.kbds.plain`, `⇧⌘C`)
-	/// rather than boxed caps; a sequence's chords stand a space apart.
+	/// Draws the chords flat (`.kbds.plain`: `⇧⌘C`, `Ctrl ⇧ T`) rather than
+	/// as caps; a sequence's chords stand a space apart.
 	#[must_use]
 	pub const fn plain(mut self, plain: bool) -> Self {
 		self.plain = plain;
 		self
-	}
-
-	/// The plain glyph string of the keys: modifier glyphs run into the key
-	/// (`⇧⌘C`), named keys join with `+` (`Ctrl+Shift+T`), a space between
-	/// a sequence's chords.
-	fn plain_text(&self) -> String {
-		let mut text = String::new();
-		let mut joined = false;
-		for key in &self.keys {
-			if !self.literal_then && key == Self::THEN {
-				text.push(' ');
-				joined = false;
-				continue;
-			}
-			if joined && !text.ends_with(['⌃', '⌥', '⇧', '⌘']) {
-				text.push('+');
-			}
-			text.push_str(key);
-			joined = true;
-		}
-		text
 	}
 
 	/// Mounts keycaps into an existing chord container.
@@ -209,28 +275,11 @@ impl Kbds {
 		root
 	}
 
-	/// Rebuilds the chord inside `root` (the one body mount and patch share).
+	/// Rebuilds the chords inside `root` (the one body mount and patch share).
 	fn build(&self, doc: &mut Document, root: NodeId) {
-		for child in doc.children(root).to_vec() {
-			doc.remove(child);
-		}
 		doc.add_class(root, "kbds");
 		doc.toggle_class(root, "plain", self.plain);
-		if self.plain {
-			doc.append_text(root, &self.plain_text());
-			return;
-		}
-		for key in &self.keys {
-			if !self.literal_then && key == Self::THEN {
-				let then = doc.create(Tag::Span);
-				doc.add_class(then, "kbd-then");
-				doc.set_attr(then, "part", "then");
-				doc.append_text(then, Self::THEN);
-				doc.append(root, then);
-			} else {
-				doc.mount_component::<Kbd>(root, Kbd { key: key.clone() });
-			}
-		}
+		fill(doc, root, &self.keys, self.literal_then, self.plain);
 	}
 }
 
@@ -259,7 +308,42 @@ impl RetainedComponent for Kbds {
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::Document;
+
 	use super::{Kbds, keycap, spoken_key, written_caps};
+
+	/// `kbds` as drawn: each chord's caps (one run of text is one cap; the
+	/// Windows logo reads `[Win]`), and whether a `›` stands between chords.
+	fn drawn(kbds: Kbds) -> (Vec<Vec<String>>, bool) {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let root = doc.mount_component::<Kbds>(body, kbds);
+		let doc = &doc;
+		let chords = doc
+			.children(root)
+			.iter()
+			.filter(|&&n| doc.has_class(n, "kbd"))
+			.map(|&kbd| {
+				let caps: Vec<_> =
+					doc.children(kbd).iter().copied().filter(|&c| doc.has_class(c, "kbd-cap")).collect();
+				if caps.is_empty() {
+					return vec![doc.text_content(kbd)];
+				}
+				caps
+					.into_iter()
+					.map(|cap| match doc.text_content(cap) {
+						text if text.is_empty() => {
+							let label = doc.attr(cap, "aria-label").and_then(|v| v.text());
+							format!("[{}]", label.as_deref().unwrap_or("?"))
+						},
+						text => text,
+					})
+					.collect()
+			})
+			.collect();
+		let then = doc.children(root).iter().any(|&n| doc.has_class(n, "kbd-then"));
+		(chords, then)
+	}
 
 	#[test]
 	fn a_written_chord_splits_into_its_caps() {
@@ -273,12 +357,25 @@ mod tests {
 	}
 
 	#[test]
-	fn a_plain_chord_runs_glyphs_together_and_joins_names() {
-		let plain = |caps: &[&str]| Kbds::default().keys(caps).plain(true).plain_text();
-		assert_eq!(plain(&written_caps("⇧⌘C")), "⇧⌘C");
-		assert_eq!(plain(&written_caps("Ctrl+Shift+T")), "Ctrl+Shift+T");
-		assert_eq!(plain(&written_caps("⌃B %")), "⌃B %");
-		assert_eq!(plain(&written_caps("Ctrl++")), "Ctrl++");
+	fn a_chord_is_one_cap_and_pc_keys_stand_apart_in_it() {
+		let caps = |written: &str| drawn(Kbds::default().keys(&written_caps(written))).0;
+		assert_eq!(caps("⇧⌘C"), [["⇧⌘C"]]);
+		assert_eq!(caps("esc"), [["esc"]]);
+		assert_eq!(caps("Ctrl+Shift+Enter"), [["Ctrl", "⇧", "↵"]]);
+		assert_eq!(caps("Ctrl++"), [["Ctrl", "+"]]);
+		assert_eq!(caps("Win+D"), [["[Win]", "D"]]);
+		assert_eq!(caps("Shift"), [["⇧"]]);
+		let named = drawn(Kbds::default().named_keys(&["cmd", "shift", "p"])).0;
+		assert_eq!(named, [["⌘⇧P"]]);
+	}
+
+	#[test]
+	fn a_sequence_draws_a_cap_per_chord_with_then_only_between_caps() {
+		let keys = written_caps("Ctrl+B %");
+		let boxed = drawn(Kbds::default().keys(&keys));
+		assert_eq!(boxed, (vec![vec!["Ctrl".to_owned(), "B".to_owned()], vec!["%".to_owned()]], true));
+		let plain = drawn(Kbds::default().keys(&keys).plain(true));
+		assert_eq!(plain, (boxed.0, false));
 	}
 
 	#[test]

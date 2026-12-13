@@ -946,7 +946,8 @@ pub struct Settings {
 	/// Ctrl chords reach programs, Ctrl+Shift chords are Tern's, `keybinds`
 	/// name the physical keys and text fields and editors take Windows' and
 	/// Linux's editing keys (Ctrl+← a word left, Home to the line's start).
-	/// Off by default.
+	/// Shortcuts still show in macOS's glyphs, the Ctrl key as ⌘, as macOS
+	/// reports and draws it. Off by default.
 	pub swap_ctrl_cmd:           bool,
 	/// Which Option keys send Alt on macOS.
 	pub option_as_alt:           OptionKey,

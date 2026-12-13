@@ -509,10 +509,10 @@ impl MenuItem {
 		self
 	}
 
-	/// Sets the trailing content to the shortcut ([`Kbds::plain`]: one glyph
-	/// string in secondary ink) `written` as one label (`⇧⌘C`, `Ctrl+Shift+T`,
-	/// `⌃B %`: [`written_caps`](super::written_caps)); an empty one leaves the
-	/// slot as it is.
+	/// Sets the trailing content to the shortcut ([`Kbds::plain`]: drawn flat
+	/// in secondary ink, `⇧⌘C`, `Ctrl ⇧ T`) `written` as one label (`⇧⌘C`,
+	/// `Ctrl+Shift+T`, `⌃B %`: [`written_caps`](super::written_caps)); an
+	/// empty one leaves the slot as it is.
 	#[must_use]
 	pub fn keys(self, written: &str) -> Self {
 		let caps: Vec<String> = super::written_caps(written)
