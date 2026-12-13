@@ -122,6 +122,14 @@ fn reading(app: &mut Tern) {
 	switch(
 		app,
 		sec,
+		&stencil_i18n::tr!("prefs.files.sticky_scroll"),
+		&stencil_i18n::tr!("prefs.files.sticky_scroll_hint"),
+		|s| s.files.sticky_scroll,
+		|s, v| s.files.sticky_scroll = v,
+	);
+	switch(
+		app,
+		sec,
 		&stencil_i18n::tr!("prefs.files.wrap_code"),
 		&stencil_i18n::tr!(
 			"prefs.files.wrap_code_hint",

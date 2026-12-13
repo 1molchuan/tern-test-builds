@@ -26,6 +26,7 @@ skrifa.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 stencil-archive.workspace = true
+stencil-ast.workspace = true
 stencil-av.workspace = true
 stencil-cache.workspace = true
 stencil-code.workspace = true

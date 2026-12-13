@@ -12,6 +12,7 @@ pub fn sync(app: &mut Tern) {
 	phone::follow_saving(app);
 	link_hosts(app);
 	bind_blocks(app);
+	grammars::maybe_auto_download(app);
 	follow_kinds(app);
 	name_notes(app);
 	let now = app.ui.now;
@@ -74,6 +75,7 @@ pub fn sync(app: &mut Tern) {
 			cell_width: settings.adjust_cell_width,
 			wrap: wraps_block(settings, block),
 			line_numbers: settings.files.line_numbers,
+			sticky_scroll: settings.files.sticky_scroll,
 			cursor: settings.cursor.style(settings.cursor.editors),
 			ime: settings.editor_ime,
 		};

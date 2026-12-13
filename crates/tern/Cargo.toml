@@ -33,6 +33,7 @@ sha2.workspace = true
 # The power-off's filter params (`stencil_effects::screen::FilterTransition`).
 smallvec.workspace = true
 stencil-archive.workspace = true
+stencil-ast.workspace = true
 stencil-board.workspace = true
 # Canvas blocks: the document records the host's canvas hub sequences and
 # stores.

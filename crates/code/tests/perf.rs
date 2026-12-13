@@ -201,6 +201,14 @@ fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 	}) {
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}
+	#[cfg(not(target_arch = "wasm32"))]
+	while app.doc.ast().is_some_and(|a| {
+		a.lang().is_some_and(stencil_ast::Lang::is_available)
+			&& a.tree().is_none_or(|t| t.version < app.doc.version)
+	}) {
+		app.doc.ast_pull();
+		std::thread::sleep(std::time::Duration::from_millis(1));
+	}
 	frame(&mut app, &mut renderer, now);
 
 	// Count the view's own allocations inside the paint pass through a

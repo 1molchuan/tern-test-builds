@@ -1061,6 +1061,9 @@ pub struct FileSettings {
 	pub wrap_prose:        bool,
 	/// The code view shows line numbers.
 	pub line_numbers:      bool,
+	/// The code view pins enclosing AST scope headers at the top while
+	/// scrolling.
+	pub sticky_scroll:     bool,
 	/// Cells per tab stop, unless `.editorconfig` or detection says
 	/// otherwise.
 	pub tab_width:         u8,
@@ -1091,6 +1094,7 @@ impl Default for FileSettings {
 			wrap_code:         PHONE,
 			wrap_prose:        true,
 			line_numbers:      true,
+			sticky_scroll:     true,
 			tab_width:         4,
 			auto_save:         if PHONE {
 				AutoSave::AfterDelay(1000)

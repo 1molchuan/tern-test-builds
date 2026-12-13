@@ -49,6 +49,8 @@ struct App {
 	doc:    Document,
 	/// The atom hovers the view reported, in order.
 	hovers: Vec<Option<crate::AtomHover>>,
+	/// The gutter runnables the view asked the host to execute, in order.
+	runs:   Vec<crate::Runnable>,
 }
 
 impl HasUi for App {
@@ -73,21 +75,23 @@ impl CodeHost for App {
 	fn atom_hover(&mut self, _id: u64, _slot: u32, hover: Option<crate::AtomHover>) {
 		self.hovers.push(hover);
 	}
+
+	fn run_target(&mut self, _id: u64, runnable: &crate::Runnable) {
+		self.runs.push(runnable.clone());
+	}
 }
 
-/// A code view laid out as `layout` over `text` in a `w`×`h` viewport,
-/// and the count of the document's wakes (background results landing).
-fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
+/// A code view laid out as `layout` over `text` named `path` in a `w`×`h`
+/// viewport, and the count of the document's wakes.
+fn app_as(path: &str, text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
 	let wakes = Arc::new(AtomicU64::new(0));
 	let counter = Arc::clone(&wakes);
 	let waker: Wake = Wake::new(move || {
 		counter.fetch_add(1, Ordering::Relaxed);
 	});
-	// No grammar: the highlighter's background pass would wake it too.
-	let meta =
-		FileMeta::new("notes.dat", Kind::Code, text.len() as u64, encoding::Meta::default(), false);
+	let meta = FileMeta::new(path, Kind::Code, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
-	let mut app = App { ui: Ui::new(), view: None, doc, hovers: Vec::new() };
+	let mut app = App { ui: Ui::new(), view: None, doc, hovers: Vec::new(), runs: Vec::new() };
 	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
 	stencil_kit::add_sheets(&mut app.ui, &[stencil_highlight::SHEET]);
 	<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
@@ -102,6 +106,13 @@ fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
 	}
 	app.view = Some(CodeView::mount(&mut app.ui, body, 1, 0, layout));
 	(app, wakes)
+}
+
+/// A code view laid out as `layout` over `text` in a `w`×`h` viewport,
+/// and the count of the document's wakes (background results landing).
+fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
+	// No grammar: the highlighter's background pass would wake it too.
+	app_as("notes.dat", text, layout, w, h)
 }
 
 /// One frame: layout, the view's tick, layout again.
@@ -1413,4 +1424,171 @@ fn show_keeps_unchanged_rows_but_rebuilds_after_read_side_catch_up() {
 	view.set_line_numbers(ui, false);
 	view.show(ui, doc);
 	assert_eq!(painted.borrow().gutter, 0);
+}
+
+#[cfg(native)]
+#[test]
+fn ast_folds_and_expand_shrink_selection_drive_code_view() {
+	let src = "\
+use std::fmt;
+use std::io;
+
+pub fn demo() {
+    let msg = \"hello world\";
+    println!(\"{msg}\");
+}
+";
+	let (mut app, _) = app_as("demo.rs", src, Layout::Block, 480.0, 240.0);
+	assert!(
+		app.doc
+			.ast_mut()
+			.unwrap()
+			.wait_for(0, Duration::from_secs(5))
+	);
+	frame(&mut app, 0.0);
+
+	// AST FoldAll folds both the consecutive imports (0..=1) and `fn demo`
+	// (3..=6).
+	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::FoldAll);
+	frame(&mut app, 16.0);
+	let folds = app.view.as_ref().unwrap().text.map.folds().to_vec();
+	assert!(folds.contains(&(0, 1)), "imports fold present: {folds:?}");
+	assert!(folds.contains(&(3, 6)), "function fold present: {folds:?}");
+	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::UnfoldAll);
+
+	// Smart AST expand & shrink selection starting inside `"hello world"`.
+	let pos = src.find("hello").unwrap() + 1;
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_caret(ui, doc, pos);
+	}
+	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Expand);
+	let r1 = app.view.as_ref().unwrap().selections().primary().range();
+	assert_eq!(&src[r1.clone()], "hello");
+
+	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Expand);
+	let r2 = app.view.as_ref().unwrap().selections().primary().range();
+	assert_eq!(&src[r2.clone()], "hello world");
+
+	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Expand);
+	let r3 = app.view.as_ref().unwrap().selections().primary().range();
+	assert_eq!(&src[r3.clone()], "\"hello world\"");
+
+	// Shrink retraces back to the inner string contents.
+	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Shrink);
+	let back = app.view.as_ref().unwrap().selections().primary().range();
+	assert_eq!(back, r2);
+}
+
+#[cfg(native)]
+#[test]
+fn sticky_scroll_pins_enclosing_scopes_and_click_jumps_to_header() {
+	let mut src = String::from("mod engine {\n    impl Worker {\n        pub fn run(&self) {\n");
+	for i in 0..40 {
+		let _ = writeln!(src, "            let v{i} = {i};");
+	}
+	src.push_str("        }\n    }\n}\n");
+
+	let (mut app, _) = app_as("engine.rs", &src, Layout::Block, 600.0, 260.0);
+	assert!(
+		app.doc
+			.ast_mut()
+			.unwrap()
+			.wait_for(0, Duration::from_secs(5))
+	);
+	frame(&mut app, 0.0);
+
+	// At top of file, no sticky rows are pinned.
+	assert_eq!(app.view.as_ref().unwrap().rows.frame.borrow().sticky_len, 0);
+
+	// Scroll down inside `fn run` (past line 10).
+	let row_h = app.view.as_ref().unwrap().font.metrics.unwrap().h;
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.scroll_by(ui, doc, 0.0, f64::from(row_h) * 12.0);
+	}
+	frame(&mut app, 16.0);
+	{
+		let frame = app.view.as_ref().unwrap().rows.frame.borrow();
+		assert_eq!(frame.sticky_len, 3, "mod + impl + fn pinned");
+		assert_eq!(frame.sticky[0].line, 0);
+		assert_eq!(frame.sticky[1].line, 1);
+		assert_eq!(frame.sticky[2].line, 2);
+	}
+
+	// Clicking the second sticky row (`impl Worker` at line 1) jumps caret to
+	// line 1.
+	let text_rect = app.ui.rect(app.view.as_ref().unwrap().nodes.text);
+	Ui::handle_input(&mut app, InputEvent::PointerDown {
+		pointer: Pointer::MOUSE,
+		x:       text_rect.x + 80.0,
+		y:       text_rect.y + row_h * 1.5,
+		button:  PointerButton::Primary,
+		mods:    stencil_ui::Modifiers::default(),
+		clicks:  1,
+	});
+	let caret_line = app
+		.doc
+		.text
+		.byte_to_line(app.view.as_ref().unwrap().selections().primary().head);
+	assert_eq!(caret_line, 1, "clicked sticky header jumps to impl Worker");
+
+	// Disabling sticky scroll clears pinned rows.
+	{
+		let App { ui, view: Some(view), .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_sticky_scroll(ui, false);
+	}
+	frame(&mut app, 32.0);
+	assert_eq!(app.view.as_ref().unwrap().rows.frame.borrow().sticky_len, 0);
+}
+
+#[cfg(native)]
+#[test]
+fn gutter_runnable_play_button_invokes_host_run_target() {
+	let src = "\
+#[test]
+fn adds_two() {
+    assert_eq!(1 + 1, 2);
+}
+";
+	let (mut app, _) = app_as("math.rs", src, Layout::Block, 480.0, 200.0);
+	assert!(
+		app.doc
+			.ast_mut()
+			.unwrap()
+			.wait_for(0, Duration::from_secs(5))
+	);
+	frame(&mut app, 0.0);
+
+	let (text_rect, m) = {
+		let v = app.view.as_ref().unwrap();
+		(app.ui.rect(v.nodes.text), v.font.metrics.unwrap())
+	};
+	assert!(
+		app.view.as_ref().unwrap().rows.frame.borrow().rows[1].runnable,
+		"fn adds_two row has gutter runnable marker"
+	);
+
+	// Click the `▶` play button in the leading gutter lane on line 1 (`fn
+	// adds_two`).
+	let click_x = text_rect.x + crate::paint::run_lane_x(m.w) + crate::paint::run_lane_w(m.w) * 0.5;
+	let click_y = text_rect.y + m.h * 1.5;
+	Ui::handle_input(&mut app, InputEvent::PointerDown {
+		pointer: Pointer::MOUSE,
+		x:       click_x,
+		y:       click_y,
+		button:  PointerButton::Primary,
+		mods:    stencil_ui::Modifiers::default(),
+		clicks:  1,
+	});
+	assert_eq!(app.runs.len(), 1);
+	assert_eq!(app.runs[0].kind, crate::RunnableKind::Test);
+	assert_eq!(app.runs[0].symbol, "adds_two");
+	assert_eq!(app.runs[0].command, "cargo test adds_two -- --exact --nocapture");
 }

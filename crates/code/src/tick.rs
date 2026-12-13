@@ -57,6 +57,7 @@ impl CodeView {
 			}
 		}
 		relayout |= self.pull_highlight(doc);
+		relayout |= doc.ast_pull();
 		relayout |= self.pull_measure(doc);
 		relayout |= self.pull_git(ui, doc, now);
 		if !moving {

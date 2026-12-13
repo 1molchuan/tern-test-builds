@@ -181,6 +181,11 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 		Command::OpenFileOutside => action(app, id, FileAction::OpenOutside),
 		Command::CopyFilePath => action(app, id, FileAction::CopyPath),
 		Command::ToggleWrap => toggle_wrap(app, id),
+		Command::ToggleStickyScroll => {
+			app.session.settings.files.sticky_scroll = !app.session.settings.files.sticky_scroll;
+			app.session.save_settings();
+		},
+		Command::DownloadGrammar => super::grammars::download_for_focused(app, id),
 		Command::NextChange | Command::PrevChange => {
 			stencil_editor::file::step_change(app, id, command == Command::PrevChange);
 		},

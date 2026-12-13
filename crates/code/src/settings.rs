@@ -139,6 +139,20 @@ impl CodeView {
 		}
 	}
 
+	/// Turns Sticky Scroll enclosing scope headers on or off.
+	pub fn set_sticky_scroll<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if on != self.text.sticky_scroll {
+			self.text.sticky_scroll = on;
+			self.rows.stale = true;
+			ui.mark_paint(self.nodes.text);
+		}
+	}
+
+	/// Whether Sticky Scroll is enabled.
+	pub const fn sticky_scroll(&self) -> bool {
+		self.text.sticky_scroll
+	}
+
 	/// Numbers the first line shown `n` and the rest on from it (a hunk's
 	/// first line in its file); `None`: document line `k` is `k + 1`.
 	pub fn set_first_number<A: 'static>(&mut self, ui: &mut Ui<A>, n: Option<usize>) {

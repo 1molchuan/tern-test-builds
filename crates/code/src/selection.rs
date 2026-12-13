@@ -40,12 +40,14 @@ impl CodeView {
 			let grown = {
 				let quoted = |at: usize| self.quoted(doc, at);
 				let string = |at: usize| self.string_at(doc, at);
+				let ast_grow = |r: Range<usize>| doc.ast_expand(r);
 				let scope = expand::Scope {
-					text:   &doc.text,
-					quoted: &quoted,
-					string: &string,
-					doc:    self.whole(doc),
-					limit:  BRACKET_SCAN,
+					text:     &doc.text,
+					quoted:   &quoted,
+					string:   &string,
+					doc:      self.whole(doc),
+					limit:    BRACKET_SCAN,
+					ast_grow: Some(&ast_grow),
 				};
 				expand::expand(&scope, &self.sels)
 			};

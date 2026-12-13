@@ -4,7 +4,9 @@
 //! place in Source), the format, schema and read-only chips, and what the
 //! host pushes for them (what may be fetched, package scripts' runs).
 
+use stencil_ast::{OutlineSymbol, ScopeHeader};
 use stencil_data::{Format, Seg, Tree};
+use stencil_kit::MenuItem;
 use stencil_textbuf::{Selection, Selections};
 
 use super::*;
@@ -36,6 +38,10 @@ pub(super) struct DataState {
 	path:            Vec<Seg>,
 	/// The document version and caret the Source crumbs follow.
 	follow:          Option<(u64, usize)>,
+	/// Enclosing AST symbol scopes shown as breadcrumbs in code views.
+	symbols:         Vec<ScopeHeader>,
+	/// The `(doc.version, caret_line, had_scopes)` the symbol crumbs follow.
+	symbol_follow:   Option<(u64, usize, bool)>,
 	/// `.ed-dchips`: the format, schema or read-only chip.
 	chips:           NodeId,
 	/// What the chip shows.
@@ -70,6 +76,8 @@ impl DataState {
 			shown: Vec::new(),
 			path: Vec::new(),
 			follow: None,
+			symbols: Vec::new(),
+			symbol_follow: None,
 			chips,
 			chip: DataChip::None,
 		}
@@ -225,7 +233,9 @@ impl FileView {
 		self.data.jump = None;
 		self.data.follow = None;
 		self.data.path.clear();
-		self.set_keys(ui, Vec::new());
+		self.data.symbols.clear();
+		self.data.symbol_follow = None;
+		self.set_keys(ui, Vec::new(), false);
 		self.set_data_chip(ui, DataChip::None);
 	}
 
@@ -235,20 +245,60 @@ impl FileView {
 		if let Some(data) = self.views.data.as_mut() {
 			data.refresh(ui);
 		}
-		let keys = if data_mode(self.mode) {
+		let (keys, is_symbols) = if data_mode(self.mode) {
 			self.data.follow = None;
-			self.views.data.as_ref().map_or_default(DataView::crumbs)
+			self.data.symbol_follow = None;
+			self.data.symbols.clear();
+			(self.views.data.as_ref().map_or_default(DataView::crumbs), false)
 		} else if self.mode == Mode::Source && data_kind(self.kind) {
+			self.data.symbol_follow = None;
+			self.data.symbols.clear();
 			match self.source_keys(ui, doc) {
-				Some(keys) => keys,
+				Some(keys) => (keys, false),
+				None => return self.sync_data_chip(ui),
+			}
+		} else if self.mode.is_code() {
+			self.data.follow = None;
+			match self.symbol_crumbs(doc) {
+				Some(labels) => (labels, true),
 				None => return self.sync_data_chip(ui),
 			}
 		} else {
 			self.data.follow = None;
-			Vec::new()
+			self.data.symbol_follow = None;
+			self.data.symbols.clear();
+			(Vec::new(), false)
 		};
-		self.set_keys(ui, keys);
+		self.set_keys(ui, keys, is_symbols);
 		self.sync_data_chip(ui);
+	}
+
+	/// Computes the enclosing AST symbol breadcrumbs for the caret's current
+	/// line in code views; `None` when unchanged since last tick.
+	fn symbol_crumbs(&mut self, doc: Option<&Document>) -> Option<Vec<String>> {
+		let (Some(doc), Some(code)) = (doc, self.views.code.as_ref()) else {
+			if self.data.symbols.is_empty() && self.data.symbol_follow.is_none() {
+				return None;
+			}
+			self.data.symbols.clear();
+			self.data.symbol_follow = None;
+			return Some(Vec::new());
+		};
+		let line = doc.text.byte_to_line(code.selections().primary().head);
+		let had = !self.data.symbols.is_empty();
+		// If we already computed scopes for this `(version, line)` AND either
+		// scopes were found or no fresh AST tree has arrived yet, skip work.
+		if self.data.symbol_follow == Some((doc.version, line, had))
+			&& (had || doc.ast_folds().is_none())
+		{
+			return None;
+		}
+		let scopes = doc.ast_scopes(line);
+		let now_has = !scopes.is_empty();
+		self.data.symbol_follow = Some((doc.version, line, now_has));
+		let labels: Vec<String> = scopes.iter().map(|s| s.display.clone()).collect();
+		self.data.symbols = scopes;
+		Some(labels)
 	}
 
 	/// The key crumbs of the caret's place in Source (through the data
@@ -293,8 +343,9 @@ impl FileView {
 		Some(self.data.path.iter().map(seg_label).collect())
 	}
 
-	/// Shows `keys` as the location's key crumbs, the last the current one.
-	fn set_keys<A: EditorHost>(&mut self, ui: &mut Ui<A>, keys: Vec<String>) {
+	/// Shows `keys` as the location's key or symbol crumbs, the last the
+	/// current one.
+	fn set_keys<A: EditorHost>(&mut self, ui: &mut Ui<A>, keys: Vec<String>, is_symbols: bool) {
 		if self.data.shown == keys {
 			return;
 		}
@@ -307,11 +358,20 @@ impl FileView {
 					<i:chev-r class="ed-sep"/>
 					<button ref=crumb class="ed-crumb ed-key"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| key_crumb(app, id, i)}>
+						on:click={move |app: &mut A, ev| {
+							if is_symbols {
+								symbol_crumb(app, id, i, ev.current);
+							} else {
+								key_crumb(app, id, i);
+							}
+						}}>
 						{key.clone()}
 					</button>
 				</span>
 			);
+			if is_symbols {
+				ui.set_attr(r.crumb, "aria-haspopup", "menu");
+			}
 			if i + 1 == n {
 				ui.add_class(r.crumb, "cur");
 				ui.set_attr(r.crumb, "aria-current", "location");
@@ -474,6 +534,78 @@ fn key_crumb<A: EditorHost>(app: &mut A, id: u64, i: usize) {
 			return;
 		};
 		view.reveal_key(ui, doc.as_deref(), i);
+	}
+	app.selection_changed(id);
+}
+
+/// A symbol breadcrumb click: shows a dropdown of sibling symbols at level `i`
+/// (from the file's AST outline) to jump to, or jumps directly to the symbol's
+/// line when it has no siblings.
+fn symbol_crumb<A: EditorHost>(app: &mut A, id: u64, i: usize, invoker: NodeId) {
+	let (target_line, siblings) = {
+		let Some(EditorMut { view, doc, .. }) = app.editor(id) else {
+			return;
+		};
+		let Some(scope) = view.data.symbols.get(i).cloned() else {
+			return;
+		};
+		let outline = doc.as_deref().and_then(Document::ast_outline);
+		let siblings = outline
+			.map(|roots| sibling_symbols(&roots, &view.data.symbols[..i]))
+			.unwrap_or_default();
+		(scope.line, siblings)
+	};
+
+	if siblings.len() <= 1 {
+		jump_symbol_line(app, id, target_line);
+		return;
+	}
+
+	let items: Vec<MenuItem<A>> = siblings
+		.into_iter()
+		.map(|sym| {
+			let line = sym.start_line;
+			let label = format!("{}  {}", sym.kind.short_label(), sym.name);
+			let mut item = MenuItem::new(label).on_click(move |app: &mut A| {
+				jump_symbol_line(app, id, line);
+			});
+			if line == target_line {
+				item = item.checked(true);
+			}
+			item
+		})
+		.collect();
+	let rect = app.ui().rect(invoker);
+	app.popup(id, rect.x, rect.y + rect.h + 4.0, invoker, items);
+}
+
+/// Locates the list of sibling symbols at the level addressed by `ancestors`.
+fn sibling_symbols(roots: &[OutlineSymbol], ancestors: &[ScopeHeader]) -> Vec<OutlineSymbol> {
+	let mut current = roots;
+	for ancestor in ancestors {
+		if let Some(found) = current
+			.iter()
+			.find(|s| s.start_line == ancestor.line && s.name == ancestor.name)
+			.or_else(|| current.iter().find(|s| s.start_line == ancestor.line))
+		{
+			current = &found.children;
+		} else {
+			return Vec::new();
+		}
+	}
+	current.to_vec()
+}
+
+/// Jumps block `id`'s code view to 0-based `line` and focuses it.
+fn jump_symbol_line<A: EditorHost>(app: &mut A, id: u64, line: usize) {
+	{
+		let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
+			return;
+		};
+		if let (Some(doc), Some(code)) = (doc.as_deref(), view.views.code.as_mut()) {
+			code.goto(ui, doc, line + 1, None);
+			code.focus(ui);
+		}
 	}
 	app.selection_changed(id);
 }

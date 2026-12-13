@@ -461,7 +461,7 @@ pub fn jump(app: &mut Tern, pane: u64) {
 					.file(pane)
 					.and_then(stencil_editor::FileView::text_selection)
 					.map_or(0, |(sel, _)| t.text.byte_to_line(sel.head));
-				(outline::outline(&t.text, markdown), line, t.text.len_lines())
+				(outline::outline_doc(&t, markdown), line, t.text.len_lines())
 			},
 		);
 	let current = outline::current(&symbols, line);

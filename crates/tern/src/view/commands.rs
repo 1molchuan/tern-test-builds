@@ -1861,6 +1861,20 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.toggle_wrap"),
 		icon: Icon::CornerDownRight,
 	}],
+	/// Pin enclosing scope headers at the top of code editors while scrolling.
+	ToggleStickyScroll => [{
+		id: "toggle_sticky_scroll",
+		label: "Toggle sticky scroll",
+		localized: stencil_i18n::tr!("core.commands.toggle_sticky_scroll"),
+		icon: Icon::AlignLeft,
+	}],
+	/// Download the focused file's on-demand Tree-sitter WebAssembly grammar.
+	DownloadGrammar => [{
+		id: "download_grammar",
+		label: "Download Tree-sitter grammar",
+		localized: stencil_i18n::tr!("core.commands.download_grammar"),
+		icon: Icon::Download,
+	}],
 	/// Go to the focused file's next git change (wrapping).
 	NextChange => [{
 		id: "next_change",
@@ -2246,9 +2260,12 @@ impl Command {
 						))
 			}),
 			Self::GoToLine | Self::ReopenWithEncoding => file.is_some_and(|b| b.mode.is_text()),
-			Self::LineEndings | Self::ToggleWrap | Self::FoldAll | Self::UnfoldAll => {
-				file.is_some_and(|b| b.mode.is_code())
-			},
+			Self::LineEndings
+			| Self::ToggleWrap
+			| Self::ToggleStickyScroll
+			| Self::FoldAll
+			| Self::UnfoldAll => file.is_some_and(|b| b.mode.is_code()),
+			Self::DownloadGrammar => cfg!(desktop) && file.is_some_and(|b| b.mode.is_code()),
 			Self::ToggleSource => file.is_some_and(|b| {
 				matches!(
 					b.kind,
@@ -3329,6 +3346,8 @@ impl Command {
 			| Self::ToggleSource
 			| Self::GoToLine
 			| Self::ToggleWrap
+			| Self::ToggleStickyScroll
+			| Self::DownloadGrammar
 			| Self::NextChange
 			| Self::PrevChange
 			| Self::FoldAll

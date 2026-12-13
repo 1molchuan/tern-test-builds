@@ -191,8 +191,18 @@ mod fill {
 	pub const OCCUR: usize = 24;
 	/// Atom pills: images (then videos, text, audio: by kind code).
 	pub const ATOM: usize = 25;
+	/// Sticky Scroll header backdrop.
+	pub const STICKY_BG: usize = 29;
+	/// Sticky Scroll hovered row fill.
+	pub const STICKY_HOVER: usize = 30;
+	/// Sticky Scroll bottom hairline.
+	pub const STICKY_LINE: usize = 31;
+	/// Gutter runnable play triangle (`▶`).
+	pub const RUN: usize = 32;
+	/// Gutter runnable hover pill.
+	pub const RUN_HOVER: usize = 33;
 	/// Number of fill slots.
-	pub const COUNT: usize = 29;
+	pub const COUNT: usize = 34;
 }
 
 /// Custom properties of the fills, by slot.
@@ -226,6 +236,11 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-atom-video",
 	"--ed-atom-text",
 	"--ed-atom-audio",
+	"--ed-sticky-bg",
+	"--ed-sticky-hover",
+	"--ed-sticky-line",
+	"--ed-run",
+	"--ed-run-hover",
 ];
 
 /// Git marker: added lines.
@@ -301,6 +316,17 @@ pub fn fold_lane_x(gutter: u32, cell: f32) -> f32 {
 	gutter.saturating_sub(GUTTER_PAD - 1) as f32 * cell
 }
 
+/// The runnable play-button (`▶`) lane's left edge from the gutter's left edge
+/// (px), nestled in the leading gutter space before line numbers.
+pub fn run_lane_x(cell: f32) -> f32 {
+	cell * 0.25
+}
+
+/// Width of the runnable play-button hit target (px).
+pub fn run_lane_w(cell: f32) -> f32 {
+	cell * 1.5
+}
+
 /// A placed glyph of a row.
 #[derive(Clone, Copy, Debug)]
 struct Placed {
@@ -354,6 +380,8 @@ pub struct Row {
 	/// Fold lane: 0 none, [`FOLD_OPEN`] or [`FOLD_SHUT`] (a line's first
 	/// row).
 	pub fold:         u8,
+	/// Runnable play button (`▶`) shown in the leading gutter lane.
+	pub runnable:     bool,
 	/// The fold placeholder chip after a folded line's end: the display
 	/// column of the end (the line's last row).
 	pub chip:         Option<u32>,
@@ -420,6 +448,7 @@ impl Row {
 		self.git = 0;
 		self.ghost = None;
 		self.fold = 0;
+		self.runnable = false;
 		self.chip = None;
 		self.closer.clear();
 		self.closer_spans.clear();
@@ -459,65 +488,75 @@ pub struct Caret {
 #[derive(Default)]
 pub struct Frame {
 	/// The cell; nothing paints before it is measured.
-	pub metrics:       Option<Metrics>,
+	pub metrics:        Option<Metrics>,
 	/// Rows in visual order, starting at visual row `first`.
-	pub rows:          Vec<Row>,
+	pub rows:           Vec<Row>,
 	/// Visual row of `rows[0]`.
-	pub first:         u64,
+	pub first:          u64,
 	/// y of visual row `first` from the content box's top (px; negative
 	/// when it is above the viewport).
-	pub top:           f64,
+	pub top:            f64,
 	/// Horizontal scroll (px, on device pixels).
-	pub scroll_x:      f32,
+	pub scroll_x:       f32,
 	/// Tab stops every this many cells.
-	pub tab:           u32,
+	pub tab:            u32,
 	/// Gutter width in cells (0: no gutter; see [`gutter_cols`]): the
 	/// numbers end [`GUTTER_PAD`] cells before the text.
-	pub gutter:        u32,
+	pub gutter:         u32,
 	/// Added to every line number (0: document line `n` shows `n + 1`; an
 	/// inline view numbering its lines from a host's first number).
-	pub number_offset: isize,
+	pub number_offset:  isize,
 	/// Document lines showing a caret (numbers in the current ink).
-	pub current:       SmallVec<[usize; 4]>,
+	pub current:        SmallVec<[usize; 4]>,
 	/// Visual rows filled as the current line (focused, nothing selected).
-	pub lines:         SmallVec<[u64; 4]>,
+	pub lines:          SmallVec<[u64; 4]>,
 	/// Carets; the first is the primary.
-	pub carets:        Vec<Caret>,
+	pub carets:         Vec<Caret>,
 	/// The carets' shape (`None`: the editor's bar).
-	pub shape:         Option<CaretShape>,
+	pub shape:          Option<CaretShape>,
 	/// How far the blink has hidden the carets (0 shown, 1 hidden; between
 	/// while a smooth blink fades).
-	pub blink:         f32,
+	pub blink:          f32,
 	/// The primary caret mid-glide: the caret it glides to and the box it
 	/// shows now, in text px from the top of visual row `fx_row` (x from
 	/// column 0, before horizontal scroll).
-	pub glide:         Option<(Caret, gfx::Rect)>,
+	pub glide:          Option<(Caret, gfx::Rect)>,
 	/// The primary caret's trails and pulses this frame, in the same px.
-	pub fx:            Vec<caret::Shape>,
+	pub fx:             Vec<caret::Shape>,
 	/// The visual row `glide` and `fx` count y from.
-	pub fx_row:        u64,
+	pub fx_row:         u64,
 	/// The view has keyboard focus in a focused window (else carets are
 	/// hollow and no line is current).
-	pub focused:       bool,
+	pub focused:        bool,
 	/// Bracket boxes: (visual row, display column, columns).
-	pub brackets:      SmallVec<[(u64, u32, u32); 2]>,
+	pub brackets:       SmallVec<[(u64, u32, u32); 2]>,
 	/// The link under the pointer with ⌘ held, underlined: (visual row,
 	/// display column, end column) per row it spans.
-	pub link:          SmallVec<[(u64, u32, u32); 2]>,
+	pub link:           SmallVec<[(u64, u32, u32); 2]>,
 	/// Where dragged text would drop (a steady bar in `--ed-drop`).
-	pub drop:          Option<Caret>,
+	pub drop:           Option<Caret>,
 	/// Cells per indent level (indent guides).
-	pub unit:          u32,
+	pub unit:           u32,
 	/// The goto flash: document line and start time (ms).
-	pub flash:         Option<(usize, f64)>,
+	pub flash:          Option<(usize, f64)>,
 	/// The copy flash's end time (ms).
-	pub copied:        f64,
+	pub copied:         f64,
 	/// The find marks fade out until this time (ms; 0: not fading).
-	pub marks_fade:    f64,
+	pub marks_fade:     f64,
 	/// Bumped when every row must re-place its glyphs (font, theme).
-	pub epoch:         u64,
+	pub epoch:          u64,
+	/// Pinned Sticky Scroll scope header row buffers (reused across scrolls).
+	pub sticky:         Vec<crate::sticky::StickyRow>,
+	/// Number of active Sticky Scroll rows in `sticky`.
+	pub sticky_len:     usize,
+	/// Document version the active Sticky Scroll rows were filled from.
+	pub sticky_version: u64,
+	/// Index in `sticky[..sticky_len]` under the pointer, if any.
+	pub sticky_hover:   Option<usize>,
+	/// Document line whose gutter runnable `▶` button is under the pointer.
+	pub runnable_hover: Option<usize>,
 	/// Paint-side caches.
-	cache:             Cache,
+	cache:              Cache,
 }
 
 impl Frame {
@@ -595,7 +634,6 @@ impl ClusterCache {
 }
 
 /// Colors read from custom properties, re-parsed when they change.
-#[derive(Default)]
 struct Inks {
 	/// The properties, ink slots then fill slots.
 	vars:      Vec<VarColor>,
@@ -607,6 +645,18 @@ struct Inks {
 	smoothing: Option<FontSmoothing>,
 	/// Fill colors by fill slot.
 	fill:      [Rgba; fill::COUNT],
+}
+
+impl Default for Inks {
+	fn default() -> Self {
+		Self {
+			vars:      Vec::new(),
+			ink:       [Rgba::default(); ink::COUNT],
+			masks:     std::array::from_fn(|_| GlyphMask::default()),
+			smoothing: None,
+			fill:      [Rgba::default(); fill::COUNT],
+		}
+	}
 }
 
 impl Inks {
@@ -754,6 +804,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		flash,
 		copied,
 		epoch,
+		sticky,
+		sticky_len,
+		sticky_hover,
+		runnable_hover,
 		cache,
 		..
 	} = frame;
@@ -1274,6 +1328,154 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					.glyphs(bucket, &gfx::Paint::Solid(cache.inks.ink[slot as usize]));
 			}
 		}
+	}
+	// Gutter runnable play buttons (`▶`) in the leading gutter lane.
+	if *gutter > GUTTER_PAD {
+		let run_ink = gfx::Paint::Solid(cache.inks.fill[fill::RUN]);
+		let run_hover_bg = gfx::Paint::Solid(cache.inks.fill[fill::RUN_HOVER]);
+		let mid_x = snap(content.x + run_lane_x(m.w) + run_lane_w(m.w) * 0.5);
+		let half_h = (m.h * 0.24).clamp(3.0, 5.5);
+		let half_w = (half_h * 0.85).max(2.5);
+		let pill_r = (half_h + 2.5).min(m.h * 0.45);
+		for (i, row) in rows.iter().enumerate() {
+			if !row.runnable {
+				continue;
+			}
+			let Some(y) = row_top(first + i as u64) else {
+				continue;
+			};
+			let cy = y + m.h * 0.5;
+			if *runnable_hover == Some(row.line) {
+				let pill = gfx::Rect::new(mid_x - pill_r, cy - pill_r, pill_r * 2.0, pill_r * 2.0);
+				cx.scene
+					.fill(pill, gfx::Radii::all(pill_r * 0.6), &run_hover_bg);
+			}
+			let mut pb = gfx::PathBuilder::new();
+			pb.move_to(gfx::Vec2::new(mid_x - half_w * 0.65, cy - half_h));
+			pb.line_to(gfx::Vec2::new(mid_x + half_w * 0.95, cy));
+			pb.line_to(gfx::Vec2::new(mid_x - half_w * 0.65, cy + half_h));
+			pb.close();
+			if let Some(path) = pb.finish() {
+				cx.scene.fill_path(
+					&path,
+					gfx::FillRule::NonZero,
+					stencil_math::Affine2::IDENTITY,
+					&run_ink,
+				);
+			}
+		}
+	}
+	// Sticky Scroll: pinned enclosing scope headers over the top of the
+	// viewport.
+	let active_sticky = &sticky[..(*sticky_len).min(sticky.len())];
+	if !active_sticky.is_empty()
+		&& let Some((style, ..)) = &cache.style
+	{
+		let total_h = (active_sticky.len() as f32 * m.h).min(content.h);
+		let sticky_box = gfx::Rect::new(content.x, content.y, content.w, total_h);
+		let bg = cache.inks.fill[fill::STICKY_BG];
+		cx.scene
+			.fill(sticky_box, gfx::Radii::ZERO, &gfx::Paint::Solid(bg));
+		let hover_paint = gfx::Paint::Solid(cache.inks.fill[fill::STICKY_HOVER]);
+		let hairline_paint = gfx::Paint::Solid(cache.inks.fill[fill::STICKY_LINE]);
+		let baseline = cache.baseline;
+		for (idx, srow) in active_sticky.iter().enumerate() {
+			let y = snap(content.y + idx as f32 * m.h);
+			if *sticky_hover == Some(idx) {
+				cx.scene.fill(
+					gfx::Rect::new(content.x, y, content.w, m.h),
+					gfx::Radii::ZERO,
+					&hover_paint,
+				);
+			}
+			let base = snap(y + baseline);
+			// Paint the sticky row's line number in the gutter.
+			if *gutter > GUTTER_PAD {
+				let slot = if *sticky_hover == Some(idx) {
+					ink::NUM_CUR
+				} else {
+					ink::NUM
+				};
+				cache.buckets[slot as usize].clear();
+				let digits_end = content.x + (*gutter - GUTTER_PAD) as f32 * m.w;
+				let mut n = (srow.line as isize + 1 + number_offset).max(0) as usize;
+				let mut k = 0u32;
+				while n > 0 || k == 0 {
+					let d = (n % 10) as u8;
+					n /= 10;
+					k += 1;
+					let digit = [b'0' + d];
+					let digit = std::str::from_utf8(&digit).unwrap_or("0");
+					let cidx = cache.clusters.get(cx.fonts, style, digit);
+					let cell_x = digits_end - k as f32 * m.w + m.pad();
+					for run in &cache.clusters.arena[cidx] {
+						let run_glyphs = cache.para.run_glyphs(
+							cx.fonts,
+							run,
+							cache.inks.masks[slot as usize],
+							snapping,
+							scale,
+						);
+						for g in &run.glyphs {
+							let dev = (cell_x + g.x) * scale;
+							let (key, pen) = run_glyphs.key(g, dev);
+							cache.buckets[slot as usize].push(gfx::GlyphInstance {
+								key: gfx::GlyphKey(key.0),
+								x:   pen / scale,
+								y:   snap(base + g.y),
+							});
+						}
+					}
+				}
+				if !cache.buckets[slot as usize].is_empty() {
+					cx.scene.glyphs(
+						&cache.buckets[slot as usize],
+						&gfx::Paint::Solid(cache.inks.ink[slot as usize]),
+					);
+				}
+			}
+			// Paint the syntax-highlighted header text, clipped to the text
+			// region.
+			let row_clip = gfx::Rect::new(clip.x, y, clip.w, m.h);
+			cx.scene.push_clip(row_clip, gfx::Radii::ZERO);
+			for bucket in &mut cache.buckets {
+				bucket.clear();
+			}
+			let pen = Pen {
+				style,
+				para: &cache.para,
+				masks: &cache.inks.masks,
+				snap: snapping,
+				scale,
+				origin: (origin_floor, origin_dev - origin_floor),
+				cell: m.w,
+				pad: m.pad(),
+				base,
+			};
+			let (mut col, mut span) = (0u32, 0usize);
+			for (at, cluster) in Clusters::from(&srow.text, 0) {
+				let w = advance(cluster, col, tab);
+				if !is_blank(cluster) {
+					let ink = ink_in(&srow.spans, at as u32, &mut span);
+					stamp(&pen, &mut cache.clusters, &mut cache.buckets, cx.fonts, cluster, ink, col);
+				}
+				col += w;
+			}
+			for (bi, bucket) in cache.buckets.iter().enumerate() {
+				if !bucket.is_empty() {
+					cx.scene
+						.glyphs(bucket, &gfx::Paint::Solid(cache.inks.ink[bi]));
+				}
+			}
+			cx.scene.pop_clip();
+		}
+		// Crisp 1-device-pixel hairline beneath the sticky scroll headers.
+		let t = 1.0 / scale.max(1.0);
+		cx.scene.fill(
+			gfx::Rect::new(content.x, snap(content.y + total_h) - t, content.w, t),
+			gfx::Radii::ZERO,
+			&hairline_paint,
+		);
 	}
 }
 

@@ -521,7 +521,7 @@ impl CodeView {
 				self.fold_selections(doc)
 			},
 			Chord::FoldAll => {
-				let folds = all(text, self.text.map.tab(), &self.fold_quoted(doc));
+				let folds = self.all_folds(doc);
 				self.text.map.fold(folds)
 			},
 			Chord::UnfoldAll => self.text.map.unfold(|_, _| true),
@@ -532,30 +532,82 @@ impl CodeView {
 		}
 	}
 
+	/// Every fold range for `doc`: prefers fresh Tree-sitter AST folds when
+	/// available, falling back to bracket/indentation folding.
+	fn all_folds(&self, doc: &Document) -> Vec<(usize, usize)> {
+		let ast = doc.with_ast_folds(|folds| {
+			folds
+				.filter(|f| !f.is_empty())
+				.map(|f| f.iter().map(|r| (r.start_line, r.end_line)).collect())
+		});
+		ast.unwrap_or_else(|| all(&doc.text, self.text.map.tab(), &self.fold_quoted(doc)))
+	}
+
+	/// The last line folded by `line` in `doc` (AST first, else bracket/indent).
+	fn range_for_doc(&self, doc: &Document, line: usize) -> Option<usize> {
+		let ast = doc.with_ast_folds(|folds| {
+			folds.filter(|f| !f.is_empty()).map(|f| {
+				f.binary_search_by_key(&line, |r| r.start_line)
+					.ok()
+					.map(|idx| f[idx].end_line)
+			})
+		});
+		if let Some(res) = ast {
+			return res;
+		}
+		range(&doc.text, line, self.text.map.tab(), &self.fold_quoted(doc))
+	}
+
+	/// The innermost fold enclosing `line` in `doc` (AST first, else
+	/// bracket/indent).
+	fn around_for_doc(&self, doc: &Document, line: usize) -> Option<(usize, usize)> {
+		let ast = doc.with_ast_folds(|folds| {
+			folds.filter(|f| !f.is_empty()).map(|f| {
+				f.iter()
+					.filter(|r| r.start_line <= line && line <= r.end_line)
+					.min_by_key(|r| r.end_line - r.start_line)
+					.map(|r| (r.start_line, r.end_line))
+			})
+		});
+		if let Some(res) = ast {
+			return res;
+		}
+		around(&doc.text, line, self.text.map.tab(), &self.fold_quoted(doc))
+	}
+
+	/// Which of `lines` (ascending) have a fold header in `doc`.
+	fn foldable_for_doc(&self, doc: &Document, lines: &[usize]) -> Vec<bool> {
+		let ast = doc.with_ast_folds(|folds| {
+			folds.filter(|f| !f.is_empty()).map(|f| {
+				lines
+					.iter()
+					.map(|&l| f.binary_search_by_key(&l, |r| r.start_line).is_ok())
+					.collect()
+			})
+		});
+		ast.unwrap_or_else(|| foldable(&doc.text, lines, self.text.map.tab(), &self.fold_quoted(doc)))
+	}
+
 	/// Folds every range starting on a multi-line selection's lines, else
 	/// the innermost range around each caret; true when a fold is new.
 	fn fold_selections(&mut self, doc: &Document) -> bool {
 		let text = &doc.text;
-		let tab = self.text.map.tab();
 		let mut folds = Vec::new();
-		{
-			let quoted = self.fold_quoted(doc);
-			for sel in &self.sels {
-				let (first, last) = (text.byte_to_line(sel.start()), text.byte_to_line(sel.end()));
-				let before = folds.len();
-				let mut line = first;
-				while first < last && line <= last {
-					match range(text, line, tab, &quoted) {
-						Some(end) => {
-							folds.push((line, end));
-							line = end + 1;
-						},
-						None => line += 1,
-					}
+		for sel in &self.sels {
+			let (first, last) = (text.byte_to_line(sel.start()), text.byte_to_line(sel.end()));
+			let before = folds.len();
+			let mut line = first;
+			while first < last && line <= last {
+				match self.range_for_doc(doc, line) {
+					Some(end) => {
+						folds.push((line, end));
+						line = end + 1;
+					},
+					None => line += 1,
 				}
-				if folds.len() == before {
-					folds.extend(around(text, first, tab, &quoted));
-				}
+			}
+			if folds.len() == before {
+				folds.extend(self.around_for_doc(doc, first));
 			}
 		}
 		self.text.map.fold(folds)
@@ -622,8 +674,7 @@ impl CodeView {
 			return false;
 		};
 		if !self.text.map.unfold(|header, _| header == line) {
-			let Some(last) = range(&doc.text, line, self.text.map.tab(), &self.fold_quoted(doc))
-			else {
+			let Some(last) = self.range_for_doc(doc, line) else {
 				return false;
 			};
 			self.text.map.fold([(line, last)]);
@@ -738,7 +789,7 @@ impl CodeView {
 		} else {
 			Vec::new()
 		};
-		let chevrons = foldable(text, &unfolded, tab, &self.fold_quoted(doc));
+		let chevrons = self.foldable_for_doc(doc, &unfolded);
 		let mut chevron = unfolded.iter().zip(chevrons).peekable();
 		for row in &mut frame.rows {
 			if !shown(row) {

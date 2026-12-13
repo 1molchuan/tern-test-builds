@@ -64,6 +64,8 @@ pub fn wire<A: CodeHost>(
 			view.set_link(ui, &doc, None);
 			ui.remove_class(view.nodes.text, "gutter");
 			view.hover_gutter(ui, false);
+			view.hover_sticky(ui, None);
+			view.hover_runnable(ui, None);
 			view.hover_atom(ui, &doc, None)
 		};
 		if let Some(atom::Hovered(hover)) = atom {
@@ -653,12 +655,32 @@ impl CodeView {
 		y: f32,
 		mods: Modifiers,
 	) -> bool {
+		if let Some((idx, _)) = self.sticky_hit(ui, y) {
+			self.hover_sticky(ui, Some(idx));
+			self.hover_runnable(ui, None);
+			ui.remove_class(self.nodes.text, "gutter");
+			ui.add_class(self.nodes.text, "chip");
+			self.set_link(ui, doc, None);
+			return false;
+		}
+		self.hover_sticky(ui, None);
 		let gutter = x < self.text_left(ui, doc);
-		ui.toggle_class(self.nodes.text, "gutter", gutter);
-		let chip = !gutter
-			&& self
-				.hit_at(ui, doc, x, y)
-				.is_some_and(|(_, row, col)| self.chip_at(doc, row, col).is_some());
+		let origin_x = ui.rect(self.nodes.text).x;
+		let runnable_line = if gutter {
+			self
+				.row_at(ui, y)
+				.and_then(|row| self.runnable_at(doc, row, x - origin_x))
+				.map(|r| r.line)
+		} else {
+			None
+		};
+		self.hover_runnable(ui, runnable_line);
+		ui.toggle_class(self.nodes.text, "gutter", gutter && runnable_line.is_none());
+		let chip = runnable_line.is_some()
+			|| (!gutter
+				&& self
+					.hit_at(ui, doc, x, y)
+					.is_some_and(|(_, row, col)| self.chip_at(doc, row, col).is_some()));
 		ui.toggle_class(self.nodes.text, "chip", chip);
 		let link = if mods.primary && !gutter {
 			self.link_under(ui, doc, x, y).map(|(r, _)| r)
@@ -1461,6 +1483,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 		Menu(MenuContext),
 		Peek(OpenTarget, stencil_ui::gfx::Rect, MenuContext),
 		Open(OpenTarget),
+		Run(stencil_ast::Runnable),
 		Moved,
 	}
 	let touch = app.ui().direct(ev.pointer);
@@ -1470,152 +1493,166 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 		};
 		view.clear_wheel();
 		view.focus(ui);
-		let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
-			return false;
-		};
-		let in_gutter = ev.x < view.text_left(ui, &doc);
-		let secondary = ev.button == PointerButton::Secondary
-			|| (Keymap::HOST.ctrl_click_is_secondary()
-				&& ev.mods.secondary
-				&& ev.button == PointerButton::Primary);
-		// A finger's long press on a link or path: its Quick Look.
-		let peek = if secondary && touch && !in_gutter {
-			view.link_box(ui, &doc, at)
-		} else {
-			None
-		};
-		let then = if let Some((target, rect)) = peek {
-			view.input.pan = None;
-			Then::Peek(target.clone(), rect, MenuContext::Text {
-				selection: view.sels.iter().any(|s| !s.is_empty()),
-				target:    Some(target),
-				read_only: doc.read_only(),
-				block:     false,
-				diagram:   false,
-			})
-		} else if secondary {
-			let inside = view.sels.iter().any(|s| s.range().contains(&at));
-			if touch {
-				// A long press: the finger is done panning; outside the
-				// selection it selects the word under it, as iOS does.
-				view.input.pan = None;
-				if !inside {
-					let cell = view.text.map.hit(&doc.text, row, col.floor());
-					let r = select::unit_at(&doc.text, Unit::Word, cell);
-					let word = Selections::single(Selection::new(r.start, r.end));
-					view.set_selections(ui, &doc, word);
-				}
-			} else if !inside {
-				view.set_caret(ui, &doc, at);
-			}
-			Then::Menu(MenuContext::Text {
-				selection: view.sels.iter().any(|s| !s.is_empty()),
-				target:    link_at(&doc.text, at).map(|(_, t)| t),
-				read_only: doc.read_only(),
-				block:     false,
-				diagram:   false,
-			})
-		} else if ev.button == PointerButton::Primary
-			&& ev.mods.primary
-			&& !in_gutter
-			&& let Some((_, target)) = view.link_under(ui, &doc, ev.x, ev.y)
+		// Primary click on a pinned Sticky Scroll scope header jumps directly
+		// to that scope's header line.
+		let then = if ev.button == PointerButton::Primary
+			&& let Some((_, sticky_line)) = view.sticky_hit(ui, ev.y)
 		{
-			Then::Open(target)
-		} else if ev.button == PointerButton::Auxiliary {
-			// The middle button: a drag makes a column box; a click leaves
-			// the caret here and pastes the primary selection at release.
-			let mode = DragMode::Box(row, col);
-			let drag = Drag::new(
-				mode,
-				Selection::caret(at),
-				stencil_math::Vec2::new(ev.x, ev.y),
-				ev.mods,
-				ev.button,
-			);
-			view.input.drag = Some(drag);
-			view.set_caret(ui, &doc, at);
+			view.goto(ui, &doc, sticky_line + 1, None);
 			Then::Moved
-		} else if ev.button == PointerButton::Primary {
-			let origin = ui.rect(view.nodes.text);
-			let cols = view.gutter_cols(&doc);
-			// The git lane, widened to a comfortable target.
-			let on_lane = view.font.metrics.is_some_and(|m| {
-				let lane = super::paint::git_lane_x(cols, m.w);
-				(ev.x - origin.x - lane).abs() <= super::paint::GIT_LANE + 3.0
-			});
-			let line = doc.text.byte_to_line(at);
-			// A press on a fold chevron folds or unfolds its line.
-			if in_gutter && view.fold_press(ui, &doc, row, ev.x - origin.x) {
-				return true;
-			}
-			// A finger's tap on a change's gutter bar (the whole gutter is
-			// its target): the hunk bar unfolds under it, or folds.
-			if touch
-				&& in_gutter
-				&& let Some(i) = view.hunk_on_row(row)
-			{
-				if view.tap_hunk(ui, &doc, i) {
-					ui.after(0.0, |app: &mut A| app.feel(crate::Feel::Selection));
-				}
-				return true;
-			}
-			// A press on a git marker: inline, it shows or hides the change's
-			// old lines; in the gutter lane alone (or for added lines), it
-			// opens the peek.
-			if in_gutter
-				&& on_lane
-				&& let Some(i) = view.hunk_on_row(row)
-			{
-				if view.folds_old(i) {
-					view.toggle_old_lines(ui, &doc, i);
-				} else {
-					view.open_peek(ui, &doc, line);
-				}
-				return true;
-			}
-			// A press on a folded line's `⋯` chip unfolds it.
-			if !in_gutter && view.placeholder_press(ui, &doc, row, col) {
-				return true;
-			}
-			// Drag-and-drop: a press inside the primary selection (one click,
-			// no ⇧, no ⌘ on Apple systems, an editable document; not a
-			// finger's tap, which only clicks) holds it; past the slop after
-			// `HOLD_MS` it drags the text, sooner it selects from the press; a
-			// release clicks.
-			let sel = view.sels.primary();
-			let cell = view.text.map.hit(&doc.text, row, col.floor());
-			let opens = Keymap::HOST == Keymap::Apple && ev.mods.primary;
-			let hold = !touch
-				&& !in_gutter
-				&& ev.clicks <= 1
-				&& !ev.mods.shift
-				&& !opens
-				&& !doc.read_only()
-				&& sel.start() <= cell
-				&& cell < sel.end();
-			if hold {
-				let mode = DragMode::Hold(ui.now);
-				let drag = Drag::new(mode, sel, Vec2::new(ev.x, ev.y), ev.mods, ev.button);
-				view.input.drag = Some(drag);
-				Then::Nothing
-			} else {
-				let press = Press {
-					at,
-					row,
-					col,
-					clicks: ev.clicks,
-					gutter: in_gutter,
-					mods: ev.mods,
-					xy: Vec2::new(ev.x, ev.y),
-				};
-				view.press(ui, &doc, press);
-				if touch && let Some(drag) = view.end_drag(ui, &doc) {
-					view.keep_pick(&drag);
-				}
-				Then::Moved
-			}
 		} else {
-			Then::Nothing
+			let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
+				return false;
+			};
+			let in_gutter = ev.x < view.text_left(ui, &doc);
+			let secondary = ev.button == PointerButton::Secondary
+				|| (Keymap::HOST.ctrl_click_is_secondary()
+					&& ev.mods.secondary
+					&& ev.button == PointerButton::Primary);
+			// A finger's long press on a link or path: its Quick Look.
+			let peek = if secondary && touch && !in_gutter {
+				view.link_box(ui, &doc, at)
+			} else {
+				None
+			};
+			if let Some((target, rect)) = peek {
+				view.input.pan = None;
+				Then::Peek(target.clone(), rect, MenuContext::Text {
+					selection: view.sels.iter().any(|s| !s.is_empty()),
+					target:    Some(target),
+					read_only: doc.read_only(),
+					block:     false,
+					diagram:   false,
+				})
+			} else if secondary {
+				let inside = view.sels.iter().any(|s| s.range().contains(&at));
+				if touch {
+					// A long press: the finger is done panning; outside the
+					// selection it selects the word under it, as iOS does.
+					view.input.pan = None;
+					if !inside {
+						let cell = view.text.map.hit(&doc.text, row, col.floor());
+						let r = select::unit_at(&doc.text, Unit::Word, cell);
+						let word = Selections::single(Selection::new(r.start, r.end));
+						view.set_selections(ui, &doc, word);
+					}
+				} else if !inside {
+					view.set_caret(ui, &doc, at);
+				}
+				Then::Menu(MenuContext::Text {
+					selection: view.sels.iter().any(|s| !s.is_empty()),
+					target:    link_at(&doc.text, at).map(|(_, t)| t),
+					read_only: doc.read_only(),
+					block:     false,
+					diagram:   false,
+				})
+			} else if ev.button == PointerButton::Primary
+				&& ev.mods.primary
+				&& !in_gutter
+				&& let Some((_, target)) = view.link_under(ui, &doc, ev.x, ev.y)
+			{
+				Then::Open(target)
+			} else if ev.button == PointerButton::Auxiliary {
+				// The middle button: a drag makes a column box; a click leaves
+				// the caret here and pastes the primary selection at release.
+				let mode = DragMode::Box(row, col);
+				let drag = Drag::new(
+					mode,
+					Selection::caret(at),
+					stencil_math::Vec2::new(ev.x, ev.y),
+					ev.mods,
+					ev.button,
+				);
+				view.input.drag = Some(drag);
+				view.set_caret(ui, &doc, at);
+				Then::Moved
+			} else if ev.button == PointerButton::Primary {
+				let origin = ui.rect(view.nodes.text);
+				let cols = view.gutter_cols(&doc);
+				// The git lane, widened to a comfortable target.
+				let on_lane = view.font.metrics.is_some_and(|m| {
+					let lane = super::paint::git_lane_x(cols, m.w);
+					(ev.x - origin.x - lane).abs() <= super::paint::GIT_LANE + 3.0
+				});
+				let line = doc.text.byte_to_line(at);
+				// A press on a gutter runnable `▶` button runs that target.
+				if in_gutter && let Some(runnable) = view.runnable_at(&doc, row, ev.x - origin.x) {
+					Then::Run(runnable)
+				} else {
+					// A press on a fold chevron folds or unfolds its line.
+					if in_gutter && view.fold_press(ui, &doc, row, ev.x - origin.x) {
+						return true;
+					}
+					// A finger's tap on a change's gutter bar (the whole gutter is
+					// its target): the hunk bar unfolds under it, or folds.
+					if touch
+						&& in_gutter
+						&& let Some(i) = view.hunk_on_row(row)
+					{
+						if view.tap_hunk(ui, &doc, i) {
+							ui.after(0.0, |app: &mut A| app.feel(crate::Feel::Selection));
+						}
+						return true;
+					}
+					// A press on a git marker: inline, it shows or hides the
+					// change's old lines; in the gutter lane alone (or for added
+					// lines), it opens the peek.
+					if in_gutter
+						&& on_lane
+						&& let Some(i) = view.hunk_on_row(row)
+					{
+						if view.folds_old(i) {
+							view.toggle_old_lines(ui, &doc, i);
+						} else {
+							view.open_peek(ui, &doc, line);
+						}
+						return true;
+					}
+					// A press on a folded line's `⋯` chip unfolds it.
+					if !in_gutter && view.placeholder_press(ui, &doc, row, col) {
+						return true;
+					}
+					// Drag-and-drop: a press inside the primary selection (one
+					// click, no ⇧, no ⌘ on Apple systems, an editable document; not
+					// a finger's tap, which only clicks) holds it; past the slop
+					// after `HOLD_MS` it drags the text, sooner it selects from the
+					// press; a release clicks.
+					let sel = view.sels.primary();
+					let cell = view.text.map.hit(&doc.text, row, col.floor());
+					let opens = Keymap::HOST == Keymap::Apple && ev.mods.primary;
+					let hold = !touch
+						&& !in_gutter
+						&& ev.clicks <= 1
+						&& !ev.mods.shift
+						&& !opens
+						&& !doc.read_only()
+						&& sel.start() <= cell
+						&& cell < sel.end();
+					if hold {
+						let mode = DragMode::Hold(ui.now);
+						let drag = Drag::new(mode, sel, Vec2::new(ev.x, ev.y), ev.mods, ev.button);
+						view.input.drag = Some(drag);
+						Then::Nothing
+					} else {
+						let press = Press {
+							at,
+							row,
+							col,
+							clicks: ev.clicks,
+							gutter: in_gutter,
+							mods: ev.mods,
+							xy: Vec2::new(ev.x, ev.y),
+						};
+						view.press(ui, &doc, press);
+						if touch && let Some(drag) = view.end_drag(ui, &doc) {
+							view.keep_pick(&drag);
+						}
+						Then::Moved
+					}
+				}
+			} else {
+				Then::Nothing
+			}
 		};
 		(then, ev.x, ev.y, ev.mods)
 	};
@@ -1628,6 +1665,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			}
 		},
 		Then::Open(target) => app.open(id, &target, mods),
+		Then::Run(runnable) => app.run_target(id, &runnable),
 		Then::Moved => app.selection_changed(id),
 	}
 	true

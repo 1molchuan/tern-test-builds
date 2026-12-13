@@ -311,6 +311,34 @@ impl CodeHost for Tern {
 		undo::offer(self, id, slot, what);
 	}
 
+	fn run_target(&mut self, id: u64, runnable: &stencil_code::Runnable) {
+		let Some(file) = self
+			.session
+			.pane(id)
+			.and_then(Pane::file)
+			.map(|b| b.file.clone())
+		else {
+			return;
+		};
+		let mut cwd = file.dir();
+		// For Cargo targets, walk up to the nearest crate directory holding
+		// `Cargo.toml` so `cargo test` / `cargo run` executes in the right root.
+		if runnable.command.starts_with("cargo ") {
+			let mut dir = cwd.as_path();
+			loop {
+				if dir.join("Cargo.toml").is_file() {
+					cwd = dir.to_path_buf();
+					break;
+				}
+				let Some(parent) = dir.parent() else {
+					break;
+				};
+				dir = parent;
+			}
+		}
+		super::data::run_script(self, id, &runnable.symbol, &runnable.command, &cwd);
+	}
+
 	fn refused(&mut self, id: u64) {
 		if id == crate::view::draft::BLOCK {
 			return;

@@ -68,6 +68,7 @@ OPTIONAL = [
 ]
 
 LEAF = [
+	"stencil-ast",
 	"stencil-encoding",
 	"stencil-textbuf",
 	"stencil-diff",

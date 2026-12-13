@@ -17,17 +17,19 @@ use super::select;
 /// What growing a selection reads besides the text.
 pub struct Scope<'a> {
 	/// The text.
-	pub text:   &'a Rope,
+	pub text:     &'a Rope,
 	/// Whether byte `at` sits in a string or comment token (its brackets
 	/// don't pair).
-	pub quoted: &'a dyn Fn(usize) -> bool,
+	pub quoted:   &'a dyn Fn(usize) -> bool,
 	/// The string literal holding caret `at`: with its quotes, and its
 	/// contents.
-	pub string: &'a dyn Fn(usize) -> Option<(Range<usize>, Range<usize>)>,
+	pub string:   &'a dyn Fn(usize) -> Option<(Range<usize>, Range<usize>)>,
 	/// The whole the last step selects (an inline view's lines).
-	pub doc:    Range<usize>,
+	pub doc:      Range<usize>,
 	/// Bytes a bracket scan reads at most.
-	pub limit:  usize,
+	pub limit:    usize,
+	/// Optional Tree-sitter AST ancestor range lookup (preferred when fresh).
+	pub ast_grow: Option<&'a dyn Fn(Range<usize>) -> Option<Range<usize>>>,
 }
 
 /// Every selection grown by [`grow`], merged where they meet.
@@ -49,15 +51,33 @@ pub fn expand(s: &Scope<'_>, sels: &Selections) -> Selections {
 pub fn grow(s: &Scope<'_>, r: Range<usize>) -> Range<usize> {
 	let text = s.text;
 	let holds = |c: &Range<usize>| c.start <= r.start && r.end <= c.end && *c != r;
+	let ast_next = s
+		.ast_grow
+		.and_then(|f| f(r.clone()))
+		.map(|c| c.start.max(s.doc.start)..c.end.min(s.doc.end))
+		.filter(holds);
+
 	let sub = segment::subword_at(text, r.start).map(|(a, b)| a..b);
-	if let Some(c) = sub.clone().filter(holds) {
+	if let Some(c) = sub.clone().filter(holds)
+		&& ast_next
+			.as_ref()
+			.is_none_or(|a| c.len() < a.len() && a.start <= c.start && c.end <= a.end)
+	{
 		return c;
 	}
 	if sub.is_some() {
 		let (a, b) = segment::word_at(text, r.start);
-		if holds(&(a..b)) {
-			return a..b;
+		let word = a..b;
+		if holds(&word)
+			&& ast_next
+				.as_ref()
+				.is_none_or(|n| word.len() < n.len() && n.start <= word.start && word.end <= n.end)
+		{
+			return word;
 		}
+	}
+	if let Some(ast) = ast_next {
+		return ast;
 	}
 	if let Some((full, contents)) = (s.string)(r.start) {
 		if holds(&contents) {
@@ -221,7 +241,7 @@ mod tests {
 		quoted: &'a dyn Fn(usize) -> bool,
 		string: &'a dyn Fn(usize) -> Option<(Range<usize>, Range<usize>)>,
 	) -> Scope<'a> {
-		Scope { text, quoted, string, doc: 0..text.len(), limit: 10_000 }
+		Scope { text, quoted, string, doc: 0..text.len(), limit: 10_000, ast_grow: None }
 	}
 
 	/// The ranges of `sels`.

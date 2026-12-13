@@ -75,6 +75,7 @@ mod editor_host;
 mod events;
 mod fetch;
 mod gitfiles;
+mod grammars;
 mod handles;
 mod info;
 mod loading;
@@ -181,6 +182,9 @@ pub struct Files {
 	fetches:      Vec<Fetch>,
 	/// Downloads of the web images rendered Markdown shows.
 	web:          web::Downloads,
+	/// On-demand Tree-sitter WebAssembly grammar downloads.
+	#[cfg_attr(not(native), allow(dead_code))]
+	grammars:     grammars::GrammarDownloads,
 	/// Files opened lately, newest first (the Files scope lists them on
 	/// top).
 	recent:       Vec<FileRef>,

@@ -13,6 +13,7 @@ stencil-hash.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
 smallvec.workspace = true
+stencil-ast.workspace = true
 stencil-diff.workspace = true
 stencil-icons.workspace = true
 stencil-highlight.workspace = true

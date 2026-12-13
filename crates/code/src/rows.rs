@@ -94,6 +94,7 @@ impl CodeView {
 		}
 		self.guides(doc);
 		self.fold_marks(doc);
+		self.sync_ast_chrome(doc);
 		let span = {
 			let frame = self.rows.frame.borrow();
 			let first = frame

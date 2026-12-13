@@ -54133,3 +54133,10 @@ ur = "JSON، YAML اور TOML فائلیں آؤٹ لائن کے طور پر کھ
 vi = "Tệp JSON, YAML và TOML mở dưới dạng đề cương, package.json và Cargo.toml dưới dạng biểu mẫu, tệp lockfile, justfile và tệp ignore dưới dạng danh sách. Khi tắt, chúng mở dưới dạng văn bản thuần."
 zh-Hans = "JSON、YAML 和 TOML 文件以大纲形式打开,package.json 和 Cargo.toml 以表单形式打开,锁文件、justfile 和忽略文件以列表形式打开。关闭后,它们将以纯文本形式打开。"
 zh-Hant = "JSON、YAML 和 TOML 檔案以大綱開啟，package.json 和 Cargo.toml 以表單開啟，鎖定檔、justfile 和忽略檔案以清單開啟。關閉後，這些檔案會以純文字開啟。"
+
+
+[prefs.files.sticky_scroll]
+en = "Sticky scroll"
+
+[prefs.files.sticky_scroll_hint]
+en = "Pin enclosing function, class, and block headers at the top of the code editor while scrolling."

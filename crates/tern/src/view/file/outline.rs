@@ -62,6 +62,26 @@ const LEADS: &[&str] = &[
 	"declare",
 ];
 
+/// The outline of `doc`: prefers the Tree-sitter AST outline when a fresh
+/// syntax tree is available, falling back to the heuristic line scanner for
+/// unsupported languages or while parsing.
+pub fn outline_doc(doc: &stencil_code::Document, markdown: bool) -> Vec<Symbol> {
+	if let Some(roots) = doc.ast_outline()
+		&& !roots.is_empty()
+	{
+		return stencil_ast::flatten(&roots)
+			.into_iter()
+			.take(MAX_SYMBOLS)
+			.map(|(_, sym)| Symbol {
+				kind: sym.kind.short_label(),
+				name: sym.name.clone(),
+				line: sym.start_line,
+			})
+			.collect();
+	}
+	outline(&doc.text, markdown)
+}
+
 /// The outline of `text` (Markdown: its headings).
 pub fn outline(text: &Rope, markdown: bool) -> Vec<Symbol> {
 	let mut out = Vec::new();

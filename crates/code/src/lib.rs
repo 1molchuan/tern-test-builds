@@ -120,6 +120,7 @@ mod scrollbar;
 pub mod select;
 mod selection;
 mod settings;
+pub mod sticky;
 mod tags;
 #[cfg(test)]
 mod tests;
@@ -131,6 +132,7 @@ pub mod wrap;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
+pub use stencil_ast::{Runnable, RunnableKind};
 use stencil_highlight::{Grammar, Lines, Tracker};
 use stencil_kit::{
 	caret::{self, CursorStyle},
@@ -511,21 +513,23 @@ struct Rows {
 /// map (wraps, folds, phantom rows), the box it wraps for, and the gutter.
 struct TextLayout {
 	/// The display map.
-	map:          DisplayMap,
+	map:           DisplayMap,
 	/// The box size lines are laid out for.
-	size:         gfx::Vec2,
+	size:          gfx::Vec2,
 	/// A new box size and when it was first seen (wrap waits for it to
 	/// hold).
-	pending:      Option<(gfx::Vec2, f64)>,
+	pending:       Option<(gfx::Vec2, f64)>,
 	/// Where soft wrap breaks lines ([`WrapMode::Never`]: off).
-	wrap:         WrapMode,
+	wrap:          WrapMode,
 	/// Line numbers are on.
-	numbers:      bool,
+	numbers:       bool,
+	/// Sticky Scroll scope headers are pinned at the top of the viewport.
+	sticky_scroll: bool,
 	/// The line number of the first line shown (`None`: document line `n`
 	/// shows `n + 1`).
-	first_number: Option<usize>,
+	first_number:  Option<usize>,
 	/// The block is a `PiP` glance (no gutter).
-	glance:       bool,
+	glance:        bool,
 }
 
 /// The font the view paints in and the cell measured from it: changing
@@ -788,7 +792,13 @@ impl CodeView {
 		);
 		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: false }));
 		input::wire(ui, r.root, r.text, r.bar, id, slot);
-		let frame = Rc::new(RefCell::new(Frame::default()));
+		let mut initial_frame = Frame::default();
+		if layout == Layout::Block {
+			initial_frame
+				.sticky
+				.resize_with(sticky::MAX_STICKY_LINES, sticky::StickyRow::sized);
+		}
+		let frame = Rc::new(RefCell::new(initial_frame));
 		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
 		rail::install(ui, r.bar, None);
 		let find = FindBar::mount(
@@ -821,13 +831,14 @@ impl CodeView {
 				stale: true,
 			},
 			text: TextLayout {
-				map:          DisplayMap::new(0..1, 4),
-				size:         gfx::Vec2::ZERO,
-				pending:      None,
-				wrap:         WrapMode::Never,
-				numbers:      layout == Layout::Block,
-				first_number: None,
-				glance:       false,
+				map:           DisplayMap::new(0..1, 4),
+				size:          gfx::Vec2::ZERO,
+				pending:       None,
+				wrap:          WrapMode::Never,
+				numbers:       layout == Layout::Block,
+				sticky_scroll: layout == Layout::Block,
+				first_number:  None,
+				glance:        false,
 			},
 			font: Font {
 				metrics:     None,

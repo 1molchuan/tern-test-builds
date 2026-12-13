@@ -18,9 +18,12 @@
 //! it replaced, so its checkpoints shift and only the edited region is
 //! re-lexed; views ask it for the rows they show.
 
+#[cfg(native)]
+use std::cell::RefCell;
 use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 use smallvec::SmallVec;
+use stencil_ast::{FoldRange, Lang, OutlineSymbol, Runnable, ScopeHeader, TreeTracker};
 use stencil_highlight::{Grammar, Lines, Tracker};
 use stencil_textbuf::{
 	ChangeSet, History, Rope, Transaction,
@@ -177,8 +180,38 @@ pub struct Document {
 	/// The highlighter (`None`: plain text — no grammar applies, or the
 	/// file is past the highlighting tier).
 	highlight:   Option<Tracker>,
+	/// Incremental tree-sitter syntax tree tracker (native targets, full tier).
+	#[cfg(native)]
+	ast:         Option<TreeTracker>,
+	/// Cached AST query outputs for the current parsed tree version.
+	#[cfg(native)]
+	ast_cache:   RefCell<AstCache>,
 	/// Wakes the window when background work for this document lands.
 	waker:       Wake,
+}
+
+#[cfg(native)]
+#[derive(Default)]
+struct AstCache {
+	version: Option<u64>,
+	folds:   Option<Vec<FoldRange>>,
+	outline: Option<Vec<OutlineSymbol>>,
+}
+
+#[cfg(native)]
+impl AstCache {
+	fn clear(&mut self) {
+		self.version = None;
+		self.folds = None;
+		self.outline = None;
+	}
+
+	fn sync(&mut self, version: u64) {
+		if self.version != Some(version) {
+			self.clear();
+			self.version = Some(version);
+		}
+	}
 }
 
 impl Document {
@@ -208,6 +241,11 @@ impl Document {
 			let wake = waker.clone();
 			Tracker::start(meta.grammar(), snapshot(&text), move || wake.wake())
 		});
+		#[cfg(native)]
+		let ast = meta.tier().folds().then(|| {
+			let lang = TreeTracker::resolve_lang(meta.language.as_deref(), &meta.path);
+			TreeTracker::start(lang, Some(meta.path.clone()), 0, text.snapshot(), waker.clone())
+		});
 		Self {
 			text,
 			history: History::new(),
@@ -215,6 +253,10 @@ impl Document {
 			version: 0,
 			log: VecDeque::with_capacity(LOG),
 			highlight,
+			#[cfg(native)]
+			ast,
+			#[cfg(native)]
+			ast_cache: RefCell::new(AstCache::default()),
 			waker: waker.clone(),
 		}
 	}
@@ -237,6 +279,202 @@ impl Document {
 	/// The highlighter, read-only.
 	pub const fn highlighter(&self) -> Option<&Tracker> {
 		self.highlight.as_ref()
+	}
+
+	/// The incremental tree-sitter tracker, when active (native targets, full
+	/// tier).
+	#[cfg(native)]
+	pub const fn ast(&self) -> Option<&TreeTracker> {
+		self.ast.as_ref()
+	}
+
+	/// The incremental tree-sitter tracker, mutable.
+	#[cfg(native)]
+	pub const fn ast_mut(&mut self) -> Option<&mut TreeTracker> {
+		self.ast.as_mut()
+	}
+
+	/// Pulls finished background syntax trees into the document. Returns `true`
+	/// when a newer syntax tree arrived.
+	pub fn ast_pull(&mut self) -> bool {
+		#[cfg(native)]
+		{
+			let updated = self.ast.as_mut().is_some_and(TreeTracker::pull);
+			if updated {
+				self.ast_cache.borrow_mut().clear();
+			}
+			updated
+		}
+		#[cfg(wasm)]
+		{
+			false
+		}
+	}
+
+	/// The structural AST language inferred for this document, if any.
+	pub fn ast_lang(&self) -> Option<Lang> {
+		#[cfg(native)]
+		{
+			self.ast.as_ref().and_then(TreeTracker::lang)
+		}
+		#[cfg(wasm)]
+		{
+			TreeTracker::resolve_lang(self.meta.language.as_deref(), &self.meta.path)
+		}
+	}
+
+	/// If this document's language uses an on-demand WebAssembly grammar that
+	/// is not yet installed, returns that language.
+	pub fn ast_missing_wasm_lang(&self) -> Option<Lang> {
+		#[cfg(native)]
+		{
+			self.ast.as_ref().and_then(TreeTracker::missing_wasm_lang)
+		}
+		#[cfg(wasm)]
+		{
+			None
+		}
+	}
+
+	/// Retries loading the document's grammar (e.g. after downloading a wasm
+	/// grammar).
+	pub fn ast_reload_grammar(&mut self) {
+		#[cfg(native)]
+		if let Some(ast) = &mut self.ast {
+			self.ast_cache.borrow_mut().clear();
+			ast.reload_grammar(self.version, &self.text);
+		}
+	}
+
+	/// Updates the AST language override and re-parses.
+	pub fn ast_set_language(&mut self, language: Option<&str>) {
+		#[cfg(native)]
+		if let Some(ast) = &mut self.ast {
+			let lang = TreeTracker::resolve_lang(language, &self.meta.path);
+			self.ast_cache.borrow_mut().clear();
+			ast.set_lang(lang, self.version, &self.text);
+		}
+		#[cfg(wasm)]
+		{
+			let _ = language;
+		}
+	}
+
+	/// Borrows the cached AST fold ranges without cloning (zero allocations
+	/// after the first query for the current version).
+	pub fn with_ast_folds<R>(&self, f: impl FnOnce(Option<&[FoldRange]>) -> R) -> R {
+		#[cfg(native)]
+		{
+			let Some(ast) = self.ast.as_ref() else {
+				return f(None);
+			};
+			if ast.tree_at(self.version).is_none() {
+				return f(None);
+			}
+			let mut cache = self.ast_cache.borrow_mut();
+			cache.sync(self.version);
+			if cache.folds.is_none() {
+				cache.folds = ast.folds(self.version, &self.text);
+			}
+			f(cache.folds.as_deref())
+		}
+		#[cfg(wasm)]
+		{
+			f(None)
+		}
+	}
+
+	/// Cached AST fold ranges when a fresh tree matches [`Self::version`].
+	pub fn ast_folds(&self) -> Option<Vec<FoldRange>> {
+		self.with_ast_folds(|folds| folds.map(<[FoldRange]>::to_vec))
+	}
+
+	/// Visits enclosing scope `(start_line, end_line)` pairs at 0-based `line`
+	/// without heap allocation (for Sticky Scroll).
+	pub fn for_each_ast_scope_line(&self, line: usize, visit: impl FnMut(usize, usize)) {
+		#[cfg(native)]
+		if let Some(ast) = self.ast.as_ref() {
+			ast.for_each_scope_line(self.version, line, visit);
+		}
+		#[cfg(wasm)]
+		{
+			let _ = (line, visit);
+		}
+	}
+
+	/// Returns the next strictly larger AST selection range for `range` when a
+	/// fresh syntax tree is available.
+	pub fn ast_expand(&self, range: Range<usize>) -> Option<Range<usize>> {
+		#[cfg(native)]
+		{
+			self
+				.ast
+				.as_ref()?
+				.expand_selection(self.version, &self.text, range)
+		}
+		#[cfg(wasm)]
+		{
+			let _ = range;
+			None
+		}
+	}
+
+	/// Enclosing structural scopes at 0-based `line` for Sticky Scroll and
+	/// Symbol Breadcrumbs.
+	pub fn ast_scopes(&self, line: usize) -> Vec<ScopeHeader> {
+		#[cfg(native)]
+		{
+			self
+				.ast
+				.as_ref()
+				.map_or_default(|ast| ast.enclosing_scopes(self.version, &self.text, line))
+		}
+		#[cfg(wasm)]
+		{
+			let _ = line;
+			Vec::new()
+		}
+	}
+
+	/// Cached hierarchical symbol outline when a fresh tree is available.
+	pub fn ast_outline(&self) -> Option<Vec<OutlineSymbol>> {
+		#[cfg(native)]
+		{
+			let ast = self.ast.as_ref()?;
+			ast.tree_at(self.version)?;
+			let mut cache = self.ast_cache.borrow_mut();
+			cache.sync(self.version);
+			if cache.outline.is_none() {
+				cache.outline = ast.outline(self.version, &self.text);
+			}
+			cache.outline.clone()
+		}
+		#[cfg(wasm)]
+		{
+			None
+		}
+	}
+
+	/// Borrows the pre-computed runnable targets without allocating.
+	pub fn with_ast_runnables<R>(&self, f: impl FnOnce(&[Runnable]) -> R) -> R {
+		#[cfg(native)]
+		{
+			let slice = self
+				.ast
+				.as_ref()
+				.map_or(&[][..], |ast| ast.runnables_slice(self.version));
+			f(slice)
+		}
+		#[cfg(wasm)]
+		{
+			f(&[])
+		}
+	}
+
+	/// Cached runnable targets (tests, suites, benchmarks, main) when a fresh
+	/// tree is available.
+	pub fn ast_runnables(&self) -> Vec<Runnable> {
+		self.with_ast_runnables(<[Runnable]>::to_vec)
 	}
 
 	/// Applies a local edit: the text changes, the history records it
@@ -296,6 +534,10 @@ impl Document {
 		if let Some(tracker) = &mut self.highlight {
 			tracker.edit(snapshot(&self.text), old_last, 1, new_last - old_last + 1);
 		}
+		#[cfg(native)]
+		if let Some(ast) = &mut self.ast {
+			ast.append(self.version + 1, at, old_last + 1, &self.text);
+		}
 		self.push(Change::Append {
 			at,
 			len,
@@ -312,6 +554,11 @@ impl Document {
 		self.history = History::new();
 		if let Some(tracker) = &mut self.highlight {
 			tracker.edit(snapshot(&self.text), 0, old, new);
+		}
+		#[cfg(native)]
+		if let Some(ast) = &mut self.ast {
+			self.ast_cache.borrow_mut().clear();
+			ast.reset(self.version + 1, &self.text);
 		}
 		self.push(Change::Reset);
 	}
@@ -358,6 +605,10 @@ impl Document {
 					}
 				}
 			}
+		}
+		#[cfg(native)]
+		if let Some(ast) = &mut self.ast {
+			ast.edit(self.version + 1, before, &self.text, changes);
 		}
 		self.push(Change::Edit(changes.clone(), splices));
 	}

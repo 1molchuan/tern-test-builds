@@ -559,17 +559,18 @@ fn prefs(app: &mut Tern, kind: Kind) -> Prefs {
 	let scale = app.ui.scale;
 	let row = crate::profile::row_height(&mut app.ui.fonts, settings, settings.font_size, scale);
 	Prefs {
-		font:         settings.font_size,
-		line_height:  row / f32::from(settings.font_size),
-		cell_width:   settings.adjust_cell_width,
-		wrap:         if kind == Kind::Markdown {
+		font:          settings.font_size,
+		line_height:   row / f32::from(settings.font_size),
+		cell_width:    settings.adjust_cell_width,
+		wrap:          if kind == Kind::Markdown {
 			settings.files.wrap_prose
 		} else {
 			settings.files.wrap_code
 		},
-		line_numbers: settings.files.line_numbers,
-		cursor:       settings.cursor.style(settings.cursor.editors),
-		ime:          settings.editor_ime,
+		line_numbers:  settings.files.line_numbers,
+		sticky_scroll: false,
+		cursor:        settings.cursor.style(settings.cursor.editors),
+		ime:           settings.editor_ime,
 	}
 }
 

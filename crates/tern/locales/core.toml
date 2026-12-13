@@ -38744,3 +38744,10 @@ ur = "یہ کمپیوٹر"
 vi = "Máy tính này"
 zh-Hans = "这台电脑"
 zh-Hant = "這臺電腦"
+
+
+[core.commands.toggle_sticky_scroll]
+en = "Toggle sticky scroll"
+
+[core.commands.download_grammar]
+en = "Download Tree-sitter grammar"

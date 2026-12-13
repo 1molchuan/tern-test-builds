@@ -106,6 +106,11 @@ pub trait CodeHost: HasUi + Sized + 'static {
 	/// shows or hides its preview, applying any delay. Hosts without
 	/// previews ignore it.
 	fn atom_hover(&mut self, _id: u64, _slot: u32, _hover: Option<AtomHover>) {}
+
+	/// The user clicked a gutter runnable play button (`▶`) in block `id`
+	/// (a test, suite, benchmark, or program entry point). Hosts without an
+	/// execution target ignore it.
+	fn run_target(&mut self, _id: u64, _runnable: &stencil_ast::Runnable) {}
 }
 
 /// The atom under the pointer ([`CodeHost::atom_hover`]).

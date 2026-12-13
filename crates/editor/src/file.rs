@@ -104,24 +104,26 @@ const PROSE_LINE_HEIGHT: f32 = 1.55;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prefs {
 	/// The shared text size (CSS px; the terminal's).
-	pub font:         u16,
+	pub font:          u16,
 	/// The code view's row height as a multiple of `font` (the terminal's
 	/// row, so terminals and files read alike); Markdown source keeps the
 	/// prose line height.
-	pub line_height:  f32,
+	pub line_height:   f32,
 	/// The code view's cells' width over the face's advance (the
 	/// terminal's Cell width, so terminals and files share a grid).
-	pub cell_width:   CellAdjust,
+	pub cell_width:    CellAdjust,
 	/// Soft wrap for this block's kind (code or prose).
-	pub wrap:         bool,
+	pub wrap:          bool,
 	/// Line numbers in the gutter.
-	pub line_numbers: bool,
+	pub line_numbers:  bool,
+	/// Pin enclosing AST scope headers at the top of the code view.
+	pub sticky_scroll: bool,
 	/// How carets look and move in the code view and the Markdown editor
 	/// (shape, blink, glide, trails and pulses).
-	pub cursor:       CursorStyle,
+	pub cursor:        CursorStyle,
 	/// Input methods (IME) compose in the code view and the Markdown
 	/// editor; off, keys type what the keyboard layout has on them.
-	pub ime:          bool,
+	pub ime:           bool,
 }
 
 /// The phone's parts of the toolbar ([`FileView::set_touch`]): there the
@@ -1766,6 +1768,7 @@ fn apply_prefs<A: 'static>(
 	code.set_font(ui, prefs.font);
 	code.set_cell_width(ui, prefs.cell_width);
 	code.set_line_numbers(ui, prefs.line_numbers);
+	code.set_sticky_scroll(ui, prefs.sticky_scroll);
 	code.set_cursor(ui, prefs.cursor);
 	ui.set_ime(code.root(), prefs.ime);
 	code.set_line_height(
