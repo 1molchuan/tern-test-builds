@@ -28,7 +28,9 @@
 //!   [`Document::run_callbacks`]) does the rest.
 //!
 //! Registration always specifies its selection policy. At most
-//! [`MAX_LIVE_ROWS`] rows may be live, including a pin and selection ends. With
+//! [`MAX_LIVE_ROWS`] rows that take room may be live, including a pin and
+//! selection ends; items without a box ([`Document::set_item_boxless`], or laid
+//! out with `display: none`) come along free, however many a screen holds. With
 //! [`ItemSelection::Stored`], a selection keeps only the items holding its ends
 //! mounted ([`Document::held_items`]) and the app supplies the text of the
 //! selected items between them ([`Document::missing_item_texts`],
@@ -94,8 +96,9 @@ use crate::{
 /// which `f32` holds every whole px. Longer sequences map onto it.
 pub const MAX_EXTENT: f32 = 16_777_216.0;
 
-/// Maximum mounted rows per container, including selection endpoints and the
-/// pin.
+/// Maximum mounted rows taking room per container, including selection
+/// endpoints and the pin; items without a box don't count
+/// ([`crate::Extents::rooms`]).
 pub const MAX_LIVE_ROWS: usize = 512;
 const WINDOW_LIMIT: usize = MAX_LIVE_ROWS - 3;
 
@@ -161,6 +164,36 @@ impl Model {
 		}
 	}
 
+	/// How many of the items `range` take room: the rows the budget counts
+	/// ([`MAX_LIVE_ROWS`]). Every uniform item does.
+	fn rooms(&self, range: Range<usize>) -> usize {
+		match self {
+			Self::Keyed(e) => e.rooms(range),
+			Self::Uniform { .. } => range.len(),
+		}
+	}
+
+	/// `wanted` cut to at most `limit` items taking room, around the
+	/// `visible` ones: centred on them when they fit, else from their start.
+	/// Items taking no room come along free, at either end.
+	fn bounded(&self, wanted: Range<usize>, visible: Range<usize>, limit: usize) -> Range<usize> {
+		let before = |i: usize| self.rooms(0..i);
+		let (lo, hi) = (before(wanted.start), before(wanted.end));
+		if hi - lo <= limit {
+			return wanted;
+		}
+		let buffer = limit.saturating_sub(self.rooms(visible.clone())) / 2;
+		let from = before(visible.start)
+			.saturating_sub(buffer)
+			.clamp(lo, hi - limit);
+		// The widest index range holding rooms `from..from + limit`.
+		let (start, end) = match self {
+			Self::Keyed(e) => (*e.room_lengths(from).start(), *e.room_lengths(from + limit).end()),
+			Self::Uniform { .. } => (from, from + limit),
+		};
+		start.max(wanted.start)..end.min(wanted.end)
+	}
+
 	/// The items interval `need` (item px) reaches, with what of `held` (the
 	/// mounted window) lies within interval `hold`: a viewport moving a
 	/// little mounts nothing, and one moving on keeps what it just showed.
@@ -199,12 +232,13 @@ fn batch_window(wanted: Range<usize>, held: Range<usize>, len: usize) -> Range<u
 	}
 	wanted.start.min(held.start)..wanted.end.max(held.end)
 }
-/// The narrowest range at most `width` items wide holding the most of the
-/// ascending indices `at`, the earliest of equals; empty for none.
-fn densest(at: &[usize], width: usize) -> Range<usize> {
+/// The narrowest range that `fits` holding the most of the ascending
+/// indices `at`, the earliest of equals; empty for none. `fits` must hold
+/// for what it holds for, narrowed: a range of one index always fits.
+fn densest(at: &[usize], fits: impl Fn(Range<usize>) -> bool) -> Range<usize> {
 	let (mut best, mut most, mut from) = (0..0, 0, 0);
 	for (to, &last) in at.iter().enumerate() {
-		while last - at[from] >= width {
+		while from < to && !fits(at[from]..last + 1) {
 			from += 1;
 		}
 		if to - from + 1 > most {
@@ -214,7 +248,6 @@ fn densest(at: &[usize], width: usize) -> Range<usize> {
 	}
 	best
 }
-
 
 /// The index of the `stride`-px item at `y`, 0 above the first.
 fn stride_index(y: f32, stride: f32) -> usize {
@@ -863,17 +896,25 @@ impl Virtual {
 			})
 	}
 
-	/// Follows the mounted items through a change of the sequence until the
-	/// app mounts again: keyed items' window spans where their keys are now,
-	/// or, should edits spread them wider than [`WINDOW_LIMIT`] (one moved
-	/// far, a long run arrived between them), the densest part of it, which
+	/// Follows the mounted items through a change of the sequence or of
+	/// what takes room until the app mounts again: keyed items' window spans
+	/// where their keys are now or, should that hold more than
+	/// [`WINDOW_LIMIT`] items taking room (one moved far, a long run arrived
+	/// between them, items mounted boxless took room), the densest part of
+	/// it, or the part around what shows when they stayed in order, which
 	/// an app remounting the window as it stands can still mount; a uniform
 	/// window past the end is laid out clamped (its elements stay the app's
 	/// to release).
 	fn follow(&mut self) {
-		// Until the next check, what was wanted stays within the items.
+		// Until the next check, what was wanted stays within the items and
+		// the budget.
 		let len = self.model.len();
-		self.wanted = self.wanted.start.min(len)..self.wanted.end.min(len);
+		let visible = self.visible();
+		self.wanted = self.model.bounded(
+			self.wanted.start.min(len)..self.wanted.end.min(len),
+			visible.clone(),
+			WINDOW_LIMIT,
+		);
 		if let Model::Keyed(e) = &self.model {
 			let (mut first, mut end, mut contiguous) = (usize::MAX, 0, true);
 			for (place, key) in self.keys.iter().enumerate() {
@@ -885,20 +926,25 @@ impl Virtual {
 				end = end.max(i + 1);
 				contiguous &= i - first == place;
 			}
+			let fits = |r: Range<usize>| e.rooms(r) <= WINDOW_LIMIT;
+			let whole = first >= end || fits(first..end);
 			self.displaced.clear();
-			if !contiguous && first < end {
+			// A window narrowed from the keys places them by key.
+			if (!contiguous || !whole) && first < end {
 				for (place, &key) in self.keys.iter().enumerate() {
 					self.displaced.entry(key).or_insert(place);
 				}
 			}
 			self.window = if first >= end {
 				0..0
-			} else if contiguous || end - first <= WINDOW_LIMIT {
+			} else if whole {
 				first..end
+			} else if contiguous {
+				self.model.bounded(first..end, visible, WINDOW_LIMIT)
 			} else {
 				let mut at: Vec<usize> = self.keys.iter().filter_map(|k| e.index(k)).collect();
 				at.sort_unstable();
-				densest(&at, WINDOW_LIMIT)
+				densest(&at, fits)
 			};
 		}
 		if self.pinned.is_some_and(|p| p >= self.model.len()) {
@@ -1174,24 +1220,16 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 			}
 		}
 		// Prefer the actual clip over overscan, even in eager layout and batches.
-		if wanted.len() > WINDOW_LIMIT {
-			let visible = v.visible();
-			let buffer = WINDOW_LIMIT.saturating_sub(visible.len()) / 2;
-			let start = visible
-				.start
-				.saturating_sub(buffer)
-				.clamp(wanted.start, wanted.end - WINDOW_LIMIT);
-			wanted = start..start + WINDOW_LIMIT;
-		}
+		let wanted = v.model.bounded(wanted, v.visible(), WINDOW_LIMIT);
 		let previous = std::mem::replace(&mut v.wanted, wanted);
 		let stored = v.selection == ItemSelection::Stored
 			|| selected.as_ref().is_some_and(|s| {
 				let union = if v.wanted.is_empty() {
-					s.len()
+					s.clone()
 				} else {
-					s.end.max(v.wanted.end) - s.start.min(v.wanted.start)
+					s.start.min(v.wanted.start)..s.end.max(v.wanted.end)
 				};
-				union > WINDOW_LIMIT
+				v.model.rooms(union) > WINDOW_LIMIT
 			});
 		if stored {
 			if let Some(covered) = selected {
@@ -1781,10 +1819,14 @@ impl Document {
 		let Some(v) = self.virtuals.get_mut(&container) else {
 			return;
 		};
-		assert!(
-			elements.len() / v.span + held.len() / v.span <= MAX_LIVE_ROWS,
-			"virtual row budget exceeded"
-		);
+		let rows = v
+			.model
+			.rooms(first..first.saturating_add(elements.len() / v.span))
+			+ held
+				.chunks(v.span)
+				.filter(|row| v.model.rooms(row[0].0..row[0].0 + 1) != 0)
+				.count();
+		assert!(rows <= MAX_LIVE_ROWS, "virtual row budget exceeded");
 		debug_assert!(
 			elements.len().is_multiple_of(v.span) && held.len().is_multiple_of(v.span),
 			"whole items"

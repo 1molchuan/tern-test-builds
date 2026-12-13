@@ -284,6 +284,58 @@ fn a_long_run_inserted_inside_the_window_keeps_its_larger_side_mounted() {
 	assert_eq!(d.mounted_items(c), before.start + 603..before.end + 600);
 }
 
+/// 2000 stored 40px items in the 300px scroller, the first 1000 boxless
+/// (a folded run) and so all on screen with the 40px ones after them, as
+/// first checked: `(doc, container)`.
+fn boxless_run() -> (Document, NodeId) {
+	let (mut d, _, c) = scroller("");
+	d.sync_items(c, ItemSelection::Stored, (0..2000).map(|k| (k, 0)), |_, _| 40.0);
+	for k in 0..1000 {
+		d.set_item_boxless(c, k, true);
+	}
+	d.flush();
+	(d, c)
+}
+
+#[test]
+fn a_screen_of_boxless_items_still_mounts_the_rows_after_them() {
+	let (mut d, c) = boxless_run();
+	assert!(d.wanted_items(c).contains(&1007), "{:?}", d.wanted_items(c));
+	mount(&mut d, c, &mut HashMap::default(), "r");
+	assert!(d.mounted_items(c).contains(&1007));
+	assert!(d.children(c).len() > crate::MAX_LIVE_ROWS);
+}
+
+#[test]
+fn boxless_items_shown_again_shrink_what_is_wanted_to_the_budget_at_once() {
+	let (mut d, c) = boxless_run();
+	for k in 0..1000 {
+		d.set_item_boxless(c, k, false);
+	}
+	let (wanted, shown) = (d.wanted_items(c), d.visible_items(c));
+	assert!(wanted.len() <= crate::MAX_LIVE_ROWS, "{wanted:?}");
+	assert!(wanted.start <= shown.start && shown.end <= wanted.end, "{wanted:?} {shown:?}");
+	mount(&mut d, c, &mut HashMap::default(), "r");
+}
+
+#[test]
+fn boxless_items_laid_out_with_a_box_narrow_the_followed_window() {
+	let (mut d, c) = boxless_run();
+	// The boxless items lay out 40px tall: the window holds more room than
+	// the budget until something narrows it.
+	mount(&mut d, c, &mut HashMap::default(), "r");
+	assert!(d.mounted_items(c).len() > crate::MAX_LIVE_ROWS);
+	d.sync_items(c, ItemSelection::Stored, (0..2001).map(|k| (k, 0)), |_, _| 40.0);
+	let (window, shown) = (d.mounted_items(c), d.visible_items(c));
+	assert!(window.len() <= crate::MAX_LIVE_ROWS, "{window:?}");
+	assert!(window.start <= shown.start && shown.end <= window.end, "{window:?} {shown:?}");
+	let elements: Vec<_> = window
+		.clone()
+		.map(|i| d.item_element(c, i).unwrap())
+		.collect();
+	d.set_mounted_items(c, window.start, &elements);
+}
+
 #[test]
 fn dense_rows_hold_their_window_across_small_scrolls_and_release_it_on_a_jump() {
 	let (mut d, s, c) = scroller("");

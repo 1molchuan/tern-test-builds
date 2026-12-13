@@ -45,7 +45,11 @@
 //! assert!(!list.exact(1));
 //! ```
 
-use std::{borrow::Borrow, hash::Hash, ops::Range};
+use std::{
+	borrow::Borrow,
+	hash::Hash,
+	ops::{Range, RangeInclusive},
+};
 
 use stencil_hash::HashMap;
 use stencil_math::FiniteF32;
@@ -754,6 +758,36 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		first.min(end)..end
 	}
 
+	/// How many of the items `range` take room (laid out with a box, or
+	/// estimated without standing in as boxless): the rows a virtual
+	/// window's budget counts ([`crate::MAX_LIVE_ROWS`]).
+	pub fn rooms(&self, range: Range<usize>) -> usize {
+		let len = self.items.len();
+		let (start, end) = (range.start.min(len), range.end.min(len));
+		if start >= end {
+			return 0;
+		}
+		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a count")]
+		let rooms = (self.rooms.prefix(end) - self.rooms.prefix(start)).round() as usize;
+		rooms
+	}
+
+	/// The lengths `n` whose leading items `0..n` hold exactly `rooms` items
+	/// taking room: from just past the `rooms`-th such item (0 for none) to
+	/// the next one, or to the end past the last; `rooms` past how many
+	/// there are gives the end alone.
+	pub fn room_lengths(&self, rooms: usize) -> RangeInclusive<usize> {
+		let len = self.items.len();
+		// Prefix sums of 0/1 values are exact: half-integer bounds split them.
+		let count = rooms as f64;
+		let first = if rooms == 0 {
+			0
+		} else {
+			(self.rooms.within(count - 0.5) + 1).min(len)
+		};
+		first..=self.rooms.within(count + 0.5)
+	}
+
 	/// `range` mounted, with the space of the items around it.
 	pub fn span(&self, range: Range<usize>) -> Slice {
 		let total = self.top_at(self.items.len());
@@ -977,6 +1011,23 @@ mod tests {
 			tops.push(top);
 		}
 		tops
+	}
+
+	#[test]
+	fn room_counts_skip_boxless_items_and_bound_their_runs() {
+		// Rooms at 1, 4 and 5.
+		let mut list = list(8);
+		for k in [0, 2, 3, 6, 7] {
+			list.set_boxless(&k, true);
+		}
+		assert_eq!(list.rooms(0..8), 3);
+		assert_eq!(list.rooms(2..5), 1);
+		assert_eq!(list.rooms(5..20), 1, "past the end counts nothing");
+		assert_eq!(list.room_lengths(0), 0..=1);
+		assert_eq!(list.room_lengths(1), 2..=4);
+		assert_eq!(list.room_lengths(2), 5..=5);
+		assert_eq!(list.room_lengths(3), 6..=8);
+		assert_eq!(list.room_lengths(4), 8..=8, "past the last: the end alone");
 	}
 
 	#[test]
