@@ -3,100 +3,16 @@
 
 use std::borrow::Cow;
 
-use accesskit::Role;
-use stencil_hash::HashMap;
-
-use super::{Names, roles};
+use super::Names;
 use crate::{
 	AttrValue, Document, Node, NodeId, NodeKind, SvgElement, Tag,
 	css::{Keyword, Property},
 };
 
-/// The `id` and `for` references one label holder carries.
-type HeldRefs = (Option<Box<str>>, Option<Box<str>>);
-
-/// `id` references of the document: `id` → element, and `<label for>`
-/// targets.
-#[derive(Default)]
-pub(super) struct Refs {
-	/// Attached elements by `id` (the first in slot order wins).
-	pub(super) ids:    HashMap<Box<str>, NodeId>,
-	/// `<label>` elements by their `for` value (the first in slot order
-	/// wins).
-	pub(super) labels: HashMap<Box<str>, NodeId>,
-}
-
-impl Refs {
-	/// Collects the references of the attached elements among `holders`
-	/// (in slot order, as [`Document::nodes`] iterates).
-	pub(super) fn collect(
-		doc: &Document,
-		names: &Names,
-		holders: impl Iterator<Item = NodeId>,
-	) -> Self {
-		let mut ids = HashMap::default();
-		let mut labels = HashMap::default();
-		for node in holders {
-			let Some(n) = doc.nodes.get(node) else {
-				continue;
-			};
-			if n.attrs.is_empty() {
-				continue;
-			}
-			let id = id_of(n, names);
-			let label_for = label_for(n, names);
-			if (id.is_none() && label_for.is_none()) || !doc.is_attached(node) {
-				continue;
-			}
-			if let Some(id) = id
-				&& !ids.contains_key(id)
-			{
-				ids.insert(id.into(), node);
-			}
-			if let Some(target) = label_for
-				&& !labels.contains_key(target)
-			{
-				labels.insert(target.into(), node);
-			}
-		}
-		Self { ids, labels }
-	}
-
-	/// Collects the references of the elements among `holders` that are
-	/// `attached`, in the given `order`.
-	pub(super) fn collect_held(
-		holders: &HashMap<NodeId, HeldRefs>,
-		order: &[NodeId],
-		mut attached: impl FnMut(NodeId) -> bool,
-	) -> Self {
-		let mut ids = HashMap::default();
-		let mut labels = HashMap::default();
-		for &node in order {
-			if !attached(node) {
-				continue;
-			}
-			let Some((id, target)) = holders.get(&node) else {
-				continue;
-			};
-			if let Some(id) = id
-				&& !ids.contains_key(id.as_ref())
-			{
-				ids.insert(id.clone(), node);
-			}
-			if let Some(target) = target
-				&& !labels.contains_key(target.as_ref())
-			{
-				labels.insert(target.clone(), node);
-			}
-		}
-		Self { ids, labels }
-	}
-}
-
-/// Element `n`'s `id`, when it is a string (numbers and flags are not
-/// references).
-pub(super) fn id_of<'a>(n: &'a Node, names: &Names) -> Option<&'a str> {
-	n.attr(names.id).and_then(str_value)
+/// The same nonempty element ID used by [`Document::get_element_by_id`].
+pub(super) fn id_of<'a>(n: &'a Node, names: &Names) -> Option<Cow<'a, str>> {
+	n.tag()?;
+	n.attr(names.id)?.text().filter(|id| !id.is_empty())
 }
 
 /// The `for` value of `<label>` `n`.
@@ -118,7 +34,7 @@ pub(super) fn refers(n: &Node, names: &Names) -> bool {
 pub(super) fn scan_node_refs<'a>(
 	n: &'a Node,
 	names: &Names,
-) -> (Option<&'a str>, Option<&'a str>, bool) {
+) -> (Option<Cow<'a, str>>, Option<&'a str>, bool) {
 	let mut id = None;
 	let mut label_for = None;
 	let mut refers = false;
@@ -127,8 +43,8 @@ pub(super) fn scan_node_refs<'a>(
 		if *value == AttrValue::Bool(false) {
 			continue;
 		}
-		if *attr == names.id {
-			id = str_value(value);
+		if *attr == names.id && n.tag().is_some() {
+			id = value.text().filter(|id| !id.is_empty());
 		} else if is_label && *attr == names.for_ {
 			label_for = str_value(value);
 		} else if *attr == names.aria_labelledby || *attr == names.aria_describedby {
@@ -147,10 +63,10 @@ pub(super) fn refers_to(n: &Node, names: &Names, hit: impl Fn(&str) -> bool) -> 
 		.any(|list| list.split_ascii_whitespace().any(&hit))
 }
 
-/// A string attribute's text (numbers and flags are not references).
+/// A `<label for>` names a field only with a nonempty string.
 fn str_value(value: &AttrValue) -> Option<&str> {
 	match value {
-		AttrValue::Str(s) => Some(s),
+		AttrValue::Str(s) if !s.is_empty() => Some(s),
 		_ => None,
 	}
 }
@@ -211,16 +127,15 @@ pub(super) fn hidden(n: &Node, names: &Names) -> bool {
 		|| super::build::is_true(n.attr(names.aria_hidden))
 }
 
-/// The accessible name of element `id` with role `role`.
+/// The accessible name of `id`, optionally falling back to its subtree.
 pub(super) fn name(
 	doc: &Document,
 	names: &Names,
-	refs: &Refs,
 	id: NodeId,
-	role: Role,
+	from_content: bool,
 ) -> Option<String> {
 	let n = doc.node(id);
-	if let Some(name) = labelledby(doc, names, refs, n) {
+	if let Some(name) = referenced(doc, names, n, names.aria_labelledby) {
 		return Some(name);
 	}
 	if let Some(label) = attr_text(n, names.aria_label) {
@@ -232,7 +147,7 @@ pub(super) fn name(
 				return Some(collapse(&alt));
 			}
 		},
-		Some(Tag::Input | Tag::Textarea) => return field_name(doc, names, refs, id),
+		Some(Tag::Input | Tag::Textarea) => return field_name(doc, names, id),
 		Some(Tag::Svg) => {
 			if let Some(title) = svg_metadata(doc, id, SvgElement::Title) {
 				return Some(title);
@@ -240,7 +155,7 @@ pub(super) fn name(
 		},
 		_ => {},
 	}
-	if roles::from_content(role) {
+	if from_content {
 		let mut text = FlatText::default();
 		content(doc, names, id, id, &mut text);
 		if let Some(text) = text.finish() {
@@ -250,26 +165,14 @@ pub(super) fn name(
 	attr_text(n, names.title).map(|title| collapse(&title))
 }
 
-/// The name from `aria-labelledby`: the referenced elements' text alternatives
-/// joined by spaces.
-fn labelledby(doc: &Document, names: &Names, refs: &Refs, n: &Node) -> Option<String> {
-	referenced(doc, names, refs, n, names.aria_labelledby)
-}
-
-/// The text alternatives of the elements `n`'s id-list attribute `attr`
-/// references, joined by spaces (`None` when empty).
-fn referenced(
-	doc: &Document,
-	names: &Names,
-	refs: &Refs,
-	n: &Node,
-	attr: crate::Atom,
-) -> Option<String> {
+/// Resolve ID lists as the walk encounters them, including references out
+/// of the focused subtree. No other nodes need a reference prepass.
+fn referenced(doc: &Document, names: &Names, n: &Node, attr: crate::Atom) -> Option<String> {
 	let list = n.attr(attr).and_then(AttrValue::text)?;
 	let mut text = FlatText::default();
 	for target in list
 		.split_ascii_whitespace()
-		.filter_map(|id| refs.ids.get(id).copied())
+		.filter_map(|id| doc.get_element_by_id(id))
 	{
 		let t = doc.node(target);
 		text.space = true;
@@ -290,10 +193,10 @@ fn referenced(
 
 /// A text field's name: its `<label>` (by `for`, else the enclosing one),
 /// then `title`, then `placeholder`.
-fn field_name(doc: &Document, names: &Names, refs: &Refs, field: NodeId) -> Option<String> {
+fn field_name(doc: &Document, names: &Names, field: NodeId) -> Option<String> {
 	let n = doc.node(field);
 	let label = id_of(n, names)
-		.and_then(|id| refs.labels.get(id).copied())
+		.and_then(|id| doc.label_for(&id))
 		.or_else(|| {
 			doc.ancestors(field)
 				.find(|&a| doc.node(a).tag() == Some(Tag::Label))
@@ -373,12 +276,11 @@ pub(super) fn svg_metadata(doc: &Document, id: NodeId, element: SvgElement) -> O
 pub(super) fn description(
 	doc: &Document,
 	names: &Names,
-	refs: &Refs,
 	id: NodeId,
 	name: Option<&str>,
 ) -> Option<String> {
 	let n = doc.node(id);
-	if let Some(text) = referenced(doc, names, refs, n, names.aria_describedby) {
+	if let Some(text) = referenced(doc, names, n, names.aria_describedby) {
 		return Some(text);
 	}
 	if let Some(text) = attr_text(n, names.aria_description) {

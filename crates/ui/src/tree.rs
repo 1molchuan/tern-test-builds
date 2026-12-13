@@ -3,7 +3,7 @@
 use std::{
 	any::{Any, TypeId},
 	borrow::Cow,
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	ops::{Index, IndexMut},
 	rc::Rc,
 };
@@ -832,13 +832,84 @@ impl Nodes {
 	}
 }
 
+/// Elements with the same `id` or `<label for>` value, including detached
+/// subtrees. Membership changes invalidate just this bucket; moving an
+/// ancestor invalidates the winner through the document's topology counter.
+#[derive(Default)]
+struct IdBucket {
+	nodes: SmallVec<[NodeId; 1]>,
+	first: Cell<Option<(u64, Option<NodeId>)>>,
+}
+
+#[derive(Default)]
+struct IdIndex(HashMap<Cow<'static, str>, IdBucket>);
+
+impl IdIndex {
+	fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+
+	fn insert(&mut self, node: NodeId, value: &AttrValue) {
+		let Some(id) = value.text().filter(|id| !id.is_empty()) else {
+			return;
+		};
+		let bucket = if let Some(bucket) = self.0.get_mut(id.as_ref()) {
+			bucket.first.set(None);
+			bucket
+		} else {
+			let key = match value {
+				AttrValue::Str(value) => value.clone(),
+				_ => Cow::Owned(id.into_owned()),
+			};
+			self.0.entry(key).or_default()
+		};
+		bucket.nodes.push(node);
+	}
+
+	fn remove(&mut self, node: NodeId, value: &AttrValue) {
+		let Some(id) = value.text() else {
+			return;
+		};
+		if let Some(bucket) = self.0.get_mut(id.as_ref()) {
+			bucket.nodes.retain(|other| *other != node);
+			if bucket.nodes.is_empty() {
+				self.0.remove(id.as_ref());
+			} else {
+				bucket.first.set(None);
+			}
+		}
+	}
+
+	fn first(&self, doc: &Document, id: &str) -> Option<NodeId> {
+		let bucket = self.0.get(id)?;
+		if let Some((generation, first)) = bucket.first.get()
+			&& generation == doc.topology_gen
+		{
+			return first;
+		}
+		let first = match bucket.nodes.as_slice() {
+			[only] => doc.is_attached(*only).then_some(*only),
+			nodes => nodes
+				.iter()
+				.copied()
+				.filter(|&node| doc.is_attached(node))
+				.min_by(|&a, &b| doc.compare_tree_order(a, b)),
+		};
+		bucket.first.set(Some((doc.topology_gen, first)));
+		first
+	}
+}
+
 /// A retained document: `html > body > …`, styled by registered stylesheets.
 pub struct Document {
 	/// All nodes, attached or not.
 	pub nodes: Nodes,
 	root: NodeId,
 	body: NodeId,
-	ids: HashMap<Cow<'static, str>, SmallVec<[NodeId; 1]>>,
+	ids: IdIndex,
+	label_fors: IdIndex,
+	/// Changes only when elements join or leave a child list.
+	topology_gen: u64,
 	fragments: RefCell<FragmentUsers>,
 	resource_urls: RefCell<FragmentUsers>,
 	/// Viewport size in CSS px.
@@ -1085,7 +1156,9 @@ impl Document {
 			nodes,
 			root,
 			body,
-			ids: HashMap::default(),
+			ids: IdIndex::default(),
+			label_fors: IdIndex::default(),
+			topology_gen: 0,
 			fragments: RefCell::default(),
 			resource_urls: RefCell::default(),
 			viewport: gfx::Size::new(800.0, 600.0),
@@ -1311,15 +1384,12 @@ impl Document {
 
 	/// The first connected element with `id` in document tree order.
 	pub fn get_element_by_id(&self, id: &str) -> Option<NodeId> {
-		let nodes = self.ids.get(id)?.as_slice();
-		if let [only] = nodes {
-			return self.is_attached(*only).then_some(*only);
-		}
-		nodes
-			.iter()
-			.copied()
-			.filter(|&node| self.is_attached(node))
-			.min_by(|&a, &b| self.compare_tree_order(a, b))
+		self.ids.first(self, id)
+	}
+
+	/// First connected `<label for="id">` in document tree order.
+	pub(crate) fn label_for(&self, id: &str) -> Option<NodeId> {
+		self.label_fors.first(self, id)
 	}
 
 	/// Compares two nodes in document preorder without building a global index.
@@ -1576,38 +1646,27 @@ impl Document {
 	}
 
 	fn unindex_id(&mut self, node: NodeId) {
-		if self.ids.is_empty() {
-			return;
-		}
-		let Some(id) = self.nodes[node].attr(Atom::ID).and_then(AttrValue::text) else {
-			return;
-		};
-		if let Some(nodes) = self.ids.get_mut(id.as_ref()) {
-			nodes.retain(|other| *other != node);
-			if nodes.is_empty() {
-				self.ids.remove(id.as_ref());
-			}
+		if !self.ids.is_empty()
+			&& let Some(value) = self.nodes[node].attr(Atom::ID)
+		{
+			self.ids.remove(node, value);
 		}
 	}
 
-	fn index_id(&mut self, node: NodeId) {
-		if self.nodes[node].tag().is_none() {
-			return;
+	fn unindex_label(&mut self, node: NodeId) {
+		if !self.label_fors.is_empty()
+			&& let Some(value @ AttrValue::Str(_)) = self.nodes[node].attr(Atom::new("for"))
+		{
+			self.label_fors.remove(node, value);
 		}
-		let Some(value) = self.nodes[node].attr(Atom::ID) else {
-			return;
-		};
-		let Some(id) = value.text().filter(|id| !id.is_empty()) else {
-			return;
-		};
-		if let Some(nodes) = self.ids.get_mut(id.as_ref()) {
-			nodes.push(node);
-		} else {
-			let key = match value {
-				AttrValue::Str(value) => value.clone(),
-				_ => Cow::Owned(id.into_owned()),
-			};
-			self.ids.insert(key, SmallVec::from_buf([node]));
+	}
+
+	/// Change attachment before any extension can query the new tree.
+	fn set_parent(&mut self, child: NodeId, parent: Option<NodeId>) {
+		let n = &mut self.nodes[child];
+		n.parent = parent;
+		if !n.is_text() || !n.children.is_empty() {
+			self.topology_gen = self.topology_gen.wrapping_add(1);
 		}
 	}
 
@@ -1827,6 +1886,9 @@ impl Document {
 			self.remove(child);
 			return;
 		}
+		if before == Some(child) && self.parent(child) == Some(parent) {
+			return;
+		}
 		// Sibling reorders keep a projected prefix attached to its owner.
 		let prefix = if !self.item_prefixes.is_empty() && self.parent(child) == Some(parent) {
 			self.item_prefixes.remove(&child)
@@ -1854,7 +1916,7 @@ impl Document {
 			&& style::has_content(self, child)
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
-		self.nodes[child].parent = Some(parent);
+		self.set_parent(child, Some(parent));
 		let svg_styles = self.link_svg_styles(parent, child, true);
 		anim::inserted(self, child);
 		if !self.nodes[child].is_text() {
@@ -1946,7 +2008,7 @@ impl Document {
 		};
 		// While it still stands where the `:has()` it leaves are anchored.
 		style::leaving(self, id, index);
-		self.nodes[id].parent = None;
+		self.set_parent(id, None);
 		if let Some(index) = index {
 			self.nodes[parent].children.remove(index);
 		}
@@ -2006,6 +2068,9 @@ impl Document {
 		stack.push(id);
 		while let Some(node) = stack.pop() {
 			self.unindex_id(node);
+			if self.nodes[node].tag() == Some(Tag::Label) {
+				self.unindex_label(node);
+			}
 			self.fragments.get_mut().remove(node);
 			self.resource_urls.get_mut().remove(node);
 			self.item_prefixes.remove(&node);
@@ -2170,7 +2235,7 @@ impl Document {
 				self.nodes[id].children.push(child);
 			} else {
 				emptied |= style::has_content(self, child);
-				self.nodes[child].parent = None;
+				self.set_parent(child, None);
 				svg_styles |= self.link_svg_styles(id, child, false);
 				self.element_moved(id, child, false);
 				self.a11y.reparented(child);
@@ -2287,6 +2352,14 @@ impl Document {
 		if name == Atom::ID {
 			self.fragment_id_changed(id);
 			self.unindex_id(id);
+			if self.nodes[id].tag().is_some() {
+				self.ids.insert(id, &value);
+			}
+		} else if self.nodes[id].tag() == Some(Tag::Label) && name.is("for") {
+			self.unindex_label(id);
+			if matches!(value, AttrValue::Str(_)) {
+				self.label_fors.insert(id, &value);
+			}
 		}
 		let attrs = &mut self.nodes[id].attrs;
 		if let Some(at) = at {
@@ -2295,7 +2368,6 @@ impl Document {
 			attrs.push((name, value));
 		}
 		if name == Atom::ID {
-			self.index_id(id);
 			self.fragment_id_changed(id);
 		}
 		style::attr_changed(self, id, name);
@@ -2317,6 +2389,8 @@ impl Document {
 		if name == Atom::ID {
 			self.fragment_id_changed(id);
 			self.unindex_id(id);
+		} else if self.nodes[id].tag() == Some(Tag::Label) && name.is("for") {
+			self.unindex_label(id);
 		}
 		self.nodes[id].attrs.remove(at);
 		style::attr_changed(self, id, name);
@@ -3010,6 +3084,44 @@ mod tests {
 		assert_eq!(doc.get_element_by_id("changed"), Some(a));
 		doc.remove(a);
 		assert_eq!(doc.get_element_by_id("changed"), None);
+	}
+
+	#[test]
+	fn duplicate_ids_follow_subtree_moves_and_bucket_membership() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let group = doc.create(Tag::Div);
+		let front = doc.create(Tag::Span);
+		doc.append(group, front);
+		doc.set_attr(front, "id", "clip");
+		let copies = [(); 40].map(|()| {
+			let node = doc.create(Tag::Div);
+			doc.set_attr(node, "id", "clip");
+			doc.append(body, node);
+			node
+		});
+		let check = |doc: &Document, expected| {
+			for _ in 0..2 {
+				assert_eq!(doc.get_element_by_id("clip"), Some(expected));
+			}
+		};
+		check(&doc, copies[0]);
+		doc.insert_before(body, group, Some(copies[0]));
+		check(&doc, front);
+		doc.insert_before(body, group, Some(group));
+		check(&doc, front);
+		doc.detach(group);
+		check(&doc, copies[0]);
+		doc.insert_before(body, group, Some(copies[0]));
+		check(&doc, front);
+		doc.set_attr(front, "id", "other");
+		check(&doc, copies[0]);
+		doc.set_attr(front, "id", "clip");
+		check(&doc, front);
+		doc.remove(group);
+		check(&doc, copies[0]);
+		doc.remove_attr(copies[0], "id");
+		check(&doc, copies[1]);
 	}
 
 	/// Ids held past their node's removal (an event target an earlier handler

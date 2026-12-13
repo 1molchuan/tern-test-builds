@@ -32,7 +32,10 @@
 //! serialized runs by content generation and only remaps their bounds when
 //! they move.
 
-use std::rc::{Rc, Weak};
+use std::{
+	borrow::Cow,
+	rc::{Rc, Weak},
+};
 
 use accesskit::{
 	Action, Affine, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role,
@@ -44,7 +47,7 @@ use stencil_math::{Mat4, Vec4};
 
 use super::{
 	Content, Listeners, Names, WINDOW, key, names,
-	names::{Refs, attr_text},
+	names::attr_text,
 	node_id,
 	roles::{self, Explicit},
 	text,
@@ -583,8 +586,6 @@ struct Scratch {
 	labels:                Vec<NodeId>,
 	/// The nodes the last invalidation pass renames ([`Cache::invalidate`]).
 	renamed:               Vec<NodeId>,
-	/// Reference-holder ids in document order ([`Cache::invalidate`]).
-	order:                 Vec<NodeId>,
 	/// The nodes of a subtree walk ([`Cache::holds_within`]).
 	stack:                 Vec<NodeId>,
 	/// The live roots of a subtree walk ([`Cache::holds_within`]).
@@ -621,7 +622,7 @@ pub(super) struct Cache {
 	focus:         Option<AkId>,
 	/// Invalidation pass counter.
 	pass:          u64,
-	/// `id` references.
+	/// Winners at the last update, for invalidating names on target changes.
 	refs:          Refs,
 	/// Elements with an `id` and `<label for>`s, with their `id` and `for`
 	/// (what `refs` is collected from).
@@ -646,6 +647,40 @@ pub(super) struct Cache {
 
 /// A reference holder's `id` and `<label for>` values.
 type Held = (Option<Box<str>>, Option<Box<str>>);
+
+/// The incremental walk compares snapshots; the walk itself always reads
+/// the document indexes directly, so duplicates resolve in tree order in
+/// focused, complete and incremental trees alike.
+#[derive(Default)]
+struct Refs {
+	ids:    HashMap<Box<str>, NodeId>,
+	labels: HashMap<Box<str>, NodeId>,
+}
+
+impl Refs {
+	fn snapshot(doc: &Document, cache: &Cache) -> Self {
+		let mut refs = Self::default();
+		// With no ARIA ID lists, only labels can rename another element.
+		// In particular, do not order duplicate IDs in unrelated SVGs.
+		let track_ids = !cache.referrers.is_empty();
+		for (id, label_for) in cache.holders.values() {
+			if track_ids
+				&& let Some(id) = id
+				&& !refs.ids.contains_key(id)
+				&& let Some(node) = doc.get_element_by_id(id)
+			{
+				refs.ids.insert(id.clone(), node);
+			}
+			if let Some(target) = label_for
+				&& !refs.labels.contains_key(target)
+				&& let Some(label) = doc.label_for(target)
+			{
+				refs.labels.insert(target.clone(), label);
+			}
+		}
+		refs
+	}
+}
 
 /// Element `n`'s `id` and `<label for>` values; `None` for neither.
 fn held(n: &DomNode, names: &Names) -> Option<Held> {
@@ -724,7 +759,7 @@ impl Cache {
 				self.referrers.insert(id);
 			}
 		}
-		self.refs = Refs::collect(doc, &names, doc.nodes.keys());
+		self.refs = Refs::snapshot(doc, self);
 	}
 
 	/// Marks every entry stale, for a rebuild of every node after changes
@@ -828,7 +863,8 @@ impl Cache {
 		self.scratch.bare.clear();
 		let changes = &record.nodes;
 		let mut refs_dirty = false;
-		let mut ids: HashSet<&str> = HashSet::default();
+		let tracked_ids = !self.referrers.is_empty();
+		let mut ids = HashSet::default();
 		let mut labels = std::mem::take(&mut self.scratch.labels);
 		labels.clear();
 		for (&id, &bits) in changes {
@@ -847,7 +883,7 @@ impl Cache {
 					let (id_attr, for_attr, refers) = names::scan_node_refs(n, &names);
 					if id_attr.is_some() || for_attr.is_some() {
 						let held = self.holders.get(&id).is_some_and(|(h_id, h_for)| {
-							h_id.as_deref() == id_attr && h_for.as_deref() == for_attr
+							h_id.as_deref() == id_attr.as_deref() && h_for.as_deref() == for_attr
 						});
 						if !held {
 							self
@@ -881,17 +917,14 @@ impl Cache {
 				}
 			}
 		}
-		refs_dirty = refs_dirty || self.holds_within(doc, &record.subtrees);
+		// The first ID list needs an initial snapshot even if no target moved.
+		refs_dirty = refs_dirty
+			|| (!tracked_ids && !self.referrers.is_empty())
+			|| self.holds_within(doc, &record.subtrees);
 		// Ids whose target changed, `<label for>` values whose label did.
 		let new_refs = if refs_dirty {
 			self.holders.retain(|&h, _| doc.contains(h));
-			let order = &mut self.scratch.order;
-			order.clear();
-			order.extend(self.holders.keys().copied());
-			order.sort_unstable();
-			let under = &mut self.scratch.under;
-			under.clear();
-			Some(Refs::collect_held(&self.holders, order, |node| Self::attached(doc, under, node)))
+			Some(Refs::snapshot(doc, self))
 		} else {
 			None
 		};
@@ -1037,31 +1070,6 @@ impl Cache {
 		}
 	}
 
-	/// Whether node `id` is connected to the document root (memoized in
-	/// `memo` for nodes on the way up).
-	fn attached(doc: &Document, memo: &mut HashMap<NodeId, bool>, id: NodeId) -> bool {
-		let root = doc.root();
-		let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
-		let mut at = Some(id);
-		let hit = loop {
-			let Some(node) = at else {
-				break false;
-			};
-			if node == root {
-				break true;
-			}
-			if let Some(&known) = memo.get(&node) {
-				break known;
-			}
-			path.push(node);
-			at = doc.nodes.get(node).and_then(|n| n.parent);
-		};
-		for node in path {
-			memo.insert(node, hit);
-		}
-		hit
-	}
-
 	/// Whether node `id` or one of its ancestors is among the recorded
 	/// `changes` (memoized for the pass in [`Scratch::under`]).
 	fn under(&mut self, doc: &Document, changes: &HashMap<NodeId, u8>, id: NodeId) -> bool {
@@ -1092,7 +1100,7 @@ impl Cache {
 		doc: &'d Document,
 		names: &Names,
 		id: NodeId,
-		ids: &mut HashSet<&'d str>,
+		ids: &mut HashSet<Cow<'d, str>>,
 		labels: &mut Vec<NodeId>,
 	) {
 		let pass = self.pass;
@@ -1511,7 +1519,7 @@ pub(super) enum Shape {
 pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpdate {
 	let _span = tracing::trace_span!("a11y_tree").entered();
 	let names = Names::new();
-	let mut cache = Cache { refs: Refs::collect(doc, &names, doc.nodes.keys()), ..Cache::default() };
+	let mut cache = Cache::default();
 	let locale = Locality::default().at(doc.node(doc.root()), &names);
 	let mut w = Walk {
 		doc,
@@ -1570,18 +1578,7 @@ pub(super) fn focused(doc: &Document, title: Option<&str>) -> TreeUpdate {
 			focus:   WINDOW,
 		};
 	}
-	let needs_refs = std::iter::once(target)
-		.chain(chain.keys().copied())
-		.any(|id| {
-			let n = doc.node(id);
-			names::refers(n, &names) || names::id_of(n, &names).is_some()
-		});
-	let refs = if needs_refs {
-		Refs::collect(doc, &names, doc.nodes.keys())
-	} else {
-		Refs::default()
-	};
-	let mut cache = Cache { refs, ..Cache::default() };
+	let mut cache = Cache::default();
 	let mut w = Walk {
 		doc,
 		names,
@@ -2238,12 +2235,9 @@ impl<'a> Walk<'a> {
 		};
 		let on_chain = self.chain.is_some_and(|chain| chain.contains_key(&id));
 		let mut node = Node::new(role);
-		// Skip subtree-walking accessible name computation for ancestors on a
-		// focused-only probe: those elements are only needed for parent links
-		// and space transforms unless a client promotes to the full tree.
-		if !on_chain {
-			self.describe(&mut node, id, n, role);
-		}
+		// Resolve explicit ancestor names, but never walk their other
+		// children for a name from content on a focused-only probe.
+		self.describe(&mut node, id, n, !on_chain && roles::from_content(role));
 		let generic = role == Role::GenericContainer;
 		let anonymous = generic && !rootable && !ctx.item && silent(&node);
 		let child_ctx = if anonymous { inner } else { inner.exposed() };
@@ -2305,11 +2299,10 @@ impl<'a> Walk<'a> {
 	}
 
 	/// The properties that decide whether a generic wrapper is silent.
-	fn describe(&self, node: &mut Node, id: NodeId, n: &DomNode, role: Role) {
+	fn describe(&self, node: &mut Node, id: NodeId, n: &DomNode, from_content: bool) {
 		let names = &self.names;
-		let refs = &self.cache.refs;
-		let name = names::name(self.doc, names, refs, id, role);
-		if let Some(description) = names::description(self.doc, names, refs, id, name.as_deref()) {
+		let name = names::name(self.doc, names, id, from_content);
+		if let Some(description) = names::description(self.doc, names, id, name.as_deref()) {
 			node.set_description(description);
 		}
 		if let Some(name) = name {
@@ -2319,7 +2312,7 @@ impl<'a> Walk<'a> {
 			Some("polite") => Some(Live::Polite),
 			Some("assertive") => Some(Live::Assertive),
 			Some("off") => Some(Live::Off),
-			_ => match role {
+			_ => match node.role() {
 				Role::Alert => Some(Live::Assertive),
 				Role::Status | Role::Log => Some(Live::Polite),
 				_ => None,
@@ -2982,6 +2975,104 @@ mod update_tests {
 	/// The complete tree a fresh walk builds, as the platform holds it.
 	fn fresh(app: &App) -> BTreeMap<AkId, Node> {
 		by_id(tree(&app.ui, Some("T"), Shape::Platform))
+	}
+
+	#[test]
+	fn focused_resolves_outside_references_for_descendants_and_ancestors() {
+		let (mut app, main, _) = app(0);
+		let ui = &mut app.ui;
+		let (caption, _) = row(ui, main, "Caption");
+		let (help, _) = row(ui, main, "Help");
+		ui.set_attr(caption, "id", "cap");
+		ui.set_attr(help, "id", "hint");
+		let target = ui.create(Tag::Div);
+		ui.set_attr(target, "tabindex", "0");
+		ui.append(main, target);
+		let button = ui.create(Tag::Button);
+		ui.set_attr(button, "aria-labelledby", "missing cap hint");
+		ui.set_attr(button, "aria-describedby", "hint");
+		ui.append(target, button);
+		ui.focus(target);
+		ui.flush();
+
+		// No ancestor or target has an ID or a reference.
+		let probe = ui.accessibility_focused(None);
+		assert_eq!(probe.focus, node_id(target));
+		let nodes = by_id(probe);
+		assert_eq!(nodes[&node_id(button)].label(), Some("Caption Help"));
+		assert_eq!(nodes[&node_id(button)].description(), Some("Help"));
+		assert!(!nodes.contains_key(&node_id(caption)));
+
+		ui.set_attr(main, "aria-labelledby", "cap");
+		ui.set_attr(main, "aria-describedby", "hint");
+		ui.focus(button);
+		ui.flush();
+		let nodes = by_id(ui.accessibility_focused(None));
+		assert_eq!(nodes[&node_id(main)].label(), Some("Caption"));
+		assert_eq!(nodes[&node_id(main)].description(), Some("Help"));
+		assert_eq!(nodes[&node_id(button)].label(), Some("Caption Help"));
+	}
+
+	#[test]
+	fn focused_field_labels_follow_attachment_and_retargeting() {
+		let (mut app, main, _) = app(0);
+		let ui = &mut app.ui;
+		let target = ui.create(Tag::Div);
+		ui.set_attr(target, "tabindex", "0");
+		ui.append(main, target);
+		let field = ui.create(Tag::Input);
+		ui.set_attr(field, "id", "user");
+		ui.set_attr(field, "placeholder", "Fallback");
+		ui.append(target, field);
+		let label = ui.create(Tag::Label);
+		ui.set_attr(label, "for", "user");
+		ui.append_text(label, "Name");
+		ui.append(main, label);
+		ui.focus(target);
+		let check = |ui: &mut Document, expected: &str| {
+			ui.flush();
+			let nodes = by_id(ui.accessibility_focused(None));
+			assert_eq!(nodes[&node_id(field)].label(), Some(expected));
+		};
+		check(ui, "Name");
+		ui.detach(label);
+		check(ui, "Fallback");
+		ui.append(main, label);
+		check(ui, "Name");
+		ui.focus(field);
+		ui.set_attr(label, "for", "other");
+		check(ui, "Fallback");
+		ui.set_attr(label, "for", "user");
+		check(ui, "Name");
+		ui.remove_attr(label, "for");
+		check(ui, "Fallback");
+		ui.set_attr(label, "for", "user");
+		ui.remove(label);
+		check(ui, "Fallback");
+	}
+
+	#[test]
+	fn duplicate_references_use_tree_order_in_every_snapshot() {
+		let (mut app, main, _) = app(0);
+		let ui = &mut app.ui;
+		let (first, _) = row(ui, main, "First");
+		let (second, _) = row(ui, main, "Second");
+		ui.set_attr(first, "id", "cap");
+		ui.set_attr(second, "id", "cap");
+		let button = ui.create(Tag::Button);
+		ui.set_attr(button, "aria-labelledby", "cap");
+		ui.append(main, button);
+		ui.focus(button);
+		let check = |ui: &mut Document, expected: &str| {
+			ui.flush();
+			let update = ui.accessibility_update(None, false).unwrap();
+			for snapshot in [update, ui.accessibility_tree(None), ui.accessibility_focused(None)] {
+				assert_eq!(by_id(snapshot)[&node_id(button)].label(), Some(expected));
+			}
+		};
+		check(ui, "First");
+		ui.insert_before(main, second, Some(first));
+		check(ui, "Second");
 	}
 
 	/// Painted text with a width-dependent line box and a read counter.
