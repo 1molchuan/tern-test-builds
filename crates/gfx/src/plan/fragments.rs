@@ -1,5 +1,7 @@
 //! Fragment reference analysis, slot packing and projected fragment tiles.
 
+use smallvec::{SmallVec, smallvec};
+
 use super::*;
 
 /// A fragment reference a walk reported: its command in the scene, the
@@ -135,14 +137,16 @@ pub(super) fn walk_refs(
 	}
 	#[cfg(test)]
 	WALKS.set(WALKS.get() + 1);
-	let mut levels = vec![Level { scale: base, clips: 0 }];
+	let mut levels: SmallVec<[Level; 8]> = smallvec![Level { scale: base, clips: 0 }];
 	// The visible rect of every clip open on a surface being walked: the
 	// last is the one around the next command.
-	let mut clips = vec![bounds];
+	let mut clips: SmallVec<[Rect; 16]> = smallvec![bounds];
 	// Depth of nested layers inside a skipped one.
 	let mut skipped = 0_usize;
 	let mut read = scene.reader();
-	for &at in structure {
+	let mut refs = scene.fragment_commands().peekable();
+	let mut structure = structure.iter().copied();
+	while let Some(at) = structure.next() {
 		let (scene, cmd) = read(at as usize);
 		if skipped > 0 {
 			match cmd {
@@ -154,6 +158,17 @@ pub(super) fn walk_refs(
 		}
 		match cmd {
 			Cmd::PushLayer(layer) => {
+				// Only a layer indexed as a reference can draw a filter source.
+				// A closed layer before the next reference needs no geometry.
+				while refs.next_if(|&cmd| cmd < at).is_some() {}
+				let source = refs.peek() == Some(&at);
+				if !source
+					&& let Some(next) = structure.clone().next()
+					&& matches!(read(next as usize).1, Cmd::PopLayer)
+				{
+					structure.next();
+					continue;
+				}
 				let layer = scene.data.layer(*layer);
 				let (Some(level), Some(visible)) = (levels.last(), clips.last()) else {
 					return;
@@ -170,7 +185,7 @@ pub(super) fn walk_refs(
 					// Nonlocal primitives may sample any of the image's texels.
 					let local = Rect::from_origin_size(Vec2::ZERO, fragment.size);
 					let scale = scale * k;
-					if fragment.scene.fragments().next().is_some() {
+					if fragment.scene.fragment_commands().len() != 0 {
 						ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
 					}
 					if let Some(walked) = walked.as_deref_mut() {
@@ -185,9 +200,9 @@ pub(super) fn walk_refs(
 				};
 				// Backdrop graphs run in the parent's texel plane even when
 				// the foreground uses another density or cannot show at all.
-				let mut sources = layer.backdrop.iter().flat_map(Filter::contents).peekable();
-				if values.0 > 0.0
-					&& sources.peek().is_some()
+				if source
+					&& values.0 > 0.0
+					&& !layer.backdrop.is_empty()
 					&& let Some((shape, _)) = layer.backdrop_coverage()
 					&& !shape.is_empty()
 				{
@@ -201,7 +216,7 @@ pub(super) fn walk_refs(
 							.is_none_or(|b| b.outset(1.0).intersects(visible))
 					{
 						let scale = level.scale * transform_scale(values.1, &shape);
-						for source in sources {
+						for source in layer.backdrop.iter().flat_map(Filter::contents) {
 							report(source, scale);
 						}
 					}
@@ -222,8 +237,10 @@ pub(super) fn walk_refs(
 				if let Some(shape) = &layer.shape {
 					clip = clip.intersect(&shape.bounds());
 				}
-				for source in layer.filters.iter().flat_map(Filter::contents) {
-					report(source, g.scale);
+				if source {
+					for source in layer.filters.iter().flat_map(Filter::contents) {
+						report(source, g.scale);
+					}
 				}
 				levels.push(Level { scale: g.scale, clips: clips.len() });
 				clips.push(clip);
@@ -260,13 +277,12 @@ pub(super) fn walk_refs(
 				let (Some(level), Some(visible)) = (levels.last(), clips.last()) else {
 					return;
 				};
-				// A fragment drawing fragments is asked about in turn.
-				if fragment.scene.fragments().next().is_some() {
-					ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
-				}
 				let (w, h) = (fragment.size.w, fragment.size.h);
 				let k = (rect.w / w).abs().max((rect.h / h).abs());
 				if k.is_finite() && k > 0.0 && fragment_shows(rect, visible) {
+					if fragment.scene.fragment_commands().len() != 0 {
+						ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
+					}
 					let scale = level.scale * k;
 					let local = local_visible(rect, fragment.size, visible);
 					if let Some(walked) = walked.as_deref_mut() {

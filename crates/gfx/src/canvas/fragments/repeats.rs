@@ -19,6 +19,11 @@ pub(in crate::canvas) struct RepeatPlan {
 	shared:    HashSet<FragmentId>,
 	root:      Option<Arc<Scene>>,
 	panes:     HashMap<FragmentId, Arc<Fragment>>,
+	/// Raw discovery is also the scheduler's discovery. Lowering may only
+	/// add references to shared, immutable leaf drawings.
+	latest:    HashMap<FragmentId, Arc<Fragment>>,
+	repeated:  HashMap<FragmentId, bool>,
+	prepared:  bool,
 }
 
 impl RepeatPlan {
@@ -38,13 +43,21 @@ impl RepeatPlan {
 		id: FragmentId,
 		old: Option<&Fragment>,
 		new: Option<&Fragment>,
+		selected: Option<&Fragment>,
 	) {
 		let draws =
 			|f: Option<&Fragment>| usize::from(f.is_some_and(|f| f.scene.has_repeat_drawings()));
 		self.published = self.published - draws(old) + draws(new);
 		if self.reachable.contains(&id) {
-			if new.is_some() {
-				self.dirty = true;
+			if let Some(new) = new {
+				// A replacement leaf with no late-bound ink cannot affect
+				// reachability or the sharing count of any drawing.
+				let plain = |f: &Fragment| {
+					!f.scene.has_repeat_drawings() && f.scene.fragment_commands().len() == 0
+				};
+				self.dirty |= self.panes.contains_key(&id)
+					|| !plain(new)
+					|| !selected.is_some_and(plain);
 			} else {
 				// Explicit removal releases the old published recording's
 				// realization and any children it alone reached immediately.
@@ -60,7 +73,7 @@ impl RepeatPlan {
 			if self.stamp == 0 {
 				return false;
 			}
-			let changed = !self.panes.is_empty();
+			let changed = !self.shared.is_empty();
 			*self = Self::default();
 			return changed;
 		}
@@ -89,14 +102,16 @@ impl RepeatPlan {
 			self.root_ink.extend(scene.repeat_ids());
 		}
 
-		let mut latest = HashMap::default();
-		let mut repeated = HashMap::default();
-		latest_versions(scene, 0, published, None, &mut latest, &mut repeated);
+		let latest = &mut self.latest;
+		latest.clear();
+		self.repeated.clear();
+		latest_versions(scene, 0, published, None, latest, &mut self.repeated);
+		self.prepared = true;
 		self.reachable.clear();
-		if repeated.values().any(|&different| different) {
+		if self.repeated.values().any(|&different| different) {
 			// An older version can have different children. Count only those
 			// reached through the selected version.
-			post_order(scene, &latest, &mut Vec::new(), &mut self.reachable, &mut Vec::new());
+			post_order(scene, latest, &mut Vec::new(), &mut self.reachable, &mut Vec::new());
 		} else {
 			self.reachable.extend(latest.keys().copied());
 		}
@@ -121,11 +136,9 @@ impl RepeatPlan {
 			self.root = (scene.repeat_ids().len() != 0).then(|| Arc::new(scene.realize(&shared)));
 		}
 		let shared_changed = self.shared != shared;
-		let old_len = self.panes.len();
 		self
 			.panes
 			.retain(|id, _| self.reachable.contains(id) && latest[id].scene.repeat_ids().len() != 0);
-		let mut graph_changed = shared_changed || self.panes.len() != old_len;
 		for id in &self.reachable {
 			let source = &latest[id];
 			if source.scene.repeat_ids().len() == 0 {
@@ -134,9 +147,6 @@ impl RepeatPlan {
 			let had = self.panes.get(id);
 			if had.is_some_and(|p| p.version == source.version) && !changed(&source.scene) {
 				continue;
-			}
-			if had.is_none() {
-				graph_changed = true;
 			}
 			self.panes.insert(
 				*id,
@@ -150,7 +160,52 @@ impl RepeatPlan {
 			);
 		}
 		self.shared = shared;
-		graph_changed
+		// New source versions are checked by the graph itself. Only a
+		// changed sharing decision can relower an unchanged version.
+		shared_changed
+	}
+
+	/// Consume a fresh discovery even on a graph hit: a later frame must
+	/// never inherit selections made before its publications.
+	pub(super) fn finish(
+		&mut self,
+		discover: bool,
+		out: &mut Schedule,
+		graph: &mut WindowGraph,
+	) -> bool {
+		if !std::mem::take(&mut self.prepared) {
+			return false;
+		}
+		if discover {
+			std::mem::swap(&mut self.latest, &mut out.latest);
+			std::mem::swap(&mut self.repeated, &mut graph.repeated);
+			for (&id, pane) in &self.panes {
+				out.latest.insert(id, Arc::clone(pane));
+			}
+			if !self.shared.is_empty() {
+				// Only lowered owners can contain the new leaf references.
+				let owners = self
+					.root
+					.as_deref()
+					.into_iter()
+					.chain(self.panes.values().map(|p| &p.scene));
+				for owner in owners {
+					for leaf in owner.fragments().filter(|f| self.shared.contains(&f.id)) {
+						match out.latest.entry(leaf.id) {
+							std::collections::hash_map::Entry::Vacant(e) => {
+								e.insert(Arc::clone(leaf));
+							},
+							std::collections::hash_map::Entry::Occupied(_) => {
+								graph.repeated.insert(leaf.id, false);
+							},
+						}
+					}
+				}
+			}
+		}
+		self.latest.clear();
+		self.repeated.clear();
+		discover
 	}
 }
 
@@ -224,6 +279,71 @@ mod tests {
 		let only = frags.realize_drawings(&kept).unwrap();
 		assert!(matches!(only.command(1).1, Cmd::Fill { .. }));
 		assert_eq!(only.fragments().count(), 0);
+	}
+
+	#[test]
+	fn new_content_keeps_nested_visibility_and_updates_the_selected_ink() {
+		struct NoGlyphs;
+		impl crate::GlyphSource for NoGlyphs {
+			fn rasterize(&mut self, _: crate::GlyphKey) -> Option<crate::GlyphImage> {
+				None
+			}
+		}
+
+		let ink = drawing();
+		let (parent, child) = (FragmentId::next(), FragmentId::next());
+		let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+		let record = |version, x, color| {
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
+			let leaf = Arc::new(Fragment {
+				id: child,
+				version,
+				size: rect.size(),
+				origin: Vec2::ZERO,
+				scene,
+			});
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			scene.fragment(Rect::new(x, 0.0, 10.0, 10.0), &leaf);
+			// A changing amount of inline ink above the child prevents
+			// hoisting but does not change the child's placement.
+			for _ in 0..version {
+				scene.fill(Rect::new(0.0, 0.0, 1.0, 1.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+			}
+			scene.repeatable(Vec2::ONE, &ink);
+			Arc::new(Fragment {
+				id: parent,
+				version,
+				size: rect.size(),
+				origin: Vec2::ZERO,
+				scene,
+			})
+		};
+		let root = |pane: &Arc<Fragment>| {
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			scene.fragment(rect, pane);
+			scene
+		};
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = crate::Renderer::new(&gpu);
+		let draw = |renderer: &mut crate::Renderer, pane: &Arc<Fragment>| {
+			renderer.render_offscreen(&gpu, &root(pane), &mut NoGlyphs, 10, 10, 1.0, Rgba::BLACK);
+			renderer.offscreen_texels(&gpu)
+		};
+		let first = record(1, 0.0, Rgba::BLACK);
+		let before = draw(&mut renderer, &first);
+		let next = record(2, 0.0, Rgba::WHITE);
+		renderer.publish_fragment(&next);
+		let after = draw(&mut renderer, &first);
+		assert_ne!(before, after);
+		assert_eq!(after, draw(&mut renderer, &next), "root caught up with publication");
+		let graph = &renderer.fragments.scheduling.graph;
+		assert_eq!((graph.discoveries, graph.walks), (1, 1));
+
+		let moved = record(3, 5.0, Rgba::WHITE);
+		assert_ne!(draw(&mut renderer, &moved), after);
+		let graph = &renderer.fragments.scheduling.graph;
+		assert_eq!((graph.discoveries, graph.walks), (1, 2));
 	}
 
 	#[test]

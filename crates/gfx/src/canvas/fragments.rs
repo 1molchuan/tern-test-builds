@@ -236,6 +236,21 @@ pub(super) struct GraphNode {
 	pub(super) parents: Vec<FragmentId>,
 }
 
+/// The reference as recorded, before publications and repeat lowering.
+/// Its allocation can expire while the selected recording is still in use.
+#[derive(Debug)]
+pub(super) struct RootRef {
+	id:     FragmentId,
+	size:   Size,
+	source: Weak<Fragment>,
+}
+
+impl RootRef {
+	fn new(f: &Arc<Fragment>) -> Self {
+		Self { id: f.id, size: f.size, source: Arc::downgrade(f) }
+	}
+}
+
 /// The visibility of the last window scene and the invalidation inputs
 /// that can change it. A version-only publication changes one recording;
 /// its waiting ancestors are reached by reverse edges, not by walking
@@ -246,10 +261,10 @@ pub(super) struct WindowGraph {
 	pub(super) frame:              Option<GraphFrame>,
 	pub(super) root_stamp:         u64,
 	pub(super) root_layout:        u64,
-	pub(super) root_refs:          Vec<Weak<Fragment>>,
+	pub(super) root_refs:          Vec<RootRef>,
 	/// Ids met more than once by discovery and whether their effective arcs
-	/// differed. A changed root reference needs a unique occurrence; a
-	/// publication can also replace repeated occurrences of a single arc.
+	/// differed. Also marks parents at the depth limit as ambiguous: their
+	/// outgoing references were never candidates for version selection.
 	pub(super) repeated:           HashMap<FragmentId, bool>,
 	pub(super) nodes:              HashMap<FragmentId, GraphNode>,
 	/// Membership of the last window plan, even if a side render replaces
@@ -291,10 +306,10 @@ impl WindowGraph {
 	pub(super) fn remember_root(&mut self, scene: &Scene, inputs: GraphFrame, stable: bool) {
 		self.frame = stable.then_some(inputs);
 		self.root_stamp = scene.stamp();
-		self.root_layout = crate::plan::fragment_layout(scene);
+		self.root_layout = root_layout(scene);
 		if !self.versions_known {
 			self.root_refs.clear();
-			self.root_refs.extend(scene.fragments().map(Arc::downgrade));
+			self.root_refs.extend(scene.fragments().map(RootRef::new));
 			self.versions_known = true;
 		}
 	}
@@ -322,8 +337,8 @@ impl WindowGraph {
 		}
 		let stamp = scene.stamp();
 		let epochs = [sh.image_epoch, sh.slots.epoch()];
-		let mut visible = self.frame == Some(inputs)
-			&& (stamp == self.root_stamp || crate::plan::fragment_layout(scene) == self.root_layout)
+		let visible = self.frame == Some(inputs)
+			&& (stamp == self.root_stamp || root_layout(scene) == self.root_layout)
 			&& (self.epochs[1] == epochs[1]
 				|| self
 					.geometry
@@ -341,42 +356,27 @@ impl WindowGraph {
 		#[cfg(feature = "custom-gpu")]
 		self.check.extend(&self.node_users);
 
+		let mut changes = Changes {
+			newest,
+			repeats,
+			latest: &mut out.latest,
+			repeated: &self.repeated,
+			check: &mut self.check,
+			visible,
+		};
 		if stamp != self.root_stamp {
 			let mut roots = scene.fragments();
 			for known in &mut self.root_refs {
 				let Some(current) = roots.next() else {
 					return ReuseGraph::Neither;
 				};
-				if same_recording(known, current) {
+				if same_recording(&known.source, current) {
 					continue;
 				}
-				let id = current.id;
-				let Some(old) = out.latest.get_mut(&id) else {
-					return ReuseGraph::Neither;
-				};
-				if !same_recording(known, old) || self.repeated.contains_key(&id) {
+				if !changes.reference(known.id, known.size, current, 0) {
 					return ReuseGraph::Neither;
 				}
-				// Visibility uses the original arc's size even when a
-				// publication overrides the recording it draws.
-				visible &= old.size.w.to_bits() == current.size.w.to_bits()
-					&& old.size.h.to_bits() == current.size.h.to_bits();
-				let raw = newest
-					.get(&id)
-					.filter(|p| p.version > current.version)
-					.unwrap_or(current);
-				let new = repeats.and_then(|r| r.pane(raw)).unwrap_or(raw);
-				if !Arc::ptr_eq(old, new) {
-					if new.version <= old.version || !same_references(old, new) {
-						return ReuseGraph::Neither;
-					}
-					visible = visible && same_fragment_layout(old, new);
-					*old = Arc::clone(new);
-					if self.nodes.contains_key(&id) {
-						self.check.insert(id);
-					}
-				}
-				*known = Arc::downgrade(current);
+				*known = RootRef::new(current);
 			}
 			if roots.next().is_some() {
 				return ReuseGraph::Neither;
@@ -384,24 +384,15 @@ impl WindowGraph {
 			self.root_stamp = stamp;
 		}
 		for id in self.publications.drain() {
-			let Some(old) = out.latest.get_mut(&id) else {
+			let Some(old) = changes.latest.get(&id) else {
 				continue;
 			};
 			let raw = &newest[&id];
-			let new = repeats.and_then(|r| r.pane(raw)).unwrap_or(raw);
-			if new.version <= old.version {
-				continue;
-			}
-			if self.repeated.get(&id) == Some(&true) || !same_references(old, new) {
+			if raw.version > old.version && !changes.replace(raw, 0) {
 				return ReuseGraph::Neither;
 			}
-			visible = visible && same_fragment_layout(old, new);
-			*old = Arc::clone(new);
-			if self.nodes.contains_key(&id) {
-				self.check.insert(id);
-			}
 		}
-		if visible {
+		if changes.visible {
 			ReuseGraph::Visibility
 		} else {
 			ReuseGraph::Versions
@@ -432,20 +423,184 @@ impl WindowGraph {
 	}
 }
 
-/// Whether replacing the selected recording preserves its outgoing edges.
-pub(super) fn same_references(old: &Fragment, new: &Fragment) -> bool {
-	old.scene
-		.fragments()
-		.map(Arc::as_ptr)
-		.eq(new.scene.fragments().map(Arc::as_ptr))
+/// In a flat root, the number of ordinary commands in each run is irrelevant
+/// once the first reference is on the same side of the hoisting threshold.
+/// Layered roots also depend on layer geometry and filter source coverage.
+fn root_layout(scene: &Scene) -> u64 {
+	use std::hash::Hasher;
+
+	use crate::damage::Feed;
+
+	let mut h = stencil_hash::hasher();
+	let Some(first) = scene.fragment_commands().next() else {
+		return h.finish();
+	};
+	let hoist = (first as usize) < HOIST_PREFIX;
+	hoist.feed(&mut h);
+	let mut read = scene.reader();
+	let mut from = 0;
+	for &at in scene.structure() {
+		if hoist {
+			(at == from).feed(&mut h);
+		}
+		from = at + 1;
+		match read(at as usize) {
+			(_, Cmd::Fragment { rect, .. }) => {
+				h.write_u8(0);
+				rect.feed(&mut h);
+			},
+			(_, Cmd::PushClip(rect, radii)) => {
+				h.write_u8(1);
+				rect.feed(&mut h);
+				radii.is_zero().feed(&mut h);
+			},
+			(_, Cmd::PushPathClip { .. }) => h.write_u8(2),
+			(_, Cmd::PopClip) => h.write_u8(3),
+			_ => {
+				h.write_u8(4);
+				h.write_u64(crate::plan::fragment_layout(scene));
+				for at in scene.fragment_commands() {
+					if let (owner, Cmd::PushLayer(layer)) = scene.command(at as usize) {
+						let layer = owner.data.layer(*layer);
+						if let Some((shape, _)) = layer.backdrop_coverage() {
+							layer.vibrancy.is_some().feed(&mut h);
+							layer.clipped_backdrop_bounds(shape).feed(&mut h);
+						}
+					}
+				}
+				return h.finish();
+			},
+		}
+	}
+	if hoist {
+		(scene.command_count() == from as usize).feed(&mut h);
+	}
+	h.finish()
 }
 
-/// Whether replacing the selected recording with the same references
-/// preserves every visibility / hoist decision based on its local scene.
-pub(super) fn same_fragment_layout(old: &Fragment, new: &Fragment) -> bool {
-	old.size.w.to_bits() == new.size.w.to_bits()
-		&& old.size.h.to_bits() == new.size.h.to_bits()
-		&& crate::plan::fragment_layout(&old.scene) == crate::plan::fragment_layout(&new.scene)
+/// Patch the selected recordings along changed edges only. A parent can be
+/// recorded again with new versions of its children without moving any of
+/// them. An ambiguous winner or a different edge order requires discovery.
+struct Changes<'a> {
+	newest:   &'a HashMap<FragmentId, Arc<Fragment>>,
+	repeats:  Option<&'a repeats::RepeatPlan>,
+	latest:   &'a mut HashMap<FragmentId, Arc<Fragment>>,
+	repeated: &'a HashMap<FragmentId, bool>,
+	check:    &'a mut HashSet<FragmentId>,
+	visible:  bool,
+}
+
+impl Changes<'_> {
+	fn reference(
+		&mut self,
+		id: FragmentId,
+		size: Size,
+		current: &Arc<Fragment>,
+		depth: usize,
+	) -> bool {
+		if current.id != id || depth >= MAX_DEPTH {
+			return false;
+		}
+		// Visibility uses the original size even under a publication.
+		self.visible &= same_size(size, current.size);
+		let raw = self
+			.newest
+			.get(&id)
+			.filter(|p| p.version > current.version)
+			.unwrap_or(current);
+		let Some(old) = self.latest.get(&id) else {
+			return false;
+		};
+		if self.repeated.contains_key(&id) && raw.version != old.version {
+			// A publication overrides all earlier references, whereas one
+			// changed edge alone cannot decide a repeated id's winner.
+			if self.newest.get(&id).is_none_or(|p| p.version != raw.version)
+				|| raw.version < old.version
+			{
+				return false;
+			}
+		}
+		self.replace(raw, depth)
+	}
+
+	fn replace(&mut self, raw: &Arc<Fragment>, depth: usize) -> bool {
+		let id = raw.id;
+		let new = self.repeats.and_then(|r| r.pane(raw)).unwrap_or(raw);
+		let old = self.latest.get_mut(&id).expect("edge has a selected recording");
+		if old.version == new.version && old.scene.realization() == new.scene.realization() {
+			return true;
+		}
+		if self.repeated.get(&id) == Some(&true) {
+			return false;
+		}
+		let old = std::mem::replace(old, Arc::clone(new));
+		self.check.insert(id);
+		self.visible = self.visible && same_fragment_layout(&old, new);
+		let mut children = new.scene.fragments();
+		for prev in old.scene.fragments() {
+			let Some(child) = children.next() else {
+				return false;
+			};
+			if !Arc::ptr_eq(prev, child) && !self.reference(prev.id, prev.size, child, depth + 1) {
+				return false;
+			}
+		}
+		children.next().is_none()
+	}
+}
+
+fn same_size(a: Size, b: Size) -> bool {
+	a.w.to_bits() == b.w.to_bits() && a.h.to_bits() == b.h.to_bits()
+}
+
+/// Visibility reads structural commands only. Hoisting also distinguishes
+/// an empty run of ordinary ink from a nonempty one, and has a prefix limit;
+/// neither needs the exact number of glyph runs a recorder emitted.
+fn same_fragment_layout(old: &Fragment, new: &Fragment) -> bool {
+	if !same_size(old.size, new.size) {
+		return false;
+	}
+	let (a, b) = (&old.scene, &new.scene);
+	let (x, y) = (a.fragment_commands().next(), b.fragment_commands().next());
+	let (Some(x), Some(y)) = (x, y) else {
+		return x == y;
+	};
+	let hoist = (x as usize) < HOIST_PREFIX;
+	if hoist != ((y as usize) < HOIST_PREFIX) {
+		return false;
+	}
+	let (left, right) = if hoist {
+		(a.structure(), b.structure())
+	} else {
+		(a.structure_to_last_fragment(), b.structure_to_last_fragment())
+	};
+	if left.len() != right.len() {
+		return false;
+	}
+	let (mut read_a, mut read_b) = (a.reader(), b.reader());
+	let (mut from_a, mut from_b) = (0, 0);
+	for (&i, &j) in left.iter().zip(right) {
+		if hoist && (i == from_a) != (j == from_b) {
+			return false;
+		}
+		from_a = i + 1;
+		from_b = j + 1;
+		let equal = match (read_a(i as usize), read_b(j as usize)) {
+			((_, Cmd::Fragment { rect: r, .. }), (_, Cmd::Fragment { rect: s, .. })) => r == s,
+			((a, Cmd::PushLayer(x)), (b, Cmd::PushLayer(y))) => a.data.layer(*x) == b.data.layer(*y),
+			((_, Cmd::PushClip(r, x)), (_, Cmd::PushClip(s, y))) => {
+				r == s && x.is_zero() == y.is_zero()
+			},
+			((_, Cmd::PopLayer), (_, Cmd::PopLayer))
+			| ((_, Cmd::PopClip), (_, Cmd::PopClip))
+			| ((_, Cmd::PushPathClip { .. }), (_, Cmd::PushPathClip { .. })) => true,
+			_ => false,
+		};
+		if !equal {
+			return false;
+		}
+	}
+	!hoist || (a.command_count() == from_a as usize) == (b.command_count() == from_b as usize)
 }
 
 /// The canvases being scheduled, plus the frame inputs their plans consume.
@@ -953,7 +1108,14 @@ pub(super) fn latest_versions(
 			}
 		}
 		latest.insert(fragment.id, Arc::clone(fragment));
-		latest_versions(&fragment.scene, depth + 1, published, realizations, latest, repeated);
+		if fragment.scene.fragment_commands().len() == 0 {
+			continue;
+		}
+		if depth + 1 == MAX_DEPTH {
+			repeated.insert(fragment.id, true);
+		} else {
+			latest_versions(&fragment.scene, depth + 1, published, realizations, latest, repeated);
+		}
 	}
 }
 
@@ -981,9 +1143,11 @@ pub(super) fn post_order(
 		if !seen.insert(id) {
 			continue;
 		}
-		stack.push(id);
-		post_order(&frag.scene, latest, stack, seen, order);
-		stack.pop();
+		if frag.scene.fragment_commands().len() != 0 {
+			stack.push(id);
+			post_order(&frag.scene, latest, stack, seen, order);
+			stack.pop();
+		}
 		order.push(id);
 	}
 }

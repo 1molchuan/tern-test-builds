@@ -106,6 +106,8 @@ impl Fragments {
 				.graph
 				.reuse(scene, inputs, sh, newest, repeats.active(), &mut out)
 		};
+		let discover = matches!(reuse, ReuseGraph::Neither);
+		let prepared = repeats.finish(discover, &mut out, &mut scheduling.graph);
 		if matches!(reuse, ReuseGraph::Visibility) {
 			// The graph holds only while every raster is the exact one.
 			*settling = false;
@@ -133,17 +135,26 @@ impl Fragments {
 		{
 			graph.walks += 1;
 		}
-		if matches!(reuse, ReuseGraph::Neither) {
+		if discover {
 			graph.versions_known = false;
 			graph.root_refs.clear();
 			graph.publications.clear();
-			graph.repeated.clear();
-			out.latest.clear();
 			#[cfg(test)]
 			{
 				graph.discoveries += 1;
 			}
-			latest_versions(scene, 0, newest, repeats.active(), &mut out.latest, &mut graph.repeated);
+			if !prepared {
+				graph.repeated.clear();
+				out.latest.clear();
+				latest_versions(
+					scene,
+					0,
+					newest,
+					repeats.active(),
+					&mut out.latest,
+					&mut graph.repeated,
+				);
+			}
 			all.clear();
 			stack.clear();
 			visited.clear();
@@ -243,7 +254,7 @@ impl Fragments {
 				views.insert(id, (ideal, raster, window, px));
 				let first = kid_ids.len();
 				// Every reference of a canvas that hoists is a piece of its own.
-				if composed && hoists.contains(&id) {
+				if frag.scene.fragment_commands().len() == 0 || (composed && hoists.contains(&id)) {
 					kids.insert(id, first..first);
 					continue;
 				}
@@ -978,9 +989,8 @@ impl Fragments {
 			.is_none_or(|known| known.version < fragment.version);
 		if newer {
 			let old = self.newest.insert(fragment.id, Arc::clone(fragment));
-			self
-				.repeats
-				.published(fragment.id, old.as_deref(), Some(fragment));
+			let selected = self.scheduling.spare.latest.get(&fragment.id).map(Arc::as_ref);
+			self.repeats.published(fragment.id, old.as_deref(), Some(fragment), selected);
 			self.scheduling.graph.publications.insert(fragment.id);
 		}
 	}
@@ -1013,7 +1023,7 @@ impl Fragments {
 		let Scheduling { graph, spare, .. } = &mut self.scheduling;
 		graph.publications.remove(&id);
 		let old = self.newest.remove(&id);
-		self.repeats.published(id, old.as_deref(), None);
+		self.repeats.published(id, old.as_deref(), None, None);
 		if old.is_some() && spare.latest.contains_key(&id) {
 			// Discard the published recording and any recordings it alone
 			// reached now, rather than pinning them until another window frame.

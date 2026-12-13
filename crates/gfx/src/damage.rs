@@ -8,7 +8,10 @@
 //! Images are named by id and content version ([`image_hash`]), so texels
 //! rewritten in place damage what draws them too.
 
-use std::{hash::Hasher, sync::OnceLock};
+use std::{
+	hash::Hasher,
+	sync::{LazyLock, OnceLock},
+};
 
 use stencil_color::Rgba;
 use stencil_hash::{ContentHasher, HashMap, hasher};
@@ -68,6 +71,7 @@ impl Feed for bool {
 }
 
 impl<T: Feed, const N: usize> Feed for [T; N] {
+	#[inline]
 	fn feed(&self, h: &mut ContentHasher) {
 		for v in self {
 			v.feed(h);
@@ -367,6 +371,7 @@ impl Feed for BlendMode {
 }
 
 impl Feed for Mat4 {
+	#[inline]
 	fn feed(&self, h: &mut ContentHasher) {
 		self.to_cols_array().feed(h);
 	}
@@ -531,6 +536,27 @@ pub fn composite_params(layer: &Layer, images: &HashMap<u64, ImageEntry>) -> u64
 }
 
 fn composite_with_opacity(layer: &Layer, opacity: f32, images: &HashMap<u64, ImageEntry>) -> u64 {
+	// A plain layer's composite depends on neither bounds nor transform.
+	// Use the very same feed sequence as the general case, once.
+	if opacity == 1.0
+		&& layer.blend == BlendMode::Normal
+		&& layer.mask.is_none()
+		&& layer.shape.is_none()
+		&& layer.output_clip.is_none()
+		&& layer.backdrop.is_empty()
+		&& layer.sense.is_none()
+		&& layer.vibrancy.is_none()
+		&& layer.backdrop_shape.is_none()
+	{
+		static PLAIN: LazyLock<u64> = LazyLock::new(|| {
+			composite_hash(&Layer::new(Rect::new(0.0, 0.0, 0.0, 0.0)), 1.0, &HashMap::default())
+		});
+		return *PLAIN;
+	}
+	composite_hash(layer, opacity, images)
+}
+
+fn composite_hash(layer: &Layer, opacity: f32, images: &HashMap<u64, ImageEntry>) -> u64 {
 	let mut h = hasher();
 	opacity.feed(&mut h);
 	layer.blend.feed(&mut h);
@@ -567,18 +593,34 @@ fn composite_with_opacity(layer: &Layer, opacity: f32, images: &HashMap<u64, Ima
 /// parent's origin `parent`: an affine transform with its translation taken
 /// between the two anchors; a perspective one (not translation-invariant)
 /// with both anchors.
-fn placement(layer: &Layer, m: &Mat4, parent: Origin) -> u64 {
+fn placement(
+	layer: &Layer,
+	m: &Mat4,
+	parent: Origin,
+	last: &mut Option<([u32; 16], u64)>,
+) -> u64 {
 	let o = anchor(layer);
 	let mut h = hasher();
 	if m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.z_axis.w == 0.0 && m.w_axis.w == 1.0 {
 		let at = m.transform_point3(Vec3::new(o[0], o[1], 0.0));
 		let mut moved = *m;
 		moved.w_axis = Vec4::new(parent.x(at.x), parent.y(at.y), at.z, 1.0);
+		// Adjacent layers often have identical transforms after rebasing.
+		// Compare bits, not f32 equality: signed zero is part of the feed.
+		let bits = moved.to_cols_array().map(f32::to_bits);
+		if let Some((key, hash)) = last
+			&& *key == bits
+		{
+			return *hash;
+		}
 		moved.feed(&mut h);
+		let hash = h.finish();
+		*last = Some((bits, hash));
+		hash
 	} else {
 		(*m, (o, parent.at)).feed(&mut h);
+		h.finish()
 	}
-	h.finish()
 }
 
 /// Placement-independent payload fingerprints for one physical buffer.
@@ -710,8 +752,10 @@ pub struct SceneHashes {
 	/// Indices of that scene's fragment references ([`Cmd::Fragment`]),
 	/// ascending.
 	refs:               Vec<u32>,
-	/// (Push index, subtree hasher, backdrop and vibrant counts at push, local
-	/// origin.)
+	/// Whether a pass over this recording reads live state.
+	live:               bool,
+	/// Last rebased affine transform and the hash of its exact bits.
+	affine:             Option<([u32; 16], u64)>,
 	open:               OpenLayers,
 	/// Indices of `Cmd::PushLayer` commands from the previous pass, reset on the
 	/// next.
@@ -721,7 +765,16 @@ pub struct SceneHashes {
 /// [`SceneHashes`]'s scratch stack of open layers;
 /// `ContentHasher` has no `Debug`, so it prints its depth.
 #[derive(Default)]
-struct OpenLayers(Vec<(usize, ContentHasher, (usize, usize), Origin)>);
+struct OpenLayers(Vec<OpenLayer>);
+
+struct OpenLayer {
+	at:        usize,
+	content:   ContentHasher,
+	before:    (usize, usize),
+	origin:    Origin,
+	composite: u64,
+	placement: u64,
+}
 
 impl std::fmt::Debug for OpenLayers {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -745,41 +798,33 @@ impl SceneHashes {
 		let n = scene.command_count();
 		let stamp = scene.stamp();
 		let same = self.source == stamp && self.kept.len() == n;
+		if same && !self.live {
+			// No command or layer depends on live state. Restore the public
+			// command stream without rewalking the stack or its segments.
+			self.cmd.clone_from(&self.kept);
+			return;
+		}
 		self.source = stamp;
-		if self.cmd.len() < n {
-			self.cmd.resize(n, 0);
-		} else {
-			self.cmd.truncate(n);
-		}
-		if self.layer.len() < n {
-			self.layer.resize(n, 0);
-		} else {
-			self.layer.truncate(n);
-		}
+		self.cmd.resize(n, 0);
+		self.layer.resize(n, 0);
 		if self.end.len() != n {
 			self.end.clear();
 			self.end.resize(n, n);
 		}
-		if self.backdrop_below.len() < n {
-			self.backdrop_below.resize(n, false);
-		} else {
-			self.backdrop_below.truncate(n);
-		}
-		if self.vibrant_below.len() < n {
-			self.vibrant_below.resize(n, false);
-		} else {
-			self.vibrant_below.truncate(n);
-		}
-		for &at in &self.layers {
-			if at < n {
-				self.layer[at] = 0;
-				self.end[at] = n;
-				self.backdrop_below[at] = false;
-				self.vibrant_below[at] = false;
-			}
-		}
-		self.layers.clear();
+		self.backdrop_below.resize(n, false);
+		self.vibrant_below.resize(n, false);
 		if !same {
+			for &at in &self.layers {
+				if at < n {
+					self.layer[at] = 0;
+					self.end[at] = n;
+					self.backdrop_below[at] = false;
+					self.vibrant_below[at] = false;
+				}
+			}
+			self.layers.clear();
+			self.live =
+				scene.own_slots().next().is_some() || scene.own_image_dependencies().next().is_some();
 			self.refs.clear();
 			self.refs.extend(scene.fragment_commands());
 		}
@@ -805,9 +850,9 @@ impl SceneHashes {
 			});
 			if let Some(hashes) = placed {
 				out.copy_from_slice(hashes);
-				if let Some((_, parent, ..)) = open.last_mut() {
+				if let Some(parent) = open.last_mut() {
 					for &own in hashes {
-						parent.write_u64(own);
+						parent.content.write_u64(own);
 					}
 				}
 				continue;
@@ -824,52 +869,60 @@ impl SceneHashes {
 							raster_params(layer, images, &mut h);
 							backdrops += usize::from(layer.reads_backdrop());
 							vibrant += usize::from(layer.vibrancy.is_some());
+							// Resolve here while we have the physical owner. A pop
+							// can be many splices away from its matching push.
+							let (opacity, transform) = slots.values(layer);
+							let at = placement(layer, transform, origin, &mut self.affine);
 							origin = Origin::of(layer);
-							open.push((i, h, (backdrops, vibrant), origin));
-							self.layers.push(i);
+							open.push(OpenLayer {
+								at: i,
+								content: h,
+								before: (backdrops, vibrant),
+								origin,
+								composite: composite_with_opacity(layer, opacity, images),
+								placement: at,
+							});
+							if !same {
+								self.layers.push(i);
+							}
 							*cmd_out = 0;
 							continue;
 						},
 						Cmd::PopLayer => {
-							let Some((at, h, before, _)) = open.pop() else {
+							let Some(layer) = open.pop() else {
 								*cmd_out = 0;
 								continue;
 							};
-							origin = open.last().map_or(Origin::CANVAS, |o| o.3);
-							self.end[at] = i + 1;
-							self.backdrop_below[at] = backdrops != before.0;
-							self.vibrant_below[at] = vibrant != before.1;
-							let content = h.finish();
-							self.layer[at] = content;
-							let (owner, Cmd::PushLayer(layer)) = scene.command(at) else {
-								*cmd_out = 0;
-								continue;
-							};
-							let layer = owner.data.layer(*layer);
-							let (opacity, transform) = slots.values(layer);
-							let at = placement(layer, transform, origin);
-							mix(mix(composite_with_opacity(layer, opacity, images), content), at)
+							origin = open.last().map_or(Origin::CANVAS, |o| o.origin);
+							self.end[layer.at] = i + 1;
+							self.backdrop_below[layer.at] = backdrops != layer.before.0;
+							self.vibrant_below[layer.at] = vibrant != layer.before.1;
+							let content = layer.content.finish();
+							self.layer[layer.at] = content;
+							mix(mix(layer.composite, content), layer.placement)
 						},
 						Cmd::Image { .. } | Cmd::Mask { .. } => live_hash(owner, cmd, images, origin)
 							.expect("a live command hashes live state"),
 						#[cfg(feature = "custom-gpu")]
-						Cmd::Node { .. } => live_hash(owner, cmd, images, origin)
-							.expect("a live command hashes live state"),
+						Cmd::Node { .. } => {
+							self.live = true;
+							live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
+						},
 						_ if same => self.kept[i],
 						_ => cmd_hash(owner, cmd, base + j, origin, cache),
 					};
 				*cmd_out = own;
-				if let Some((_, parent, ..)) = open.last_mut() {
-					parent.write_u64(own);
+				if let Some(parent) = open.last_mut() {
+					parent.content.write_u64(own);
 				}
 			}
 		}
 		// Unbalanced pushes: close them like the planner does (at the end).
-		while let Some((at, h, before, _)) = open.pop() {
-			self.backdrop_below[at] = backdrops != before.0;
-			self.vibrant_below[at] = vibrant != before.1;
-			self.end[at] = n;
-			self.layer[at] = h.finish();
+		while let Some(layer) = open.pop() {
+			self.backdrop_below[layer.at] = backdrops != layer.before.0;
+			self.vibrant_below[layer.at] = vibrant != layer.before.1;
+			self.end[layer.at] = n;
+			self.layer[layer.at] = layer.content.finish();
 		}
 		self.backdrops = backdrops > 0;
 		if !same {
@@ -1819,6 +1872,64 @@ mod tests {
 		slots.remove(id);
 		let (_, d_item) = hashes(&slots);
 		assert_ne!(c_item, d_item, "a removed slot composites the layer's own values");
+	}
+
+	#[test]
+	fn rebased_affine_and_plain_composite_hashes_match_the_full_feed() {
+		let mut layer = Layer::new(Rect::new(1.25, 2.5, 23.0, 7.0));
+		let images = HashMap::default();
+		let mut last = None;
+		let parent = Origin { at: Vec2::new(1.0, 0.5), snap: SNAP };
+		let mut matrix = Mat4::IDENTITY;
+		for skew in [0.0, 0.0, -0.0, 0.5, 0.5] {
+			matrix.x_axis.y = skew;
+			let mut expected = matrix;
+			expected.w_axis = Vec4::new(0.25, 2.0 + skew * 1.25, 0.0, 1.0);
+			let mut h = hasher();
+			for value in expected.to_cols_array() {
+				h.write_u32(value.to_bits());
+			}
+			assert_eq!(placement(&layer, &matrix, parent, &mut last), h.finish());
+		}
+		for opacity in [1.0, 0.5] {
+			assert_eq!(
+				composite_with_opacity(&layer, opacity, &images),
+				composite_hash(&layer, opacity, &images)
+			);
+		}
+		layer.backdrop.push(Filter::Blur(1.0));
+		assert_eq!(composite_params(&layer, &images), composite_hash(&layer, 1.0, &images));
+	}
+
+	#[test]
+	fn cached_nested_layers_match_a_fresh_hash_after_a_static_scene_changes() {
+		let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+		let mut chunk = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		let mut glass = Layer::new(rect);
+		glass.backdrop.push(Filter::Blur(1.0));
+		chunk.push_layer(glass);
+		chunk.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		chunk.pop_layer();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.push_layer(Layer::new(rect));
+		scene.append_cached(&std::sync::Arc::new(chunk));
+		scene.pop_layer();
+		let mut hashes = hashes_of(&scene);
+		for moved in [false, true] {
+			if moved {
+				scene.clear(stencil_color::Rgba8::TRANSPARENT);
+				scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+			}
+			hashes.cmd.fill(0);
+			hashes.compute(&scene, &HashMap::default(), &crate::slots::Slots::default());
+			let fresh = hashes_of(&scene);
+			assert_eq!(hashes.cmd, fresh.cmd);
+			assert_eq!(hashes.layer, fresh.layer);
+			assert_eq!(hashes.end, fresh.end);
+			assert_eq!(hashes.backdrop_below, fresh.backdrop_below);
+			assert_eq!(hashes.vibrant_below, fresh.vibrant_below);
+			assert_eq!(hashes.backdrops, fresh.backdrops);
+		}
 	}
 
 	/// What a second pass over an unchanged scene keeps is what a first pass
