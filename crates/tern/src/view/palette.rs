@@ -7,17 +7,21 @@
 //! row shows its shortcut.
 //!
 //! ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc or a press outside closes, Tab and ⇧Tab
-//! (or →/← while the query is empty) cycle the scopes ([`Scope`]). The
+//! (or →/← while the query is empty) cycle the scopes ([`Scope`]). Their
+//! tabs fit the card on one row; a scope that needs something of the
+//! focused pane shows its tab only where it has it (Git in a repository,
+//! Symbols in a text file block) or while it is the one listed. The
 //! Sessions scope (⌃⌘K, the session button) is the session switcher:
 //! sessions with their tab counts, plus a row creating one named after the
-//! query, so ↵ switches or creates. Its footer teaches the switcher's chord
-//! (the keymap's, `⌃⌘K` by default) for those who came by the button. A
-//! session row, here and in All, shows rename and close buttons while
-//! selected or hovered; on the selected one F2 renames ([`RENAME`]) and
-//! ⇧⌘⌫ closes it ([`CLOSE`]), through [`super::guard`] as Close session
-//! does. The rename field opens over the list, which stays open. A remote
-//! host's row in the host switcher (⌃⌘H) has a Disconnect button the same
-//! way, and ⇧⌘⌫ on the selected one disconnects ([`host_buttons`]).
+//! query, so ↵ switches or creates, then the hosts to switch to. Its footer
+//! teaches the switcher's chord (the keymap's, `⌃⌘K` by default) for those
+//! who came by the button. A session row, here and in All, shows rename
+//! and close buttons while selected or hovered; on the selected one F2
+//! renames ([`RENAME`]) and ⇧⌘⌫ closes it ([`CLOSE`]), through
+//! [`super::guard`] as Close session does. The rename field opens over the
+//! list, which stays open. A remote host's row, here and in the host
+//! switcher (⌃⌘H), has a Disconnect button the same way, and ⇧⌘⌫ on the
+//! selected one disconnects ([`host_buttons`]).
 //!
 //! The Panes scope (⌃⌥⌘K, Find pane in all sessions…) lists every
 //! session's panes under their session's name, sessions in switcher order;
@@ -39,7 +43,7 @@
 //!
 //! The Hosts scope (⌃⌘H) lists the machines sessions run on for the pick
 //! [`super::hosts`] asked for (switch, new session, disconnect), plus Add
-//! remote host….
+//! remote host…. It has no tab of its own: the Sessions tab marks it.
 //!
 //! A query that names a file (`/…`, `~/…`, `./…`, or a path relative to the
 //! focused pane's directory that exists there) lists "Open …" and "Open …
@@ -60,8 +64,8 @@
 //! the focused pane's directory) the All scope also lists the git rows
 //! ([`super::git::palette`]): the open diff's commands, git commands, a
 //! few branches, loaded commits and changed files, ranked by the query
-//! (groups that match better list first); the Branches and Commits scopes,
-//! shown only there, list every branch and loaded commit.
+//! (groups that match better list first); the Git scope, shown only there,
+//! lists every branch and loaded commit.
 
 use std::{
 	borrow::Cow,
@@ -108,11 +112,13 @@ pub enum Scope {
 	/// Commands alone: Tern's, the focused block's and the focused
 	/// repository's.
 	Commands,
-	/// Sessions, with a row creating one named after the query.
+	/// Sessions, with a row creating one named after the query, then the
+	/// hosts to switch to.
 	Sessions,
 	/// Every session's panes, under their session's name.
 	Panes,
-	/// Hosts, with a row adding one.
+	/// The hosts for a host pick ([`super::hosts::open_pick`]); the
+	/// Sessions tab stands for it.
 	Hosts,
 	/// Files under the focused pane's directory, recent ones first.
 	Files,
@@ -122,27 +128,33 @@ pub enum Scope {
 	Symbols,
 	/// Symbols across the focused pane's workspace.
 	WorkspaceSymbols,
-	/// The focused repository's branches to check out.
-	Branches,
-	/// The focused repository's loaded commits.
-	Commits,
+	/// The focused repository's branches to check out, then its loaded
+	/// commits.
+	Git,
 }
 
 impl Scope {
-	/// Every scope, in cycling order.
-	pub const ALL: &[Self] = &[
+	/// The scopes with a tab, in cycling order.
+	pub const TABS: &[Self] = &[
 		Self::All,
 		Self::Commands,
 		Self::Files,
 		Self::Search,
 		Self::Symbols,
 		Self::WorkspaceSymbols,
-		Self::Branches,
-		Self::Commits,
+		Self::Git,
 		Self::Sessions,
 		Self::Panes,
-		Self::Hosts,
 	];
+
+	/// The scope whose tab marks this one: the host picks show under
+	/// Sessions.
+	const fn tab(self) -> Self {
+		match self {
+			Self::Hosts => Self::Sessions,
+			scope => scope,
+		}
+	}
 
 	/// The scope's canonical label in world state.
 	pub const fn label(self) -> &'static str {
@@ -156,25 +168,22 @@ impl Scope {
 			Self::Search => "Search",
 			Self::Symbols => "Symbols",
 			Self::WorkspaceSymbols => "Workspace Symbols",
-			Self::Branches => "Branches",
-			Self::Commits => "Commits",
+			Self::Git => "Git",
 		}
 	}
 
-	/// The scope tab's label.
+	/// The label of the scope's tab.
 	fn localized_label(self) -> Cow<'static, str> {
 		match self {
 			Self::All => stencil_i18n::tr!("core.palette.all"),
 			Self::Commands => stencil_i18n::tr!("core.palette.commands"),
-			Self::Sessions => stencil_i18n::tr!("core.palette.sessions"),
+			Self::Sessions | Self::Hosts => stencil_i18n::tr!("core.palette.sessions"),
 			Self::Panes => stencil_i18n::tr!("core.palette_group.panes"),
-			Self::Hosts => stencil_i18n::tr!("core.palette.hosts"),
 			Self::Files => stencil_i18n::tr!("core.palette.files"),
 			Self::Search => stencil_i18n::tr!("core.palette.search"),
 			Self::Symbols => Cow::Borrowed("Symbols"),
 			Self::WorkspaceSymbols => Cow::Borrowed("Workspace"),
-			Self::Branches => stencil_i18n::tr!("core.palette.branches"),
-			Self::Commits => stencil_i18n::tr!("core.palette.commits"),
+			Self::Git => Cow::Borrowed("Git"),
 		}
 	}
 
@@ -183,15 +192,13 @@ impl Scope {
 		match self {
 			Self::All => Icon::Grid,
 			Self::Commands => Icon::Bolt,
-			Self::Sessions => Icon::Layers,
+			Self::Sessions | Self::Hosts => Icon::Layers,
 			Self::Panes => Icon::Columns,
-			Self::Hosts => Icon::Server,
 			Self::Files => Icon::File,
 			Self::Search => Icon::Search,
 			Self::Symbols => Icon::Hash,
 			Self::WorkspaceSymbols => Icon::FileCode,
-			Self::Branches => Icon::Branch,
-			Self::Commits => Icon::Commit,
+			Self::Git => Icon::Branch,
 		}
 	}
 
@@ -207,39 +214,60 @@ impl Scope {
 			Self::Search => stencil_i18n::tr!("core.palette.search_in_project_for_commands"),
 			Self::Symbols => Cow::Borrowed("Go to symbol in file… (> for commands)"),
 			Self::WorkspaceSymbols => Cow::Borrowed("Go to symbol in workspace… (> for commands)"),
-			Self::Branches => stencil_i18n::tr!("core.palette.switch_to_a_branch"),
-			Self::Commits => stencil_i18n::tr!("core.palette.find_a_commit_by_message_author_or_sha"),
+			Self::Git => stencil_i18n::tr!("core.palette.find_a_branch_or_commit"),
 		}
 	}
 
-	/// Whether the scope lists a git repository's rows.
-	const fn git(self) -> bool {
-		matches!(self, Self::Branches | Self::Commits)
+	/// Whether the scope's tab shows where the focused pane `offers` what
+	/// it lists.
+	const fn shown(self, offers: Offers) -> bool {
+		match self {
+			Self::Git => offers.repo,
+			Self::Symbols => offers.text,
+			_ => true,
+		}
 	}
 
-	/// Whether the scope's tab shows (`repo`: the focused pane is in a git
-	/// repository, where the git scopes show).
-	const fn shown(self, repo: bool) -> bool {
-		repo || !self.git()
-	}
-
-	/// The shown scope `step` places along, wrapping.
-	fn cycle(self, step: isize, repo: bool) -> Self {
-		let n = Self::ALL.len();
-		let mut at = Self::ALL.iter().position(|&s| s == self).unwrap_or(0);
+	/// The shown tab `step` places along from this scope's, wrapping.
+	fn cycle(self, step: isize, offers: Offers) -> Self {
+		let n = Self::TABS.len();
+		let mut at = Self::TABS
+			.iter()
+			.position(|&s| s == self.tab())
+			.unwrap_or(0);
 		for _ in 0..n {
 			at = (at + n).saturating_add_signed(step) % n;
-			if Self::ALL[at].shown(repo) {
+			if Self::TABS[at].shown(offers) {
 				break;
 			}
 		}
-		Self::ALL[at]
+		Self::TABS[at]
 	}
 }
 
-/// Whether the focused pane is in a git repository (the git scopes show).
-fn in_repo(app: &Tern) -> bool {
-	super::git::focused_root(app).is_some()
+/// What the focused pane offers the scopes whose tabs show only where they
+/// apply ([`Scope::shown`]).
+#[derive(Clone, Copy, Debug, Default)]
+struct Offers {
+	/// It is in a git repository: the Git tab shows.
+	repo: bool,
+	/// It is a text file block: the Symbols tab shows.
+	text: bool,
+}
+
+impl Offers {
+	fn of(app: &Tern) -> Self {
+		Self { repo: super::git::focused_root(app).is_some(), text: in_text_file(app) }
+	}
+}
+
+/// Whether the focused pane is a text file block (the Symbols scope lists
+/// its symbols).
+fn in_text_file(app: &Tern) -> bool {
+	app.session
+		.focused()
+		.and_then(|p| p.file())
+		.is_some_and(|f| f.mode.is_text())
 }
 
 /// Where a palette row opens the query's web address.
@@ -354,7 +382,7 @@ pub struct Palette {
 	back:              Option<Scope>,
 	/// The scope tablist container.
 	scopes_bar:        NodeId,
-	/// The scope tabs, parallel to [`Scope::ALL`].
+	/// The scope tabs, parallel to [`Scope::TABS`].
 	scopes:            Vec<NodeId>,
 	/// The footer's localized hint text nodes (`navigate`, `run`, `close`).
 	foot_hints:        [NodeId; 3],
@@ -494,12 +522,10 @@ impl PaletteSource<Tern> for Source {
 				if *count == 0 {
 					return None;
 				}
-				let scope = match group {
-					super::git::palette::Group::Branches => Some(Scope::Branches),
-					super::git::palette::Group::Commits => Some(Scope::Commits),
-					_ => None,
-				}
-				.filter(|scope| *scope != app.palette.scope);
+				use super::git::palette::Group;
+				let scope = matches!(group, Group::Branches | Group::Commits)
+					.then_some(Scope::Git)
+					.filter(|scope| *scope != app.palette.scope);
 				Some((display_group(git_group_key(*group)).into_owned(), *count, scope))
 			})
 			.collect();
@@ -594,7 +620,7 @@ pub fn mount(app: &mut Tern) {
 			*scopes_bar_slot.borrow_mut() = scopes;
 			let scope_label = stencil_i18n::tr!("core.palette.scope_label");
 			stencil_kit::Tabs::<Tern>::attach(ui, scopes, &scope_label);
-			for &scope in Scope::ALL {
+			for &scope in Scope::TABS {
 				let label = scope.localized_label();
 				let title = format!("{label}  ⇥");
 				let tab = ui!(ui, scopes =>
@@ -678,7 +704,7 @@ pub(super) fn locale_changed(app: &mut Tern) {
 		app.ui
 			.set_attr(bar, "aria-label", stencil_i18n::tr!("core.palette.scope_label"));
 	}
-	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
+	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::TABS) {
 		if app.ui.contains(tab) {
 			let label = s.localized_label();
 			if let Some(&words) = app.ui.children(tab).last() {
@@ -770,6 +796,11 @@ fn take_scope(app: &mut Tern, scope: Scope) {
 	}
 	app.palette.scope = scope;
 	app.palette.back = None;
+	// The Sessions scope lists the hosts to switch to, whatever host pick
+	// listed before it.
+	if scope == Scope::Sessions {
+		app.hosts.pick = super::hosts::Pick::Switch;
+	}
 	if scope == Scope::Search {
 		start_search(app);
 	} else if scope == Scope::WorkspaceSymbols {
@@ -781,15 +812,17 @@ fn take_scope(app: &mut Tern, scope: Scope) {
 	}
 	let input = app.palette.input;
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
-	let repo = in_repo(app);
-	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
+	let offers = Offers::of(app);
+	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::TABS) {
+		let on = s == scope.tab();
+		let shown = on || s.shown(offers);
 		app.ui
-			.set_attr(tab, "aria-selected", if s == scope { "true" } else { "false" });
+			.set_attr(tab, "aria-selected", if on { "true" } else { "false" });
 		app.ui
-			.set_attr(tab, "tabindex", if s == scope { "0" } else { "-1" });
-		app.ui.toggle_class(tab, "on", s == scope);
-		app.ui.toggle_class(tab, "off", !s.shown(repo));
-		app.ui.set_attr(tab, "hidden", !s.shown(repo));
+			.set_attr(tab, "tabindex", if on { "0" } else { "-1" });
+		app.ui.toggle_class(tab, "on", on);
+		app.ui.toggle_class(tab, "off", !shown);
+		app.ui.set_attr(tab, "hidden", !shown);
 	}
 	set_hint(app, scope);
 }
@@ -1102,12 +1135,16 @@ fn host_items(app: &Tern) -> Vec<Item> {
 
 /// Every candidate of the scope: the current session's panes, sessions,
 /// git rows and commands (All), what runs something (Commands), sessions
-/// (Sessions), every session's panes (Panes), hosts (Hosts) or a
-/// repository's branches or commits (Branches, Commits).
+/// and hosts (Sessions), every session's panes (Panes), hosts (Hosts) or a
+/// repository's branches and commits (Git).
 fn items(app: &Tern, query: &str) -> Vec<Item> {
 	let s = &app.session;
 	match app.palette.scope {
-		Scope::Sessions => return space_items(app, query, true),
+		Scope::Sessions => {
+			let mut out = space_items(app, query, true);
+			out.extend(host_items(app));
+			return out;
+		},
 		Scope::Panes => return every_pane_item(app),
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
@@ -1115,7 +1152,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		Scope::Symbols => return document_symbol_items(app),
 		Scope::WorkspaceSymbols => return workspace_symbol_items(app),
 		Scope::Commands => return command_items(app, query),
-		Scope::Branches | Scope::Commits => return git_items(app, query),
+		Scope::Git => return git_items(app, query),
 		Scope::All => {},
 	}
 	let mut out = Vec::new();
@@ -2584,12 +2621,7 @@ fn symbols_status(app: &mut Tern) {
 	if app.palette.scope != Scope::Symbols {
 		return;
 	}
-	let has_file = app
-		.session
-		.focused()
-		.and_then(|p| p.file())
-		.is_some_and(|f| f.mode.is_text());
-	if !has_file {
+	if !in_text_file(app) {
 		app.palette.empty_note.replace(Some((
 			String::from("No open text file"),
 			String::from("Focus a text file block to jump to its document symbols."),
@@ -2784,7 +2816,7 @@ fn palette_key(app: &mut Tern, ev: &mut Event) -> bool {
 		_ => None,
 	};
 	if let Some(turn) = turn {
-		set_scope(app, app.palette.scope.cycle(turn, in_repo(app)));
+		set_scope(app, app.palette.scope.cycle(turn, Offers::of(app)));
 		return true;
 	}
 	let delta = match ev.key {
@@ -2930,14 +2962,48 @@ mod tests {
 	}
 
 	#[test]
-	fn tab_skips_the_git_scopes_outside_a_repository() {
-		assert_eq!(Scope::Files.cycle(1, false), Scope::Search);
-		assert_eq!(Scope::Search.cycle(1, false), Scope::Sessions);
-		assert_eq!(Scope::Sessions.cycle(-1, false), Scope::Search);
-		assert_eq!(Scope::All.cycle(-1, false), Scope::Hosts);
-		assert_eq!(Scope::Hosts.cycle(1, false), Scope::All);
-		assert_eq!(Scope::Search.cycle(1, true), Scope::Branches);
-		assert_eq!(Scope::Sessions.cycle(-1, true), Scope::Commits);
+	fn tab_skips_the_scopes_the_focused_pane_lacks() {
+		use super::Offers;
+
+		let plain = Offers::default();
+		let repo = Offers { repo: true, text: false };
+		let file = Offers { repo: false, text: true };
+		assert_eq!(Scope::Search.cycle(1, plain), Scope::WorkspaceSymbols, "Symbols: a text file");
+		assert_eq!(Scope::Search.cycle(1, file), Scope::Symbols);
+		assert_eq!(Scope::Sessions.cycle(-1, plain), Scope::WorkspaceSymbols, "Git: a repository");
+		assert_eq!(Scope::Sessions.cycle(-1, repo), Scope::Git);
+		assert_eq!(Scope::All.cycle(-1, plain), Scope::Panes);
+		assert_eq!(Scope::Panes.cycle(1, plain), Scope::All);
+		assert_eq!(Scope::Hosts.cycle(1, plain), Scope::Panes, "a host pick is under Sessions");
+	}
+
+	/// The Sessions tab lists the sessions, then the hosts to switch to,
+	/// whatever host pick listed before it; a host pick lists its hosts
+	/// alone under that tab.
+	#[test]
+	fn the_sessions_tab_lists_the_hosts_and_marks_the_host_picks() {
+		use crate::view::hosts::{self, Pick};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let devbox = app.session.stage_host("me@devbox").expect("a host");
+		let space = app.session.space;
+		let at = Scope::TABS.iter().position(|&s| s == Scope::Sessions);
+		let tab = app.palette.scopes[at.expect("a Sessions tab")];
+		let listed = |app: &Tern, action| {
+			let rows = app.palette.source_rows.borrow();
+			rows.iter().position(|(candidate, _)| *candidate == action)
+		};
+
+		hosts::open_pick(&mut app, Pick::NewSession);
+		assert!(app.ui.has_class(tab, "on"), "the Sessions tab marks the pick");
+		assert!(listed(&app, Action::Host(devbox)).is_some());
+		assert!(listed(&app, Action::Space(space)).is_none(), "the pick lists hosts alone");
+
+		super::set_scope(&mut app, Scope::Sessions);
+		assert_eq!(app.hosts.pick, Pick::Switch, "hosts to switch to");
+		let session = listed(&app, Action::Space(space)).expect("the session");
+		let host = listed(&app, Action::Host(devbox)).expect("the host");
+		assert!(session < host, "sessions first");
 	}
 
 	/// In the host switcher each remote host's row carries a Disconnect

@@ -124,6 +124,15 @@ html:not(.tn-phone) .tn-pl-scope {
 	transition:
 		background 0.15s var(--ease),
 		color 0.15s var(--ease);
+	/* the tabs fit the card in English (palette.rs Scope::shown); a longer translation or a narrow
+	   window shortens the other tabs' words, never the chosen one's, instead of running off the card */
+	min-width: 0;
+	> span {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
 	.ico {
 		display: none;
 	}
@@ -132,6 +141,7 @@ html:not(.tn-phone) .tn-pl-scope {
 		background: var(--l1);
 	}
 	&[aria-selected='true'] {
+		flex-shrink: 0;
 		color: var(--accent-ink);
 		/* controls-lint: allow the user chose the tinted capsule scope pills on the desktop palette (#37) */
 		background: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%));

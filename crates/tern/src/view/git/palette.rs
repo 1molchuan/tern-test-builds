@@ -4,8 +4,8 @@
 //!
 //! They list while [`super::focused_root`] names a repository (Clone
 //! repository… and Create repository… always): a few of each group in the
-//! palette's All scope, every branch or loaded commit in its Branches and
-//! Commits scopes (the toolbar's branch crumb opens Branches: [`branches`]).
+//! palette's All scope, every branch and loaded commit in its Git scope
+//! (the toolbar's branch crumb opens it: [`branches`]).
 //! The palette opens the focused repository when nothing showed it yet
 //! ([`prepare`]).
 //!
@@ -456,8 +456,7 @@ pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
 	let groups: &[Group] = match scope {
 		Scope::All => &[Group::Editor, Group::Commands, Group::Branches, Group::Commits],
 		Scope::Commands => &[Group::Editor, Group::Commands],
-		Scope::Branches => &[Group::Branches],
-		Scope::Commits => &[Group::Commits],
+		Scope::Git => &[Group::Branches, Group::Commits],
 		_ => &[],
 	};
 	groups
@@ -807,7 +806,7 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 			.keys("new branch"),
 	);
 	items.push(
-		Item::new(g, tr!("git.palette.switch_branch"), Icon::Branch, Action::Scope(Scope::Branches))
+		Item::new(g, tr!("git.palette.switch_branch"), Icon::Branch, Action::Scope(Scope::Git))
 			.keys("checkout"),
 	);
 	items.push(
@@ -1194,13 +1193,13 @@ pub const fn version(app: &Tern) -> u64 {
 	app.session.repos.version
 }
 
-/// Opens the palette's Branches scope on `origin`'s repository (the
-/// toolbar's branch crumb).
+/// Opens the palette's Git scope, branches first, on `origin`'s repository
+/// (the toolbar's branch crumb).
 pub fn branches(app: &mut Tern, origin: &Origin) {
 	if let Some(id) = origin.block {
 		app.session.focus(id);
 	}
-	crate::view::palette::open_scope(app, Scope::Branches);
+	crate::view::palette::open_scope(app, Scope::Git);
 }
 
 /// The ranked sections the palette lists for `query` in `scope`.
@@ -1809,18 +1808,20 @@ mod tests {
 	}
 
 	#[test]
-	fn scoped_palettes_filter_to_their_group() {
+	fn the_git_scope_lists_branches_then_commits() {
 		let f = Fixture::new();
 		let ctx = f.ctx(None);
-		let branches = all_labels(&ctx, Scope::Branches);
+		let sections = search(&ctx, Scope::Git, "");
+		let groups: Vec<Group> = sections.iter().map(|s| s.group).collect();
+		assert_eq!(groups, [Group::Branches, Group::Commits]);
+		let branches: Vec<&str> = sections[0]
+			.hits
+			.iter()
+			.map(|h| h.item.label.as_str())
+			.collect();
 		// Current first, then other locals, then remote-only branches;
 		// origin/main has a local namesake and is folded into it.
 		assert_eq!(branches, ["main", "feature/login", "origin/release"]);
-		assert!(
-			search(&ctx, Scope::Commits, "")
-				.iter()
-				.all(|s| s.group == Group::Commits)
-		);
 		assert!(search(&ctx, Scope::Sessions, "").is_empty(), "the palette's own scopes");
 	}
 
@@ -1880,10 +1881,10 @@ mod tests {
 	fn commits_match_by_sha_prefix_subject_and_author() {
 		let f = Fixture::new();
 		let ctx = f.ctx(None);
-		let by_sha = search(&ctx, Scope::Commits, "ef01");
+		let by_sha = search(&ctx, Scope::Git, "ef01");
 		assert_eq!(by_sha[0].hits[0].item.label, "Add palette");
 		assert_eq!(by_sha[0].hits[0].item.action, Action::Jump(f.commits[1].id.clone()));
-		let by_author = search(&ctx, Scope::Commits, "linus");
+		let by_author = search(&ctx, Scope::Git, "linus");
 		assert_eq!(by_author[0].hits[0].item.label, "Refactor fetch loop");
 		assert!(by_author[0].hits[0].marks.is_empty());
 	}
@@ -1897,7 +1898,7 @@ mod tests {
 			"Ada",
 		));
 		let ctx = f.ctx(None);
-		let fetch: Vec<String> = search(&ctx, Scope::Commits, "fetch")
+		let fetch: Vec<String> = search(&ctx, Scope::Git, "fetch")
 			.into_iter()
 			.flat_map(|s| s.hits)
 			.map(|h| h.item.label)
@@ -1924,9 +1925,13 @@ mod tests {
 			.find(|s| s.group == Group::Commands)
 			.expect("commands section");
 		assert_eq!(commands.more, 0, "every command lists");
-		let scoped = search(&ctx, Scope::Commits, "");
-		assert_eq!(scoped[0].hits.len(), 40);
-		assert_eq!(scoped[0].more, 0);
+		let scoped = search(&ctx, Scope::Git, "");
+		let commits = scoped
+			.iter()
+			.find(|s| s.group == Group::Commits)
+			.expect("commits section");
+		assert_eq!(commits.hits.len(), 40);
+		assert_eq!(commits.more, 0);
 	}
 
 	#[test]
@@ -1957,6 +1962,6 @@ mod tests {
 		let ctx = Context { repo: None, split: false, tree: false, now: 0 };
 		let labels = all_labels(&ctx, Scope::All);
 		assert_eq!(labels, ["Clone repository…", "Create repository…"]);
-		assert!(search(&ctx, Scope::Branches, "").is_empty());
+		assert!(search(&ctx, Scope::Git, "").is_empty());
 	}
 }
