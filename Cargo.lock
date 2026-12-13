@@ -7123,7 +7123,9 @@ name = "stencil-code"
 version = "0.1.0"
 dependencies = [
  "flume",
+ "jiff",
  "parking_lot",
+ "serde_json",
  "smallvec",
  "stencil-ast",
  "stencil-cfg",
@@ -7139,6 +7141,7 @@ dependencies = [
  "stencil-theme-geist",
  "stencil-thread",
  "stencil-ui",
+ "stencil-vim",
  "tracing",
  "web-time",
  "xutf",
@@ -8630,6 +8633,7 @@ dependencies = [
  "stencil-ui",
  "stencil-ui-loaders",
  "stencil-vcs",
+ "stencil-vim",
  "stencil-webview",
  "stencil-window",
  "stencil-xml",
@@ -8931,6 +8935,17 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "stencil-vim"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "smallvec",
+ "stencil-hash",
+ "stencil-textbuf",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

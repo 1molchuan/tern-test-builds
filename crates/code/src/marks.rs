@@ -28,6 +28,10 @@ impl CodeView {
 		let any_selected = self.sels.iter().any(|s| !s.is_empty());
 		let hunks = self.git.changes.hunks();
 		let inline = self.inline_shown();
+		let snippet_stops = self
+			.snippet
+			.as_ref()
+			.map_or_else(Vec::new, crate::snippet::SnippetSession::visual_stops);
 		let drop_at = match self.input.drag.as_ref().map(|d| d.mode) {
 			Some(DragMode::Move(at)) => at,
 			_ => None,
@@ -67,6 +71,7 @@ impl CodeView {
 			row.diags.clear();
 			row.diag_gutter = 0;
 			row.atoms.clear();
+			row.snippets.clear();
 			if row.line == usize::MAX {
 				row.inlays.clear();
 				continue;
@@ -319,6 +324,21 @@ impl CodeView {
 					&& let Some(span) = cols(row, m)
 				{
 					row.occur.push(span);
+				}
+			}
+			for (r, active) in &snippet_stops {
+				if r.end < row_start || r.start > row_end {
+					continue;
+				}
+				if r.is_empty() {
+					if r.start >= row_start
+						&& (r.start < row_end || (r.start == row_end && at_end))
+						&& let Some(a) = Self::col_in_row(row, line_start, r.start, tab)
+					{
+						row.snippets.push((a, a, *active));
+					}
+				} else if let Some((a, b)) = cols(row, r) {
+					row.snippets.push((a, b, *active));
 				}
 			}
 		}

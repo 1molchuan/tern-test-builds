@@ -82,6 +82,7 @@ mod info;
 pub mod inline_ai;
 mod loading;
 mod lsp;
+pub mod nav;
 mod notes;
 mod opening;
 mod outline;
@@ -101,7 +102,10 @@ mod views;
 mod web;
 
 use actions::*;
-pub use actions::{action, command, has_changes, toggle_wrap, wraps};
+pub use actions::{
+	action, command, has_changes, insert_snippet, open_snippet_picker, toggle_vim_mode, toggle_wrap,
+	wraps,
+};
 pub(crate) use bind::shown_kind;
 pub use bind::sync;
 pub(super) use close::loses_text;
@@ -251,6 +255,9 @@ pub struct Files {
 	pub(super) predict: predict::PredictEngine,
 	/// Active streaming Inline AI edit requests.
 	pub(super) inline_ai: inline_ai::InlineAiEngine,
+	/// Workspace-wide global navigation jump history (`⌃-` / `⌃⇧-`, Vim `⌃O` /
+	/// `⌃I`).
+	jumps: nav::JumpHistory,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

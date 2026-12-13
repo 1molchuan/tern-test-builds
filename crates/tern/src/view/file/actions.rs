@@ -209,6 +209,17 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 			app.session.save_settings();
 		},
 		Command::DownloadGrammar => super::grammars::download_for_focused(app, id),
+		Command::ToggleVimMode => toggle_vim_mode(app),
+		Command::InsertSnippet => {
+			open_snippet_picker(app, id);
+			return;
+		},
+		Command::NavigateBack => {
+			nav::step(app, false);
+		},
+		Command::NavigateForward => {
+			nav::step(app, true);
+		},
 		Command::NextChange | Command::PrevChange => {
 			stencil_editor::file::step_change(app, id, command == Command::PrevChange);
 		},
@@ -364,4 +375,77 @@ pub(super) fn compare(app: &mut Tern, id: u64) {
 	app.files
 		.fetches
 		.push(Fetch { ticket, what: Fetching::Disk(id), bytes: Vec::new(), size: 0 });
+}
+
+/// Toggles Vim modal editing in `files.vim_mode` and persists settings.
+pub fn toggle_vim_mode(app: &mut Tern) {
+	app.session.settings.files.vim_mode = !app.session.settings.files.vim_mode;
+	app.session.save_settings();
+	app.render();
+}
+
+/// Loads built-in snippets for `language` merged with user snippets from
+/// `<config_dir>/snippets/<lang>.json` and `<config_dir>/snippets/global.json`.
+pub fn load_snippets(language: Option<&str>) -> Vec<stencil_code::SnippetDef> {
+	let mut defs = Vec::new();
+	#[cfg(native)]
+	if let Some(base) = crate::settings::config_dir() {
+		let dir = base.join("snippets");
+		let lang_key = stencil_code::snippet::language_key(language);
+		for name in [format!("{lang_key}.json"), String::from("global.json")] {
+			let path = dir.join(name);
+			if let Ok(raw) = std::fs::read_to_string(&path) {
+				defs.extend(stencil_code::snippet::parse_vscode_snippets(&raw));
+			}
+		}
+	}
+	defs.extend(stencil_code::snippet::builtin_snippets(language));
+	defs
+}
+
+/// Opens the snippet picker for file block `id`.
+pub fn open_snippet_picker(app: &mut Tern, id: u64) {
+	let language = app
+		.files
+		.doc_of_block(id)
+		.and_then(|d| d.text.as_ref())
+		.and_then(|t| {
+			let doc = t.borrow();
+			app.stage
+				.file_mut(id)
+				.and_then(FileView::code_mut)
+				.and_then(|c| c.facts(&doc).language)
+		});
+	let defs = load_snippets(language.as_deref());
+	crate::view::picker::open_snippets(app, id, defs);
+}
+
+/// Inserts TextMate/LSP snippet `body` at the primary selection of file block
+/// `id`.
+pub fn insert_snippet(app: &mut Tern, id: u64, body: &str) {
+	let path = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.path.clone());
+	let tx = {
+		let Some(stencil_code::CodeMut { ui, view, mut doc }) = app.code(id, 0) else {
+			return;
+		};
+		let primary = view.selections().primary();
+		let line = doc.text.byte_to_line(primary.start().min(doc.text.len()));
+		let selected = if primary.is_empty() {
+			String::new()
+		} else {
+			doc.text.text(primary.range()).into_owned()
+		};
+		let env = stencil_code::SnippetEnv::from_path(path.as_deref(), line, selected, String::new());
+		view.focus(ui);
+		view.insert_snippet(ui, &mut doc, body, &env)
+	};
+	if let Some(tx) = tx {
+		app.edited(id, &tx);
+		app.selection_changed(id);
+	}
+	app.render();
 }

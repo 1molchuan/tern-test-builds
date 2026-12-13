@@ -124,6 +124,7 @@ stencil-trace = { path = "crates/trace" }
 stencil-ui = { path = "crates/ui" }
 stencil-ui-loaders = { path = "crates/ui-loaders" }
 stencil-vcs = { path = "crates/vcs" }
+stencil-vim = { path = "crates/vim" }
 stencil-webview = { path = "crates/webview" }
 stencil-window = { path = "crates/window" }
 tern-sdk = { path = "sdk/rust" }

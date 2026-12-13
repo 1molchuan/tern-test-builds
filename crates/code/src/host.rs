@@ -143,6 +143,25 @@ pub trait CodeHost: HasUi + Sized + 'static {
 	/// The user cancelled an in-flight Inline AI stream in code view `slot` of
 	/// `id`. Hosts without inline AI ignore it.
 	fn inline_ai_cancel(&mut self, _id: u64, _slot: u32) {}
+	/// A Vim Ex command targeting the host (`:w`, `:q`, `:wq`, `:e`, `:vs`,
+	/// `:sp`).
+	fn vim_ex(&mut self, _id: u64, _cmd: stencil_vim::ExCommand) {}
+
+	/// Records a departure byte `offset` in `id` before a large jump (Go to
+	/// Line, Vim `gg`/`G`/`/`/`%`/marks) into the host's global jump list.
+	fn jump_record(&mut self, _id: u64, _offset: usize) {}
+
+	/// Steps backward (`forward == false`: Vim `⌃O`) or forward (`⌃I`) in the
+	/// host's global jump list. Returns true if the host navigated.
+	fn jump_nav(&mut self, _id: u64, _forward: bool) -> bool {
+		false
+	}
+
+	/// Reads plain text currently on the system clipboard, if available
+	/// (for Vim `"+p` / `"*p` and snippet `$CLIPBOARD`).
+	fn clipboard_text(&self) -> Option<String> {
+		None
+	}
 }
 
 /// The atom under the pointer ([`CodeHost::atom_hover`]).

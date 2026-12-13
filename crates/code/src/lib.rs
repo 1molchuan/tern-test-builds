@@ -124,11 +124,13 @@ pub mod select;
 mod selection;
 mod settings;
 pub mod sticky;
+pub mod snippet;
 mod tags;
 #[cfg(test)]
 mod tests;
 mod tick;
 mod touch;
+pub mod vim;
 pub mod work;
 pub mod wrap;
 
@@ -152,6 +154,7 @@ use stencil_ui::{
 	Atom as ClassAtom, EditContext, Modifiers, NodeId, PointerButton, ScrollGlide, Sheet, TimerId,
 	Ui, WheelScroll, css::Value, gfx, sheet, ui,
 };
+pub use stencil_vim::{ExCommand as VimExCommand, VimMode, VimStatus};
 
 pub use self::{
 	atom::{Atom, AtomKind},
@@ -165,6 +168,7 @@ pub use self::{
 	input::{command, run_chord},
 	kind::{COMPOUND_EXT_TABLE, CompoundExtEntry, EXT_TABLE, ExtEntry, Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
+	snippet::{DateVars, SnippetDef, SnippetEnv, SnippetSession},
 	wrap::WrapMode,
 };
 use self::{
@@ -252,6 +256,9 @@ pub struct Facts {
 	pub indent:     Indent,
 	/// The grammar highlighting the text (`None`: plain text).
 	pub language:   Option<String>,
+	/// Active Vim status (mode badge, pending keys, macro recording), when Vim
+	/// mode is on.
+	pub vim:        Option<VimStatus>,
 }
 
 /// How an inline view's caret leaves it ([`CodeHost::code_exit`]).
@@ -483,6 +490,10 @@ pub struct CodeView {
 	highlight: Highlight,
 	/// Background and deferred work.
 	work:      Work,
+	/// Vim modal editing controller.
+	vim:       vim::VimController,
+	/// Active TextMate/LSP snippet tabstop session, if any.
+	snippet:   Option<snippet::SnippetSession>,
 }
 
 /// A code view's elements, fixed at mount.
@@ -951,6 +962,8 @@ impl CodeView {
 				primary_seen: Selections::caret(0),
 				primary_due:  0.0,
 			},
+			vim: vim::VimController::default(),
+			snippet: None,
 		}
 	}
 }

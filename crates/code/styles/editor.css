@@ -70,6 +70,9 @@
 	--ed-sticky-line: var(--l2);
 	--ed-run: var(--ok);
 	--ed-run-hover: color-mix(in srgb, var(--ok) 18%, transparent);
+	/* Snippet tabstop pills: accent for active tabstop, quiet ink for remaining stops. */
+	--ed-snippet-active: var(--accent);
+	--ed-snippet-stop: var(--ed-fg);
 }
 
 /* ---------- the view */
@@ -819,6 +822,50 @@
 			background: color-mix(in srgb, var(--bad) 16%, transparent);
 			color: var(--bad);
 		}
+/* ---------- Vim command-line & status glass bar (`:` / `/` / `?`) */
+.ed-vimbar {
+	position: absolute;
+	left: 12px;
+	bottom: 10px;
+	max-width: calc(100% - 28px);
+	z-index: 5;
+	display: none;
+	align-items: center;
+	gap: 4px;
+	padding: 4px 10px;
+	border-radius: 9px;
+	pointer-events: none;
+	font: 500 12px/1.35 var(--mono);
+	color: var(--t1);
+	background: var(--glass-veil, var(--pop-bg));
+	-webkit-backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
+	backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
+	box-shadow:
+		var(--pop-shadow),
+		inset 0 1px 0 var(--glass-hi);
+	-stencil-backdrop-sense: auto;
+	--t1: var(--glass-t1);
+	--t2: var(--glass-t2);
+	&.on {
+		display: flex;
+	}
+	&.err {
+		color: var(--bad);
+	}
+}
+.ed-vim-prompt {
+	color: var(--accent);
+	font-weight: 600;
+}
+.ed-vim-text {
+	white-space: pre;
+	color: var(--t1);
+}
+.ed-vim-msg {
+	white-space: pre;
+	color: var(--t2);
+	.ed-vimbar.err & {
+		color: var(--bad);
 	}
 }
 
@@ -827,6 +874,7 @@
 .pip-glance {
 	.ed-sbar,
 	.ed-find,
+	.ed-vimbar,
 	.ed-hunk,
 	.ed-ai-bar,
 	.ed-ai-hunk {

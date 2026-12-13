@@ -567,10 +567,11 @@ fn prefs(app: &mut Tern, kind: Kind) -> Prefs {
 		} else {
 			settings.files.wrap_code
 		},
-		line_numbers:  settings.files.line_numbers,
+		line_numbers: settings.files.line_numbers,
 		sticky_scroll: false,
-		cursor:        settings.cursor.style(settings.cursor.editors),
-		ime:           settings.editor_ime,
+		cursor: settings.cursor.style(settings.cursor.editors),
+		ime: settings.editor_ime,
+		vim_mode: settings.files.vim_mode,
 	}
 }
 

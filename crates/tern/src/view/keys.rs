@@ -609,8 +609,13 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			app.park.is_open()
 				|| !(file.is_some_and(Mode::is_code) || draft.is_some() || sql_editor || notebook)
 		},
-		Action::Run(Command::ToggleWrap) => file.is_some_and(Mode::is_code),
-		Action::Run(Command::NextChange | Command::PrevChange) => file.is_some(),
+		Action::Run(Command::ToggleWrap | Command::InsertSnippet) => file.is_some_and(Mode::is_code),
+		Action::Run(
+			Command::NextChange
+			| Command::PrevChange
+			| Command::NavigateBack
+			| Command::NavigateForward,
+		) => file.is_some(),
 		Action::Run(Command::InsertPath) => {
 			file.is_none_or(Mode::is_text) && draft.is_none() && !browser && !git && !screen
 		},

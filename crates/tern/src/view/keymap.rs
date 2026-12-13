@@ -974,6 +974,10 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:ctrl+alt+.", Action::Run(Command::FocusGlance)),
 	("ctrl+g", Action::Run(Command::GoToLine)),
 	("alt+z", Action::Run(Command::ToggleWrap)),
+	("apple:ctrl+minus", Action::Run(Command::NavigateBack)),
+	("apple:ctrl+shift+minus", Action::Run(Command::NavigateForward)),
+	("pc:alt+left", Action::Run(Command::NavigateBack)),
+	("pc:alt+right", Action::Run(Command::NavigateForward)),
 	// Cursor's ⌘L adds the selection to its chat; ⌘L selects the line here.
 	("alt+cmd+l", Action::Run(Command::SendSelectionToAgent)),
 	// Inline AI Edit: ⌘K is Tern's global Command Palette, so ⌘I / Ctrl+I
@@ -2580,6 +2584,9 @@ mod tests {
 				| Command::FormatDocument
 				| Command::DocumentSymbols
 				| Command::WorkspaceSymbols
+				| Command::InsertSnippet
+				| Command::NavigateBack
+				| Command::NavigateForward
 				| Command::NextChange
 				| Command::PrevChange,
 			) => TEXT,

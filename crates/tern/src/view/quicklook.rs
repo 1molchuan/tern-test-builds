@@ -1168,8 +1168,9 @@ fn present_text(
 		line_numbers:  settings.files.line_numbers,
 		sticky_scroll: settings.files.sticky_scroll,
 		// A preview, never edited: the plain caret, the default input method.
-		cursor:        stencil_kit::caret::CursorStyle::PLAIN,
-		ime:           true,
+		cursor: stencil_kit::caret::CursorStyle::PLAIN,
+		ime: true,
+		vim_mode: false,
 	};
 	{
 		let Tern { ui, quicklook, .. } = app;

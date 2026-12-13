@@ -1095,6 +1095,8 @@ pub struct FileSettings {
 	/// Optional model name override for edit predictions (empty: provider
 	/// default / Carly's `@smol`).
 	pub edit_prediction_model: String,
+	/// Vim modal editing in file code views.
+	pub vim_mode: bool,
 }
 
 /// Whether this build is the phone client (iOS, Android): its file
@@ -1125,6 +1127,7 @@ impl Default for FileSettings {
 			edit_predictions: false,
 			edit_prediction_endpoint: String::new(),
 			edit_prediction_model: String::new(),
+			vim_mode: false,
 		}
 	}
 }

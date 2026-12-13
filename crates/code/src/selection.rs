@@ -3,12 +3,12 @@
 
 use std::ops::Range;
 
-use stencil_textbuf::{Selections, Transaction};
+use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
 use stencil_ui::Ui;
 
 use crate::{
 	A11Y_MS, BRACKET_SCAN, COPIED_MS, CodeView, Document, Facts, Layout, comments, edit, eol_str,
-	expand, language_name,
+	expand, language_name, snippet,
 };
 
 impl CodeView {
@@ -74,6 +74,11 @@ impl CodeView {
 		}) {
 			self.drop_ghost_quiet();
 		}
+		if let Some(session) = &self.snippet
+			&& !session.contains_selections(&self.sels)
+		{
+			self.snippet = None;
+		}
 		self.carets.epoch = ui.now;
 		let head = self.sels.primary().head;
 		self.reveal(ui, doc, head, false);
@@ -120,20 +125,35 @@ impl CodeView {
 		self.work.a11y_due = ui.now + A11Y_MS;
 	}
 
-	/// `Ln 12, Col 4`, or `3 selections` with several.
+	/// `Ln 12, Col 4`, or `3 selections` with several; prefixed with the active
+	/// Vim mode badge, pending keys, and macro indicator when Vim mode is on.
 	pub fn summary(&self) -> String {
 		let frame = self.rows.frame.borrow();
-		if self.sels.len() > 1 {
-			return stencil_i18n::tr!("editor.selections", count = self.sels.len());
+		let pos = if self.sels.len() > 1 {
+			stencil_i18n::tr!("editor.selections", count = self.sels.len())
+		} else {
+			let (line, col) = frame
+				.carets
+				.first()
+				.and_then(|c| frame.index(c.row).map(|i| (frame.rows[i].line, c.col)))
+				// A row an edit re-marked has no line until it is painted again.
+				.filter(|&(line, _)| line != usize::MAX)
+				.unwrap_or((0, 0));
+			stencil_i18n::tr!("editor.position", line = line + 1, column = col + 1)
+		};
+		let Some(vim) = self.vim_status() else {
+			return pos;
+		};
+		let mut badge = String::from(vim.mode.badge());
+		if !vim.pending.is_empty() {
+			badge.push(' ');
+			badge.push_str(&vim.pending);
 		}
-		let (line, col) = frame
-			.carets
-			.first()
-			.and_then(|c| frame.index(c.row).map(|i| (frame.rows[i].line, c.col)))
-			// A row an edit re-marked has no line until it is painted again.
-			.filter(|&(line, _)| line != usize::MAX)
-			.unwrap_or((0, 0));
-		stencil_i18n::tr!("editor.position", line = line + 1, column = col + 1)
+		if let Some(rec) = vim.recording {
+			badge.push_str(" · @");
+			badge.push(rec);
+		}
+		format!("{badge} · {pos}")
 	}
 
 	/// The status facts.
@@ -155,6 +175,7 @@ impl CodeView {
 			encoding: doc.meta.stored.encoding.name(),
 			indent: doc.meta.indent,
 			language: language_name(&doc.meta.grammar()),
+			vim: self.vim_status(),
 		}
 	}
 
@@ -179,10 +200,19 @@ impl CodeView {
 	pub fn apply<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut Document, tx: &Transaction) {
 		let _span = tracing::trace_span!("code_edit").entered();
 		doc.apply(tx);
+		self.vim.state.on_changes(&tx.changes);
+		if let Some(session) = &mut self.snippet {
+			session.map_changes(&tx.changes);
+		}
 		self.follow(doc);
 		self.sels = tx.after.clone();
 		self.sels.clamp(&doc.text);
 		self.snap_selections(None);
+		if let Some(session) = &self.snippet
+			&& !session.contains_selections(&self.sels)
+		{
+			self.snippet = None;
+		}
 		self.after_edit(ui, doc);
 	}
 
@@ -194,6 +224,120 @@ impl CodeView {
 		let head = self.sels.primary().head;
 		self.reveal(ui, doc, head, false);
 		self.work.a11y_due = ui.now + A11Y_MS;
+	}
+
+	/// Inserts a `TextMate` / LSP snippet template at the primary selection,
+	/// starting an interactive tabstop session (with mirrored tabstops, choices,
+	/// and `Tab` / `⇧Tab` navigation). Ready for both LSP completions and the
+	/// Command Palette.
+	pub fn insert_snippet<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		body: &str,
+		env: &snippet::SnippetEnv,
+	) -> Option<Transaction> {
+		if doc.read_only() {
+			return None;
+		}
+		self.catch_up(doc);
+		let primary = self.sels.primary();
+		let replace_range = primary.range();
+		let line = doc.text.byte_to_line(replace_range.start);
+		let line_range = doc.text.line_range(line);
+		let indent_len = doc
+			.text
+			.chars_at(line_range.start)
+			.take_while(|c| *c == ' ' || *c == '\t')
+			.map(char::len_utf8)
+			.sum::<usize>()
+			.min(replace_range.start.saturating_sub(line_range.start));
+		let line_indent = doc
+			.text
+			.text(line_range.start..line_range.start + indent_len)
+			.into_owned();
+		let indent_unit = crate::document::indent_unit(doc.meta.indent);
+		let eol = eol_str(doc.meta.stored.newline);
+
+		let expanded =
+			snippet::expand(body, replace_range.start, &line_indent, indent_unit, eol, env);
+		let changes = ChangeSet::replace(doc.text.len(), replace_range, expanded.text.as_str());
+		let (session, after) = snippet::SnippetSession::start(expanded.groups);
+		let tx = Transaction {
+			changes,
+			before: self.sels.clone(),
+			after,
+			kind: EditKind::Other,
+			at_ms: ui.now,
+		};
+		// Clear any previous session before applying so `apply` doesn't map the
+		// stale one.
+		self.snippet = None;
+		self.apply(ui, doc, &tx);
+		self.snippet = session;
+		self.marks(doc);
+		ui.mark_paint(self.nodes.text);
+		Some(tx)
+	}
+
+	/// Whether an interactive snippet tabstop session is active.
+	#[must_use]
+	pub const fn snippet_active(&self) -> bool {
+		self.snippet.is_some()
+	}
+
+	/// Exits active snippet tabstop mode, keeping the current carets.
+	pub fn cancel_snippet<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
+		if self.snippet.take().is_some() {
+			self.marks(doc);
+			ui.mark_paint(self.nodes.text);
+			true
+		} else {
+			false
+		}
+	}
+
+	/// Steps to the next (`back == false`, `Tab`) or previous (`back == true`,
+	/// `⇧Tab`) snippet tabstop. Returns true when handled.
+	pub fn snippet_step<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
+		let Some(session) = &mut self.snippet else {
+			return false;
+		};
+		if back {
+			if let Some(sels) = session.prev() {
+				self.set_selections(ui, doc, sels);
+				self.marks(doc);
+				ui.mark_paint(self.nodes.text);
+			}
+		} else {
+			let (sels, finished) = session.advance();
+			if finished {
+				self.snippet = None;
+			}
+			self.set_selections(ui, doc, sels);
+			self.marks(doc);
+			ui.mark_paint(self.nodes.text);
+		}
+		true
+	}
+
+	/// Cycles to the next choice on an active choice tabstop (`${1|a,b,c|}`).
+	pub fn snippet_cycle_choice<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+	) -> Option<Transaction> {
+		let session = self.snippet.as_ref()?;
+		let (changes, after) = session.cycle_choice(&doc.text)?;
+		let tx = Transaction {
+			changes,
+			before: self.sels.clone(),
+			after,
+			kind: EditKind::Other,
+			at_ms: ui.now,
+		};
+		self.apply(ui, doc, &tx);
+		Some(tx)
 	}
 
 	/// Inserts `s` at every selection (an app's insert path, host actions);

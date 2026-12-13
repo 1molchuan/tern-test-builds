@@ -1,0 +1,18 @@
+[package]
+name = "stencil-vim"
+description = "Pure Vim modal editing state machine over stencil-textbuf (motions, operators, text objects, visual/line/block, surround, registers, marks, macros, dot-repeat, Ex commands)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+regex.workspace = true
+smallvec.workspace = true
+stencil-hash.workspace = true
+stencil-textbuf.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

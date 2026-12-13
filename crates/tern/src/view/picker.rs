@@ -253,6 +253,8 @@ enum Mode {
 	PipOver(u64),
 	/// Send a selection to an agent block.
 	SendTo(Rc<super::file::send::Snippet>),
+	/// Insert a snippet into file block `0`.
+	Snippets(u64, Rc<[stencil_code::SnippetDef]>),
 	/// A plugin's items ([`Question::Items`]).
 	Items(Rc<[Item]>),
 	/// A plugin's line of text ([`Question::Text`]): the field, no list.
@@ -284,6 +286,8 @@ enum Pick {
 	Block(u64),
 	/// A plugin's item `0` (an index into [`Mode::Items`]).
 	Item(usize),
+	/// A snippet `0` (an index into [`Mode::Snippets`]).
+	Snippet(usize),
 	/// The process's open window of slot `0`.
 	OpenWindow(u64),
 	/// A new window.
@@ -797,6 +801,17 @@ pub fn open_send(app: &mut Tern, snippet: super::file::send::Snippet) {
 	]);
 }
 
+/// Opens Insert snippet… for file block `block_id`.
+pub fn open_snippets(app: &mut Tern, block_id: u64, defs: Vec<stencil_code::SnippetDef>) {
+	let mode = Mode::Snippets(block_id, defs.into());
+	open(app, mode, Icon::FileCode, "Insert snippet…", "Filter snippets by prefix or name…");
+	legend(app, &[
+		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+		(&["↵"], "insert"),
+		(&["esc"], &tr!("stage.picker.hint_cancel")),
+	]);
+}
+
 /// Asks a plugin's question over the focused pane; `reply` takes the answer
 /// once the picker closes.
 ///
@@ -1135,6 +1150,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::HostWindows(_) => ("host-windows", None),
 		Mode::PipOver(_) => ("pip-over", None),
 		Mode::SendTo(_) => ("send", None),
+		Mode::Snippets(..) => ("snippets", None),
 		Mode::Items(_) => ("pick", None),
 		Mode::Text => ("prompt", None),
 	};
@@ -1837,6 +1853,7 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 		Some(Mode::HostWindows(host)) => host_window_rows(app, *host, query),
 		Some(Mode::PipOver(pane)) => owner_rows(app, *pane, query),
 		Some(Mode::SendTo(_)) => agent_rows(app, query),
+		Some(Mode::Snippets(_, defs)) => snippet_rows(defs, query),
 		Some(Mode::Items(items)) => item_rows(items, query),
 		Some(Mode::Text) => Vec::new(),
 	}
@@ -1858,6 +1875,30 @@ fn item_rows(items: &[Item], query: &str) -> Vec<Row> {
 				hits,
 				sub: item.detail.clone(),
 				check: item.current,
+				deck: None,
+			})
+		})
+		.take(LIMIT)
+		.collect()
+}
+
+/// The rows of Insert snippet… matching `query` by prefix or name.
+fn snippet_rows(defs: &[stencil_code::SnippetDef], query: &str) -> Vec<Row> {
+	defs
+		.iter()
+		.enumerate()
+		.filter_map(|(i, def)| {
+			let title = format!("{}  {}", def.prefix, def.name);
+			let hits = fuzzy(query, &title)?.hits;
+			Some(Row {
+				pick: Pick::Snippet(i),
+				group: Cow::Borrowed(""),
+				icon: Icon::FileCode,
+				dim: String::new(),
+				label: title,
+				hits,
+				sub: def.description.clone(),
+				check: false,
 				deck: None,
 			})
 		})
@@ -2316,6 +2357,13 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 		(Mode::SendTo(snippet), Pick::Block(agent)) => {
 			dismiss(app);
 			super::file::send::deliver(app, agent, &snippet);
+		},
+		(Mode::Snippets(block_id, defs), Pick::Snippet(i)) => {
+			let body = defs.get(i).map(|d| d.body.clone());
+			dismiss(app);
+			if let Some(body) = body {
+				super::file::insert_snippet(app, block_id, &body);
+			}
 		},
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
 			close(app);

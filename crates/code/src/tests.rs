@@ -1865,4 +1865,75 @@ fn inline_ai_accept_all_followup_refinement_and_reject_all() {
 		assert!(!view.has_inline_ai());
 	}
 	assert_eq!(app.doc.text.to_string(), "const V: i32 = 3;\n");
+#[test]
+fn vim_mode_updates_caret_shape_facts_and_edits() {
+	use stencil_kit::caret::CaretShape;
+	use stencil_ui::{Key, KeyPress, Modifiers};
+
+	let (mut app, _) = app("alpha beta\ngamma delta\n", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.focus(ui);
+		view.set_vim_mode(ui, true);
+		assert_eq!(view.effective_cursor_shape(), Some(CaretShape::Block));
+		assert_eq!(view.rows.frame.borrow().shape, Some(CaretShape::Block));
+		let f = view.facts(doc);
+		assert_eq!(f.vim.as_ref().map(|v| v.mode), Some(crate::VimMode::Normal));
+		assert!(view.summary().starts_with("NORMAL"));
+	}
+
+	// Send `dw` in Normal mode through Vim keydown handler.
+	let press = |c: char| KeyPress::new(Key::Char(c), Modifiers::default());
+	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &press('d')));
+	{
+		let view = app.view.as_ref().expect("view");
+		assert_eq!(view.effective_cursor_shape(), Some(CaretShape::Underline));
+		assert_eq!(view.vim_status().unwrap().pending, "d");
+	}
+	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &press('w')));
+	assert_eq!(app.doc.text.text(0..app.doc.text.len()), "beta\ngamma delta\n");
+
+	// Enter Insert mode (`i`) -> Bar caret; Escape -> Block caret.
+	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &press('i')));
+	assert_eq!(app.view.as_ref().unwrap().effective_cursor_shape(), Some(CaretShape::Bar));
+	let esc = KeyPress::new(Key::Escape, Modifiers::default());
+	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &esc));
+	assert_eq!(app.view.as_ref().unwrap().effective_cursor_shape(), Some(CaretShape::Block));
+}
+
+#[test]
+fn snippet_session_mirrors_edits_and_steps_tabstops() {
+	let (mut app, _) = app("", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	let env = crate::SnippetEnv::default();
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		let tx = view
+			.insert_snippet(ui, doc, "<${1:div}>$2</$1>$0", &env)
+			.expect("snippet tx");
+		assert!(!tx.changes.is_empty());
+		assert!(view.snippet_active());
+		assert_eq!(doc.text.text(0..doc.text.len()), "<div></div>");
+		// Both mirrored `$1` stops are selected simultaneously.
+		assert_eq!(view.selections().len(), 2);
+
+		// Typing replaces both mirrored occurrences at once.
+		let ins = view.insert_text(ui, doc, "span").expect("mirror insert");
+		assert!(!ins.changes.is_empty());
+		assert_eq!(doc.text.text(0..doc.text.len()), "<span></span>");
+
+		// Tab advances to `$2` inside the tags, then Tab again reaches `$0` and
+		// exits snippet mode.
+		assert!(view.snippet_step(ui, doc, false));
+		assert!(view.snippet_active());
+		assert_eq!(view.selections().primary().head, 6);
+		assert!(view.snippet_step(ui, doc, false));
+		assert!(!view.snippet_active());
+		assert_eq!(view.selections().primary().head, 13);
+	}
 }

@@ -195,20 +195,24 @@ mod fill {
 	pub const OCCUR: usize = 25;
 	/// Atom pills: images (then videos, text, audio: by kind code).
 	pub const ATOM: usize = 26;
+	/// Snippet tabstop outline: active stop.
+	pub const SNIPPET_ACTIVE: usize = 30;
+	/// Snippet tabstop outline: remaining stop.
+	pub const SNIPPET_STOP: usize = 31;
 	/// Sticky Scroll header backdrop.
-	pub const STICKY_BG: usize = 30;
+	pub const STICKY_BG: usize = 32;
 	/// Sticky Scroll hovered row fill.
-	pub const STICKY_HOVER: usize = 31;
+	pub const STICKY_HOVER: usize = 33;
 	/// Sticky Scroll bottom hairline.
-	pub const STICKY_LINE: usize = 32;
+	pub const STICKY_LINE: usize = 34;
 	/// Gutter runnable play triangle (`▶`).
-	pub const RUN: usize = 33;
+	pub const RUN: usize = 35;
 	/// Gutter runnable hover pill.
-	pub const RUN_HOVER: usize = 34;
+	pub const RUN_HOVER: usize = 36;
 	/// Inline inlay hint pill background (`--ed-inlay-bg`).
-	pub const INLAY_BG: usize = 35;
+	pub const INLAY_BG: usize = 37;
 	/// Number of fill slots.
-	pub const COUNT: usize = 36;
+	pub const COUNT: usize = 38;
 }
 
 /// Custom properties of the fills, by slot.
@@ -243,6 +247,9 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-atom-video",
 	"--ed-atom-text",
 	"--ed-atom-audio",
+	"--ed-atom-audio",
+	"--ed-snippet-active",
+	"--ed-snippet-stop",
 	"--ed-sticky-bg",
 	"--ed-sticky-hover",
 	"--ed-sticky-line",
@@ -449,6 +456,8 @@ pub struct Row {
 	/// Atom pills: display-column ranges and the kind code
 	/// ([`super::AtomKind::code`]).
 	pub atoms:        SmallVec<[(u32, u32, u8); 1]>,
+	/// Snippet tabstop pills: display-column ranges and whether active.
+	pub snippets:     SmallVec<[(u32, u32, bool); 4]>,
 	/// Whether the text changed since the glyphs were placed.
 	pub dirty:        bool,
 	/// Placed glyphs.
@@ -485,6 +494,7 @@ impl Row {
 		self.diag_gutter = 0;
 		self.inlays.clear();
 		self.atoms.clear();
+		self.snippets.clear();
 		self.preedit = None;
 		self.ghost_inline = None;
 		self.lossy = false;
@@ -612,7 +622,9 @@ pub struct Frame {
 	pub gutter:         u32,
 	/// Added to every line number (0: document line `n` shows `n + 1`; an
 	/// inline view numbering its lines from a host's first number).
-	pub number_offset:  isize,
+	pub number_offset: isize,
+	/// Show hybrid relative line numbers (`:set relativenumber`).
+	pub relative_numbers: bool,
 	/// Document lines showing a caret (numbers in the current ink).
 	pub current:        SmallVec<[usize; 4]>,
 	/// Visual rows filled as the current line (focused, nothing selected).
@@ -889,6 +901,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		1.0
 	};
 	let number_offset = frame.number_offset;
+	let relative_numbers = frame.relative_numbers;
 	let Frame {
 		rows,
 		first,
@@ -1021,6 +1034,39 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				cx.scene
 					.fill(pill, gfx::Radii::all((pill.h * 0.25).min(4.0)), &solid(fill::INLAY_BG));
 			}
+		}
+		for &(a, b, active) in &row.snippets {
+			let inset = (m.h * 0.08).round().max(1.0);
+			let x = snap(x_of(a));
+			let w = (snap(x_of(b)) - x).max((m.w * 0.35).max(3.0));
+			let pill = gfx::Rect::new(x, y + inset, w, m.h - 2.0 * inset);
+			let slot = if active {
+				fill::SNIPPET_ACTIVE
+			} else {
+				fill::SNIPPET_STOP
+			};
+			let c = inks.fill[slot];
+			cx.scene.fill(
+				pill,
+				gfx::Radii::all(3.0),
+				&gfx::Paint::Solid(c.with_alpha(c.a() * if active { 0.16 } else { 0.08 })),
+			);
+			let t = 1.0 / scale.max(1.0);
+			let border = gfx::Paint::Solid(c.with_alpha(c.a() * if active { 0.72 } else { 0.36 }));
+			cx.scene
+				.fill(gfx::Rect::new(pill.x, pill.y, pill.w, t), gfx::Radii::ZERO, &border);
+			cx.scene.fill(
+				gfx::Rect::new(pill.x, pill.bottom() - t, pill.w, t),
+				gfx::Radii::ZERO,
+				&border,
+			);
+			cx.scene
+				.fill(gfx::Rect::new(pill.x, pill.y, t, pill.h), gfx::Radii::ZERO, &border);
+			cx.scene.fill(
+				gfx::Rect::new(pill.right() - t, pill.y, t, pill.h),
+				gfx::Radii::ZERO,
+				&border,
+			);
 		}
 		for &(a, b, current) in &row.marks {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
@@ -1457,7 +1503,15 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				ink::NUM
 			};
 			let base = snap(y + baseline);
-			let mut n = (row.line as isize + 1 + number_offset).max(0) as usize;
+			let primary_line = current.first().copied();
+			let mut n = if relative_numbers
+				&& let Some(cur_line) = primary_line
+				&& row.line != cur_line
+			{
+				row.line.abs_diff(cur_line)
+			} else {
+				(row.line as isize + 1 + number_offset).max(0) as usize
+			};
 			let mut k = 0u32;
 			while n > 0 || k == 0 {
 				let d = (n % 10) as u8;

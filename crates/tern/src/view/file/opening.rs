@@ -152,6 +152,9 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 		};
 		return crate::view::notebook::open_file(app, open.file, how);
 	}
+	// Record departure location in global jump history before opening/switching
+	// files.
+	nav::record_current(app);
 	let opened = app.session.open_file(&open)?;
 	tracing::debug!(id = opened.id, path = %open.file.path.display(), "file block opened");
 	if let Where::Over(under) = open.how {
@@ -509,6 +512,7 @@ pub fn moved(app: &mut Tern, from: &FileRef, to: &FileRef) {
 
 /// [`moved`] without the render: whether any block followed.
 pub(super) fn follow(app: &mut Tern, from: &FileRef, to: &FileRef) -> bool {
+	app.files.jumps.follow_rename(from, to);
 	let moved = app.session.file_moved(from, to);
 	if moved.is_empty() {
 		return false;
@@ -557,6 +561,7 @@ pub fn removed(app: &mut Tern, file: &FileRef) {
 
 /// Moves file block `id`'s caret to `line`, `col` (0-based) and shows it.
 pub fn goto(app: &mut Tern, id: u64, line: u32, col: u32) {
+	nav::record_current(app);
 	let Tern { ui, stage, files, session, .. } = app;
 	let Some(view) = stage.file_mut(id) else {
 		return;

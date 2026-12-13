@@ -1020,13 +1020,18 @@ impl<A: CodeHost> FindTarget<A> for CodeTarget {
 	}
 
 	fn submit_goto(self, app: &mut A, id: CodeFindId) {
+		let mut jumped_from = None;
 		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
 			let input = view.search.find.query(ui).to_owned();
 			let (line, ..) = view.caret_point(&doc);
 			if let Some((line, col)) = parse_goto(&input, line + 1) {
+				jumped_from = Some(view.selections().primary().head);
 				view.close_find(ui, &doc);
 				view.goto(ui, &doc, line, col);
 			}
+		}
+		if let Some(from) = jumped_from {
+			app.jump_record(id.block, from);
 		}
 		app.selection_changed(id.block);
 	}

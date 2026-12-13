@@ -1919,6 +1919,34 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.download_grammar"),
 		icon: Icon::Download,
 	}],
+	/// Enable or disable Vim modal editing in file editors.
+	ToggleVimMode => [{
+		id: "toggle_vim_mode",
+		label: "Toggle Vim mode",
+		localized: Cow::Borrowed("Toggle Vim mode"),
+		icon: Icon::Terminal,
+	}],
+	/// Insert a TextMate/LSP snippet into the focused file editor.
+	InsertSnippet => [{
+		id: "insert_snippet",
+		label: "Insert snippet…",
+		localized: Cow::Borrowed("Insert snippet…"),
+		icon: Icon::FileCode,
+	}],
+	/// Jump backward in the workspace navigation jump list.
+	NavigateBack => [{
+		id: "navigate_back",
+		label: "Navigate back",
+		localized: Cow::Borrowed("Navigate back"),
+		icon: Icon::Back,
+	}],
+	/// Jump forward in the workspace navigation jump list.
+	NavigateForward => [{
+		id: "navigate_forward",
+		label: "Navigate forward",
+		localized: Cow::Borrowed("Navigate forward"),
+		icon: Icon::ChevR,
+	}],
 	/// Go to the focused file's next git change (wrapping).
 	NextChange => [{
 		id: "next_change",
@@ -2452,8 +2480,11 @@ impl Command {
 			Self::LineEndings
 			| Self::ToggleWrap
 			| Self::ToggleStickyScroll
+			| Self::InsertSnippet
 			| Self::FoldAll
 			| Self::UnfoldAll => file.is_some_and(|b| b.mode.is_code()),
+			Self::ToggleVimMode => true,
+			Self::NavigateBack | Self::NavigateForward => file.is_some(),
 			Self::DownloadGrammar => cfg!(desktop) && file.is_some_and(|b| b.mode.is_code()),
 			Self::ToggleSource => file.is_some_and(|b| {
 				matches!(
@@ -3599,6 +3630,9 @@ impl Command {
 			| Self::ToggleWrap
 			| Self::ToggleStickyScroll
 			| Self::DownloadGrammar
+			| Self::InsertSnippet
+			| Self::NavigateBack
+			| Self::NavigateForward
 			| Self::NextChange
 			| Self::PrevChange
 			| Self::FoldAll
@@ -3624,6 +3658,11 @@ impl Command {
 			| Self::LspTriggerCompletion => {
 				palette::close(app);
 				super::file::command(app, self);
+				return;
+			},
+			Self::ToggleVimMode => {
+				palette::close(app);
+				super::file::toggle_vim_mode(app);
 				return;
 			},
 			// A file block's selection, or a git diff's.

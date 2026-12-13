@@ -81,6 +81,7 @@ pub fn sync(app: &mut Tern) {
 			sticky_scroll: settings.files.sticky_scroll,
 			cursor: settings.cursor.style(settings.cursor.editors),
 			ime: settings.editor_ime,
+			vim_mode: settings.files.vim_mode,
 		};
 		view.set_prefs(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), prefs);
 		match (&doc.text, &doc.bytes, &doc.pages) {

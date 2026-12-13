@@ -238,6 +238,15 @@ fn reading(app: &mut Tern) {
 		|s| s.files.online,
 		|s, v| s.files.online = v,
 	);
+	switch(
+		app,
+		sec,
+		"Vim mode",
+		"Modal editing with motions, operators, text objects, macros, and Ex commands in file \
+		 editors.",
+		|s| s.files.vim_mode,
+		|s, v| s.files.vim_mode = v,
+	);
 }
 
 /// AI & Edit Predictions: inline ghost-text completions and custom FIM

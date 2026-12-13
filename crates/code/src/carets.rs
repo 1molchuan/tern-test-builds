@@ -53,7 +53,7 @@ impl CodeView {
 				gfx::Vec2::new(c.col as f32 * m.w, y as f32),
 				gfx::Size::new(m.w, m.h),
 			);
-			let to = crate::cursor::shaped(self.carets.cursor.shape, cell);
+			let to = crate::cursor::shaped(self.effective_cursor_shape(), cell);
 			// The box lands a layout after the selection moved: compare the
 			// head when it does. A new box under the same head (font, wrap,
 			// focus) is the caret measured anew.

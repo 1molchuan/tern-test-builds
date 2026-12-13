@@ -87,7 +87,7 @@ impl CodeView {
 	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
 		if style != self.carets.cursor {
 			self.carets.cursor = style;
-			self.rows.frame.borrow_mut().shape = style.shape;
+			self.rows.frame.borrow_mut().shape = self.effective_cursor_shape();
 			ui.mark_paint(self.nodes.text);
 			// The next tick re-blinks and re-places the caret.
 			let now = ui.now;

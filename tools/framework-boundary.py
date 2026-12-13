@@ -79,6 +79,7 @@ LEAF = [
 	"stencil-diagram",
 	"stencil-io",
 	"stencil-fonts-symbols",
+	"stencil-vim",
 ]
 
 APP_NAMES = re.compile(

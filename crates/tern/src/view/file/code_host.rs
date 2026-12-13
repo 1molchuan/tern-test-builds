@@ -38,6 +38,7 @@ impl CodeHost for Tern {
 		};
 		self.files.client.edit(doc, &tx.changes);
 		predict::on_edited(self, id);
+		nav::remap_doc(self, doc, &tx.changes);
 		// A note is never dirty (its hub saves it by itself).
 		let dirty = self.files.client.dirty(doc);
 		edited_for_auto_save(self, doc, dirty);
@@ -404,5 +405,66 @@ impl CodeHost for Tern {
 
 	fn lsp_typed(&mut self, id: u64, text: &str) {
 		lsp::on_typed(self, id, text);
+	}
+
+	fn vim_ex(&mut self, id: u64, cmd: stencil_vim::ExCommand) {
+		use stencil_vim::ExCommand;
+		match cmd {
+			ExCommand::Write { path: None } => save(self, id),
+			ExCommand::Write { path: Some(path) } => {
+				if let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) {
+					let resolved = linked_file(self, id, &path)
+						.map(|f| f.path)
+						.unwrap_or_else(|| PathBuf::from(path));
+					let version = self
+						.files
+						.doc(doc)
+						.and_then(|d| d.text.as_ref())
+						.map_or_default(|t| t.borrow().version);
+					EditorHost::save(self, id, SaveRequest {
+						version,
+						as_path: Some(resolved),
+						ask: false,
+					});
+				}
+			},
+			ExCommand::Quit { force: true } => {
+				close_now(self, id);
+			},
+			ExCommand::Quit { force: false } => {
+				crate::view::guard::close(self, crate::view::guard::Target::Pane(id));
+			},
+			ExCommand::WriteQuit => {
+				save(self, id);
+				crate::view::guard::close(self, crate::view::guard::Target::Pane(id));
+			},
+			ExCommand::Edit(path) => {
+				if let Some(file) = linked_file(self, id, &path) {
+					open_from(self, Open::new(file, Where::Replace(id)), plugins::Origin::Link);
+				}
+			},
+			ExCommand::Split { vertical, path } => {
+				let target = path
+					.as_deref()
+					.and_then(|p| linked_file(self, id, p))
+					.or_else(|| {
+						self.session.pane(id).and_then(Pane::file).map(|b| b.file.clone())
+					});
+				if let Some(file) = target {
+					let how = if vertical { Where::Beside } else { Where::Below };
+					open(self, Open::new(file, how));
+				}
+			},
+			ExCommand::SetOption(_) | ExCommand::NoHlSearch => {},
+		}
+		self.render();
+	}
+
+	fn jump_record(&mut self, id: u64, offset: usize) {
+		nav::record_offset(self, id, offset);
+	}
+
+	fn jump_nav(&mut self, _id: u64, forward: bool) -> bool {
+		nav::step(self, forward)
 	}
 }

@@ -123,7 +123,9 @@ pub struct Prefs {
 	pub cursor:        CursorStyle,
 	/// Input methods (IME) compose in the code view and the Markdown
 	/// editor; off, keys type what the keyboard layout has on them.
-	pub ime:           bool,
+	pub ime: bool,
+	/// Vim modal editing in the code view.
+	pub vim_mode: bool,
 }
 
 /// The phone's parts of the toolbar ([`FileView::set_touch`]): there the
@@ -1795,6 +1797,7 @@ fn apply_prefs<A: 'static>(
 	code.set_line_numbers(ui, prefs.line_numbers);
 	code.set_sticky_scroll(ui, prefs.sticky_scroll);
 	code.set_cursor(ui, prefs.cursor);
+	code.set_vim_mode(ui, prefs.vim_mode);
 	ui.set_ime(code.root(), prefs.ime);
 	code.set_line_height(
 		ui,

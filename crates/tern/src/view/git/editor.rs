@@ -316,14 +316,15 @@ fn prefs(app: &Tern) -> Prefs {
 	let settings = &app.session.settings;
 	let cursor = &settings.cursor;
 	Prefs {
-		font:          diff::font(app),
-		line_height:   LINE_HEIGHT,
-		cell_width:    CellAdjust::NONE,
-		wrap:          diff::wraps(app),
-		line_numbers:  true,
+		font: diff::font(app),
+		line_height: LINE_HEIGHT,
+		cell_width: CellAdjust::NONE,
+		wrap: diff::wraps(app),
+		line_numbers: true,
 		sticky_scroll: settings.files.sticky_scroll,
-		cursor:        cursor.style(cursor.editors),
-		ime:           settings.editor_ime,
+		cursor: cursor.style(cursor.editors),
+		ime: settings.editor_ime,
+		vim_mode: false,
 	}
 }
 

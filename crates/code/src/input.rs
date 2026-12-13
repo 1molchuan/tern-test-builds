@@ -905,27 +905,43 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	}
 	match input {
 		BeforeInput::Insert(s) => {
+			let (allow, vim_on, overwrite) = match app.code(id, slot) {
+				Some(CodeMut { view, .. }) => {
+					(view.vim_allows_text_input(), view.vim_mode(), view.carets.overwrite)
+				},
+				None => return,
+			};
+			if !allow {
+				return;
+			}
 			clear_preedit(app, id, slot);
 			// Preserve active ghost text across prefix-matching typing so it
 			// shrinks smoothly without flickering.
-			let (overwrite, saved_ghost) = match app.code(id, slot) {
+			let saved_ghost = match app.code(id, slot) {
 				Some(CodeMut { view, .. }) => {
-					let overwrite = view.carets.overwrite;
-					let saved =
-						if !overwrite
-							&& view.sels.len() == 1
-							&& view.sels.primary().is_empty()
-							&& view.ghost.active.as_ref().is_some_and(|g| {
-								g.anchor == view.sels.primary().head && g.matches_prefix(&s)
-							}) {
-							view.ghost.active.take()
-						} else {
-							None
-						};
-					(overwrite, saved)
+					if !overwrite
+						&& view.sels.len() == 1
+						&& view.sels.primary().is_empty()
+						&& view.ghost.active.as_ref().is_some_and(|g| {
+							g.anchor == view.sels.primary().head && g.matches_prefix(&s)
+						}) {
+						view.ghost.active.take()
+					} else {
+						None
+					}
 				},
-				None => (false, None),
+				None => None,
 			};
+			if vim_on && let Some(CodeMut { view, .. }) = app.code(id, slot) {
+				if s == "\n" || s == "\r" {
+					view
+						.vim
+						.state
+						.record_insert_special(stencil_vim::VimKey::Enter);
+				} else {
+					view.vim.state.record_insert_text(&s);
+				}
+			}
 			if s == "\n" || s == "\r" {
 				run(app, id, slot, edit::newline);
 			} else if overwrite {
@@ -955,7 +971,7 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		},
 		BeforeInput::Preedit { text, cursor } => {
 			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				if doc.read_only() {
+				if doc.read_only() || !view.vim_allows_text_input() {
 					return;
 				}
 				let head = view.sels.primary().head;
@@ -1402,6 +1418,9 @@ fn escape<A: CodeHost>(app: &mut A, id: u64, slot: u32) -> bool {
 			view.close_find(ui, &doc);
 			return true;
 		}
+		if view.cancel_snippet(ui, &doc) {
+			return true;
+		}
 		match select::collapse(&view.sels) {
 			Some(sels) => {
 				view.set_selections(ui, &doc, sels);
@@ -1569,6 +1588,55 @@ fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		return;
 	}
 	if app.keeps(&press) {
+		return;
+	}
+	// Active snippet session takes Tab / ⇧Tab / Esc (and ⌥Space to cycle
+	// choices) before default indentation or Vim commands.
+	let snippet_active = app.code(id, slot).is_some_and(|c| c.view.snippet_active());
+	if snippet_active && !press.mods.primary && !press.mods.secondary {
+		match press.key {
+			stencil_ui::Key::Tab if !press.mods.alt => {
+				let stepped = app.code(id, slot).is_some_and(|CodeMut { ui, view, doc }| {
+					view.snippet_step(ui, &doc, press.mods.shift)
+				});
+				if stepped {
+					ev.prevent();
+					ev.stop();
+					app.selection_changed(id);
+					return;
+				}
+			},
+			stencil_ui::Key::Escape if !press.mods.alt && !press.mods.shift => {
+				let cancelled = app
+					.code(id, slot)
+					.is_some_and(|CodeMut { ui, view, doc }| view.cancel_snippet(ui, &doc));
+				if cancelled {
+					ev.prevent();
+					ev.stop();
+					app.selection_changed(id);
+					return;
+				}
+			},
+			stencil_ui::Key::Space if press.mods.alt => {
+				let tx = app
+					.code(id, slot)
+					.and_then(|CodeMut { ui, view, mut doc }| view.snippet_cycle_choice(ui, &mut doc));
+				if let Some(tx) = tx {
+					ev.prevent();
+					ev.stop();
+					app.edited(id, &tx);
+					app.selection_changed(id);
+					return;
+				}
+			},
+			_ => {},
+		}
+	}
+	// Vim modal editing intercepts keys before default editor chords.
+	if crate::vim::handle_keydown(app, id, slot, &press) {
+		ev.prevent();
+		ev.stop();
+		hide_pointer(app, id, slot);
 		return;
 	}
 	let Some(c) = app.chord(&press) else {
