@@ -691,6 +691,7 @@ pub fn text_symbol(name: &str) -> Option<char> {
 		"degree" | "textdegree" => '°',
 		"checkmark" => '✓',
 		"maltese" => '✠',
+		"textasteriskcentered" => '∗',
 		"textdollar" => '$',
 		"textunderscore" => '_',
 		"textendash" => '–',

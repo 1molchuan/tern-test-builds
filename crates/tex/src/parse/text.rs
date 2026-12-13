@@ -216,7 +216,7 @@ impl<'a> Parser<'a> {
 		}
 		let font = *font;
 		match cs.name {
-			"%" | "$" | "_" | "{" | "}" | "&" | "#" => run.keep(src, cs.at + 1, self.pos),
+			"%" | "$" | "_" | "{" | "}" | "&" | "#" | "*" => run.keep(src, cs.at + 1, self.pos),
 			"textbackslash" => run.replace(src, '\\'),
 			"relax" => {},
 			" " | "\t" | "\n" | "\r" | "\\" | "newline" => run.replace(src, ' '),
