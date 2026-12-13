@@ -684,16 +684,46 @@ impl RelaxedSet {
 /// feature changed (the root of the active subject).
 pub(super) type Subject = Rc<[(Combinator, CompiledCompound)]>;
 
+/// Necessary class bits for a single subject compound: either its first direct
+/// class, or the union across every alternative of an `:is()` pseudo-class when
+/// every alternative carries a class.
+fn compound_class_bits(compound: &CompiledCompound) -> Option<u64> {
+	if let Some(class) = compound.classes.first() {
+		return Some(class.bit());
+	}
+	for p in &compound.pseudo {
+		if let CompiledPseudo::Is(list) = p
+			&& !list.is_empty()
+		{
+			let mut bits = 0;
+			let mut ok = true;
+			for alt in list {
+				if let Some(b) = compound_class_bits(alt.own()) {
+					bits |= b;
+				} else {
+					ok = false;
+					break;
+				}
+			}
+			if ok {
+				return Some(bits);
+			}
+		}
+	}
+	None
+}
+
 /// One necessary class per invalidation subject. A subject without a direct
-/// class cannot be ruled out by a subtree's class bits.
+/// class (or `:is(...)` whose every alternative carries one) cannot be ruled
+/// out by a subtree's class bits.
 pub(super) fn subject_classes(subjects: &[(Subject, NodeId)]) -> u64 {
 	let mut bits = 0;
 	for (parts, _) in subjects {
 		let last = &parts[parts.len() - 1].1;
-		let Some(class) = last.classes.first() else {
+		let Some(b) = compound_class_bits(last) else {
 			return u64::MAX;
 		};
-		bits |= class.bit();
+		bits |= b;
 	}
 	bits
 }

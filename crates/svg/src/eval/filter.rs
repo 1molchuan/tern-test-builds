@@ -150,11 +150,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 					let (mut filter, rect) = if let Some(cached) = cached {
 						cached
 					} else {
-						let Some(scope) =
-							self
-								.references
-								.enter(node, Link::Closing, self.host.order(node))
-						else {
+						let Some(scope) = self.references.enter(node, Link::Closing, self.host) else {
 							return Vec::new();
 						};
 						let Some(filter) = self.filter_element(draw, target, node, &scope, bbox, env)
@@ -239,7 +235,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if !finite_rect(rect) || rect.is_empty() {
 			return empty_filter();
 		}
-		if body != node && !scope.push(body, Link::Closing, self.host.order(body)) {
+		if body != node && !scope.push(body, Link::Closing, self.host) {
 			return None;
 		}
 
@@ -363,11 +359,9 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		let Some(first) = sources.first() else {
 			return Some(());
 		};
-		let scope = self
-			.references
-			.enter(node, Link::Closing, self.host.order(node))?;
+		let scope = self.references.enter(node, Link::Closing, self.host)?;
 		let body = first.body;
-		if body != node && !scope.push(body, Link::Closing, self.host.order(body)) {
+		if body != node && !scope.push(body, Link::Closing, self.host) {
 			return None;
 		}
 		let body_style = self.definition_style_with(body, env.units, style_units);
@@ -458,9 +452,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				.map(|(image, _)| FilterImage::Image(image));
 		};
 		let target = self.host.lookup(id).filter(|&target| target != filtered)?;
-		let _scope = self
-			.references
-			.enter(target, Link::Closing, self.host.order(target))?;
+		let _scope = self.references.enter(target, Link::Closing, self.host)?;
 		let scale = if coords.object_bbox {
 			Vec2::new(coords.bbox.w, coords.bbox.h)
 		} else {

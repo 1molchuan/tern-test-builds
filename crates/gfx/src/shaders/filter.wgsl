@@ -336,12 +336,13 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	return vec4f(0.0);
 }
 
-fn srgb_to_linear(c: vec3f) -> vec3f {
-	return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+fn srgb_to_linear_fast(c: vec3f) -> vec3f {
+	// Quadratic approximation (max error < 0.008), avoids per-tap `pow(_, 2.4)`.
+	return c * (c * 0.695 + 0.305);
 }
 
 // Backdrop statistics (`crate::sense`) of the region `fp.v[0]` of the
-// source: the texels at the centers of a grid of at most 32 x 32 cells over
+// source: the texels at the centers of a grid of at most 16 x 16 cells over
 // it, each over the frame's opaque background `fp.v[2].rgb` (what lies
 // behind where the source, a backdrop root's content so far, is
 // transparent). The first texel holds the mean color (sRGB-encoded) and
@@ -350,7 +351,7 @@ fn srgb_to_linear(c: vec3f) -> vec3f {
 fn sense(first: bool) -> vec4f {
 	let origin = fp.v[0].xy;
 	let size = max(fp.v[0].zw, vec2f(1.0));
-	let n = vec2u(min(size, vec2f(32.0)));
+	let n = vec2u(min(size, vec2f(16.0)));
 	let cell = size / vec2f(n);
 	let under = fp.v[2].rgb;
 	var color = vec3f(0.0);
@@ -361,10 +362,13 @@ fn sense(first: bool) -> vec4f {
 			let at = origin + floor((vec2f(f32(i), f32(j)) + 0.5) * cell);
 			let c = textureLoad(src, vec2i(at), 0);
 			let rgb = clamp(c.rgb + under * (1.0 - c.a), vec3f(0.0), vec3f(1.0));
-			let l = dot(srgb_to_linear(rgb), vec3f(0.2126, 0.7152, 0.0722));
-			color += rgb;
-			y += l;
-			y2 += l * l;
+			if first {
+				color += rgb;
+			} else {
+				let l = dot(srgb_to_linear_fast(rgb), vec3f(0.2126, 0.7152, 0.0722));
+				y += l;
+				y2 += l * l;
+			}
 		}
 	}
 	let count = f32(n.x * n.y);

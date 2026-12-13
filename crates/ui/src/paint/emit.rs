@@ -1351,8 +1351,15 @@ impl<'a> Emitter<'a> {
 					if current && (held_window.is_some() || (whole_box && last.size == full.size())) =>
 				{
 					state.last = Some(Arc::clone(&last));
-					// Kept only while recording build after build.
-					state.spare = None;
+					// Keep spare warm across short idle gaps so oscillating
+					// panes reuse buffers instead of reallocating every other build.
+					if state.spare.is_some() {
+						state.spare_idle = state.spare_idle.saturating_add(1);
+						if state.spare_idle >= 60 {
+							state.spare = None;
+							state.spare_idle = 0;
+						}
+					}
 					let at = held_window.map_or_else(|| full.origin(), |window| window.origin());
 					Ok((last, at))
 				},
@@ -1464,6 +1471,7 @@ impl<'a> Emitter<'a> {
 		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
 			state.last = Some(Arc::clone(&fragment));
 			state.spare = spare;
+			state.spare_idle = 0;
 			state.version = version;
 			state.scale = density;
 			state.stale = false;

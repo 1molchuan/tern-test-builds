@@ -38,26 +38,21 @@ fn in_space(plan: &Plan, space: u32, x: f32, y: f32) -> Option<Vec2> {
 /// allocations for clip verdicts, space cache and traversal stack.
 struct HitScratch {
 	/// Clip verdicts for the current probe (`None` = not yet evaluated).
-	clips:   Vec<Option<bool>>,
-	/// The point in each space met so far.
-	spaces:  Vec<Mapped>,
+	/// Generation stamp incremented on each probe so `clips`/`spaces` need not
+	/// be zero-filled per hit test.
+	epoch:   u32,
+	/// Clip verdicts already settled by this probe: `(epoch, verdict)`.
+	clips:   Vec<(u32, bool)>,
+	/// The point in each space met so far: `(epoch, Option<Vec2>)`.
+	spaces:  Vec<(u32, Option<Vec2>)>,
 	/// Traversal stack of [`Probe::run`].
 	pending: Vec<Visit>,
 }
 
 impl HitScratch {
 	const fn new() -> Self {
-		Self { clips: Vec::new(), spaces: Vec::new(), pending: Vec::new() }
+		Self { epoch: 0, clips: Vec::new(), spaces: Vec::new(), pending: Vec::new() }
 	}
-}
-
-/// The probe's point in one space of the plan.
-#[derive(Clone, Copy)]
-enum Mapped {
-	/// Not mapped yet.
-	Unknown,
-	/// The point there; `None` when the space is degenerate.
-	At(Option<Vec2>),
 }
 
 thread_local! {
@@ -355,10 +350,18 @@ struct Probe<'a> {
 impl<'a> Probe<'a> {
 	/// A hit test of viewport point `(x, y)` over `plan`.
 	fn new(doc: &'a Document, plan: &'a Plan, x: f32, y: f32, scratch: &'a mut HitScratch) -> Self {
-		scratch.clips.clear();
-		scratch.clips.resize(plan.clips.len(), None);
-		scratch.spaces.clear();
-		scratch.spaces.resize(plan.spaces.len(), Mapped::Unknown);
+		scratch.epoch = scratch.epoch.wrapping_add(1);
+		if scratch.epoch == 0 {
+			scratch.clips.fill((0, false));
+			scratch.spaces.fill((0, None));
+			scratch.epoch = 1;
+		}
+		if scratch.clips.len() < plan.clips.len() {
+			scratch.clips.resize(plan.clips.len(), (0, false));
+		}
+		if scratch.spaces.len() < plan.spaces.len() {
+			scratch.spaces.resize(plan.spaces.len(), (0, None));
+		}
 		scratch.pending.clear();
 		Self { doc, plan, x, y, inert: Atom::new("inert"), wheel: None, scratch }
 	}
@@ -369,12 +372,13 @@ impl<'a> Probe<'a> {
 		if space == 0 {
 			return Some(Vec2::new(self.x, self.y));
 		}
+		let epoch = self.scratch.epoch;
 		let slot = &mut self.scratch.spaces[space as usize];
-		if let Mapped::At(p) = *slot {
-			return p;
+		if slot.0 == epoch {
+			return slot.1;
 		}
 		let p = in_space(self.plan, space, self.x, self.y);
-		*slot = Mapped::At(p);
+		*slot = (epoch, p);
 		p
 	}
 
@@ -385,22 +389,25 @@ impl<'a> Probe<'a> {
 		if clip == NO_CLIP {
 			return true;
 		}
-		if let Some(verdict) = self.scratch.clips[clip as usize] {
-			return verdict;
+		let entry = self.scratch.clips[clip as usize];
+		if entry.0 == self.scratch.epoch {
+			return entry.1;
 		}
 		self.clipped_in_slow(clip)
 	}
 
 	fn clipped_in_slow(&mut self, clip: u32) -> bool {
 		let plan = self.plan;
+		let epoch = self.scratch.epoch;
 		let mut path: SmallVec<[u32; 16]> = SmallVec::new();
 		let mut at = clip;
 		let verdict = loop {
 			if at == NO_CLIP {
 				break true;
 			}
-			if let Some(verdict) = self.scratch.clips[at as usize] {
-				break verdict;
+			let entry = self.scratch.clips[at as usize];
+			if entry.0 == epoch {
+				break entry.1;
 			}
 			path.push(at);
 			let c = &plan.clips[at as usize];
@@ -411,7 +418,7 @@ impl<'a> Probe<'a> {
 			at = c.parent;
 		};
 		for at in path {
-			self.scratch.clips[at as usize] = Some(verdict);
+			self.scratch.clips[at as usize] = (epoch, verdict);
 		}
 		verdict
 	}

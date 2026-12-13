@@ -163,8 +163,8 @@ impl Host for XmlHost<'_, '_, '_, '_> {
 		Some(self.node(node).parent_element()?.id())
 	}
 
-	fn order(&self, node: NodeId) -> usize {
-		node.index()
+	fn compare_order(&self, a: NodeId, b: NodeId) -> std::cmp::Ordering {
+		a.index().cmp(&b.index())
 	}
 
 	fn attr(&self, node: NodeId, name: Attr) -> Option<Cow<'_, str>> {

@@ -134,7 +134,9 @@ pub(super) fn set_focus(doc: &mut Document, node: Option<NodeId>, kind: FocusTyp
 	doc.input.focused = node;
 	doc.input.caret = None;
 	// Focus holds `content-visibility: auto` ancestors relevant.
-	doc.visibility.dirty = true;
+	if !doc.visibility.auto.is_empty() {
+		doc.visibility.dirty = true;
+	}
 	set_chain(doc, ChainKind::FocusWithin, node);
 	if let Some(node) = node {
 		set_flag(doc, node, ElementState::FOCUS, true);

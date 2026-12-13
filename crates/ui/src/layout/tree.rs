@@ -1364,9 +1364,13 @@ impl Tree<'_> {
 		nl.margin = margin;
 		nl.scroll_width = scroll_width;
 		nl.scroll_height = scroll_height;
+		let was_boxed = nl.has_box;
 		nl.has_box = true;
 		nl.parent = parent;
 		nl.data.visible = true;
+		if !was_boxed && !self.doc.anim.linked.is_empty() {
+			self.doc.anim.invalidate_scroll_resolution();
+		}
 		if changed {
 			let bounds = hover.and_then(|before| {
 				crate::paint::hover_bounds(self.doc, n).map(|after| before.union(&after))
@@ -1671,8 +1675,12 @@ impl Tree<'_> {
 				}
 				let nl = &mut self.doc.nodes[c].layout;
 				if changed || !nl.data.visible || nl.has_box || nl.parent != Some(owner) {
+					let was_boxed = nl.has_box;
 					nl.has_box = false;
 					nl.parent = Some(owner);
+					if was_boxed && !self.doc.anim.linked.is_empty() {
+						self.doc.anim.invalidate_scroll_resolution();
+					}
 					self.doc.mark_moved(c);
 					self.doc.changed_layout(c);
 				}
@@ -1802,10 +1810,14 @@ impl Tree<'_> {
 				Kind::Hidden => self.hide(c),
 				Kind::Contents => {
 					let nl = &mut self.doc.nodes[c].layout;
-					let changed = nl.has_box || nl.parent != Some(owner) || !nl.data.visible;
+					let was_boxed = nl.has_box;
+					let changed = was_boxed || nl.parent != Some(owner) || !nl.data.visible;
 					nl.has_box = false;
 					nl.parent = Some(owner);
 					nl.data.visible = true;
+					if was_boxed && !self.doc.anim.linked.is_empty() {
+						self.doc.anim.invalidate_scroll_resolution();
+					}
 					if changed {
 						self.doc.changed_layout(c);
 					}
@@ -1822,10 +1834,14 @@ impl Tree<'_> {
 		if !nl.data.visible && !nl.has_box {
 			return;
 		}
+		let was_boxed = nl.has_box;
 		nl.data.visible = false;
 		nl.has_box = false;
 		nl.inline = None;
 		nl.anonymous.clear();
+		if was_boxed && !self.doc.anim.linked.is_empty() {
+			self.doc.anim.invalidate_scroll_resolution();
+		}
 		self.doc.mark_moved(n);
 		self.doc.changed_layout(n);
 		let count = self.doc.nodes[n].children.len();
@@ -2555,8 +2571,12 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 /// Revealed, the subtree reads as never laid out and is built afresh.
 fn shed(doc: &mut Document, n: NodeId) {
 	let node = &doc.nodes[n];
-	if !node.layout.data.held() && !node.layout.has_box {
+	let was_boxed = node.layout.has_box;
+	if !node.layout.data.held() && !was_boxed {
 		return;
+	}
+	if was_boxed && !doc.anim.linked.is_empty() {
+		doc.anim.invalidate_scroll_resolution();
 	}
 	doc.layout.freed(&doc.nodes[n].layout);
 	let node = &mut doc.nodes[n];

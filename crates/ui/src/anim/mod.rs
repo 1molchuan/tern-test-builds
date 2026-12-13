@@ -510,6 +510,12 @@ pub struct AnimState {
 }
 
 impl AnimState {
+	/// Invalidates cached scroll-timeline source resolutions after DOM
+	/// reparenting, `overflow`/`display` changes, or `has_box` changes.
+	pub(crate) fn invalidate_scroll_resolution(&mut self) {
+		self.scroll_cache.invalidate_resolution();
+	}
+
 	/// Without a hidden boundary there need not be a parking pass for many
 	/// frames. Never accumulate more stale ids than a full scan would cost.
 	fn check_parking(&mut self, node: NodeId) {

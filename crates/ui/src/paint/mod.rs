@@ -80,7 +80,7 @@ use std::{
 };
 
 use stencil_color::Rgba;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_math::Vec2;
 
 pub use self::{
@@ -722,6 +722,11 @@ pub struct PaintState {
 	/// full emit: while both hold and nothing else asks for painting, a build
 	/// only pushes value slots ([`push_slots`]) and keeps the scene.
 	emitted: Option<(u64, Key)>,
+	/// Live non-text elements with `mix-blend-mode != normal`. When empty,
+	/// paint-order blend-reach checks short-circuit in O(1).
+	pub(crate) blending: HashSet<NodeId>,
+	/// Last `(renderer_ptr, renderer.image_epoch())` checked by `refresh_fragments`.
+	last_image_epoch: Option<(usize, u64)>,
 	/// Nodes' resolved fonts ([`Document::font_metrics`]).
 	pub(crate) font_memos: crate::font_metrics::Memos,
 	/// Paints what builds cull outside the clips too (tests compare both).
@@ -790,6 +795,9 @@ struct Fragmented {
 	/// build: the renderer still holds `last` when the next one records, but
 	/// has let this one go, so its buffers record the next.
 	spare:     Option<Arc<gfx::Fragment>>,
+	/// Consecutive reused builds since `spare` was populated; keeps `spare`
+	/// warm across short pauses before releasing its buffers.
+	spare_idle: u8,
 	/// Version of the last recording made for `id` (0 before any): the next
 	/// one takes the version after it, also across a fragment turned off
 	/// and on again, so the renderer replans its canvas.
@@ -845,6 +853,7 @@ impl Fragmented {
 			id,
 			last: None,
 			spare: None,
+			spare_idle: 0,
 			version,
 			scale: 0.0,
 			stale: false,
@@ -993,6 +1002,9 @@ impl PaintState {
 	/// build drops its renderer canvases.
 	pub(crate) fn forget(&mut self, node: NodeId) {
 		self.promotion.forget(node);
+		if !self.blending.is_empty() {
+			self.blending.remove(&node);
+		}
 		let lists = self.lists.get_mut();
 		if !lists.is_empty() {
 			lists.remove(&node);
@@ -1229,35 +1241,48 @@ fn refresh_fragments(doc: &mut Document, renderer: &gfx::Renderer) {
 	if !doc.paint.parked.is_empty() {
 		doc.paint.parked.retain(|id, _| nodes.contains_key(*id));
 	}
-	// Painters' recordings sampling a changed image record again, and so
-	// do the fragment roots holding them.
-	for node in doc.paint.caches.retained.stale_images(renderer) {
-		stale_fragments(doc, node);
+	let renderer_key = (std::ptr::from_ref(renderer) as usize, renderer.image_epoch());
+	let images_dirty = doc.paint.last_image_epoch != Some(renderer_key);
+	doc.paint.last_image_epoch = Some(renderer_key);
+	if images_dirty {
+		// Painters' recordings sampling a changed image record again, and so
+		// do the fragment roots holding them.
+		for node in doc.paint.caches.retained.stale_images(renderer) {
+			stale_fragments(doc, node);
+		}
 	}
 	let nodes = &doc.nodes;
 	let fragments = doc.paint.fragments.get_mut();
 	fragments.retain(|id, _| nodes.contains_key(*id));
-	let images_changed = |images: &[(gfx::ImageId, Option<u64>)]| {
-		images
-			.iter()
-			.any(|&(image, version)| renderer.image_version(image) != version)
-	};
-	let mut changed: smallvec::SmallVec<[NodeId; 4]> = fragments
-		.iter()
-		.filter(|(_, state)| images_changed(&state.images))
-		.map(|(&node, _)| node)
-		.collect();
 	let frame = doc.paint.frame;
-	doc.paint.lists.get_mut().retain(|&node, list| {
-		if images_changed(&list.images) {
-			changed.push(node);
-			list.stale = true;
-			list.images.clear();
+	let mut changed: smallvec::SmallVec<[NodeId; 4]> = smallvec::SmallVec::new();
+	if images_dirty {
+		let images_changed = |images: &[(gfx::ImageId, Option<u64>)]| {
+			images
+				.iter()
+				.any(|&(image, version)| renderer.image_version(image) != version)
+		};
+		for (&node, state) in fragments.iter() {
+			if images_changed(&state.images) {
+				changed.push(node);
+			}
 		}
-		// A kept fragment already owns its copy, so an idle list need not
-		// hold another one indefinitely.
-		frame - list.used <= LIST_IDLE_BUILDS
-	});
+		doc.paint.lists.get_mut().retain(|&node, list| {
+			if images_changed(&list.images) {
+				changed.push(node);
+				list.stale = true;
+				list.images.clear();
+			}
+			// A kept fragment already owns its copy, so an idle list need not
+			// hold another one indefinitely.
+			frame - list.used <= LIST_IDLE_BUILDS
+		});
+	} else if frame & 31 == 0 && !doc.paint.lists.get_mut().is_empty() {
+		doc.paint
+			.lists
+			.get_mut()
+			.retain(|_, list| frame - list.used <= LIST_IDLE_BUILDS);
+	}
 	for node in changed {
 		stale_fragments(doc, node);
 	}
@@ -1385,17 +1410,42 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 				}
 			}
 		},
-		(Some(built), Some(key))
-			if plan.same_tree()
-				&& (built.structure == key.structure || plan.holds(doc, &changed))
-				&& plan.replay(doc, changed.iter().copied()) =>
-		{
-			span.record("arm", "replay");
-			#[cfg(test)]
-			{
-				let mut fresh = order::Plan::default();
-				fresh.build(doc);
-				assert!(plan.same(&fresh), "a replayed paint order differs from a fresh one");
+		(Some(built), Some(key)) if plan.same_tree() => {
+			let held = if built.structure == key.structure {
+				Ok(())
+			} else {
+				plan.holds_or_affected(doc, &changed)
+			};
+			match held {
+				Ok(()) if plan.replay(doc, changed.iter().copied()) => {
+					span.record("arm", "replay");
+					#[cfg(test)]
+					{
+						let mut fresh = order::Plan::default();
+						fresh.build(doc);
+						assert!(plan.same(&fresh), "a replayed paint order differs from a fresh one");
+					}
+				},
+				Ok(()) => {
+					span.record("arm", "patch");
+					plan.patch(doc, &changed);
+					#[cfg(test)]
+					{
+						let mut fresh = order::Plan::default();
+						fresh.build(doc);
+						assert!(plan.same(&fresh), "a patched paint order differs from a fresh one");
+					}
+				},
+				Err(affected) => {
+					span.record("arm", "patch");
+					plan.patch_with_affected(doc, &changed, affected);
+					#[cfg(test)]
+					{
+						let mut fresh = order::Plan::default();
+						fresh.build(doc);
+						assert!(plan.same(&fresh), "a patched paint order differs from a fresh one");
+					}
+				},
 			}
 		},
 		(Some(_), Some(_)) => {

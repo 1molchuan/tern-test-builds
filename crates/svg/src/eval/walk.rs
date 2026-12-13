@@ -685,10 +685,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if target == node || env.clip_only && !clip_geometry(self.host.kind(target)) {
 			return;
 		}
-		let Some(_scope) = self
-			.references
-			.enter_instance(node, target, self.host.order(target))
-		else {
+		let Some(_scope) = self.references.enter_instance(node, target, self.host) else {
 			return;
 		};
 		if self.recursive_instance(target, node) {
@@ -1512,7 +1509,6 @@ struct Reference<N> {
 	// style. Document order only breaks cycles among referenced targets.
 	instance: Option<N>,
 	link:     Link,
-	order:    usize,
 	cut:      bool,
 }
 
@@ -1554,13 +1550,23 @@ impl<N: Copy + Eq> References<N> {
 		true
 	}
 
-	pub(super) fn enter(&self, id: N, link: Link, order: usize) -> Option<ReferenceScope<'_, N>> {
+	pub(super) fn enter<H: Host<Node = N>>(
+		&self,
+		id: N,
+		link: Link,
+		host: &H,
+	) -> Option<ReferenceScope<'_, N>> {
 		let scope = ReferenceScope { references: self, base: self.active.borrow().len() };
-		scope.push(id, link, order).then_some(scope)
+		scope.push(id, link, host).then_some(scope)
 	}
 
-	fn enter_instance(&self, node: N, target: N, order: usize) -> Option<ReferenceScope<'_, N>> {
-		let scope = self.enter(target, Link::Closing, order)?;
+	fn enter_instance<H: Host<Node = N>>(
+		&self,
+		node: N,
+		target: N,
+		host: &H,
+	) -> Option<ReferenceScope<'_, N>> {
+		let scope = self.enter(target, Link::Closing, host)?;
 		self.active.borrow_mut()[scope.base].instance = Some(node);
 		Some(scope)
 	}
@@ -1575,10 +1581,10 @@ pub(super) struct ReferenceScope<'a, N> {
 
 impl<N: Copy + Eq> ReferenceScope<'_, N> {
 	/// Follows a link to `id`, or cuts it when `id` is already being resolved.
-	pub(super) fn push(&self, id: N, link: Link, order: usize) -> bool {
+	pub(super) fn push<H: Host<Node = N>>(&self, id: N, link: Link, host: &H) -> bool {
 		let mut active = self.references.active.borrow_mut();
 		let Some(start) = active.iter().position(|frame| frame.node == id) else {
-			active.push(Reference { node: id, instance: None, link, order, cut: false });
+			active.push(Reference { node: id, instance: None, link, cut: false });
 			return true;
 		};
 		if matches!(link, Link::Resource | Link::Paint) {
@@ -1596,7 +1602,7 @@ impl<N: Copy + Eq> ReferenceScope<'_, N> {
 			} else if let Some(first) = cycle
 				.iter_mut()
 				.filter(|frame| frame.link == link)
-				.min_by_key(|frame| frame.order)
+				.min_by(|a, b| host.compare_order(a.node, b.node))
 				&& first.node != id
 			{
 				first.cut = true;

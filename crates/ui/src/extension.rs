@@ -352,6 +352,13 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 static OWNERS: [AtomicU64; Property::LONGHAND_CAPACITY] =
 	[const { AtomicU64::new(0) }; Property::LONGHAND_CAPACITY];
 
+/// Style group masks of registered extensions with `paints`/`transforms` hooks,
+/// plus masks for extensions whose hooks inspect built-in properties (`groups == 0`).
+static PAINTING_GROUPS: AtomicU64 = AtomicU64::new(0);
+static PAINTING_ALWAYS: AtomicU64 = AtomicU64::new(0);
+static TRANSFORMING_GROUPS: AtomicU64 = AtomicU64::new(0);
+static TRANSFORMING_ALWAYS: AtomicU64 = AtomicU64::new(0);
+
 /// Serializes [`register_extension`].
 static REGISTER: Mutex<()> = Mutex::new(());
 
@@ -389,12 +396,13 @@ pub fn register_extension(desc: ExtensionDesc) -> ExtensionId {
 	for p in &desc.properties {
 		OWNERS[p.index()].fetch_or(id.bit(), Ordering::Relaxed);
 	}
+	let groups = desc
+		.properties
+		.iter()
+		.fold(0, |set, &p| set | crate::style::group_mask(p));
 	let entry = Entry {
 		name,
-		groups: desc
-			.properties
-			.iter()
-			.fold(0, |set, &p| set | crate::style::group_mask(p)),
+		groups,
 		properties: desc.properties,
 		paints: desc.paints,
 		transforms: desc.transforms,
@@ -402,6 +410,20 @@ pub fn register_extension(desc: ExtensionDesc) -> ExtensionId {
 		finish: desc.finish,
 		create: desc.create,
 	};
+	if entry.paints.is_some() {
+		if groups == 0 {
+			PAINTING_ALWAYS.fetch_or(id.bit(), Ordering::Relaxed);
+		} else {
+			PAINTING_GROUPS.fetch_or(groups, Ordering::Relaxed);
+		}
+	}
+	if entry.transforms.is_some() {
+		if groups == 0 {
+			TRANSFORMING_ALWAYS.fetch_or(id.bit(), Ordering::Relaxed);
+		} else {
+			TRANSFORMING_GROUPS.fetch_or(groups, Ordering::Relaxed);
+		}
+	}
 	if TABLE[count].set(entry).is_err() {
 		unreachable!("extension ids are handed out once, under the lock");
 	}
@@ -473,18 +495,44 @@ impl Extensions {
 	/// The extensions registered so far painting `style`
 	/// ([`ExtensionDesc::paints`]); a document skips those it predates.
 	pub(crate) fn painting(style: &ComputedStyle) -> u64 {
+		let groups = PAINTING_GROUPS.load(Ordering::Relaxed);
+		let always = PAINTING_ALWAYS.load(Ordering::Relaxed);
+		if groups == 0 && always == 0 {
+			return 0;
+		}
+		if always == 0 && !crate::style::departs_undeclared(style, groups) {
+			return 0;
+		}
 		registered()
 			.enumerate()
-			.filter(|(_, entry)| entry.paints.is_some_and(|paints| paints(style)))
+			.filter(|(_, entry)| {
+				entry.paints.is_some_and(|paints| {
+					(entry.groups == 0 || crate::style::departs_undeclared(style, entry.groups))
+						&& paints(style)
+				})
+			})
 			.fold(0, |set, (i, _)| set | (1 << i))
 	}
 
 	/// The extensions registered so far transforming `style`
 	/// ([`ExtensionDesc::transforms`]); a document skips those it predates.
 	pub(crate) fn transforming(style: &ComputedStyle) -> u64 {
+		let groups = TRANSFORMING_GROUPS.load(Ordering::Relaxed);
+		let always = TRANSFORMING_ALWAYS.load(Ordering::Relaxed);
+		if groups == 0 && always == 0 {
+			return 0;
+		}
+		if always == 0 && !crate::style::departs_undeclared(style, groups) {
+			return 0;
+		}
 		registered()
 			.enumerate()
-			.filter(|(_, entry)| entry.transforms.is_some_and(|transforms| transforms(style)))
+			.filter(|(_, entry)| {
+				entry.transforms.is_some_and(|transforms| {
+					(entry.groups == 0 || crate::style::departs_undeclared(style, entry.groups))
+						&& transforms(style)
+				})
+			})
 			.fold(0, |set, (i, _)| set | (1 << i))
 	}
 

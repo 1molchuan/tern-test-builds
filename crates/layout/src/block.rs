@@ -584,83 +584,84 @@ fn generate_item_list(
 	node_inner_size: Size<Option<f32>>,
 ) -> Vec<BlockItem> {
 	let calc = |c, basis| tree.calc(c, basis);
-	tree
-		.children(node)
-		.iter()
-		.map(|&child| (child, tree.flow_style(child)))
-		.filter(|(_, style)| style.display != Display::None)
-		.map(|(child, child_style)| {
-			let padding = child_style
-				.padding
-				.resolve_or_zero(node_inner_size.width, calc);
-			let border = child_style
-				.border
-				.resolve_or_zero(node_inner_size.width, calc);
-			let pb_sum = (padding + border).sum_axes();
-			let box_sizing_adjustment = if child_style.box_sizing == BoxSizing::ContentBox {
-				pb_sum
-			} else {
-				Size::ZERO
-			};
+	let children = tree.children(node);
+	let parent_axes = tree.algorithm_axes();
+	let mut items = Vec::with_capacity(children.len());
+	for &child in children {
+		let child_style = tree.flow_style(child);
+		if child_style.display == Display::None {
+			continue;
+		}
+		let padding = child_style
+			.padding
+			.resolve_or_zero(node_inner_size.width, calc);
+		let border = child_style
+			.border
+			.resolve_or_zero(node_inner_size.width, calc);
+		let pb_sum = (padding + border).sum_axes();
+		let box_sizing_adjustment = if child_style.box_sizing == BoxSizing::ContentBox {
+			pb_sum
+		} else {
+			Size::ZERO
+		};
 
-			let position = child_style.position;
-			let is_table = child_style.is_table();
+		let position = child_style.position;
+		let is_table = child_style.is_table();
 
-			// An absolutely positioned box does not float (CSS 2.1 §9.7).
-			let float = if position == Position::Absolute {
-				Float::None
-			} else {
-				child_style.float
-			};
-			// A float establishes its own formatting context.
-			let child_axes = tree.flow_axes(child);
-			let parent_axes = tree.algorithm_axes();
-			let is_in_same_bfc = child_axes.writing_mode == parent_axes.writing_mode
-				&& child_style.is_block()
-				&& !is_table
-				&& position != Position::Absolute
-				&& float == Float::None
-				&& !child_style.is_scroll_container()
-				&& child_style.align_content == AlignContent::Normal;
+		// An absolutely positioned box does not float (CSS 2.1 §9.7).
+		let float = if position == Position::Absolute {
+			Float::None
+		} else {
+			child_style.float
+		};
+		// A float establishes its own formatting context.
+		let child_axes = tree.flow_axes(child);
+		let is_in_same_bfc = child_axes.writing_mode == parent_axes.writing_mode
+			&& child_style.is_block()
+			&& !is_table
+			&& position != Position::Absolute
+			&& float == Float::None
+			&& !child_style.is_scroll_container()
+			&& child_style.align_content == AlignContent::Normal;
 
-			BlockItem {
-				node_id: child,
-				is_table,
-				is_compressible_replaced: child_style.is_compressible_replaced(),
-				is_in_same_bfc,
-				orthogonal: child_axes.is_vertical() != parent_axes.is_vertical(),
-				float,
-				clear: child_style.clear,
-				size_style: child_style.size,
-				size: child_style
-					.size
-					.maybe_resolve(node_inner_size, calc)
-					.maybe_add(box_sizing_adjustment),
-				min_size: child_style
-					.min_size
-					.maybe_resolve(node_inner_size, calc)
-					.maybe_add(box_sizing_adjustment),
-				max_size: child_style
-					.max_size
-					.maybe_resolve(node_inner_size, calc)
-					.maybe_add(box_sizing_adjustment),
-				overflow: child_style.overflow,
-				position,
-				align_self: child_style.align_self,
-				justify_self: child_style.justify_self,
-				inset: child_style.inset,
-				margin: child_style.margin,
-				padding,
-				border,
-				padding_border_sum: pb_sum,
+		items.push(BlockItem {
+			node_id: child,
+			is_table,
+			is_compressible_replaced: child_style.is_compressible_replaced(),
+			is_in_same_bfc,
+			orthogonal: child_axes.is_vertical() != parent_axes.is_vertical(),
+			float,
+			clear: child_style.clear,
+			size_style: child_style.size,
+			size: child_style
+				.size
+				.maybe_resolve(node_inner_size, calc)
+				.maybe_add(box_sizing_adjustment),
+			min_size: child_style
+				.min_size
+				.maybe_resolve(node_inner_size, calc)
+				.maybe_add(box_sizing_adjustment),
+			max_size: child_style
+				.max_size
+				.maybe_resolve(node_inner_size, calc)
+				.maybe_add(box_sizing_adjustment),
+			overflow: child_style.overflow,
+			position,
+			align_self: child_style.align_self,
+			justify_self: child_style.justify_self,
+			inset: child_style.inset,
+			margin: child_style.margin,
+			padding,
+			border,
+			padding_border_sum: pb_sum,
 
-				// Computed later
-				static_position: Point::ZERO,
-				can_be_collapsed_through: false,
-				final_layout: None,
-			}
-		})
-		.collect()
+			// Computed later
+			static_position: Point::ZERO,
+			can_be_collapsed_through: false,
+			final_layout: None,
+		});
+	}
+	items
 }
 
 /// The offset `position: relative` gives a box by its `inset` (CSS2.2

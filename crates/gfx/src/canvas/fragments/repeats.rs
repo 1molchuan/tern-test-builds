@@ -120,23 +120,23 @@ impl RepeatPlan {
 		if !same_root || changed(scene) {
 			self.root = (scene.repeat_ids().len() != 0).then(|| Arc::new(scene.realize(&shared)));
 		}
+		let shared_changed = self.shared != shared;
 		let old_len = self.panes.len();
 		self
 			.panes
 			.retain(|id, _| self.reachable.contains(id) && latest[id].scene.repeat_ids().len() != 0);
-		let mut panes_changed = self.panes.len() != old_len;
+		let mut graph_changed = shared_changed || self.panes.len() != old_len;
 		for id in &self.reachable {
 			let source = &latest[id];
 			if source.scene.repeat_ids().len() == 0 {
 				continue;
 			}
-			if self
-				.panes
-				.get(id)
-				.is_some_and(|p| p.version == source.version)
-				&& !changed(&source.scene)
-			{
+			let had = self.panes.get(id);
+			if had.is_some_and(|p| p.version == source.version) && !changed(&source.scene) {
 				continue;
+			}
+			if had.is_none() {
+				graph_changed = true;
 			}
 			self.panes.insert(
 				*id,
@@ -148,10 +148,9 @@ impl RepeatPlan {
 					scene:   source.scene.realize(&shared),
 				}),
 			);
-			panes_changed = true;
 		}
 		self.shared = shared;
-		panes_changed
+		graph_changed
 	}
 }
 

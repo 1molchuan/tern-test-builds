@@ -950,16 +950,20 @@ fn ticks(q: f32) -> u64 {
 /// placements. Canvas positions are never quantized.
 fn vertex_hash(points: impl Iterator<Item = Vec2>, o: Origin) -> u64 {
 	let (mut x, mut y) = (0_u64, 0_u64);
-	for (i, p) in points.enumerate() {
-		let w = weight(i);
-		let q = o.point(p);
-		let (qx, qy) = if o.snap == 0.0 {
-			(u64::from(q.x.to_bits()), u64::from(q.y.to_bits()))
-		} else {
-			(ticks(q.x), ticks(q.y))
-		};
-		x = x.wrapping_add(w.wrapping_mul(qx));
-		y = y.wrapping_add(w.wrapping_mul(qy));
+	if o.snap == 0.0 {
+		for (i, p) in points.enumerate() {
+			let w = weight(i);
+			let q = o.point(p);
+			x = x.wrapping_add(w.wrapping_mul(u64::from(q.x.to_bits())));
+			y = y.wrapping_add(w.wrapping_mul(u64::from(q.y.to_bits())));
+		}
+	} else {
+		for (i, p) in points.enumerate() {
+			let w = weight(i);
+			let q = o.point(p);
+			x = x.wrapping_add(w.wrapping_mul(ticks(q.x)));
+			y = y.wrapping_add(w.wrapping_mul(ticks(q.y)));
+		}
 	}
 	mix(x, y)
 }
@@ -1336,15 +1340,34 @@ pub fn tile_hashes(
 		out.reserve_exact(len);
 		out.resize(len, seed);
 	}
-	let t = TILE as f32;
+	// `TILE` is a power of two (128), so multiplying by `1.0 / TILE` is exact
+	// and avoids 4 scalar float divisions per item.
+	let inv_t = scale * (1.0 / TILE as f32);
+	if len == 1 {
+		let ox = origin[0];
+		let oy = origin[1];
+		let tile = &mut out[0];
+		for (r, hash) in items {
+			let x0 = ((r.x - ox) * inv_t).floor().max(0.0);
+			let y0 = ((r.y - oy) * inv_t).floor().max(0.0);
+			let x1 = ((r.right() - ox) * inv_t).floor();
+			let y1 = ((r.bottom() - oy) * inv_t).floor();
+			if x1 >= x0 && y1 >= y0 && x0 <= 0.0 && y0 <= 0.0 {
+				*tile = mix(*tile, *hash);
+			}
+		}
+		return;
+	}
 	// Last tile index of each axis: an item's clamped bounds need no
 	// per-item float conversion of the surface's size.
 	let (last_x, last_y) = ((nx - 1) as f32, (ny - 1) as f32);
+	let ox = origin[0];
+	let oy = origin[1];
 	for (r, hash) in items {
-		let x0 = ((r.x - origin[0]) * scale / t).floor().max(0.0);
-		let y0 = ((r.y - origin[1]) * scale / t).floor().max(0.0);
-		let x1 = ((r.right() - origin[0]) * scale / t).floor();
-		let y1 = ((r.bottom() - origin[1]) * scale / t).floor();
+		let x0 = ((r.x - ox) * inv_t).floor().max(0.0);
+		let y0 = ((r.y - oy) * inv_t).floor().max(0.0);
+		let x1 = ((r.right() - ox) * inv_t).floor();
+		let y1 = ((r.bottom() - oy) * inv_t).floor();
 		// Empty (or non-finite) bounds, or entirely past the last tile:
 		// the item touches no tile.
 		if !(x1 >= x0 && y1 >= y0 && x0 <= last_x && y0 <= last_y) {

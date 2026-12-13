@@ -88,27 +88,36 @@ pub fn ask(
 /// Asks what `path` is for stat `id` of surface `surface` of pane `pane`.
 pub fn stat(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, path: &str) {
 	let Ok(file) = file_of(app, pane, path) else {
-		give_stat(app, pane, surface, id, FileKind::Missing);
+		give_stat(app, pane, surface, id, FileKind::Missing, true);
 		return;
 	};
+	// `file::poll` already runs one coalesced `app.render()` after draining all
+	// stat replies in the batch; avoid triggering a full `view_render` per reply.
 	file::stat(app, &file, move |app, stat| {
 		let kind = match stat.map(|s| s.kind) {
 			Ok(EntryKind::Dir) => FileKind::Dir,
 			Ok(EntryKind::File | EntryKind::Other) => FileKind::File,
 			Err(_) => FileKind::Missing,
 		};
-		give_stat(app, pane, surface, id, kind);
+		give_stat(app, pane, surface, id, kind, false);
 	});
 }
 
 /// Hands stat `id`'s answer to surface `surface` of pane `pane`, when its
 /// view is still there.
-fn give_stat(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, kind: FileKind) {
+fn give_stat(
+	app: &mut Tern,
+	pane: u64,
+	surface: SurfaceId,
+	id: ReadId,
+	kind: FileKind,
+	render_now: bool,
+) {
 	let given = app
 		.stage
-		.surfaces_mut(pane)
-		.is_some_and(|(_, views)| views.file_stat(surface, id, kind));
-	if given {
+		.surfaces_only_mut(pane)
+		.is_some_and(|views| views.file_stat(surface, id, kind));
+	if given && render_now {
 		app.render();
 	}
 }
@@ -159,8 +168,8 @@ pub fn poll(app: &mut Tern) {
 fn give(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, text: Result<String, String>) {
 	let given = app
 		.stage
-		.surfaces_mut(pane)
-		.is_some_and(|(_, views)| views.file_read(surface, id, text));
+		.surfaces_only_mut(pane)
+		.is_some_and(|views| views.file_read(surface, id, text));
 	if given {
 		app.render();
 	}

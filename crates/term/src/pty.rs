@@ -593,6 +593,17 @@ impl SurfaceClock {
 		let ms = u64::try_from(at.saturating_duration_since(origin).as_millis()).unwrap_or(u64::MAX);
 		Self::Realtime { ms, at }
 	}
+
+	/// Resolves the host-clock milliseconds at the current instant.
+	pub fn now_ms(self) -> u64 {
+		match self {
+			Self::Realtime { ms, at } => {
+				let elapsed = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+				ms.saturating_add(elapsed)
+			},
+			Self::Fixed(ms) => ms,
+		}
+	}
 }
 
 /// The surface and status facts a window can inspect without taking a
@@ -1600,6 +1611,12 @@ impl Terminal {
 	/// always stays explicit.
 	pub fn set_surface_clock(&mut self, clock: SurfaceClock) {
 		self.state.set_surface_clock(clock);
+	}
+
+	/// Like [`Self::set_surface_clock`], reusing a pre-resolved `now_ms` across
+	/// a batch of terminals so each pane avoids a monotonic-clock syscall.
+	pub fn set_surface_clock_ms(&mut self, clock: SurfaceClock, now_ms: u64) {
+		self.state.set_surface_clock_ms(clock, now_ms);
 	}
 
 	/// Scrolls the viewport `delta` lines back into history (negative:

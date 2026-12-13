@@ -54,11 +54,10 @@ struct CachedLink {
 	/// style/animation change of the linked node (timeline, range, timing,
 	/// play-state).
 	tracks_epoch:  u64,
-	/// `Cache::resolve_epoch` when `source` was resolved.
+	/// `Cache::resolve_epoch` when `source` was resolved (bumped on
+	/// `scroll-timeline-name`/`-axis`, `timeline-scope`, `sources` membership,
+	/// DOM insert/remove/reparent, `overflow`/`display`, and `has_box` flips).
 	resolve_epoch: u64,
-	/// `Document::structure_generation` when `source` was resolved (covers DOM
-	/// insert/remove/reparent, `overflow`, and `layout.has_box` changes).
-	structure_gen: u64,
 	/// Resolved `(source, axis)` for the link's timeline, or `None` while
 	/// inactive (no matching/unambiguous rendered scroll container).
 	source:        Option<(NodeId, usize)>,
@@ -283,7 +282,6 @@ pub fn sync(doc: &mut Document) -> bool {
 					effect_id:     effect.id,
 					tracks_epoch:  tracks_epoch.wrapping_sub(1),
 					resolve_epoch: resolve_epoch.wrapping_sub(1),
-					structure_gen: structure_gen.wrapping_sub(1),
 					source:        None,
 					last_position: None,
 				};
@@ -306,14 +304,10 @@ pub fn sync(doc: &mut Document) -> bool {
 			}
 
 			let own_changed = entry.tracks_epoch != tracks_epoch;
-			if own_changed
-				|| entry.resolve_epoch != resolve_epoch
-				|| entry.structure_gen != structure_gen
-			{
+			if own_changed || entry.resolve_epoch != resolve_epoch {
 				entry.source = source(doc, node, &link.timeline);
 				entry.tracks_epoch = tracks_epoch;
 				entry.resolve_epoch = resolve_epoch;
-				entry.structure_gen = structure_gen;
 				entry.last_position = None;
 			}
 

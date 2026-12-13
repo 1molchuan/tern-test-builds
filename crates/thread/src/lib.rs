@@ -479,7 +479,26 @@ pub fn fan_out<T>(qos: Qos, items: impl IntoIterator<Item = T>, job: impl Fn(T))
 #[cfg(native)]
 fn start(qos: Qos) -> rayon::ThreadPool {
 	let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
-	degrade(qos.name(), cores, |threads| build(qos, threads), thread::sleep)
+	// Cap `Qos::Interactive` so short frame-rate `fan_out` bursts do not wake
+	// all cores into rayon's `swtch_pri` yield spin loop at highest priority.
+	let target = if matches!(qos, Qos::Interactive) {
+		(cores / 2).clamp(2, 6).min(cores)
+	} else {
+		cores
+	};
+	degrade(
+		qos.name(),
+		target,
+		|threads| {
+			let n = if threads == 0 && matches!(qos, Qos::Interactive) {
+				target
+			} else {
+				threads
+			};
+			build(qos, n)
+		},
+		thread::sleep,
+	)
 }
 
 /// Calls `build` with a thread count: 0 (rayon's default) first, then, each

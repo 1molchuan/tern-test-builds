@@ -116,9 +116,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 					}
 					// Recursive paint is explicitly none, not a missing server
 					// eligible for fallback.
-					let scope = self
-						.references
-						.enter(node, Link::Paint, self.host.order(node))?;
+					let scope = self.references.enter(node, Link::Paint, self.host)?;
 					let paint = self.paint_server(draw, node, kind, &scope, bbox, env);
 					if scope.cut() {
 						return None;
@@ -160,7 +158,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		};
 		if kind == TemplateKind::Pattern {
 			for &id in &chain[1..] {
-				scope.push(id, Link::Paint, self.host.order(id));
+				scope.push(id, Link::Paint, self.host);
 			}
 			let tile = geometry::pattern_tile(&template, Some(bbox), units, transform)?;
 			let source = template.find(|id, element| {
@@ -420,9 +418,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		) -> Option<R>,
 	) -> Option<R> {
 		const MAX_CHAIN_DEPTH: usize = 128;
-		let scope = self
-			.references
-			.enter(node, Link::Resource, self.host.order(node))?;
+		let scope = self.references.enter(node, Link::Resource, self.host)?;
 		let mut frames = Vec::new();
 		loop {
 			let style = self.definition_style(node, units);
@@ -434,7 +430,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			if frames.len() == MAX_CHAIN_DEPTH {
 				return None;
 			}
-			if !scope.push(next, Link::Resource, self.host.order(next)) {
+			if !scope.push(next, Link::Resource, self.host) {
 				break;
 			}
 			node = next;
@@ -507,10 +503,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			if !marker_env.absolute.is_finite() {
 				continue;
 			}
-			let Some(scope) = self
-				.references
-				.enter(node, Link::Marker, self.host.order(node))
-			else {
+			let Some(scope) = self.references.enter(node, Link::Marker, self.host) else {
 				continue;
 			};
 			let body = self.resource_children(draw, node, style, marker_env);

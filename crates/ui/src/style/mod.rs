@@ -81,7 +81,7 @@ use self::{
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
 pub(crate) use self::{
-	cascade::{undeclared_style, zoom_lengths},
+	cascade::{departs_undeclared, undeclared_style, zoom_lengths},
 	groups::group_mask,
 };
 pub use self::{
@@ -1312,6 +1312,28 @@ impl Walk {
 	fn forget_shared(&mut self) {
 		self.shared.clear();
 	}
+
+	/// Drops only viewport-dependent cascade results across a window resize,
+	/// preserving non-viewport entries and keeping each bucket's `Some` prefix
+	/// contiguous for [`Self::shared_style`].
+	fn forget_viewport_shared(&mut self) {
+		for bucket in self.shared.chunks_exact_mut(SHARED_WAYS) {
+			let mut write = 0;
+			for read in 0..SHARED_WAYS {
+				let keep = bucket[read]
+					.as_ref()
+					.is_some_and(|s| !s.style.reads_viewport);
+				if keep {
+					if write != read {
+						bucket.swap(write, read);
+					}
+					write += 1;
+				} else {
+					bucket[read] = None;
+				}
+			}
+		}
+	}
 }
 
 /// A cascade result: another element's with the same inputs, or computed
@@ -1374,15 +1396,15 @@ fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 	doc.styles.has_epoch += 1;
 	let mut walk = std::mem::take(&mut doc.styles.walk);
 	let registrations = css::registrations();
-	if full
-		|| initial_changed
-		|| walk.shared_viewport != doc.viewport
-		|| walk.shared_registrations != registrations
-	{
-		// New sheets, viewport resize, or registrations: drop stale entries.
+	if full || initial_changed || walk.shared_registrations != registrations {
+		// New sheets or registrations: drop stale entries.
 		walk.forget_shared();
 		walk.shared_viewport = doc.viewport;
 		walk.shared_registrations = registrations;
+	} else if walk.shared_viewport != doc.viewport {
+		// Viewport resize: keep styles that do not depend on viewport units.
+		walk.forget_viewport_shared();
+		walk.shared_viewport = doc.viewport;
 	}
 	walk.bloom.ensure(doc.styles.deps.bloom_values);
 	walk.subjects.clear();
@@ -3218,9 +3240,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		push_subject(&mut walk.subjects, subject, *root);
 	}
 
-	// `:first-child` / `:last-child` invalidation.
+	let cache = &mut doc.nodes[node].style.cache;
+	let marked = std::mem::take(&mut cache.children_marked);
+	let marked_from = std::mem::replace(&mut cache.marked_from, usize::MAX);
+
+	// `:first-child` / `:last-child` invalidation: only needed when the child
+	// list changed, on first style, full restyle, or deferred replay.
 	let mut edge_changed: SmallVec<[NodeId; 4]> = SmallVec::new();
-	if doc.styles.uses_position {
+	if doc.styles.uses_position && (pass.full || replay || marked || !styled) {
 		let edges = element_bounds(doc, node);
 		let old = std::mem::replace(&mut doc.nodes[node].style.cache.edges, edges);
 		// The elements that became or stopped being an end: an appended
@@ -3238,9 +3265,6 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// selector counts siblings from the end. A marked child near the end of
 	// the list (an appended one) leaves the places before it unhashed; a
 	// removal, new sheets or a reveal hash them all.
-	let cache = &mut doc.nodes[node].style.cache;
-	let marked = std::mem::take(&mut cache.children_marked);
-	let marked_from = std::mem::replace(&mut cache.marked_from, usize::MAX);
 	let (shifted, resized) = if doc.styles.uses_siblings && (pass.full || replay || marked) {
 		let from = if pass.full || replay { 0 } else { marked_from };
 		sign_children(doc, node, from)
@@ -3958,6 +3982,20 @@ fn finalize(
 	}
 	doc.restyle_fragments(node, &old, &computed);
 	doc.anim.value_slots.invalidate_transform(node);
+	if !doc.anim.linked.is_empty()
+		&& (old.keyword(Property::OverflowX) != computed.keyword(Property::OverflowX)
+			|| old.keyword(Property::OverflowY) != computed.keyword(Property::OverflowY)
+			|| old.keyword(Property::Display) != computed.keyword(Property::Display))
+	{
+		doc.anim.invalidate_scroll_resolution();
+	}
+	if !doc.nodes[node].is_text() {
+		if !computed.is(Property::MixBlendMode, Keyword::Normal) {
+			doc.paint.blending.insert(node);
+		} else if !doc.paint.blending.is_empty() {
+			doc.paint.blending.remove(&node);
+		}
+	}
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;

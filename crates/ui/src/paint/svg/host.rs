@@ -362,8 +362,8 @@ impl Host for Dom<'_> {
 		(self.root != node).then(|| self.doc.parent(node)).flatten()
 	}
 
-	fn order(&self, node: NodeId) -> usize {
-		self.doc.fragment_order(node)
+	fn compare_order(&self, a: NodeId, b: NodeId) -> std::cmp::Ordering {
+		self.doc.compare_tree_order(a, b)
 	}
 
 	fn attr(&self, node: NodeId, name: Attr) -> Option<Cow<'_, str>> {

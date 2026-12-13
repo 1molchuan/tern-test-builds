@@ -218,9 +218,11 @@ impl Hub {
 		let interacting = doc.frame_policy().interacting;
 		let next = self.next_sample.get();
 		let mut retry = self.retry.lock();
-		// Once the last moving frame has painted, don't wait for the rest
-		// of the sampling interval (or the driver's post-input hold).
-		let defer = interacting && now < next && (retry.is_empty() || scrolling || doc.needs_paint());
+		// Pace backdrop sensing both during interaction (25 Hz) and during
+		// steady-state streaming/animations (15 Hz) so non-interactive output
+		// cannot flood `gfx-sense` with 70+ Hz readbacks. Once moving frames
+		// settle, sample immediately on the final frame.
+		let defer = now < next && (retry.is_empty() || scrolling || doc.needs_paint());
 		self.sink.defer(defer);
 		if defer {
 			if !retry.is_empty() {
@@ -230,7 +232,7 @@ impl Hub {
 		}
 		self
 			.next_sample
-			.set(if interacting { now + 40.0 } else { now });
+			.set(if interacting { now + 40.0 } else { now + 66.0 });
 		if retry.is_empty() {
 			return;
 		}

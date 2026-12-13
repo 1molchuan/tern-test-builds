@@ -144,7 +144,7 @@ const CMD_MS: f64 = 0.0002;
 /// planner under load. Dispatch requires a margin above this; a late
 /// claim or a slow join raises the estimate for subsequent frames.
 #[cfg(native)]
-const HANDOFF_MS: f64 = 0.080;
+const HANDOFF_MS: f64 = 0.025;
 
 /// How planning reaches the shared state.
 pub enum Access<'a> {
@@ -900,10 +900,12 @@ fn place_glyphs(
 	(scene.needs_gpu_writes(), whole)
 }
 
-/// Pooled texture extent for a requested extent (64 px buckets), at most
-/// `max_dim`.
+/// Pooled texture extent for a requested extent (64 px steps up to 256 px,
+/// then deterministic 1/4-octave steps), at most `max_dim`.
 fn bucket(max_dim: u32, v: u32) -> u32 {
-	(v.max(1).div_ceil(64) * 64)
+	let v = v.max(1);
+	let step = (v.next_power_of_two() >> 2).max(64);
+	(v.div_ceil(step) * step)
 		.min(max_dim)
 		.max(v.min(max_dim))
 }
@@ -912,10 +914,12 @@ fn bucket(max_dim: u32, v: u32) -> u32 {
 /// after its last use (or after a cache, atlas or frame gave it back)
 /// before moving to the [`Recycler`]; also how long an unused multisampled
 /// shadow is kept.
-const POOL_FRAMES: u64 = 120;
+const POOL_FRAMES: u64 = 30;
+/// Idle frames before shrinking a canvas's grown frame streams (~3.6s at 165Hz).
+const STREAM_IDLE_FRAMES: u64 = 600;
 /// Most texel bytes of free targets the [`Recycler`] keeps (the oldest
 /// arrivals are dropped beyond it).
-const RECYCLE_BYTES: u64 = 64 << 20;
+const RECYCLE_BYTES: u64 = 128 << 20;
 /// Frames a target stays in the [`Recycler`] at most.
 const RECYCLE_FRAMES: u64 = 1200;
 
@@ -1365,7 +1369,7 @@ impl Canvas {
 	/// [`POOL_FRAMES`] passed without an upload lets go of the frame streams
 	/// past the first size. Caches and the frame target stay.
 	pub(crate) fn age_pool(&mut self, sh: &Shared, frame: u64) {
-		if frame.saturating_sub(self.stream.uploaded) >= POOL_FRAMES {
+		if frame.saturating_sub(self.stream.uploaded) >= STREAM_IDLE_FRAMES {
 			self.shrink_frame_data();
 		}
 		let recycler = &sh.recycler;

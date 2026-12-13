@@ -661,7 +661,7 @@ pub(super) fn sweep(doc: &mut Document) {
 	if doc.anim.value_slots.is_empty() {
 		return;
 	}
-	let gone: Vec<NodeId> = doc
+	let gone: SmallVec<[NodeId; 8]> = doc
 		.anim
 		.value_slots
 		.slots

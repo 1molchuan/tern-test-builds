@@ -80,7 +80,14 @@ impl Accessibility {
 	}
 
 	pub fn is_active(&self) -> bool {
-		self.full_active.get() && self.read.get().is_some_and(|at| at.elapsed() < QUIET)
+		if !self.full_active.get() {
+			return false;
+		}
+		if self.read.get().is_some_and(|at| at.elapsed() < QUIET) {
+			return true;
+		}
+		self.full_active.set(false);
+		false
 	}
 
 	fn refresh(&self, view: &StencilView, focused_only: bool) -> bool {

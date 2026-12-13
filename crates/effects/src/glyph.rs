@@ -565,6 +565,7 @@ impl Glyphs {
 				entries.insert(node, Entry {
 					snapshot,
 					values: Vec::new(),
+					margin_cache: std::cell::Cell::new(None),
 					motion: Some(Motion {
 						start:    doc.now,
 						duration: config.duration,
@@ -770,28 +771,62 @@ impl ElementExtension for Glyphs {
 			if !inside && !over.contains(&target) {
 				continue;
 			}
-			for (ci, cluster) in entry.snapshot.clusters.iter().enumerate() {
-				// Strictly below the owner, only its clusters under `node` count.
-				if !inside
-					&& !doc
+			if inside {
+				let now_bits = doc.now.to_bits();
+				let gen = doc.generation();
+				let cached_margin = entry
+					.margin_cache
+					.get()
+					.filter(|&(t, g, _)| t == now_bits && g == gen)
+					.map(|(_, _, m)| m);
+				let entry_margin = cached_margin.unwrap_or_else(|| {
+					let mut m = 0.0_f32;
+					for (ci, cluster) in entry.snapshot.clusters.iter().enumerate() {
+						for (gi, glyph) in cluster.glyphs.iter().enumerate() {
+							let effect = entry.sample(ci, gi, doc.now, glyph.at);
+							let reach = 64.0_f32.max(glyph.size * 2.0);
+							let scale = finite(effect.scale[0])
+								.abs()
+								.max(finite(effect.scale[1]).abs());
+							let travel = finite(effect.offset[0])
+								.abs()
+								.max(finite(effect.offset[1]).abs());
+							m = m.max(
+								travel
+									+ reach * (scale - 1.0).max(0.0)
+									+ 3.0 * finite(effect.blur).max(0.0),
+							);
+						}
+					}
+					entry.margin_cache.set(Some((now_bits, gen, m)));
+					m
+				});
+				margin = margin.max(entry_margin);
+			} else {
+				for (ci, cluster) in entry.snapshot.clusters.iter().enumerate() {
+					// Strictly below the owner, only its clusters under `node` count.
+					if !doc
 						.inclusive_ancestors(cluster.node)
 						.take_while(|&id| id != target)
 						.any(|id| id == node)
-				{
-					continue;
-				}
-				for (gi, glyph) in cluster.glyphs.iter().enumerate() {
-					let effect = entry.sample(ci, gi, doc.now, glyph.at);
-					let reach = 64.0_f32.max(glyph.size * 2.0);
-					let scale = finite(effect.scale[0])
-						.abs()
-						.max(finite(effect.scale[1]).abs());
-					let travel = finite(effect.offset[0])
-						.abs()
-						.max(finite(effect.offset[1]).abs());
-					margin = margin.max(
-						travel + reach * (scale - 1.0).max(0.0) + 3.0 * finite(effect.blur).max(0.0),
-					);
+					{
+						continue;
+					}
+					for (gi, glyph) in cluster.glyphs.iter().enumerate() {
+						let effect = entry.sample(ci, gi, doc.now, glyph.at);
+						let reach = 64.0_f32.max(glyph.size * 2.0);
+						let scale = finite(effect.scale[0])
+							.abs()
+							.max(finite(effect.scale[1]).abs());
+						let travel = finite(effect.offset[0])
+							.abs()
+							.max(finite(effect.offset[1]).abs());
+						margin = margin.max(
+							travel
+								+ reach * (scale - 1.0).max(0.0)
+								+ 3.0 * finite(effect.blur).max(0.0),
+						);
+					}
 				}
 			}
 			let Some(motion) = &entry.motion else {
@@ -1260,18 +1295,26 @@ impl PendingMorph {
 			ghosts: RefCell::default(),
 			css,
 		};
-		Some(Entry { snapshot, values: Vec::new(), motion: Some(motion) })
+		Some(Entry {
+			snapshot,
+			values: Vec::new(),
+			motion: Some(motion),
+			margin_cache: std::cell::Cell::new(None),
+		})
 	}
 }
 
 /// An owner's state: what its glyphs looked like and what they do.
 struct Entry {
 	/// Its glyphs as captured.
-	snapshot: GlyphSnapshot,
+	snapshot:     GlyphSnapshot,
 	/// Static effects per cluster ([`DocumentGlyphEffects::set_glyph_effects`]).
-	values:   Vec<gfx::GlyphEffect>,
+	values:       Vec<gfx::GlyphEffect>,
 	/// Its running motion.
-	motion:   Option<Motion>,
+	motion:       Option<Motion>,
+	/// Per-frame `(now_bits, doc_generation, max_margin)` cache for full-entry
+	/// ancestor `ink_reach` queries.
+	margin_cache: std::cell::Cell<Option<(u64, u64, f32)>>,
 }
 
 /// A running reveal or morph.
@@ -1597,7 +1640,11 @@ impl DocumentGlyphEffects for Document {
 			.map(|c| effects.get(c.first).copied().unwrap_or_default())
 			.collect();
 		update(self, |glyphs, doc| {
-			glyphs.hold(doc, node, Entry { snapshot, values, motion: None });
+			glyphs.hold(
+				doc,
+				node,
+				Entry { snapshot, values, motion: None, margin_cache: std::cell::Cell::new(None) },
+			);
 			invalidate(doc, node);
 		});
 	}
@@ -1784,7 +1831,16 @@ fn start_glyph_motion(
 		return;
 	}
 	update(doc, |glyphs, doc| {
-		glyphs.hold(doc, node, Entry { snapshot, values: Vec::new(), motion: Some(motion) });
+		glyphs.hold(
+			doc,
+			node,
+			Entry {
+				snapshot,
+				values: Vec::new(),
+				motion: Some(motion),
+				margin_cache: std::cell::Cell::new(None),
+			},
+		);
 		invalidate(doc, node);
 	});
 }

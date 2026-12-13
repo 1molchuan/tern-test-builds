@@ -831,7 +831,6 @@ pub struct Document {
 	root: NodeId,
 	body: NodeId,
 	ids: HashMap<Cow<'static, str>, SmallVec<[NodeId; 1]>>,
-	id_order: RefCell<Option<HashMap<NodeId, usize>>>,
 	fragments: RefCell<FragmentUsers>,
 	resource_urls: RefCell<FragmentUsers>,
 	/// Viewport size in CSS px.
@@ -1067,7 +1066,6 @@ impl Document {
 			root,
 			body,
 			ids: HashMap::default(),
-			id_order: RefCell::default(),
 			fragments: RefCell::default(),
 			resource_urls: RefCell::default(),
 			viewport: gfx::Size::new(800.0, 600.0),
@@ -1214,6 +1212,9 @@ impl Document {
 			return;
 		}
 		self.fragment_subtree_moved(parent, child, joined);
+		if !self.anim.linked.is_empty() {
+			self.anim.invalidate_scroll_resolution();
+		}
 		if joined {
 			self.paint.joined(child);
 		} else {
@@ -1291,22 +1292,58 @@ impl Document {
 		nodes
 			.iter()
 			.copied()
-			.min_by_key(|&node| self.fragment_order(node))
-			.filter(|&node| self.fragment_order(node) != usize::MAX)
+			.filter(|&node| self.is_attached(node))
+			.min_by(|&a, &b| self.compare_tree_order(a, b))
 	}
 
-	/// Preorder among connected IDs, also used to consistently cut SVG cycles.
-	pub(crate) fn fragment_order(&self, node: NodeId) -> usize {
-		let mut order = self.id_order.borrow_mut();
-		let order = order.get_or_insert_with(|| {
-			self
-				.subtree(self.root)
-				.filter(|&node| self.nodes[node].attr(Atom::ID).is_some())
-				.enumerate()
-				.map(|(at, node)| (node, at))
-				.collect()
-		});
-		order.get(&node).copied().unwrap_or(usize::MAX)
+	/// Compares two nodes in document preorder without building a global index.
+	/// Connected nodes sort before disconnected nodes; disconnected nodes compare
+	/// equal.
+	pub(crate) fn compare_tree_order(&self, a: NodeId, b: NodeId) -> std::cmp::Ordering {
+		use std::cmp::Ordering;
+		if a == b {
+			return Ordering::Equal;
+		}
+		let mut pa = SmallVec::<[NodeId; 16]>::new();
+		for n in self.inclusive_ancestors(a) {
+			pa.push(n);
+		}
+		let mut pb = SmallVec::<[NodeId; 16]>::new();
+		for n in self.inclusive_ancestors(b) {
+			pb.push(n);
+		}
+		let a_ok = pa.last() == Some(&self.root);
+		let b_ok = pb.last() == Some(&self.root);
+		match (a_ok, b_ok) {
+			(false, false) => return Ordering::Equal,
+			(true, false) => return Ordering::Less,
+			(false, true) => return Ordering::Greater,
+			(true, true) => {},
+		}
+		let mut ia = pa.len();
+		let mut ib = pb.len();
+		while ia > 0 && ib > 0 && pa[ia - 1] == pb[ib - 1] {
+			ia -= 1;
+			ib -= 1;
+		}
+		if ia == 0 {
+			return Ordering::Less;
+		}
+		if ib == 0 {
+			return Ordering::Greater;
+		}
+		let lca = pa[ia];
+		let ca = pa[ia - 1];
+		let cb = pb[ib - 1];
+		for &child in self.children(lca) {
+			if child == ca {
+				return Ordering::Less;
+			}
+			if child == cb {
+				return Ordering::Greater;
+			}
+		}
+		Ordering::Equal
 	}
 
 	fn subtree(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
@@ -1382,8 +1419,7 @@ impl Document {
 	}
 
 	fn fragment_subtree_moved(&mut self, parent: NodeId, node: NodeId, joined: bool) {
-		let ids = !self.ids.is_empty()
-			&& (self.id_order.get_mut().is_some() || !self.fragments.get_mut().by_id.is_empty());
+		let ids = !self.ids.is_empty() && !self.fragments.get_mut().by_id.is_empty();
 		let prune = !joined
 			&& (!self.fragments.get_mut().by_node.is_empty()
 				|| !self.resource_urls.get_mut().by_node.is_empty());
@@ -1392,12 +1428,10 @@ impl Document {
 		}
 		let mut users = SmallVec::<[NodeId; 8]>::new();
 		let mut detached = SmallVec::<[NodeId; 8]>::new();
-		let mut moved_ids = false;
 		let refs = self.fragments.borrow();
 		let urls = self.resource_urls.borrow();
 		for child in self.subtree(node) {
 			if ids && let Some(id) = self.node_id_text(child) {
-				moved_ids = true;
 				if let Some(dependents) = refs.by_id.get(id.as_ref()) {
 					users.extend(dependents.iter().copied());
 				}
@@ -1416,27 +1450,31 @@ impl Document {
 			self.stale_recordings(child);
 			self.stale_fragment_composite(child);
 		}
-		if moved_ids {
-			*self.id_order.get_mut() = None;
-		}
 		self.repaint_fragment_users(users);
 	}
 
 	fn fragment_changed(&mut self, node: NodeId) {
-		if self.fragments.get_mut().by_id.is_empty() || !self.is_attached(node) {
+		if self.fragments.get_mut().by_id.is_empty() {
 			return;
 		}
 		let mut users = SmallVec::<[NodeId; 8]>::new();
+		let mut attached = false;
 		let refs = self.fragments.borrow();
 		for ancestor in self.inclusive_ancestors(node) {
-			if let Some(id) = self.node_id_text(ancestor)
+			if ancestor == self.root {
+				attached = true;
+			}
+			if !self.nodes[ancestor].attrs.is_empty()
+				&& let Some(id) = self.node_id_text(ancestor)
 				&& let Some(dependents) = refs.by_id.get(id.as_ref())
 			{
 				users.extend(dependents.iter().copied());
 			}
 		}
 		drop(refs);
-		self.repaint_fragment_users(users);
+		if attached && !users.is_empty() {
+			self.repaint_fragment_users(users);
+		}
 	}
 
 	fn fragment_id_changed(&mut self, node: NodeId) {
@@ -2150,7 +2188,6 @@ impl Document {
 		}
 		if name == Atom::ID {
 			self.index_id(id);
-			*self.id_order.get_mut() = None;
 			self.fragment_id_changed(id);
 		}
 		style::attr_changed(self, id, name);
@@ -2172,7 +2209,6 @@ impl Document {
 		if name == Atom::ID {
 			self.fragment_id_changed(id);
 			self.unindex_id(id);
-			*self.id_order.get_mut() = None;
 		}
 		self.nodes[id].attrs.remove(at);
 		style::attr_changed(self, id, name);

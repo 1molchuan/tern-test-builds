@@ -1919,6 +1919,7 @@ impl Shared {
 		let id = self.next_image;
 		self.next_image += 1;
 		self.images.insert(id, entry);
+		self.image_epoch = self.image_epoch.wrapping_add(1);
 		ImageId(id)
 	}
 
@@ -1944,18 +1945,22 @@ impl Shared {
 	pub(crate) fn retire_deferred_rasters(&mut self) {
 		let frame = self.frame;
 		let images = &mut self.images;
+		let mut removed = false;
 		self.deferred_rasters.retain(|_, cache| {
 			let alive = cache.source.strong_count() > 0;
 			let refreshed = cache.entries.iter().any(|entry| entry.used == frame);
 			cache.entries.retain(|entry| {
 				let keep = alive && (!refreshed || entry.used == frame);
 				if !keep {
-					images.remove(&entry.image.0);
+					removed |= images.remove(&entry.image.0).is_some();
 				}
 				keep
 			});
 			alive
 		});
+		if removed {
+			self.image_epoch = self.image_epoch.wrapping_add(1);
+		}
 	}
 
 	pub(crate) fn drain_retired_images(&mut self) {
@@ -2338,7 +2343,9 @@ impl Renderer {
 		sh.atlas.clear();
 		for (_, cache) in sh.deferred_rasters.drain() {
 			for entry in cache.entries {
-				sh.images.remove(&entry.image.0);
+				if sh.images.remove(&entry.image.0).is_some() {
+					sh.image_epoch = sh.image_epoch.wrapping_add(1);
+				}
 			}
 		}
 		#[cfg(feature = "custom-gpu")]
@@ -2353,6 +2360,11 @@ impl Renderer {
 	/// Only successful pixel updates advance this stamp.
 	pub fn image_version(&self, image: ImageId) -> Option<u64> {
 		self.sh.images.get(&image.0).map(|entry| entry.version)
+	}
+
+	/// Monotonic epoch advanced whenever any image is added, updated, or removed.
+	pub const fn image_epoch(&self) -> u64 {
+		self.sh.image_epoch
 	}
 
 	/// Whether `lease` still names a live texture in this renderer. A painter

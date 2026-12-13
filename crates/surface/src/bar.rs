@@ -196,6 +196,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	cx.ui.flush_layout();
 
 	let give = extras.map_or(0.0, |x| give(cx, x, steps[FACTS]));
+	let gap = cx.ui.node(el).style().computed.px(Property::ColumnGap, 0.0);
+	let mut over = overflow(cx.ui, el) - give;
 	let mut remaining = steps
 		.into_iter()
 		.enumerate()
@@ -203,9 +205,15 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.peekable();
 	let mut merged = false;
 	while let Some((step, item)) = remaining.next() {
-		if overflow(cx.ui, el) - give <= SLACK {
+		if over <= SLACK {
 			break;
 		}
+		let item_l = cx.ui.node(item).layout();
+		let save = if item_l.has_box {
+			item_l.width + item_l.margin.left + item_l.margin.right + gap
+		} else {
+			0.0
+		};
 		cx.ui.add_class(item, "sf-cut");
 		if step == MERGE
 			&& let (Some(model), Some(effort)) = (model, effort)
@@ -213,9 +221,15 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			merged = merge(cx, model, effort);
 		}
 		// Once the last item gives way, only the final, non-measuring
-		// geometry matters. The folder, the first step, is already cut.
+		// geometry matters. Skip intermediate flushes when cutting a non-merge
+		// item cannot mathematically resolve the remaining overflow.
 		if remaining.peek().is_some() {
-			cx.ui.flush_layout();
+			if step != MERGE && over - save > SLACK {
+				over -= save;
+			} else {
+				cx.ui.flush_layout();
+				over = overflow(cx.ui, el) - give;
+			}
 		}
 	}
 	if let Some(place) = place {

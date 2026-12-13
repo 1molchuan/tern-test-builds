@@ -314,6 +314,7 @@ impl WindowGraph {
 		inputs: GraphFrame,
 		sh: &Shared,
 		newest: &HashMap<FragmentId, Arc<Fragment>>,
+		repeats: Option<&RepeatPlan>,
 		out: &mut Schedule,
 	) -> ReuseGraph {
 		if !self.versions_known {
@@ -360,10 +361,11 @@ impl WindowGraph {
 				// publication overrides the recording it draws.
 				visible &= old.size.w.to_bits() == current.size.w.to_bits()
 					&& old.size.h.to_bits() == current.size.h.to_bits();
-				let new = newest
+				let raw = newest
 					.get(&id)
 					.filter(|p| p.version > current.version)
 					.unwrap_or(current);
+				let new = repeats.and_then(|r| r.pane(raw)).unwrap_or(raw);
 				if !Arc::ptr_eq(old, new) {
 					if new.version <= old.version || !same_references(old, new) {
 						return ReuseGraph::Neither;
@@ -385,7 +387,8 @@ impl WindowGraph {
 			let Some(old) = out.latest.get_mut(&id) else {
 				continue;
 			};
-			let new = &newest[&id];
+			let raw = &newest[&id];
+			let new = repeats.and_then(|r| r.pane(raw)).unwrap_or(raw);
 			if new.version <= old.version {
 				continue;
 			}
@@ -1352,6 +1355,19 @@ impl FragCanvas {
 		kids: &[FragmentId],
 		map: &HashMap<FragmentId, Box<Self>>,
 	) -> bool {
+		// Fast path: `composited` is usually recorded in the same order as `kids`.
+		if self.composited.len() == kids.len()
+			&& self
+				.composited
+				.iter()
+				.zip(kids)
+				.all(|((id, _), kid)| id == kid)
+		{
+			return self
+				.composited
+				.iter()
+				.any(|&(kid, then)| map.get(&kid).and_then(|f| Shown::of(f)) != then);
+		}
 		kids.iter().any(|kid| {
 			let now = map.get(kid).and_then(|f| Shown::of(f));
 			self
@@ -1534,13 +1550,12 @@ pub(super) fn offload(costs: &[f64], workers: usize, wake: f64) -> SmallVec<[usi
 		.min(costs.len());
 	let mut at = 0;
 	let mut remaining = total;
-	let mut longest: f64 = 0.0;
 	let slack = total * f64::EPSILON;
 	for left in (1..batches).rev() {
-		// Discount the late start when dividing the work. Never ship a
-		// prefix that leaves less work here than on any one worker.
+		// Discount the late start when dividing the work. Keep enough work
+		// remaining for the caller without prematurely starving idle workers.
 		let target = ((remaining - wake) / (left + 1) as f64).max(minimum);
-		let limit = (remaining * 0.5).min(remaining - longest) + slack;
+		let limit = (remaining - minimum).min(remaining * 0.5) + slack;
 		let mut load = costs[at];
 		if load > limit {
 			break;
@@ -1557,7 +1572,6 @@ pub(super) fn offload(costs: &[f64], workers: usize, wake: f64) -> SmallVec<[usi
 			break;
 		}
 		cuts.push(at);
-		longest = longest.max(load);
 		remaining -= load;
 	}
 	cuts

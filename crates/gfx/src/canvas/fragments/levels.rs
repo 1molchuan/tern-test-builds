@@ -102,7 +102,9 @@ impl Fragments {
 		let reuse = if scheduling.side {
 			ReuseGraph::Neither
 		} else {
-			scheduling.graph.reuse(scene, inputs, sh, newest, &mut out)
+			scheduling
+				.graph
+				.reuse(scene, inputs, sh, newest, repeats.active(), &mut out)
 		};
 		if matches!(reuse, ReuseGraph::Visibility) {
 			// The graph holds only while every raster is the exact one.

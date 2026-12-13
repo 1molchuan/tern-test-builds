@@ -271,6 +271,8 @@ pub struct ViewIvars {
 	tracking_installed: Cell<bool>,
 	/// Requested cursor.
 	cursor: Cell<Cursor>,
+	/// Cursor last pushed to AppKit (`None` after leaving view or entering a webview).
+	applied_cursor: Cell<Option<Cursor>>,
 	/// The pointer is locked ([`StencilView::set_pointer_lock`]).
 	pointer_locked: Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
@@ -382,6 +384,7 @@ impl ViewIvars {
 			passed_equivalent: RefCell::new(None),
 			tracking_installed: Cell::new(false),
 			cursor: Cell::new(Cursor::Default),
+			applied_cursor: Cell::new(None),
 			pointer_locked: Cell::new(false),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
@@ -546,8 +549,9 @@ define_class!(
 
 		#[unsafe(method(cursorUpdate:))]
 		fn cursor_update(&self, event: &NSEvent) {
+			self.ivars().applied_cursor.set(None);
 			if !self.under_web_view(event.locationInWindow()) {
-				ns_cursor(self.ivars().cursor.get()).set();
+				self.apply_cursor(self.ivars().cursor.get());
 			}
 		}
 
@@ -573,6 +577,7 @@ define_class!(
 
 		#[unsafe(method(mouseExited:))]
 		fn mouse_exited(&self, event: &NSEvent) {
+			self.ivars().applied_cursor.set(None);
 			self.dispatch_ns(event, Event::PointerLeave);
 		}
 
@@ -1606,6 +1611,15 @@ impl StencilView {
 		}
 	}
 
+	/// Applies `cursor` to AppKit only when it differs from the last applied
+	/// cursor, avoiding redundant `SLSSetRegisteredCursor` IPC on mouse moves.
+	fn apply_cursor(&self, cursor: Cursor) {
+		if self.ivars().applied_cursor.get() != Some(cursor) {
+			ns_cursor(cursor).set();
+			self.ivars().applied_cursor.set(Some(cursor));
+		}
+	}
+
 	/// Applies a changed cursor, unless a web view takes the pointer (its
 	/// page shows its own); tracking callbacks restore it on re-entry.
 	pub(crate) fn set_cursor(&self, cursor: Cursor) {
@@ -1616,7 +1630,9 @@ impl StencilView {
 			.window()
 			.is_some_and(|window| self.under_web_view(window.mouseLocationOutsideOfEventStream()));
 		if !covered {
-			ns_cursor(cursor).set();
+			self.apply_cursor(cursor);
+		} else {
+			self.ivars().applied_cursor.set(None);
 		}
 	}
 
@@ -1624,6 +1640,9 @@ impl StencilView {
 	/// coordinates). Both get its moves (each owns a tracking area there),
 	/// so the app's cursor would replace the page's on every move.
 	fn under_web_view(&self, at: NSPoint) -> bool {
+		if self.subviews().is_empty() {
+			return false;
+		}
 		cursor::owner(self, at)
 			.is_some_and(|hit| !ptr::eq(&*hit, &**self) && hit.isDescendantOf(self))
 	}
@@ -2509,7 +2528,9 @@ impl StencilView {
 			return;
 		}
 		if !self.under_web_view(event.locationInWindow()) {
-			ns_cursor(self.ivars().cursor.get()).set();
+			self.apply_cursor(self.ivars().cursor.get());
+		} else {
+			self.ivars().applied_cursor.set(None);
 		}
 		let moved = Event::PointerMove {
 			pos:     self.event_pos(event),

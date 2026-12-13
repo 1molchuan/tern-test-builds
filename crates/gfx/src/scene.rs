@@ -1734,13 +1734,10 @@ impl fmt::Debug for Scene {
 	}
 }
 
-/// `acc` with `value` folded in.
+/// `acc` with `value` folded in using fast integer mixing.
 #[inline]
 fn fold(acc: u64, value: u64) -> u64 {
-	let mut h = stencil_hash::hasher();
-	h.write_u64(acc);
-	h.write_u64(value);
-	h.finish()
+	crate::damage::mix(acc, value)
 }
 
 /// `acc` with the keys of `glyphs` folded in, in order: a run extended
@@ -2050,20 +2047,76 @@ impl Scene {
 	}
 
 	/// Reads a walk with jumps (e.g. skipping a cached layer). Sequential
-	/// reads index a slice; only crossing a piece boundary resolves a segment.
+	/// reads index a slice; crossing a piece boundary advances the piece
+	/// cursor linearly before falling back to binary search on jumps.
 	pub(crate) fn reader<'a>(&'a self) -> impl FnMut(usize) -> (&'a Self, &'a Cmd) {
 		let mut start = 0;
 		let mut owner = self;
 		let mut cmds = &self.cmds[..self.pieces.first().map_or(self.cmds.len(), |p| p.before)];
+		let mut piece_idx = 0usize;
 		move |at: usize| {
 			if at.wrapping_sub(start) >= cmds.len() {
-				let (s, r) = self
-					.segments(at..self.command_count())
-					.next()
-					.expect("a recorded command");
-				owner = s;
-				cmds = &s.cmds[r];
-				start = at;
+				if let Some(p) = self.pieces.get(piece_idx) {
+					let p_start = p.end - p.range.len();
+					if at >= p_start && at < p.end {
+						owner = &p.owner;
+						cmds = &p.owner.cmds[p.range.clone()];
+						start = p_start;
+						piece_idx += 1;
+						return (owner, &cmds[at - start]);
+					}
+					if at < p_start {
+						let prev_end = if piece_idx == 0 { 0 } else { self.pieces[piece_idx - 1].end };
+						if at >= prev_end {
+							let preceding = if piece_idx == 0 {
+								0
+							} else {
+								let prev = &self.pieces[piece_idx - 1];
+								prev.end - prev.before
+							};
+							owner = self;
+							cmds = &self.cmds[prev_end - preceding..p_start - preceding];
+							start = prev_end;
+							return (owner, &cmds[at - start]);
+						}
+					}
+				} else if !self.pieces.is_empty() {
+					let prev = &self.pieces[self.pieces.len() - 1];
+					if at >= prev.end {
+						owner = self;
+						cmds = &self.cmds[prev.before..];
+						start = prev.end;
+						return (owner, &cmds[at - start]);
+					}
+				}
+				let i = self.pieces.partition_point(|p| p.end <= at);
+				if let Some(p) = self.pieces.get(i) {
+					let p_start = p.end - p.range.len();
+					if at >= p_start {
+						owner = &p.owner;
+						cmds = &p.owner.cmds[p.range.clone()];
+						start = p_start;
+						piece_idx = i + 1;
+						return (owner, &cmds[at - start]);
+					}
+					let prev_end = if i == 0 { 0 } else { self.pieces[i - 1].end };
+					let preceding = if i == 0 {
+						0
+					} else {
+						let prev = &self.pieces[i - 1];
+						prev.end - prev.before
+					};
+					owner = self;
+					cmds = &self.cmds[prev_end - preceding..p_start - preceding];
+					start = prev_end;
+					piece_idx = i;
+					return (owner, &cmds[at - start]);
+				}
+				let prev = &self.pieces[self.pieces.len() - 1];
+				owner = self;
+				cmds = &self.cmds[prev.before..];
+				start = prev.end;
+				piece_idx = self.pieces.len();
 			}
 			(owner, &cmds[at - start])
 		}
@@ -2119,9 +2172,11 @@ impl Scene {
 			other.cached_hashes.prepare(other);
 		}
 		let base = self.append_indexes(other);
+		self.repeats.reserve(other.repeats.len());
 		self
 			.repeats
 			.extend(other.repeats.iter().cloned().map(|p| p.shifted(base)));
+		self.pieces.reserve(other.pieces.len() + 1);
 		let mut end = self.command_count();
 		for (owner, range) in other.runs(0..other.command_count()) {
 			end += range.len();
@@ -2206,6 +2261,7 @@ impl Scene {
 		if cmd == 0 && images == 0 && slots == 0 {
 			self.refs.extend_from_slice(&other.refs);
 		} else {
+			self.refs.reserve(other.refs.len());
 			self.refs.extend(other.refs.iter().map(|r| Ref {
 				cmd:    cmd + r.cmd,
 				images: images + r.images,
@@ -2217,6 +2273,7 @@ impl Scene {
 			if cmd == 0 {
 				out.extend_from_slice(src);
 			} else {
+				out.reserve(src.len());
 				out.extend(src.iter().map(|&at| cmd + at));
 			}
 		};

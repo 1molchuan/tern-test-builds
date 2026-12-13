@@ -790,14 +790,17 @@ impl Canvas {
 		to_parent: &Mat4,
 	) -> bool {
 		let at = *cursor - 1;
-		let (Some(&end), Some((scene, Cmd::Fragment { rect, fragment }))) =
-			(self.damage.hashes.end.get(at), cx.scene.get_command(at + 1))
-		else {
+		let Some(&end) = self.damage.hashes.end.get(at) else {
+			return false;
+		};
+		if end != at + 3 {
+			return false;
+		}
+		let Some((scene, Cmd::Fragment { rect, fragment })) = cx.scene.get_command(at + 1) else {
 			return false;
 		};
 		let fragment = scene.data.fragment(*fragment);
-		let plain = end == at + 3
-			&& layer.backdrop.is_empty()
+		let plain = layer.backdrop.is_empty()
 			&& layer.shape.is_none()
 			&& layer.clip.is_none()
 			&& layer.output_clip.is_none()

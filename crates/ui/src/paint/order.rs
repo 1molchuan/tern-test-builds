@@ -873,6 +873,9 @@ struct Blends {
 
 impl Blends {
 	fn descendants(&mut self, doc: &Document, node: NodeId) -> bool {
+		if doc.paint.blending.is_empty() {
+			return false;
+		}
 		if let Some(known) = self.cached(doc, node) {
 			return known;
 		}
@@ -1459,14 +1462,26 @@ impl Plan {
 	/// `display: none` or `svg` content) cannot change it while the walked
 	/// ancestor that cut them off reads the same.
 	pub fn holds(&self, doc: &Document, changed: &[NodeId]) -> bool {
+		self.holds_or_affected(doc, changed).is_ok()
+	}
+
+	/// Like [`Plan::holds`], returning the already-computed `affected` blend
+	/// ancestors on mismatch so a fallthrough [`Plan::patch_with_affected`]
+	/// does not re-run `invalidate_blends` a second time.
+	pub(crate) fn holds_or_affected(
+		&self,
+		doc: &Document,
+		changed: &[NodeId],
+	) -> Result<(), SmallVec<[NodeId; 8]>> {
 		let affected = self.invalidate_blends(doc, changed);
 		let mut blends = self.blends.borrow_mut();
-		changed.iter().copied().chain(affected).all(|node| {
+		let ok = changed.iter().copied().chain(affected.iter().copied()).all(|node| {
 			self
 				.recs
 				.get(node)
 				.is_none_or(|rec| !doc.contains(node) || rec.sig == Sig::of(doc, node, &mut blends))
-		})
+		});
+		if ok { Ok(()) } else { Err(affected) }
 	}
 
 	/// Drops only cached paths to mutations. Ancestors making an isolation
@@ -1474,6 +1489,9 @@ impl Plan {
 	fn invalidate_blends(&self, doc: &Document, changed: &[NodeId]) -> SmallVec<[NodeId; 8]> {
 		let mut blends = self.blends.borrow_mut();
 		let mut affected = SmallVec::new();
+		if doc.paint.blending.is_empty() && blends.memo.is_empty() {
+			return affected;
+		}
 		if blends.memo.is_empty() {
 			return affected;
 		}
@@ -1944,6 +1962,24 @@ impl Plan {
 	/// place ([`Plan::rewalk`]); when the arenas hold too much garbage, into
 	/// emptied arenas ([`Plan::repack`]).
 	pub fn patch(&mut self, doc: &Document, changed: &[NodeId]) {
+		self.patch_inner(doc, changed, None);
+	}
+
+	pub(crate) fn patch_with_affected(
+		&mut self,
+		doc: &Document,
+		changed: &[NodeId],
+		affected: SmallVec<[NodeId; 8]>,
+	) {
+		self.patch_inner(doc, changed, Some(affected));
+	}
+
+	fn patch_inner(
+		&mut self,
+		doc: &Document,
+		changed: &[NodeId],
+		pre_affected: Option<SmallVec<[NodeId; 8]>>,
+	) {
 		let _span = tracing::trace_span!("order_patch").entered();
 		if self.littered() || self.overflowed {
 			if self.littered() {
@@ -1957,7 +1993,7 @@ impl Plan {
 			}
 			return;
 		}
-		let affected = self.invalidate_blends(doc, changed);
+		let affected = pre_affected.unwrap_or_else(|| self.invalidate_blends(doc, changed));
 		self.epoch = self.epoch.wrapping_add(1);
 		let moves = std::mem::take(&mut self.moves);
 		for &m in &moves {

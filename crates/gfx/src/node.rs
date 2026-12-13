@@ -234,6 +234,7 @@ impl Canvas {
 			let image = render.image;
 			if let Some(entry) = sh.images.get_mut(&image) {
 				entry.version += 1;
+				sh.image_epoch = sh.image_epoch.wrapping_add(1);
 			}
 			image
 		} else {
@@ -351,7 +352,9 @@ impl Shared {
 	pub(crate) fn drop_nodes(&mut self) {
 		for (_, data) in self.nodes.drain() {
 			for render in data.renders {
-				self.images.remove(&render.image);
+				if self.images.remove(&render.image).is_some() {
+					self.image_epoch = self.image_epoch.wrapping_add(1);
+				}
 			}
 		}
 		for state in self.node_states.values_mut() {

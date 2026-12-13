@@ -136,9 +136,13 @@ pub(super) struct Pool {
 #[derive(Default)]
 struct Published {
 	/// [`State::leased`] of the frame shown last.
-	order: u64,
+	order:      u64,
 	/// Frames published so far.
-	count: u64,
+	count:      u64,
+	/// Last applied `contentsScale` on `child` (avoid redundant CA mutations).
+	last_scale: f64,
+	/// Last applied device-pixel size on `child`.
+	last_size:  [u32; 2],
 }
 
 impl Pool {
@@ -251,11 +255,18 @@ impl Pool {
 			.child
 			.superlayer()
 			.map_or_else(|| self.child.contentsScale(), |parent| parent.contentsScale());
-		self.child.setContentsScale(scale);
-		let mut bounds = self.child.bounds();
-		bounds.size.width = f64::from(width) / scale;
-		bounds.size.height = f64::from(height) / scale;
-		self.child.setBounds(bounds);
+		if published.last_scale.to_bits() != scale.to_bits() {
+			self.child.setContentsScale(scale);
+			published.last_scale = scale;
+			published.last_size = [0, 0];
+		}
+		if published.last_size != slot.size {
+			let mut bounds = self.child.bounds();
+			bounds.size.width = f64::from(width) / scale;
+			bounds.size.height = f64::from(height) / scale;
+			self.child.setBounds(bounds);
+			published.last_size = slot.size;
+		}
 		// SAFETY: an IOSurface is toll-free bridged to the `contents` object
 		// Core Animation takes, and the slot keeps it alive past the commit.
 		unsafe {

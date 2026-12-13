@@ -75,9 +75,9 @@ pub trait Host {
 	fn children(&self, node: Self::Node) -> impl Iterator<Item = Self::Node> + '_;
 	/// Returns the original parent for resolving styles of resource definitions.
 	fn parent(&self, node: Self::Node) -> Option<Self::Node>;
-	/// Returns the node's document-order key for deterministic resource cycle
-	/// cuts.
-	fn order(&self, node: Self::Node) -> usize;
+	/// Compares two nodes in document order for deterministic resource cycle
+	/// cuts. Called only when an actual reference cycle is encountered.
+	fn compare_order(&self, a: Self::Node, b: Self::Node) -> std::cmp::Ordering;
 	/// Reads an attribute, borrowing a string when the host can.
 	fn attr(&self, node: Self::Node, name: Attr) -> Option<Cow<'_, str>>;
 	/// Reads a number from numeric storage or parses the attribute's text.

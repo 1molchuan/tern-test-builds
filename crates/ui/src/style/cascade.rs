@@ -928,6 +928,17 @@ pub fn undeclared_style() -> Rc<ComputedStyle> {
 	undeclared().0
 }
 
+/// Whether `style` departs from the shared undeclared style in any group in
+/// `groups`, without cloning the `Rc`.
+pub(crate) fn departs_undeclared(style: &ComputedStyle, groups: u64) -> bool {
+	UNDECLARED.with_borrow_mut(|undeclared| {
+		if !undeclared.style.values.covers_registered() {
+			*undeclared = Undeclared::now();
+		}
+		style.departs(&undeclared.style, groups)
+	})
+}
+
 /// Applies sampled values in the same font and viewport context as the
 /// cascade. Their px have already been zoomed by [`zoom_lengths`].
 pub(super) fn apply_overlay(

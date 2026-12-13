@@ -230,16 +230,17 @@ impl Batch {
 	}
 
 	/// Helps first: drain jobs no worker claimed, then spin briefly for
-	/// already-running jobs before parking. Returns the exposed delay in
-	/// ms: a batch still unclaimed since `sent`, or time spent joining.
+	/// already-running jobs before parking. Returns the exposed handoff delay
+	/// in ms (only unclaimed queue latency, not worker execution imbalance).
 	pub(in crate::canvas) fn collect(
 		&self,
 		done: &mut Vec<Done>,
 		sent: Instant,
 		encoding: Encoding,
 	) -> f64 {
+		let _span = tracing::trace_span!("batch_collect").entered();
 		let mut pending = self.pending.lock();
-		let mut delay: f64 = if pending.queued.is_empty() {
+		let delay: f64 = if pending.queued.is_empty() {
 			0.0
 		} else {
 			ms_since(sent)
@@ -249,7 +250,6 @@ impl Batch {
 			self.finish(&mut pending, result);
 		}
 		if self.remaining.load(Ordering::Relaxed) != 0 {
-			let start = Instant::now();
 			MutexGuard::unlocked(&mut pending, || {
 				for _ in 0..32 {
 					if self.remaining.load(Ordering::Relaxed) == 0 {
@@ -263,7 +263,6 @@ impl Batch {
 				self.idle.wait(&mut pending);
 			}
 			pending.parked = false;
-			delay = delay.max(ms_since(start));
 		}
 		std::mem::swap(done, &mut pending.done);
 		delay

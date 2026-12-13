@@ -232,6 +232,9 @@ pub struct DocWindow<D: Doc> {
 	/// on|off` set it, over [`stencil_platform::saving_power`]'s answer,
 	/// until the window closes.
 	pub(crate) battery:     Option<bool>,
+	/// Cached `(checked_at, saving_power)` from [`stencil_platform::saving_power`]
+	/// so 165 Hz frames do not query OS power state on every refresh.
+	battery_polled:         Option<(Instant, bool)>,
 	/// App time (ms) of the user's last input ([`interactive`]).
 	input_at:               f64,
 	/// Document time (ms) of the last frame that drew ([`Self::paced`]).
@@ -899,6 +902,7 @@ impl<D: Doc> DocWindow<D> {
 			tap: crate::tap::window(),
 			synthetic_pointer: false,
 			battery: None,
+			battery_polled: None,
 			input_at: f64::NEG_INFINITY,
 			drawn_at: None,
 			frame_limit: None,
@@ -2268,7 +2272,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Endless animations sample on the document's pace: 60 Hz motion and
 		// 30 Hz repaints, half that while the machine saves power, every frame
 		// while the timeline stands still (`motion-at` shows its exact time).
-		let saving = self.battery.unwrap_or_else(stencil_platform::saving_power);
+		let saving = self.battery.unwrap_or_else(|| {
+			const POWER_POLL: Duration = Duration::from_secs(2);
+			match self.battery_polled {
+				Some((at, value)) if start.saturating_duration_since(at) < POWER_POLL => value,
+				_ => {
+					let value = stencil_platform::saving_power();
+					self.battery_polled = Some((start, value));
+					value
+				},
+			}
+		});
 		#[cfg(native)]
 		let frozen = self.timeline.frozen();
 		#[cfg(wasm)]

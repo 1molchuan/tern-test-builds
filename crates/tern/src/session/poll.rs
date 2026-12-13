@@ -36,6 +36,7 @@ impl Session {
 		};
 		let focus = self.window_focused.then(|| self.focus_id()).flatten();
 		let clock = self.surface_clock();
+		let clock_ms = clock.now_ms();
 		let mut changed = daemon_changed;
 		let mut screens = false;
 		let mut exits = Vec::new();
@@ -61,7 +62,7 @@ impl Session {
 			if held.contains(&hosts::host_of(pane.id)) {
 				continue;
 			}
-			term.set_surface_clock(clock);
+			term.set_surface_clock_ms(clock, clock_ms);
 			#[cfg(native)]
 			if let Some(wake) = &parsed {
 				term.parse_in_background(wake.clone());
