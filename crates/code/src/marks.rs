@@ -43,7 +43,11 @@ impl CodeView {
 		// Word marks (byte ranges of a line) as display columns of a row.
 		let word_cols = |row: &mut Row, line_start: usize, marks: Option<&git::Marks>| {
 			row.words.clear();
-			let len = row.text.len() - row.preedit.map_or_default(|(a, b)| (b - a) as usize);
+			let extra = row
+				.preedit
+				.or(row.ghost_inline)
+				.map_or_default(|(a, b)| (b - a) as usize);
+			let len = row.text.len() - extra;
 			for r in marks.into_iter().flatten() {
 				let (a, b) = ((r.start as usize).max(row.byte0), (r.end as usize).min(row.byte0 + len));
 				if a >= b {
@@ -70,50 +74,96 @@ impl CodeView {
 			// Phantom rows hold no text: no carets, selections or finds.
 			if let Some(k) = row.ghost {
 				row.inlays.clear();
-				let room = self.room_rows(row.line);
-				if k < room {
-					continue;
+				match row.phantom_kind {
+					paint::PHANTOM_COMPLETION | paint::PHANTOM_ROOM => {
+						row.git = 0;
+						row.tint = 0;
+						row.words.clear();
+						continue;
+					},
+					paint::PHANTOM_AI_ADD => {
+						let ghost_n = self.ghost_phantoms_above(row.line);
+						let ai_k = k.saturating_sub(ghost_n);
+						row.git = paint::GIT_ADD;
+						row.tint = paint::TINT_ADD;
+						let marks = self
+							.inline_ai
+							.as_ref()
+							.and_then(|ai| ai.phantom_line(row.line, ai_k))
+							.and_then(|(_, m)| m);
+						word_cols(row, 0, marks);
+						continue;
+					},
+					_ => {
+						let ghost_n = self.ghost_phantoms_above(row.line);
+						let ai_n = self
+							.inline_ai
+							.as_ref()
+							.map_or(0, |ai| ai.phantoms_above(row.line));
+						let room = self.room_rows(row.line);
+						let skip = ghost_n + ai_n + room;
+						if k < skip {
+							continue;
+						}
+						let k = k - skip;
+						row.git = paint::GIT_PHANTOM;
+						row.tint = paint::TINT_DEL;
+						let marks = git::above(hunks, row.line)
+							.and_then(|h| self.git.changes.words(h))
+							.and_then(|w| w.old.get(k as usize));
+						word_cols(row, 0, marks);
+						continue;
+					},
 				}
-				let k = k - room;
-				row.git = paint::GIT_PHANTOM;
-				row.tint = paint::TINT_DEL;
-				let marks = git::above(hunks, row.line)
-					.and_then(|h| self.git.changes.words(h))
-					.and_then(|w| w.old.get(k as usize));
-				word_cols(row, 0, marks);
-				continue;
 			}
+			let ai_del = self
+				.inline_ai
+				.as_ref()
+				.and_then(|ai| ai.deleted_line_marks(row.line));
 			let at = git::find(hunks, row.line);
 			let h = at.map(|i| &hunks[i]);
-			row.git = match h.map(|h| h.kind) {
-				Some(git::Kind::Deleted)
-					if row.sub == 0 && !(inline && h.is_some_and(|h| self.expanded(h))) =>
-				{
-					paint::GIT_DEL
-				},
-				Some(git::Kind::Deleted) | None => 0,
-				Some(git::Kind::Added) => paint::GIT_ADD,
-				Some(git::Kind::Modified) => paint::GIT_MOD,
-			};
-			row.tint = match h.map(|h| h.kind) {
-				Some(git::Kind::Added) if inline => paint::TINT_ADD,
-				Some(git::Kind::Modified) if inline => paint::TINT_MOD,
-				_ => 0,
-			};
+			if let Some(ai_words) = ai_del {
+				row.git = paint::GIT_PHANTOM;
+				row.tint = paint::TINT_DEL;
+				let line_start = text.line_range(row.line).start;
+				word_cols(row, line_start, ai_words);
+			} else {
+				row.git = match h.map(|h| h.kind) {
+					Some(git::Kind::Deleted)
+						if row.sub == 0 && !(inline && h.is_some_and(|h| self.expanded(h))) =>
+					{
+						paint::GIT_DEL
+					},
+					Some(git::Kind::Deleted) | None => 0,
+					Some(git::Kind::Added) => paint::GIT_ADD,
+					Some(git::Kind::Modified) => paint::GIT_MOD,
+				};
+				row.tint = match h.map(|h| h.kind) {
+					Some(git::Kind::Added) if inline => paint::TINT_ADD,
+					Some(git::Kind::Modified) if inline => paint::TINT_MOD,
+					_ => 0,
+				};
+			}
 			let range = text.line_range(row.line);
 			let line_start = range.start;
 			let line_end = range.end;
-			let marks = match (at, h) {
-				(Some(i), Some(h)) if inline && h.kind == git::Kind::Modified => self
-					.git
-					.changes
-					.words(i)
-					.and_then(|w| w.new.get(row.line - h.new.start)),
-				_ => None,
-			};
-			word_cols(row, line_start, marks);
+			if ai_del.is_none() {
+				let marks = match (at, h) {
+					(Some(i), Some(h)) if inline && h.kind == git::Kind::Modified => self
+						.git
+						.changes
+						.words(i)
+						.and_then(|w| w.new.get(row.line - h.new.start)),
+					_ => None,
+				};
+				word_cols(row, line_start, marks);
+			}
 			let row_start = line_start + row.byte0;
-			let text_len = row.text.len() - row.preedit.map_or_default(|(a, b)| (b - a) as usize);
+			let extra = row
+				.preedit
+				.or(row.ghost_inline)
+				.map_or_default(|(a, b)| (b - a) as usize);
+			let text_len = row.text.len() - extra;
 			let row_end = row_start + text_len;
 			let at_end = row_end == line_end;
 			let vis_row = first + i as u64;

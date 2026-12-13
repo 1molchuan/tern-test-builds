@@ -265,6 +265,16 @@ pub const TINT_ADD: u8 = 1;
 pub const TINT_MOD: u8 = 2;
 /// Inline diff tint: a deleted line (a phantom row).
 pub const TINT_DEL: u8 = 3;
+/// Phantom row kind: a git-deleted base line.
+pub const PHANTOM_GIT: u8 = 0;
+/// Phantom row kind: a multi-line ghost-text completion continuation line.
+pub const PHANTOM_COMPLETION: u8 = 1;
+/// Phantom row kind: an inline-AI deleted line preview.
+pub const PHANTOM_AI_DEL: u8 = 2;
+/// Phantom row kind: an inline-AI inserted line preview.
+pub const PHANTOM_AI_ADD: u8 = 3;
+/// Phantom row kind: blank spacing room (e.g. a finger's hunk bar).
+pub const PHANTOM_ROOM: u8 = 4;
 /// Width of the git lane (px).
 pub const GIT_LANE: f32 = 3.0;
 /// Fold lane: a foldable line's ▾ (shown while the pointer is over the
@@ -385,6 +395,8 @@ pub struct Row {
 	pub trailing:     u32,
 	/// An IME composition in `text`: its byte range (underlined).
 	pub preedit:      Option<(u32, u32)>,
+	/// Inline ghost-text suffix in `text`: its byte range (muted ghost ink).
+	pub ghost_inline: Option<(u32, u32)>,
 	/// U+FFFD in `text` marks invalid bytes (underlined).
 	pub lossy:        bool,
 	/// Indent guide levels to draw.
@@ -395,9 +407,14 @@ pub struct Row {
 	/// Git marker: 0 none, [`GIT_ADD`], [`GIT_MOD`], [`GIT_DEL`] (lines
 	/// were deleted above this row) or [`GIT_PHANTOM`].
 	pub git:          u8,
-	/// A phantom row: deleted line `k` shown above `line` (an inline diff),
-	/// not part of the text; `None`: the line's text.
+	/// A phantom row: phantom `k` shown above `line` (an inline diff,
+	/// inline-AI preview, or ghost continuation), not part of the text;
+	/// `None`: the line's text.
 	pub ghost:        Option<u32>,
+	/// Kind of phantom row when [`Self::ghost`] is `Some`: [`PHANTOM_GIT`],
+	/// [`PHANTOM_COMPLETION`], [`PHANTOM_AI_DEL`], [`PHANTOM_AI_ADD`] or
+	/// [`PHANTOM_ROOM`].
+	pub phantom_kind: u8,
 	/// Fold lane: 0 none, [`FOLD_OPEN`] or [`FOLD_SHUT`] (a line's first
 	/// row).
 	pub fold:         u8,
@@ -469,12 +486,14 @@ impl Row {
 		self.inlays.clear();
 		self.atoms.clear();
 		self.preedit = None;
+		self.ghost_inline = None;
 		self.lossy = false;
 		self.trailing = 0;
 		self.guides = 0;
 		self.window = false;
 		self.git = 0;
 		self.ghost = None;
+		self.phantom_kind = PHANTOM_GIT;
 		self.fold = 0;
 		self.runnable = false;
 		self.chip = None;
@@ -966,11 +985,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				);
 			}
 		}
-		let word = if row.ghost.is_some() {
-			fill::WORD_DEL
-		} else {
-			fill::WORD_MOD
-		};
+		let word =
+			if (row.ghost.is_some() && row.phantom_kind != PHANTOM_AI_ADD) || row.tint == TINT_DEL {
+				fill::WORD_DEL
+			} else {
+				fill::WORD_MOD
+			};
 		let words = row.words.iter().map(|&(a, b)| (a, b, word));
 		let occur = row.occur.iter().map(|&(a, b)| (a, b, fill::OCCUR));
 		for (a, b, slot) in words.chain(occur) {
@@ -1706,7 +1726,21 @@ fn place(
 		let first = cluster.chars().next().unwrap_or(' ');
 		let (draw, ink) = match control_picture(first) {
 			Some(p) => (&*p.encode_utf8(&mut picture), ink::DIM),
-			None if row.ghost.is_some() => (cluster, ink::GHOST),
+			None if row.ghost.is_some() => {
+				let slot = if row.phantom_kind == PHANTOM_AI_ADD {
+					ink::FG
+				} else {
+					ink::GHOST
+				};
+				(cluster, slot)
+			},
+			None
+				if row
+					.ghost_inline
+					.is_some_and(|(a, b)| (at as u32) >= a && (at as u32) < b) =>
+			{
+				(cluster, ink::GHOST)
+			},
 			None => (cluster, ink_in(&row.spans, at as u32, &mut span)),
 		};
 		let idx = clusters.get(fonts, style, draw);

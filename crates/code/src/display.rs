@@ -721,8 +721,12 @@ impl DisplayMap {
 		line.clamp(self.lines.start, self.lines.end.max(self.lines.start + 1) - 1)
 	}
 
-	/// The text-only row of document line `line` (in range).
+	/// The text-only row of document line `line` (in range, or `self.lines.end`
+	/// for EOF phantoms).
 	fn text_row_of(&self, line: usize) -> u64 {
+		if line >= self.lines.end {
+			return self.text_rows();
+		}
 		let i = line - self.lines.start;
 		self.wrap.as_ref().map_or(i as u64, |w| w.row_of(i))
 	}
@@ -793,7 +797,8 @@ impl DisplayMap {
 		let (mut lo, mut hi) = (0, p.at.len());
 		while lo < hi {
 			let mid = lo.midpoint(hi);
-			let top = self.text_row_of(self.clamp_line(p.at[mid].0)) + p.before[mid];
+			let line = p.at[mid].0.clamp(self.lines.start, self.lines.end);
+			let top = self.text_row_of(line) + p.before[mid];
 			if top <= row {
 				lo = mid + 1;
 			} else {
@@ -803,7 +808,8 @@ impl DisplayMap {
 		let j = lo;
 		if j > 0 {
 			let (line, n) = p.at[j - 1];
-			let top = self.text_row_of(self.clamp_line(line)) + p.before[j - 1];
+			let clamped = line.clamp(self.lines.start, self.lines.end);
+			let top = self.text_row_of(clamped) + p.before[j - 1];
 			if row < top + u64::from(n) {
 				return Slot::Phantom(line, (row - top) as u32);
 			}
@@ -817,7 +823,7 @@ impl DisplayMap {
 	pub fn line_of(&self, row: u64) -> (usize, u32) {
 		match self.slot(row) {
 			Slot::Text(line, sub) => (line, sub),
-			Slot::Phantom(line, _) => (line, 0),
+			Slot::Phantom(line, _) => (self.clamp_line(line), 0),
 		}
 	}
 
@@ -827,7 +833,14 @@ impl DisplayMap {
 	pub fn span_of(&self, row: u64) -> (usize, u32) {
 		match self.slot(row) {
 			Slot::Text(line, sub) => (line, self.phantoms_above(line) + sub),
-			Slot::Phantom(line, k) => (line, k),
+			Slot::Phantom(line, k) => {
+				if line >= self.lines.end {
+					let last = self.clamp_line(line);
+					(last, self.phantoms_above(last) + self.line_rows(last) + k)
+				} else {
+					(line, k)
+				}
+			},
 		}
 	}
 
@@ -837,11 +850,16 @@ impl DisplayMap {
 	}
 
 	/// Sets the phantom rows: `(document line, rows above it)` in line
-	/// order (lines outside the range and zero counts are skipped, a line
+	/// order (`self.lines.end` names phantom rows below the last line; lines
+	/// outside `lines.start..=lines.end` and zero counts are skipped, a line
 	/// named twice adds up). True when they changed.
 	pub fn set_phantoms(&mut self, rows: impl IntoIterator<Item = (usize, u32)>) -> bool {
 		let lines = self.lines.clone();
-		let phantoms = Phantoms::build(rows.into_iter().filter(|(line, _)| lines.contains(line)));
+		let phantoms = Phantoms::build(
+			rows
+				.into_iter()
+				.filter(|&(line, _)| line >= lines.start && line <= lines.end),
+		);
 		if phantoms.at == self.phantoms.at {
 			return false;
 		}

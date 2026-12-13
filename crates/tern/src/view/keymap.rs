@@ -976,6 +976,12 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("alt+z", Action::Run(Command::ToggleWrap)),
 	// Cursor's ⌘L adds the selection to its chat; ⌘L selects the line here.
 	("alt+cmd+l", Action::Run(Command::SendSelectionToAgent)),
+	// Inline AI Edit: ⌘K is Tern's global Command Palette, so ⌘I / Ctrl+I
+	// (Cursor/Zed alternate, scoped to code views) opens the inline assistant.
+	("apple:cmd+i", Action::Run(Command::InlineAiEdit)),
+	("pc:ctrl+i", Action::Run(Command::InlineAiEdit)),
+	// Trigger ghost-text edit prediction manually at the primary caret.
+	("alt+\\", Action::Run(Command::TriggerEditPrediction)),
 	("alt+f5", Action::Run(Command::NextChange)),
 	("alt+shift+f5", Action::Run(Command::PrevChange)),
 	// LSP code intelligence keys in code views.
@@ -2540,7 +2546,9 @@ mod tests {
 				| Command::LspNextDiagnostic
 				| Command::LspPrevDiagnostic
 				| Command::LspFormatDocument
-				| Command::LspTriggerCompletion,
+				| Command::LspTriggerCompletion
+				| Command::InlineAiEdit
+				| Command::TriggerEditPrediction,
 			) => &[Place::Code],
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
 			Action::Sqlite(_) => &[Place::Sqlite],

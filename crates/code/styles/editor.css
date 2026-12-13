@@ -607,12 +607,229 @@
 	}
 }
 
+/* ---------- Inline AI Assistant: floating glass prompt bar anchored to the
+   selection or caret, plus per-hunk Accept/Reject micro-toolbars */
+.ed-ai-bar {
+	position: absolute;
+	left: 24px;
+	right: 24px;
+	max-width: 580px;
+	z-index: 6;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 10px;
+	border-radius: 12px;
+	pointer-events: auto;
+	cursor: default;
+	font: 400 13px/1.35 var(--sans);
+	color: var(--t1);
+	background: var(--glass-veil, var(--pop-bg));
+	-webkit-backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
+	backdrop-filter: var(--glass-tone, blur(24px) saturate(180%));
+	box-shadow:
+		var(--pop-shadow),
+		inset 0 1px 0 var(--glass-hi);
+	-stencil-backdrop-sense: auto;
+	--t1: var(--glass-t1);
+	--t2: var(--glass-t2);
+	--t3: var(--glass-t3);
+	animation: edDiag 0.14s var(--out);
+}
+.ed-ai-top {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.ed-ai-spark {
+	width: 14px;
+	height: 14px;
+	flex: none;
+	color: var(--accent);
+}
+.ed-ai-in {
+	flex: 1;
+	min-width: 0;
+	height: 26px;
+	padding: 0 8px;
+	border: 1px solid var(--l2);
+	border-radius: 7px;
+	background: var(--l1);
+	color: var(--t1);
+	font: 400 13px/1.3 var(--sans);
+	outline: none;
+	&:focus {
+		border-color: var(--accent);
+	}
+}
+.ed-ai-model {
+	flex: none;
+	padding: 2px 7px;
+	border-radius: 999px;
+	background: var(--l1);
+	color: var(--t3);
+	font: 500 11px/1.2 var(--sans);
+	text-box: trim-both cap alphabetic;
+}
+.ed-ai-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	flex: none;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--t2);
+	cursor: pointer;
+	&:hover {
+		background: var(--l1);
+		color: var(--t1);
+	}
+	&.submit {
+		color: var(--accent);
+	}
+}
+.ed-ai-ico {
+	width: 13px;
+	height: 13px;
+}
+.ed-ai-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.ed-ai-chip {
+	display: inline-flex;
+	align-items: center;
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid var(--l2);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--t2);
+	font: 500 11px/1 var(--sans);
+	text-box: trim-both cap alphabetic;
+	cursor: pointer;
+	&:hover {
+		background: var(--l1);
+		color: var(--t1);
+		border-color: var(--l3);
+	}
+}
+.ed-ai-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 20px;
+}
+.ed-ai-status {
+	font: 400 11px/1.3 var(--sans);
+	color: var(--t3);
+	.ed-ai-bar.streaming & {
+		color: var(--accent);
+	}
+	.ed-ai-bar.error & {
+		color: var(--bad);
+	}
+}
+.ed-ai-actions {
+	display: none;
+	align-items: center;
+	gap: 6px;
+	&.on {
+		display: flex;
+	}
+}
+.ed-ai-count {
+	font: 500 11px/1 var(--sans);
+	color: var(--t3);
+	text-box: trim-both cap alphabetic;
+}
+.ed-ai-ab {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid var(--l2);
+	border-radius: 6px;
+	background: var(--l1);
+	color: var(--t1);
+	font: 500 11px/1 var(--sans);
+	text-box: trim-both cap alphabetic;
+	cursor: pointer;
+	&.accept {
+		border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+		background: color-mix(in srgb, var(--ok) 16%, transparent);
+		color: var(--ok);
+		&:hover {
+			background: color-mix(in srgb, var(--ok) 24%, transparent);
+		}
+	}
+	&.reject {
+		border-color: color-mix(in srgb, var(--bad) 35%, transparent);
+		color: var(--t2);
+		&:hover {
+			background: color-mix(in srgb, var(--bad) 14%, transparent);
+			color: var(--bad);
+		}
+	}
+}
+.ed-ai-hunk {
+	position: absolute;
+	right: 18px;
+	z-index: 5;
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	padding: 2px 4px;
+	border-radius: 7px;
+	pointer-events: auto;
+	background: var(--glass-veil, var(--pop-bg));
+	-webkit-backdrop-filter: var(--glass-tone, blur(16px) saturate(160%));
+	backdrop-filter: var(--glass-tone, blur(16px) saturate(160%));
+	box-shadow:
+		var(--pop-shadow),
+		inset 0 1px 0 var(--glass-hi);
+}
+.ed-ai-hb {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	height: 20px;
+	padding: 0 6px;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	font: 500 11px/1 var(--sans);
+	text-box: trim-both cap alphabetic;
+	cursor: pointer;
+	&.accept {
+		color: var(--ok);
+		&:hover {
+			background: color-mix(in srgb, var(--ok) 18%, transparent);
+		}
+	}
+	&.reject {
+		color: var(--t2);
+		&:hover {
+			background: color-mix(in srgb, var(--bad) 16%, transparent);
+			color: var(--bad);
+		}
+	}
+}
+
 /* ---------- PiP: a glance shows code without chrome (the host decides what of
    the pointer reaches it) */
 .pip-glance {
 	.ed-sbar,
 	.ed-find,
-	.ed-hunk {
+	.ed-hunk,
+	.ed-ai-bar,
+	.ed-ai-hunk {
 		display: none;
 	}
 	.ed-code.railed > .ed-text {

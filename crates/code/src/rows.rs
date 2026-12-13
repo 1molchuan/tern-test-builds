@@ -97,16 +97,17 @@ impl CodeView {
 		self.sync_ast_chrome(doc);
 		let span = {
 			let frame = self.rows.frame.borrow();
+			let lines = doc.text.len_lines();
 			let first = frame
 				.rows
 				.iter()
-				.find(|r| r.line != usize::MAX)
+				.find(|r| r.line != usize::MAX && r.line < lines)
 				.map(|r| r.line);
 			let last = frame
 				.rows
 				.iter()
 				.rev()
-				.find(|r| r.line != usize::MAX)
+				.find(|r| r.line != usize::MAX && r.line < lines)
 				.map(|r| r.line);
 			first
 				.zip(last)
@@ -127,6 +128,9 @@ impl CodeView {
 		}
 		if self.input.hunk_bar.is_some() {
 			self.place_hunk_bar(ui);
+		}
+		if self.inline_ai.is_some() {
+			self.place_inline_ai(ui, doc);
 		}
 		if !self.diags.list.is_empty() || self.diags.note.is_some() {
 			self.sync_note(ui, doc);
@@ -293,8 +297,9 @@ impl CodeView {
 		self.rows.spare = old;
 	}
 
-	/// Fills `row` with phantom row `k` above `line`: base line `k` of the
-	/// hunk shown there, cut at [`limits::GIT_PHANTOM_BYTES`].
+	/// Fills `row` with phantom row `k` above `line`: ghost continuation lines,
+	/// inline-AI inserted preview lines, hunk bar room, or git base lines cut at
+	/// [`limits::GIT_PHANTOM_BYTES`].
 	fn fill_ghost(&self, row: &mut Row, line: usize, k: u32) {
 		row.clear();
 		row.line = line;
@@ -303,13 +308,49 @@ impl CodeView {
 		row.byte0 = 0;
 		row.col0 = 0;
 		row.x0 = 0;
-		// The hunk bar's room: blank.
+		// 1. Multi-line ghost continuation rows (belonging to `line - 1`).
+		let ghost_n = self.ghost_phantoms_above(line);
+		if k < ghost_n {
+			row.phantom_kind = crate::paint::PHANTOM_COMPLETION;
+			if let Some(text) = self.ghost_continuation_text(line, k) {
+				let end = floor_byte(text, limits::GIT_PHANTOM_BYTES);
+				row.text.push_str(&text[..end]);
+			}
+			row.trailing = row.text.len() as u32;
+			row.dirty = true;
+			return;
+		}
+		let k = k - ghost_n;
+		// 2. Inline-AI inserted preview lines.
+		let ai_n = self
+			.inline_ai
+			.as_ref()
+			.map_or(0, |ai| ai.phantoms_above(line));
+		if k < ai_n {
+			row.phantom_kind = crate::paint::PHANTOM_AI_ADD;
+			if let Some((text, _)) = self
+				.inline_ai
+				.as_ref()
+				.and_then(|ai| ai.phantom_line(line, k))
+			{
+				let end = floor_byte(text, limits::GIT_PHANTOM_BYTES);
+				row.text.push_str(&text[..end]);
+			}
+			row.trailing = row.text.len() as u32;
+			row.dirty = true;
+			return;
+		}
+		let k = k - ai_n;
+		// 3. The hunk bar's room: blank.
 		let room = self.room_rows(line);
 		if k < room {
+			row.phantom_kind = crate::paint::PHANTOM_ROOM;
 			row.dirty = true;
 			return;
 		}
 		let k = k - room;
+		// 4. Git deleted base lines.
+		row.phantom_kind = crate::paint::PHANTOM_GIT;
 		let old = git::above(self.git.changes.hunks(), line)
 			.map(|i| self.git.changes.hunks()[i].old.start + k as usize);
 		if let (Some(base), Some(old)) = (self.git.changes.base(), old)
@@ -410,6 +451,30 @@ impl CodeView {
 				row.trailing += pre.len() as u32;
 				row.preedit = Some((at as u32, (at + pre.len()) as u32));
 			}
+		} else if let Some((anchor, inline)) = self.ghost_inline_for_line(doc, line) {
+			// Inline ghost-text suffix at the primary caret: spliced visually
+			// without changing document bytes, pushing trailing characters right.
+			let line_start = range.start;
+			if anchor >= line_start + row.byte0 && anchor <= line_start + row.byte0 + row.text.len() {
+				let at = anchor - line_start - row.byte0;
+				let end_inline = floor_byte(inline, limits::GIT_PHANTOM_BYTES);
+				let inline = &inline[..end_inline];
+				row.text.insert_str(at, inline);
+				let add = inline.len() as u32;
+				let at32 = at as u32;
+				for span in &mut row.spans {
+					if span.1 >= at32 {
+						span.1 += add;
+					}
+					if span.2 > at32 {
+						span.2 += add;
+					}
+				}
+				if row.trailing >= at32 {
+					row.trailing += add;
+				}
+				row.ghost_inline = Some((at32, at32 + add));
+			}
 		}
 		row.dirty = true;
 	}
@@ -497,14 +562,13 @@ impl CodeView {
 	/// `row`, when the row holds it.
 	pub(crate) fn col_in_row(row: &Row, line_start: usize, byte: usize, tab: u32) -> Option<u32> {
 		let local = byte.checked_sub(line_start + row.byte0)?;
-		let pre =
-			row.preedit
-				.map_or_default(|(a, b)| if local as u32 > a { b - a } else { 0 }) as usize;
-		let end = row.text.len() - row.preedit.map_or_default(|(a, b)| (b - a) as usize);
+		let extra = row.preedit.or(row.ghost_inline);
+		let shift = extra.map_or_default(|(a, b)| if local as u32 > a { b - a } else { 0 }) as usize;
+		let end = row.text.len() - extra.map_or_default(|(a, b)| (b - a) as usize);
 		if local > end {
 			return None;
 		}
-		let local = local + pre;
+		let local = local + shift;
 		let mut col = row.col0;
 		for (at, cluster) in Clusters::from(&row.text, 0) {
 			if at >= local {
@@ -514,4 +578,13 @@ impl CodeView {
 		}
 		Some(col - row.col0 + row.x0)
 	}
+}
+
+/// Largest UTF-8 character boundary in `s` at or below `limit`.
+fn floor_byte(s: &str, limit: usize) -> usize {
+	let mut end = s.len().min(limit);
+	while end > 0 && !s.is_char_boundary(end) {
+		end -= 1;
+	}
+	end
 }

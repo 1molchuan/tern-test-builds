@@ -19,6 +19,7 @@ use crate::{
 pub fn build(app: &mut Tern) {
 	opening(app);
 	reading(app);
+	ai(app);
 	saving(app);
 	language_servers(app);
 	#[cfg(desktop)]
@@ -237,6 +238,45 @@ fn reading(app: &mut Tern) {
 		|s| s.files.online,
 		|s, v| s.files.online = v,
 	);
+}
+
+/// AI & Edit Predictions: inline ghost-text completions and custom FIM
+/// endpoint.
+fn ai(app: &mut Tern) {
+	let sec = section(app, "AI & Edit Predictions");
+	switch(
+		app,
+		sec,
+		"Edit predictions",
+		&format!(
+			"Show ghost-text completions after a typing pause ({} to trigger manually). Sensitive \
+			 files (.env, keys, secrets) are never sent.",
+			key(Command::TriggerEditPrediction, "alt+\\")
+		),
+		|s| s.files.edit_predictions,
+		|s, v| s.files.edit_predictions = v,
+	);
+	#[cfg(desktop)]
+	{
+		text(
+			app,
+			sec,
+			"Prediction endpoint",
+			"Optional custom FIM / Ollama / OpenAI-compatible URL (leave blank to use omp / Carly).",
+			"http://localhost:11434/api/generate",
+			|s| s.files.edit_prediction_endpoint.clone(),
+			|s, v| s.files.edit_prediction_endpoint = v,
+		);
+		text(
+			app,
+			sec,
+			"Prediction model",
+			"Optional model override for edit predictions (leave blank for @smol / provider default).",
+			"@smol",
+			|s| s.files.edit_prediction_model.clone(),
+			|s, v| s.files.edit_prediction_model = v,
+		);
+	}
 }
 
 /// Saving: auto-save and its delay.

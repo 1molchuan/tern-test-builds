@@ -1591,4 +1591,278 @@ fn adds_two() {
 	assert_eq!(app.runs[0].kind, crate::RunnableKind::Test);
 	assert_eq!(app.runs[0].symbol, "adds_two");
 	assert_eq!(app.runs[0].command, "cargo test adds_two -- --exact --nocapture");
+#[test]
+fn ghost_text_single_line_pushes_trailing_chars_without_mutating_doc() {
+	let (mut app, _) = app("fn foo() {}\n", Layout::Block, 480.0, 200.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_caret(ui, doc, 7); // between '(' and ')'
+		view.set_ghost_text(ui, doc, Some("x: i32, y: i32"));
+	}
+	frame(&mut app, 16.0);
+	// Document bytes must stay completely untouched while ghost text is shown.
+	assert_eq!(app.doc.text.to_string(), "fn foo() {}\n");
+	let view = app.view.as_ref().expect("mounted");
+	assert_eq!(view.ghost_text(), Some("x: i32, y: i32"));
+	let painted = view.rows.frame.borrow();
+	assert_eq!(painted.rows[0].text, "fn foo(x: i32, y: i32) {}");
+	assert_eq!(painted.rows[0].ghost_inline, Some((7, 21)));
+	// Caret sits right before the ghost suffix; trailing ')' shifts right
+	// visually.
+	assert_eq!(CodeView::col_in_row(&painted.rows[0], 0, 7, 4), Some(7));
+	assert_eq!(CodeView::col_in_row(&painted.rows[0], 0, 8, 4), Some(22));
+	assert_eq!(painted.carets.first().map(|c| c.col), Some(7));
+}
+
+#[test]
+fn ghost_text_multiline_creates_phantom_rows_including_eof_without_shifting_doc_lines() {
+	let (mut state, _) = app("fn main() {\n}\n", Layout::Block, 480.0, 240.0);
+	frame(&mut state, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut state else {
+			panic!("mounted");
+		};
+		view.set_caret(ui, doc, 11); // end of line 0 ("fn main() {")
+		view.set_ghost_text(ui, doc, Some("\n    let x = 1;\n    println!(\"{x}\");"));
+	}
+	frame(&mut state, 16.0);
+	let view = state.view.as_ref().expect("mounted");
+	// 3 document lines + 2 continuation phantom rows = 5 visual rows.
+	assert_eq!(view.text.map.rows(), 5);
+	assert_eq!(view.text.map.slot(0), crate::Slot::Text(0, 0));
+	assert_eq!(view.text.map.slot(1), crate::Slot::Phantom(1, 0));
+	assert_eq!(view.text.map.slot(2), crate::Slot::Phantom(1, 1));
+	assert_eq!(view.text.map.slot(3), crate::Slot::Text(1, 0));
+	{
+		let painted = view.rows.frame.borrow();
+		assert_eq!(painted.rows[1].phantom_kind, crate::paint::PHANTOM_COMPLETION);
+		assert_eq!(painted.rows[1].text, "    let x = 1;");
+		assert_eq!(painted.rows[1].git, 0);
+		assert_eq!(painted.rows[1].tint, 0);
+		assert_eq!(painted.rows[2].phantom_kind, crate::paint::PHANTOM_COMPLETION);
+		assert_eq!(painted.rows[2].text, "    println!(\"{x}\");");
+		assert_eq!(painted.rows[3].line, 1);
+		assert_eq!(painted.rows[3].text, "}");
+	}
+
+	// Also verify multi-line ghost text on the very last line of a single-line
+	// file (EOF phantoms).
+	let (mut eof_app, _) = app("let a = 1", Layout::Block, 480.0, 240.0);
+	frame(&mut eof_app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut eof_app else {
+			panic!("mounted");
+		};
+		view.set_caret(ui, doc, 9);
+		view.set_ghost_text(ui, doc, Some(";\nlet b = 2;\nlet c = 3;"));
+	}
+	frame(&mut eof_app, 16.0);
+	let view = eof_app.view.as_ref().expect("mounted");
+	assert_eq!(view.text.map.rows(), 3);
+	assert_eq!(view.text.map.slot(0), crate::Slot::Text(0, 0));
+	assert_eq!(view.text.map.slot(1), crate::Slot::Phantom(1, 0));
+	assert_eq!(view.text.map.slot(2), crate::Slot::Phantom(1, 1));
+	let painted = view.rows.frame.borrow();
+	assert_eq!(painted.rows[0].text, "let a = 1;");
+	assert_eq!(painted.rows[1].text, "let b = 2;");
+	assert_eq!(painted.rows[2].text, "let c = 3;");
+}
+
+#[test]
+fn ghost_text_prefix_typing_shrinks_seamlessly_and_mismatch_clears() {
+	let (mut app, _) = app("let ", Layout::Block, 480.0, 200.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.focus(ui);
+		view.set_caret(ui, doc, 4);
+		view.set_ghost_text(ui, doc, Some("count = 42;"));
+	}
+	frame(&mut app, 16.0);
+	// Type 'c' — matches prefix, so ghost shrinks without flickering/clearing.
+	Ui::handle_input(&mut app, InputEvent::Text("c".into()));
+	assert_eq!(app.doc.text.to_string(), "let c");
+	assert_eq!(app.view.as_ref().unwrap().ghost_text(), Some("ount = 42;"));
+	// Type 'ou' — shrinks further.
+	Ui::handle_input(&mut app, InputEvent::Text("ou".into()));
+	assert_eq!(app.doc.text.to_string(), "let cou");
+	assert_eq!(app.view.as_ref().unwrap().ghost_text(), Some("nt = 42;"));
+	// Type non-matching 'x' — clears ghost text.
+	Ui::handle_input(&mut app, InputEvent::Text("x".into()));
+	assert_eq!(app.doc.text.to_string(), "let coux");
+	assert_eq!(app.view.as_ref().unwrap().ghost_text(), None);
+}
+
+#[test]
+fn ghost_text_accept_all_accept_word_cycle_dismiss_and_undo() {
+	let (mut app, _) = app("let x = ", Layout::Block, 480.0, 200.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.focus(ui);
+		view.set_caret(ui, doc, 8);
+		view.set_ghost_candidates(ui, doc, vec![
+			"alpha beta\n    gamma".into(),
+			"delta epsilon".into(),
+		]);
+	}
+	frame(&mut app, 16.0);
+	// Cycle forward & backward through candidates.
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		assert_eq!(view.ghost_text(), Some("alpha beta\n    gamma"));
+		assert!(view.cycle_ghost_text(ui, doc, true));
+		assert_eq!(view.ghost_text(), Some("delta epsilon"));
+		assert!(view.cycle_ghost_text(ui, doc, false));
+		assert_eq!(view.ghost_text(), Some("alpha beta\n    gamma"));
+	}
+	// Accept next word via MoveWordRight command (⌥→).
+	crate::command(&mut app, 1, 0, EditCommand::MoveWordRight { extend: false });
+	assert_eq!(app.doc.text.to_string(), "let x = alpha");
+	assert_eq!(app.view.as_ref().unwrap().ghost_text(), Some(" beta\n    gamma"));
+	// Accept full remaining completion via InsertTab command (Tab).
+	crate::command(&mut app, 1, 0, EditCommand::InsertTab);
+	assert_eq!(app.doc.text.to_string(), "let x = alpha beta\n    gamma");
+	assert_eq!(app.view.as_ref().unwrap().ghost_text(), None);
+	// Undo reverts the Tab accept cleanly in one step.
+	assert!(app.doc.undo().is_some());
+	assert_eq!(app.doc.text.to_string(), "let x = alpha");
+
+	// Esc dismisses ghost text without mutating text; Tab without ghost text
+	// indents normally.
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_caret(ui, doc, doc.text.len());
+		view.set_ghost_text(ui, doc, Some("_unused"));
+	}
+	crate::command(&mut app, 1, 0, EditCommand::Cancel);
+	assert_eq!(app.view.as_ref().unwrap().ghost_text(), None);
+	assert_eq!(app.doc.text.to_string(), "let x = alpha");
+	// Normal Tab inserts indentation when no ghost text is active.
+	crate::command(&mut app, 1, 0, EditCommand::InsertTab);
+	assert_ne!(app.doc.text.to_string(), "let x = alpha");
+}
+
+#[test]
+fn inline_ai_streaming_diff_hunks_selective_accept_reject_and_single_undo() {
+	let original = "fn a() {\n    let x = 1;\n    let y = 2;\n    let z = 3;\n}\n";
+	let (mut app, _) = app(original, Layout::Block, 640.0, 320.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_selections(ui, doc, Selections::single(Selection::new(0, doc.text.len())));
+		view.open_inline_ai(ui, doc, "Carly (@smol)");
+		let req = view
+			.submit_inline_ai(ui, doc, "update x and z")
+			.expect("submits request");
+		assert_eq!(req.selected_text, original);
+		assert!(req.history.is_empty());
+		// Stream chunks incrementally, including a fenced code block split across
+		// chunks.
+		view.push_inline_ai_chunk(ui, doc, "```rust\nfn a() {\n    let x = 10;\n");
+		assert!(matches!(view.inline_ai().unwrap().status, crate::InlineAiStatus::Streaming));
+		assert!(!view.inline_ai().unwrap().hunks.is_empty());
+		view.push_inline_ai_chunk(ui, doc, "    let y = 2;\n    let z = 30;\n}\n```");
+		view.finish_inline_ai(ui, doc);
+	}
+	frame(&mut app, 16.0);
+	// Document must stay untouched during review while red/green inline diff
+	// hunks display.
+	assert_eq!(app.doc.text.to_string(), original);
+	{
+		let view = app.view.as_ref().unwrap();
+		let session = view.inline_ai().unwrap();
+		assert_eq!(session.status, crate::InlineAiStatus::Review);
+		assert_eq!(session.hunks.len(), 2);
+		let painted = view.rows.frame.borrow();
+		assert!(
+			painted
+				.rows
+				.iter()
+				.any(|r| r.ghost.is_none() && r.tint == crate::paint::TINT_DEL),
+			"original deleted lines are tinted red"
+		);
+		assert!(
+			painted.rows.iter().any(|r| {
+				r.ghost.is_some()
+					&& r.phantom_kind == crate::paint::PHANTOM_AI_ADD
+					&& r.tint == crate::paint::TINT_ADD
+					&& r.text == "    let x = 10;"
+			}),
+			"proposed inserted lines render as green phantom rows"
+		);
+	}
+	// Accept hunk 0 (x = 10) and reject hunk 1 (keep z = 3).
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		assert!(view.accept_inline_ai_hunk(ui, doc, 0).is_none(), "hunk 1 still pending");
+		let tx = view
+			.reject_inline_ai_hunk(ui, doc, 1)
+			.expect("final hunk resolution commits accepted hunks as one Transaction");
+		assert_eq!(tx.kind, stencil_textbuf::EditKind::Replace);
+		assert!(!view.has_inline_ai());
+	}
+	assert_eq!(
+		app.doc.text.to_string(),
+		"fn a() {\n    let x = 10;\n    let y = 2;\n    let z = 3;\n}\n"
+	);
+	// One single undo step restores the entire original text.
+	assert!(app.doc.undo().is_some());
+	assert_eq!(app.doc.text.to_string(), original);
+}
+
+#[test]
+fn inline_ai_accept_all_followup_refinement_and_reject_all() {
+	let original = "let v = 1;\n";
+	let (mut app, _) = app(original, Layout::Block, 640.0, 240.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.open_inline_ai(ui, doc, "OpenAI");
+		let _ = view.submit_inline_ai(ui, doc, "bump to 2");
+		view.push_inline_ai_chunk(ui, doc, "let v = 2;\n");
+		view.finish_inline_ai(ui, doc);
+		// Follow-up refinement preserves prior turn in history.
+		let followup = view
+			.submit_inline_ai(ui, doc, "actually make it 3 and const")
+			.expect("follow-up submits");
+		assert_eq!(followup.history, vec![(String::from("bump to 2"), String::from("let v = 2;\n"))]);
+		view.push_inline_ai_chunk(ui, doc, "const V: i32 = 3;\n");
+		view.finish_inline_ai(ui, doc);
+		let tx = view
+			.accept_all_inline_ai(ui, doc)
+			.expect("accept all commits");
+		assert_eq!(tx.kind, stencil_textbuf::EditKind::Replace);
+	}
+	assert_eq!(app.doc.text.to_string(), "const V: i32 = 3;\n");
+	// Reject all leaves document untouched.
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.open_inline_ai(ui, doc, "OpenAI");
+		let _ = view.submit_inline_ai(ui, doc, "delete");
+		view.push_inline_ai_chunk(ui, doc, "");
+		view.finish_inline_ai(ui, doc);
+		view.reject_all_inline_ai(ui, doc);
+		assert!(!view.has_inline_ai());
+	}
+	assert_eq!(app.doc.text.to_string(), "const V: i32 = 3;\n");
 }

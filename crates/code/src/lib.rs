@@ -102,10 +102,12 @@ mod expand;
 pub mod find;
 mod fold;
 mod follow;
+pub mod ghost;
 pub mod git;
 mod highlight;
 mod host;
 mod inlay;
+pub mod inline_ai;
 mod input;
 pub mod keys;
 mod kill;
@@ -156,8 +158,10 @@ pub use self::{
 	diag::{Diagnostic, Severity},
 	display::{DisplayMap, Slot},
 	document::{Document, FileMeta},
+	ghost::{Advance as GhostAdvance, GhostText},
 	host::{AtomHover, CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
 	inlay::{InlayHint, InlayKind},
+	inline_ai::{AiHunk, HunkState, InlineAiRequest, InlineAiSession, InlineAiStatus},
 	input::{command, run_chord},
 	kind::{COMPOUND_EXT_TABLE, CompoundExtEntry, EXT_TABLE, ExtEntry, Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
@@ -471,6 +475,10 @@ pub struct CodeView {
 	inlays:    inlay::InlayHints,
 	/// The host's atoms and their occurrences.
 	atoms:     atom::Atoms,
+	/// Active ghost-text edit prediction at the primary caret.
+	ghost:     ghost::GhostState,
+	/// Active inline AI edit session and floating diff bar.
+	inline_ai: Option<inline_ai::InlineAiSession>,
 	/// Highlighting of an inline view and the caches read off highlighting.
 	highlight: Highlight,
 	/// Background and deferred work.
@@ -924,6 +932,8 @@ impl CodeView {
 			diags: diag::Diagnostics::default(),
 			inlays: inlay::InlayHints::default(),
 			atoms: atom::Atoms::default(),
+			ghost: ghost::GhostState::default(),
+			inline_ai: None,
 			highlight: Highlight {
 				tracker: None,
 				grammar: None,

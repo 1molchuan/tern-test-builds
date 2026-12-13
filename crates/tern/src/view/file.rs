@@ -79,6 +79,7 @@ mod gitfiles;
 mod grammars;
 mod handles;
 mod info;
+pub mod inline_ai;
 mod loading;
 mod lsp;
 mod notes;
@@ -87,6 +88,7 @@ mod outline;
 mod paste;
 mod paths;
 pub mod phone;
+pub mod predict;
 mod quick;
 mod record;
 mod saves;
@@ -163,88 +165,92 @@ const SETTLE_MS: f64 = 400.0;
 #[derive(Default)]
 pub struct Files {
 	/// The file service client (one link per host).
-	client:       client::Files,
+	client:               client::Files,
 	/// Hosts linked so far, with the daemon connection each goes through
 	/// (`None`: this machine's in-process hub).
-	linked:       Vec<(HostId, Option<Client>)>,
+	linked:               Vec<(HostId, Option<Client>)>,
 	/// This machine runs its hub in-process (no daemon).
-	local:        bool,
+	local:                bool,
 	/// Every open document.
-	docs:         Vec<Doc>,
+	docs:                 Vec<Doc>,
 	/// Index of [`Self::docs`] by document id.
-	doc_index:    HashMap<u64, usize>,
+	doc_index:            HashMap<u64, usize>,
 	/// What each block shows: block id, the session's epoch for it, doc.
-	blocks:       Vec<Shown>,
+	blocks:               Vec<Shown>,
 	/// Index of [`Self::blocks`] by block id.
-	block_index:  HashMap<u64, usize>,
+	block_index:          HashMap<u64, usize>,
 	/// The blocks a dialog asks about, one entry per dialog waiting for an
 	/// answer (no auto-save meanwhile).
-	asking:       Vec<u64>,
+	asking:               Vec<u64>,
 	/// Blocks told once that they are read-only.
-	told:         Vec<u64>,
+	told:                 Vec<u64>,
 	/// The window's waker, for the documents' highlighters.
-	waker:        stencil_thread::Wake,
+	waker:                stencil_thread::Wake,
 	/// Byte fetches for other things than a document's own bytes.
-	fetches:      Vec<Fetch>,
+	fetches:              Vec<Fetch>,
 	/// Downloads of the web images rendered Markdown shows.
-	web:          web::Downloads,
+	web: web::Downloads,
 	/// On-demand Tree-sitter WebAssembly grammar downloads.
 	#[cfg_attr(not(native), allow(dead_code))]
-	grammars:     grammars::GrammarDownloads,
+	grammars: grammars::GrammarDownloads,
 	/// Files opened lately, newest first (the Files scope lists them on
 	/// top).
-	recent:       Vec<FileRef>,
+	recent:               Vec<FileRef>,
 	/// Notes closed whose Undo has not run out: deleted when it does.
-	closing:      Vec<ClosedNote>,
+	closing:              Vec<ClosedNote>,
 	/// New notes waiting for their (empty) text to load, and what they
 	/// start out holding ([`seeded_note`]).
-	seeds:        Vec<(FileRef, String)>,
+	seeds:                Vec<(FileRef, String)>,
 	/// A recording of where the views stand is due ([`record_soon`]).
-	recording:    bool,
+	recording:            bool,
 	/// The auto-save delay's timer is set ([`arm_auto_save`]).
-	auto_timer:   bool,
+	auto_timer:           bool,
 	/// Blocks' own documents ([`open_document`]).
-	handles:      Vec<Bound>,
+	handles:              Vec<Bound>,
 	/// Index of [`Self::handles`] by [`DocHandle`] id.
-	handle_index: HashMap<u64, usize>,
+	handle_index:         HashMap<u64, usize>,
 	/// The last [`DocHandle`] given out.
-	last_handle:  u64,
+	last_handle:          u64,
 	/// Stats [`stat`] asked, by ticket, and where each answer goes.
-	stats:        Vec<(u64, StatReply)>,
+	stats:                Vec<(u64, StatReply)>,
 	/// Byte fetches of blocks that ended ([`fetch_bytes`]): block, key,
 	/// bytes or why not.
-	arrived:      Vec<(u64, String, Fetched)>,
+	arrived:              Vec<(u64, String, Fetched)>,
 	/// A pasted clipboard image, while the focused rendered Markdown view
 	/// takes the paste ([`paste_markdown_image`]).
-	pasted:       Option<stencil_window::Image>,
+	pasted:               Option<stencil_window::Image>,
 	/// The document the Files pane's hover card holds open ([`hold_peek`]).
-	peeked:       Option<u64>,
+	peeked:               Option<u64>,
 	/// The phone's file pages' ways back ([`phone::Pages`]).
-	pages:        phone::Pages,
+	pages:                phone::Pages,
 	/// A tab or session closing as its blocks' unsaved text is settled
 	/// ([`guard_close`]).
-	settling:     Settling,
+	settling:             Settling,
 	/// Loads stop after each document's first chunk ([`hold_loads`]).
-	hold:         bool,
+	hold:                 bool,
 	/// The events held back meanwhile, in order.
-	held:         Vec<FileEvent>,
+	held:                 Vec<FileEvent>,
 	/// Temporary copies written for document attachments opened in file blocks
 	/// ([`EditorHost::open_attachment`]), removed on drop.
-	attachments:  Vec<LocalCopy>,
+	attachments:          Vec<LocalCopy>,
 	/// What data views may fetch, as last told ([`data::sync`]; `None`
 	/// before the first sync).
-	net:          Option<stencil_editor::data::Net>,
+	net:                  Option<stencil_editor::data::Net>,
 	/// Package scripts and commands data views run in terminal panes.
-	runs:         Vec<data::Run>,
+	runs:                 Vec<data::Run>,
 	/// Files opened beside a data view, waiting to reveal a key.
-	reveals:      Vec<data::Reveal>,
+	reveals:              Vec<data::Reveal>,
 	/// Rules files' censuses and workflows' runs under way.
-	probes:       gitfiles::GitFiles,
+	probes: gitfiles::GitFiles,
 	/// Window-side LSP state (overlays, diagnostics cache, server status).
-	lsp:          lsp::LspState,
+	lsp: lsp::LspState,
 	/// In-flight format requests (`Format Document`, `Format Selection`,
 	/// `Format on Save`).
-	formats:      Vec<format::PendingFormat>,
+	formats: Vec<format::PendingFormat>,
+	/// Debounced FIM edit prediction worker and cross-file context.
+	pub(super) predict: predict::PredictEngine,
+	/// Active streaming Inline AI edit requests.
+	pub(super) inline_ai: inline_ai::InlineAiEngine,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

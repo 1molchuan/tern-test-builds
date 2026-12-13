@@ -21,8 +21,8 @@ use stencil_kit::{
 use stencil_math::{DVec2, Vec2};
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, Keymap, Modifiers, NodeId, PointerButton,
-	ScrollPhase, Ui,
+	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Keymap, Modifiers, NodeId,
+	PointerButton, ScrollPhase, Ui,
 	css::{Property as P, TransformFn},
 };
 
@@ -906,7 +906,26 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	match input {
 		BeforeInput::Insert(s) => {
 			clear_preedit(app, id, slot);
-			let overwrite = app.code(id, slot).is_some_and(|c| c.view.carets.overwrite);
+			// Preserve active ghost text across prefix-matching typing so it
+			// shrinks smoothly without flickering.
+			let (overwrite, saved_ghost) = match app.code(id, slot) {
+				Some(CodeMut { view, .. }) => {
+					let overwrite = view.carets.overwrite;
+					let saved =
+						if !overwrite
+							&& view.sels.len() == 1
+							&& view.sels.primary().is_empty()
+							&& view.ghost.active.as_ref().is_some_and(|g| {
+								g.anchor == view.sels.primary().head && g.matches_prefix(&s)
+							}) {
+							view.ghost.active.take()
+						} else {
+							None
+						};
+					(overwrite, saved)
+				},
+				None => (false, None),
+			};
 			if s == "\n" || s == "\r" {
 				run(app, id, slot, edit::newline);
 			} else if overwrite {
@@ -915,6 +934,24 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				run(app, id, slot, |cx| edit::insert(cx, &s));
 			}
 			app.lsp_typed(id, &s);
+			if let Some(mut ghost) = saved_ghost
+				&& let Some(CodeMut { ui, view, doc }) = app.code(id, slot)
+				&& view.sels.len() == 1
+				&& view.sels.primary().is_empty()
+			{
+				let head = view.sels.primary().head;
+				if head >= ghost.anchor && head <= doc.text.len() {
+					let inserted = doc.text.text(ghost.anchor..head);
+					let new_line = doc.text.byte_to_line(head);
+					match ghost.advance_prefix(&inserted, head, new_line, doc.version) {
+						crate::GhostAdvance::Shrank => {
+							view.ghost.active = Some(ghost);
+							view.refresh_ghost(ui, &doc, Some(head));
+						},
+						crate::GhostAdvance::Consumed | crate::GhostAdvance::Mismatch => {},
+					}
+				}
+			}
 		},
 		BeforeInput::Preedit { text, cursor } => {
 			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
@@ -993,11 +1030,19 @@ pub fn command<A: CodeHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
 		EditCommand::MoveLeft { extend } => motion(app, id, slot, Motion::Left, extend),
 		EditCommand::MoveRight { extend } => motion(app, id, slot, Motion::Right, extend),
 		EditCommand::MoveWordLeft { extend } => motion(app, id, slot, Motion::WordLeft, extend),
-		EditCommand::MoveWordRight { extend } => motion(app, id, slot, Motion::WordRight, extend),
+		EditCommand::MoveWordRight { extend } => {
+			if !extend && accept_ghost(app, id, slot, true) {
+				return;
+			}
+			motion(app, id, slot, Motion::WordRight, extend);
+		},
 		EditCommand::MoveLineStart { extend } | EditCommand::MoveParagraphBackward { extend } => {
 			motion(app, id, slot, Motion::RowStart, extend);
 		},
 		EditCommand::MoveLineEnd { extend } | EditCommand::MoveParagraphForward { extend } => {
+			if !extend && accept_ghost(app, id, slot, true) {
+				return;
+			}
 			motion(app, id, slot, Motion::RowEnd, extend);
 		},
 		EditCommand::MoveUp { extend } => vertical_or_exit(app, id, slot, false, extend),
@@ -1017,7 +1062,12 @@ pub fn command<A: CodeHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
 		EditCommand::DeleteToLineStart => delete(app, id, slot, false, Reach::LineStart),
 		EditCommand::DeleteToLineEnd => delete_to_row_end(app, id, slot),
 		EditCommand::InsertNewline => run(app, id, slot, edit::newline),
-		EditCommand::InsertTab => run(app, id, slot, |cx| edit::indent(cx, false)),
+		EditCommand::InsertTab => {
+			if accept_ghost(app, id, slot, false) {
+				return;
+			}
+			run(app, id, slot, |cx| edit::indent(cx, false));
+		},
 		EditCommand::Cancel => {
 			escape(app, id, slot);
 		},
@@ -1329,6 +1379,21 @@ fn escape<A: CodeHost>(app: &mut A, id: u64, slot: u32) -> bool {
 			view.end_drag(ui, &doc);
 			return true;
 		}
+		if view.inline_ai.is_some() {
+			let streaming = view
+				.inline_ai
+				.as_ref()
+				.is_some_and(|s| matches!(s.status, crate::InlineAiStatus::Streaming));
+			view.close_inline_ai(ui, &doc);
+			drop(doc);
+			if streaming {
+				app.inline_ai_cancel(id, slot);
+			}
+			return true;
+		}
+		if view.clear_ghost_text(ui, &doc) {
+			return true;
+		}
 		if view.git.peek.is_some() {
 			view.close_peek(ui);
 			return true;
@@ -1354,6 +1419,126 @@ fn escape<A: CodeHost>(app: &mut A, id: u64, slot: u32) -> bool {
 	true
 }
 
+/// Accepts active ghost text (`word`: next word only, else full completion).
+/// Returns `true` when ghost text was active and handled.
+fn accept_ghost<A: CodeHost>(app: &mut A, id: u64, slot: u32, word: bool) -> bool {
+	let did = {
+		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
+			return false;
+		};
+		if !view.has_ghost() {
+			return false;
+		}
+		if doc.read_only() {
+			return false;
+		}
+		let tx = if word {
+			view.accept_ghost_word(ui, &mut doc)
+		} else {
+			view.accept_ghost_text(ui, &mut doc)
+		};
+		tx.map_or(Did::Nothing, Did::Edited)
+	};
+	report(app, id, did);
+	true
+}
+
+/// Handles ghost-text-only keybindings when ghost text is visible:
+/// - `Tab`: accept full ghost text
+/// - `⌥→` / `⌘→`: accept next word
+/// - `⌥]` / `⌥[`: cycle alternative candidates
+/// - `Esc`: dismiss ghost text
+fn handle_ghost_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, press: &KeyPress) -> bool {
+	let active = app
+		.code(id, slot)
+		.is_some_and(|c| c.view.has_ghost() && !c.view.has_inline_ai());
+	if !active {
+		return false;
+	}
+	let m = press.mods;
+	let plain = !m.shift && !m.primary && !m.secondary && !m.alt;
+	match press.key {
+		Key::Tab if plain => accept_ghost(app, id, slot, false),
+		Key::Escape if plain => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.clear_ghost_text(ui, &doc)
+			} else {
+				false
+			}
+		},
+		Key::Right
+			if !m.shift && !m.secondary && ((m.alt && !m.primary) || (m.primary && !m.alt)) =>
+		{
+			accept_ghost(app, id, slot, true)
+		},
+		_ if m.alt && !m.shift && !m.primary && !m.secondary => {
+			let ch = match press.key {
+				Key::Char(c) => Some(c),
+				_ => None,
+			}
+			.or_else(|| press.physical.us());
+			let forward = match ch {
+				Some(']' | '‘' | '’') => Some(true),
+				Some('[' | '“' | '”') => Some(false),
+				_ => match press.physical.us() {
+					Some(']') => Some(true),
+					Some('[') => Some(false),
+					_ => None,
+				},
+			};
+			let Some(forward) = forward else {
+				return false;
+			};
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				let _ = view.cycle_ghost_text(ui, &doc, forward);
+				true
+			} else {
+				false
+			}
+		},
+		_ => false,
+	}
+}
+
+/// Handles Inline AI shortcuts while the session is open and editor has focus:
+/// - `⌘⏎`: accept all pending hunks
+/// - `Esc`: cancel/reject all and close
+fn handle_inline_ai_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, press: &KeyPress) -> bool {
+	let active = app.code(id, slot).is_some_and(|c| c.view.has_inline_ai());
+	if !active {
+		return false;
+	}
+	let m = press.mods;
+	match press.key {
+		Key::Enter if m.primary && !m.alt && !m.secondary => {
+			let tx = {
+				let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
+					return false;
+				};
+				view.accept_all_inline_ai(ui, &mut doc)
+			};
+			if let Some(tx) = tx {
+				report(app, id, Did::Edited(tx));
+			}
+			true
+		},
+		Key::Escape if !m.shift && !m.primary && !m.secondary && !m.alt => {
+			let streaming = app
+				.code(id, slot)
+				.and_then(|c| c.view.inline_ai())
+				.is_some_and(|s| matches!(s.status, crate::InlineAiStatus::Streaming));
+			if streaming {
+				app.inline_ai_cancel(id, slot);
+			}
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.close_inline_ai(ui, &doc);
+			}
+			true
+		},
+		_ => false,
+	}
+}
+
 /// Keys the text system has no command for: the editor chords of
 /// [`crate::keys`].
 fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
@@ -1366,6 +1551,19 @@ fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		return;
 	};
 	if app.lsp_key(id, &press) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	// Active inline AI review takes ⌘⏎ (Accept All) and Esc (Cancel/Reject).
+	if handle_inline_ai_key(app, id, slot, &press) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	// Active ghost text takes Tab, ⌥→ / ⌘→, ⌥] / ⌥[, and Esc without ever
+	// interfering when no ghost text is visible.
+	if handle_ghost_key(app, id, slot, &press) {
 		ev.prevent();
 		ev.stop();
 		return;

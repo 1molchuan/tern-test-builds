@@ -2122,6 +2122,30 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.send_selection_to_agent"),
 		icon: Icon::Send,
 	}],
+	/// Open the Inline AI Edit prompt bar anchored to the current selection or
+	/// caret in the focused code view ([`super::file::inline_ai`]).
+	InlineAiEdit => [{
+		id: "inline_ai_edit",
+		label: "Inline AI edit…",
+		localized: Cow::Borrowed("Inline AI edit…"),
+		icon: Icon::Sparkle,
+	}],
+	/// Toggle automatic ghost-text AI edit predictions after typing pauses
+	/// ([`super::file::predict`]).
+	ToggleEditPredictions => [{
+		id: "toggle_edit_predictions",
+		label: "Toggle edit predictions",
+		localized: Cow::Borrowed("Toggle edit predictions"),
+		icon: Icon::Sparkle,
+	}],
+	/// Trigger an edit prediction immediately at the primary caret
+	/// ([`super::file::predict`]).
+	TriggerEditPrediction => [{
+		id: "trigger_edit_prediction",
+		label: "Trigger edit prediction",
+		localized: Cow::Borrowed("Trigger edit prediction"),
+		icon: Icon::Wand,
+	}],
 	/// Sign in to a Stencil account: the browser opens and the sign-in card
 	/// waits for it.
 	SignIn => [{
@@ -2465,6 +2489,8 @@ impl Command {
 			},
 			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
 			Self::SendSelectionToAgent => super::file::send::available(app),
+			Self::InlineAiEdit | Self::TriggerEditPrediction => super::file::inline_ai::available(app),
+			Self::ToggleEditPredictions => true,
 			Self::MacosPermissions => cfg!(target_os = "macos"),
 			Self::OpenSyntaxesFolder => cfg!(native),
 			Self::BrowseFolder => file.is_some_and(|b| !b.is_note()),
@@ -3604,6 +3630,21 @@ impl Command {
 			Self::SendSelectionToAgent => {
 				palette::close(app);
 				super::file::send::send(app);
+				return;
+			},
+			Self::InlineAiEdit => {
+				palette::close(app);
+				super::file::inline_ai::open(app);
+				return;
+			},
+			Self::ToggleEditPredictions => {
+				palette::close(app);
+				super::file::predict::toggle(app);
+				return;
+			},
+			Self::TriggerEditPrediction => {
+				palette::close(app);
+				super::file::predict::trigger_now(app);
 				return;
 			},
 			Self::SignIn => {

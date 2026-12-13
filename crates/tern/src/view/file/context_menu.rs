@@ -121,6 +121,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				C::SelectAll,
 			));
 			items.push(MenuItem::separator());
+			if !*read_only && app.stage.file(id).and_then(|v| v.code()).is_some() {
+				items.push(item(Command::InlineAiEdit));
+			}
 			if *selection {
 				items.push(edit(
 					&stencil_i18n::tr!("files_carly.file_context_menu.use_selection_for_find"),

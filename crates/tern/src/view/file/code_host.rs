@@ -37,6 +37,7 @@ impl CodeHost for Tern {
 			return;
 		};
 		self.files.client.edit(doc, &tx.changes);
+		predict::on_edited(self, id);
 		// A note is never dirty (its hub saves it by itself).
 		let dirty = self.files.client.dirty(doc);
 		edited_for_auto_save(self, doc, dirty);
@@ -245,6 +246,7 @@ impl CodeHost for Tern {
 		}
 		crate::view::stage::sync_heads(self);
 		crate::view::widgets::sync(self);
+		predict::on_selection_changed(self, id);
 		record_soon(self);
 	}
 
@@ -301,6 +303,14 @@ impl CodeHost for Tern {
 		if id == crate::view::draft::BLOCK {
 			crate::view::draft::atom_hover(self, hover);
 		}
+	}
+
+	fn inline_ai_submit(&mut self, id: u64, slot: u32, request: stencil_code::InlineAiRequest) {
+		inline_ai::submit(self, id, slot, request);
+	}
+
+	fn inline_ai_cancel(&mut self, id: u64, slot: u32) {
+		inline_ai::cancel(self, id, slot);
 	}
 
 	fn undoable(&mut self, id: u64, slot: u32, what: stencil_code::Undoable) {

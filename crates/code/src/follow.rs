@@ -92,6 +92,16 @@ impl CodeView {
 		// Labels edited away or typed in, and carets a new one closed around.
 		self.atoms.settle(&doc.text);
 		self.snap_selections(None);
+		// Stale ghost text from an earlier document version clears automatically.
+		if self
+			.ghost
+			.active
+			.as_ref()
+			.is_some_and(|g| g.version != doc.version)
+		{
+			self.ghost.active = None;
+			self.invalidate_ghost_rows_all();
+		}
 		// Hunks below an edit follow it until the next diff lands, and so do
 		// their phantom rows.
 		self.git.changes.follow(doc);

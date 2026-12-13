@@ -67,6 +67,13 @@ impl CodeView {
 		let prev = std::mem::replace(&mut self.sels, sels);
 		self.sels.clamp(&doc.text);
 		self.snap_selections(Some(&prev));
+		if self.ghost.active.as_ref().is_some_and(|g| {
+			self.sels.len() != 1
+				|| !self.sels.primary().is_empty()
+				|| self.sels.primary().head != g.anchor
+		}) {
+			self.drop_ghost_quiet();
+		}
 		self.carets.epoch = ui.now;
 		let head = self.sels.primary().head;
 		self.reveal(ui, doc, head, false);

@@ -1057,36 +1057,44 @@ impl Default for FileTreeSettings {
 #[serde(default)]
 pub struct FileSettings {
 	/// Markdown opens as an editorial document (else as highlighted source).
-	pub markdown_rendered: bool,
+	pub markdown_rendered:        bool,
 	/// Code wraps long lines.
-	pub wrap_code:         bool,
+	pub wrap_code:                bool,
 	/// Prose (Markdown, plain text) wraps long lines.
-	pub wrap_prose:        bool,
+	pub wrap_prose:               bool,
 	/// The code view shows line numbers.
-	pub line_numbers:      bool,
+	pub line_numbers: bool,
 	/// The code view pins enclosing AST scope headers at the top while
 	/// scrolling.
-	pub sticky_scroll:     bool,
+	pub sticky_scroll: bool,
 	/// Cells per tab stop, unless `.editorconfig` or detection says
 	/// otherwise.
-	pub tab_width:         u8,
+	pub tab_width:                u8,
 	/// Saving without ⌘S.
-	pub auto_save:         AutoSave,
+	pub auto_save:                AutoSave,
 	/// Where images pasted into Markdown are saved, relative to the
 	/// document (empty: beside it).
-	pub attachments:       String,
+	pub attachments:              String,
 	/// Data files (JSON, TOML, YAML, manifests, lockfiles, justfiles, ignore
 	/// and attributes files) open in their structured views; off, as plain
 	/// text. Binary data keeps its outline either way.
-	pub structured:        bool,
+	pub structured:               bool,
 	/// Data files look up package versions (npm, crates.io) and JSON
 	/// Schemas (declared ones, the `SchemaStore` catalog) online.
-	pub online:            bool,
+	pub online: bool,
 	/// Run the language formatter before saving a file block (`⌘S`).
-	pub format_on_save:    bool,
+	pub format_on_save: bool,
 	/// Per-language formatter command overrides (language id or file extension
 	/// mapped to a command line; `{path}` expands to the file path).
-	pub formatters:        std::collections::BTreeMap<String, String>,
+	pub formatters: std::collections::BTreeMap<String, String>,
+	/// Ghost-text AI edit predictions after a typing pause in code views.
+	pub edit_predictions: bool,
+	/// Custom FIM / OpenAI-compatible / Ollama endpoint URL for edit
+	/// predictions and inline AI (empty: auto-resolve via omp / API keys).
+	pub edit_prediction_endpoint: String,
+	/// Optional model name override for edit predictions (empty: provider
+	/// default / Carly's `@smol`).
+	pub edit_prediction_model: String,
 }
 
 /// Whether this build is the phone client (iOS, Android): its file
@@ -1096,24 +1104,27 @@ const PHONE: bool = cfg!(not(hosts));
 impl Default for FileSettings {
 	fn default() -> Self {
 		Self {
-			markdown_rendered: true,
+			markdown_rendered:        true,
 			// A phone reads code wrapped, and saves on its own: it has no
 			// ⌘S (the phone's file page).
-			wrap_code:         PHONE,
-			wrap_prose:        true,
-			line_numbers:      true,
-			sticky_scroll:     true,
-			tab_width:         4,
-			auto_save:         if PHONE {
+			wrap_code: PHONE,
+			wrap_prose: true,
+			line_numbers: true,
+			sticky_scroll: true,
+			tab_width: 4,
+			auto_save: if PHONE {
 				AutoSave::AfterDelay(1000)
 			} else {
 				AutoSave::Off
 			},
-			attachments:       String::new(),
-			structured:        true,
-			online:            true,
-			format_on_save:    false,
-			formatters:        std::collections::BTreeMap::new(),
+			attachments: String::new(),
+			structured: true,
+			online: true,
+			format_on_save: false,
+			formatters: std::collections::BTreeMap::new(),
+			edit_predictions: false,
+			edit_prediction_endpoint: String::new(),
+			edit_prediction_model: String::new(),
 		}
 	}
 }
