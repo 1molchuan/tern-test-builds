@@ -18,78 +18,106 @@ impl Grid {
 		ui.node(self.typing.input).input().preedit()
 	}
 
-	/// Puts the IME field at a focused surface editor's caret element, or
-	/// back at the terminal cursor with `None`. A caret inside the dock
+	/// Puts the IME field at a focused surface editor's caret element as of
+	/// the last layout, or back at the terminal cursor with `None`. Call
+	/// again after pending layout changes commit. A caret inside the dock
 	/// marks that editor as the composer: sending from it (a plain Return)
 	/// follows the live end again, and the field takes prose there (its
 	/// `spellcheck` on unless [`Options::autocorrect`] is off: the host's
 	/// text system corrects words, as in a chat app's message field) where
 	/// the cells take commands.
 	pub fn set_caret(&mut self, ui: &mut Document, caret: Option<NodeId>) {
-		let composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock.el));
-		if self.editor.composer != composer {
-			self.editor.composer = composer;
-			self.spellcheck(ui);
+		if caret.is_none() && self.editor.composer_at.is_none() && self.editor.field.is_none() {
+			return;
 		}
-		self.editor.field = caret.filter(|_| !composer);
-		let read = self.follow_composer(ui, caret.filter(|_| self.editor.composer));
+		let key = caret.map(|c| {
+			// A compositor transform can move either coordinate space without
+			// a document or layout revision.
+			let style = self.options.composer;
+			let moving = ui.placement_animating(c)
+				|| ui.placement_animating(self.drawn.rows_el)
+				|| ((style.glide_ms > 0 || style.effects()) && ui.placement_animating(self.editor.fx_top));
+			(
+				c,
+				ui.generation(),
+				ui.placement_epoch(),
+				ui.needs_flush(),
+				moving.then(|| ui.frame_count()),
+				style,
+			)
+		});
+		ui.memo::<Editor, _>(self.typing.input, key, |ui, _| {
+			self.place_caret(ui, caret);
+		});
+	}
+
+	fn place_caret(&mut self, ui: &mut Document, caret: Option<NodeId>) {
+		// Sample once before any class or field writes. Both the glide and
+		// the IME follow the same published box, even mid-layout batch.
+		let rect = caret.map(|c| ui.rect_now(c).raw());
 		// Mapped back into the cells' own px: a transform carrying the whole
 		// pane (a picture in picture moving and tilting) leaves it alone, so
 		// the field restyles only when the caret moves.
-		let caret = caret.and_then(|c| {
-			// The composer's glide read it already (its gliding class only
-			// hides it).
-			let at = read.unwrap_or_else(|| ui.rect(c).raw());
-			ui.to_local(self.drawn.rows_el, at.x, at.y)
-				.map(|v| v.round())
-		});
-		if self.editor.caret_at == caret {
+		let at = rect.and_then(|r| ui.to_local(self.drawn.rows_el, r.x, r.y).map(|v| v.round()));
+		let composer = caret.filter(|&c| ui.ancestors(c).any(|a| a == self.dock.el));
+		if composer.is_some() || self.editor.composer_at.is_some() {
+			self.follow_composer(ui, composer.zip(rect));
+		}
+		if self.editor.composer != composer.is_some() {
+			self.editor.composer = composer.is_some();
+			self.spellcheck(ui);
+		}
+		self.editor.field = caret.filter(|_| composer.is_none());
+		if self.editor.caret_at == at {
 			return;
 		}
-		self.editor.caret_at = caret;
-		// A composition under way moves between the cells and the field:
-		// the next tick draws it again.
-		self.typing.preedit = None;
+		// Only crossing between the cells and a surface moves the composition
+		// itself. Moving within the editor need not redraw the cells.
+		if self.editor.caret_at.is_some() != at.is_some() {
+			self.typing.preedit = None;
+		}
+		self.editor.caret_at = at;
 		self.place_input(ui);
 	}
 
 	/// Follows the composer's caret element (`None`: no composer has focus)
 	/// for its glide and effects, in `.tv` px. Its box changing starts them
 	/// on the frames that follow; none while the host draws the caret
-	/// ([`Grid::composer_hosted`]). Returns the caret's viewport rect when
-	/// it read it.
-	fn follow_composer(&mut self, ui: &mut Document, caret: Option<NodeId>) -> Option<gfx::Rect> {
-		if self.editor.composer_at != caret
-			&& let Some(old) = self.editor.composer_at.filter(|&c| ui.contains(c))
-		{
+	/// ([`Grid::composer_hosted`]).
+	fn follow_composer(&mut self, ui: &mut Document, caret: Option<(NodeId, gfx::Rect)>) {
+		let node = caret.map(|(c, _)| c);
+		let old = std::mem::replace(&mut self.editor.composer_at, node);
+		let style = self.options.composer;
+		let at = caret
+			.filter(|_| (style.glide_ms > 0 || style.effects()) && !self.composer_hosted(ui))
+			.and_then(|(_, r)| {
+				let p0 = ui.to_local(self.editor.fx_top, r.x, r.y)?;
+				let p1 = ui.to_local(self.editor.fx_top, r.right(), r.bottom())?;
+				Some(gfx::Rect::from_origin_size(p0, (p1 - p0).into()))
+			});
+		if old != node && let Some(old) = old.filter(|&c| ui.contains(c)) {
 			ui.remove_class(old, "tv-gliding");
 		}
-		self.editor.composer_at = caret;
-		self.style_composer(ui);
-		let style = self.options.composer;
-		let rect = caret
-			.filter(|_| (style.glide_ms > 0 || style.effects()) && !self.composer_hosted(ui))
-			.map(|c| ui.rect(c).raw());
-		let at = rect.and_then(|r| {
-			let p0 = ui.to_local(self.editor.fx_top, r.x, r.y)?;
-			let p1 = ui.to_local(self.editor.fx_top, r.right(), r.bottom())?;
-			Some(gfx::Rect::from_origin_size(p0, (p1 - p0).into()))
-		});
-		match (caret, at) {
-			(Some(c), Some(to)) => {
-				let now = ui.now;
-				if self.editor.composer_fx.follow(to, now) {
-					// The stand-in takes over from the next tick; until then
-					// the caret never shows at the far end.
-					if self.editor.composer_fx.gliding() && style.glide_ms > 0 {
-						ui.add_class(c, "tv-gliding");
-					}
-					ui.wake_at(now);
-				}
-			},
-			_ => self.editor.composer_fx.hide(),
+		// set_options handles the style itself; only Vim mode can override it.
+		if style.programs && style.shape.is_some() {
+			self.style_composer(ui);
 		}
-		rect
+		if let (Some(c), Some(to)) = (node, at) {
+			let now = ui.now;
+			let moved = self.editor.composer_fx.follow(to, now);
+			if moved {
+				ui.wake_at(now);
+			}
+			// A replacement element can inherit a glide to the same target.
+			if (moved || old != node) && self.editor.composer_fx.gliding() && style.glide_ms > 0 {
+				ui.add_class(c, "tv-gliding");
+			}
+		} else {
+			if self.editor.composer_fx.gliding() && let Some(c) = node {
+				ui.remove_class(c, "tv-gliding");
+			}
+			self.editor.composer_fx.hide();
+		}
 	}
 
 	/// Whether the host's text interaction draws the composer's caret (its
@@ -111,6 +139,7 @@ impl Grid {
 	pub(super) fn style_composer(&self, ui: &mut Document) {
 		let style = self.options.composer;
 		let moded = style.programs
+			&& style.shape.is_some()
 			&& self
 				.editor
 				.composer_at
@@ -338,5 +367,36 @@ impl Grid {
 				ui.wake_at(stop);
 			}
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn ime_follows_the_committed_caret_without_forcing_pending_layout() {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
+		let mut doc = Document::new();
+		doc.add_compiled(&SHEET);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let mut grid = Grid::mount(&mut doc, body);
+		doc.set_style(grid.root(), "width:800px;height:600px");
+		let caret = doc.create(Tag::Span);
+		doc.append(grid.dock(), caret);
+		doc.set_style(caret, "display:inline-block;width:2px;height:17px");
+		doc.update(0.0);
+		grid.set_caret(&mut doc, Some(caret));
+		let before = doc.rect(grid.input()).raw();
+		doc.set_style(caret, "display:inline-block;width:2px;height:17px;margin-left:40px");
+		let flushes = doc.flush_times().flushes;
+		grid.set_caret(&mut doc, Some(caret));
+		assert_eq!(doc.flush_times().flushes, flushes);
+		doc.update(1.0);
+		grid.set_caret(&mut doc, Some(caret));
+		let after = doc.rect(grid.input()).raw();
+		assert_eq!(after.x - before.x, 40.0);
 	}
 }

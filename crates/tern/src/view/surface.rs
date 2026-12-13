@@ -1102,6 +1102,10 @@ impl Views {
 		cx: &Cx,
 		asks: &mut Vec<Ask>,
 	) {
+		asks.append(&mut self.parted);
+		if self.mounted.is_empty() && term.screen().surfaces().live_id().is_none() {
+			return;
+		}
 		let checkout = pane.checkout;
 		let (pane, dir) = (pane.id, pane.dir.as_path());
 		let mut reveals = Vec::new();
@@ -1109,7 +1113,6 @@ impl Views {
 		let mut typed = String::new();
 		let mut escape = false;
 		let mut presses = Vec::new();
-		asks.append(&mut self.parted);
 		for m in &mut self.mounted {
 			let Some(surface) = term.screen().surfaces().get(m.key) else {
 				continue;
@@ -1459,8 +1462,8 @@ impl Views {
 		let live = self.live(term);
 		let caret = live.and_then(|v| v.caret(ui));
 		let secret = caret.is_some() && live.is_some_and(|v| v.secret());
-		ui.set_secret(grid.input(), secret);
 		grid.set_caret(ui, caret);
+		ui.set_secret(grid.input(), secret);
 		let surfaces = term.screen().surfaces();
 		let surface = surfaces.live();
 		let stays = caret.is_some() && live.zip(surface).is_some_and(|(v, s)| v.sends_stay(s));
@@ -1982,9 +1985,9 @@ impl Views {
 /// while their fits move what it lays out: materialize, lay out and
 /// measure, place the view on its held anchor), while the engine holds the
 /// keyed reading position. A pass that runs out of rounds asks for the
-/// next frame and keeps that position. It then puts the IME field at a
-/// surface caret and acknowledges what the pane shows; asks for the window
-/// go to `asks`.
+/// next frame and keeps that position. It acknowledges what the pane
+/// shows and, once layout is current, puts the IME field at the surface
+/// caret. Asks for the window go to `asks`.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
 pub(super) fn finish(
 	ui: &mut Document,
@@ -2031,9 +2034,15 @@ pub(super) fn finish(
 		draw = views.fit(ui, grid, term, cx, pane, true);
 	};
 	let generation = ui.generation();
-	views.place_caret(ui, grid, term);
 	views.after_draw(ui, grid, term, pane, cx, asks);
-	views.fit_pending = !settled || generation != ui.generation() || ui.needs_flush();
+	// A dirty fit yields to finish_layout_with and tries again after commit.
+	// Exhausting DRAW_ROUNDS with clean geometry still places the caret for
+	// this frame. Its own input transform isn't outstanding view work.
+	let dirty = ui.needs_flush();
+	views.fit_pending = !settled || dirty || generation != ui.generation();
+	if !dirty {
+		views.place_caret(ui, grid, term);
+	}
 	resized
 }
 
