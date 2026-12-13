@@ -38,6 +38,7 @@ versions (`src/changelog.rs`).
 
 - The focus ring in Find in scrollback now follows the curve of the floating bar
 - The image annotator's Cancel and Done buttons line up with its tools, without the bent divider before Cancel
+- In a review, the buttons that expand unchanged lines between changes work on the first click
 
 ### Removed
 

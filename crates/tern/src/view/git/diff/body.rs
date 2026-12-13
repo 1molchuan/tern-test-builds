@@ -171,6 +171,14 @@ struct SlotKey {
 	draft:  bool,
 }
 
+impl SlotKey {
+	/// Whether a row built for `self` shows what one for `other` would:
+	/// the rest of the state is classes on the row ([`mark`]).
+	const fn same_content(self, other: Self) -> bool {
+		self.lit == other.lit && (self.hit > 0) == (other.hit > 0)
+	}
+}
+
 /// The file and side a diff shows (`DiffRequest`'s path and scope): what a
 /// line cursor and a landing belong to.
 type Owner = (String, Scope);
@@ -1657,10 +1665,16 @@ pub fn fill(app: &mut Tern, id: u64) {
 			continue;
 		}
 		let key = slot_key(b, idx, &marks);
-		if b.slots[i].key != key || b.slots[i].epoch != b.epoch {
+		let s = &mut b.slots[i];
+		if s.epoch != b.epoch || !s.key.same_content(key) {
 			ui.clear_children(slot);
 			let row = build(ui, b, id, slot, idx, key, &query);
 			b.slots[i] = row;
+		} else if s.key != key {
+			// In place: a rebuilt row would drop the press on its buttons
+			// that moved the line cursor onto it.
+			mark(ui, s.node, key);
+			s.key = key;
 		}
 	}
 	scrolled(app, id);
@@ -1732,11 +1746,7 @@ fn build(
 ) -> Slot {
 	let node = ui.create(Tag::Div);
 	ui.add_class(node, "kd-r");
-	ui.toggle_class(node, "pk", key.picked);
-	ui.toggle_class(node, "hit", key.hit > 0);
-	ui.toggle_class(node, "cur", key.hit == 2 || key.hunk);
-	ui.toggle_class(node, "kc", key.cursor);
-	ui.toggle_class(node, "cm", key.draft);
+	mark(ui, node, key);
 	ui.toggle_class(node, "wc", b.seg.get(idx).is_some_and(|&s| s > 0));
 	let mut slot =
 		Slot { idx, item: slot_el, epoch: b.epoch, node, key, texts: Vec::new(), cells: Vec::new() };
@@ -1752,6 +1762,16 @@ fn build(
 	}
 	ui.append(slot_el, node);
 	slot
+}
+
+/// Reflects `key`'s picked, find hit, current, line cursor and comment
+/// draft states on row `node`.
+fn mark(ui: &mut Ui<Tern>, node: NodeId, key: SlotKey) {
+	ui.toggle_class(node, "pk", key.picked);
+	ui.toggle_class(node, "hit", key.hit > 0);
+	ui.toggle_class(node, "cur", key.hit == 2 || key.hunk);
+	ui.toggle_class(node, "kc", key.cursor);
+	ui.toggle_class(node, "cm", key.draft);
 }
 
 /// A gap row of block `id` ([`Vis::Gap`]): unchanged lines folded away, with
