@@ -117,6 +117,7 @@ table! {
 		"times" => '×' Bin,
 		"div" => '÷' Bin,
 		"ast" => '∗' Bin,
+		"*" => '∗' Bin,
 		"star" => '⋆' Bin,
 		"circ" => '∘' Bin,
 		"bullet" => '∙' Bin,
