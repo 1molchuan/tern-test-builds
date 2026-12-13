@@ -524,7 +524,8 @@
 		letter-spacing: 0;
 		color: var(--t2);
 	}
-	:scope.sf-main .sf-md .md .mfig {
+	/* name the figure's own state: content.css's `:is([data-m], .sfig):not(…)` is nearer its root */
+	:scope.sf-main .sf-md .md .mfig:is([data-m], .sfig) {
 		margin: 4px 0;
 		border-radius: 10px;
 		box-shadow: inset 0 0 0 1px var(--l1);
@@ -2998,7 +2999,7 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-prefs .pf-nav {
+	:scope .sf-prefs .pf .pf-nav {
 		gap: 14px;
 		padding: 14px 10px;
 		background: none;
@@ -3006,7 +3007,7 @@
 	}
 }
 
-[data-theme='dark'] .sf-chat-spine .sf-prefs .pf-nav {
+[data-theme='dark'] .sf-chat-spine .sf-prefs .pf .pf-nav {
 	gap: 14px;
 	padding: 14px 10px;
 	background: none;
@@ -3014,144 +3015,144 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-prefs .pf-brand {
+	:scope .sf-prefs .pf .pf-brand {
 		height: 32px;
 		padding: 0 6px;
 		font: 550 13px/1 var(--sans);
 		letter-spacing: -0.006em;
 	}
-	:scope .sf-prefs .pf-mark {
+	:scope .sf-prefs .pf .pf-mark {
 		width: 22px;
 		height: 22px;
 		border-radius: 50%;
 		box-shadow: 0 0 0 3px rgb(from var(--accent) r g b/14%);
 	}
-	:scope .sf-prefs .pf-mark .ico {
+	:scope .sf-prefs .pf .pf-mark .ico {
 		width: 12px;
 		height: 12px;
 	}
-	:scope .sf-prefs .pf-search {
+	:scope .sf-prefs .pf .pf-search {
 		height: 28px;
 		margin: -6px 0 -2px;
 	}
-	:scope .sf-prefs .pf-search :is(.q, .pf-field) {
+	:scope .sf-prefs .pf .pf-search :is(.q, .pf-field) {
 		font-size: 13px;
 	}
-	:scope .sf-prefs .pf-nav .nav-row {
+	:scope .sf-prefs .pf .pf-nav .nav-row {
 		height: 28px;
 		border-radius: var(--ctl-r);
 		font-size: 13px;
 		color: var(--t2);
 	}
-	:scope .sf-prefs .pf-nav .nav-row .ico {
+	:scope .sf-prefs .pf .pf-nav .nav-row .ico {
 		width: 14px;
 		height: 14px;
 	}
-	:scope .sf-prefs .pf-nav .nav-row:hover {
+	:scope .sf-prefs .pf .pf-nav .nav-row:hover {
 		background: var(--l1);
 		color: var(--t1);
 	}
-	:scope .sf-prefs .pf-nav .nav-row .meta {
+	:scope .sf-prefs .pf .pf-nav .nav-row .meta {
 		font-size: 12px;
 		color: var(--t4);
 	}
 	:scope .sf-prefs .nav-row .meta.pf-changed {
 		color: var(--t2);
 	}
-	:scope .sf-prefs .pf-nav .nav-head {
+	:scope .sf-prefs .pf .pf-nav .nav-head {
 		font: 500 12px/1 var(--sans);
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-doc {
+	:scope .sf-prefs .pf .pf-doc {
 		max-width: 920px;
 		padding: 40px 40px 120px;
 	}
-	:scope .sf-prefs .pf-head {
+	:scope .sf-prefs .pf .pf-head {
 		padding-bottom: 20px;
 		border-bottom: 1px solid var(--l2);
 	}
-	:scope .sf-prefs .pf-eyebrow {
+	:scope .sf-prefs .pf .pf-eyebrow {
 		margin-bottom: 8px;
 		font: 12px/1 var(--sans);
 		color: var(--t4);
 	}
-	:scope .sf-prefs .pf-title {
+	:scope .sf-prefs .pf .pf-title {
 		margin-bottom: 6px;
 		font-size: 20px;
 		line-height: 1.25;
 		font-weight: 600;
 		letter-spacing: -0.018em;
 	}
-	:scope .sf-prefs .pf-lead {
+	:scope .sf-prefs .pf .pf-lead {
 		font-size: 13px;
 		line-height: 1.55;
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-sec {
+	:scope .sf-prefs .pf .pf-sec {
 		margin-top: 26px;
 	}
-	:scope .sf-prefs .pf-sec-t {
+	:scope .sf-prefs .pf .pf-sec-t {
 		margin: 0 0 4px;
 		font: 550 13px/1.3 var(--sans);
 		letter-spacing: -0.006em;
 		color: var(--t1);
 	}
 	/* rows: no card, hairlines between, the changed dot hangs in the margin like a rail node */
-	:scope .sf-prefs .pf-rows {
+	:scope .sf-prefs .pf .pf-rows {
 		border-radius: 0;
 		background: none;
 		box-shadow: inset 0 -1px 0 var(--l2);
 	}
-	:scope .sf-prefs .pf-row {
+	:scope .sf-prefs .pf .pf-row {
 		gap: 24px;
 		min-height: 48px;
 		padding: 9px 8px;
 		border-radius: 0;
 	}
-	:scope .sf-prefs .pf-rows > * {
+	:scope .sf-prefs .pf .pf-rows > * {
 		box-shadow: inset 0 1px 0 var(--l2);
 	}
-	:scope .sf-prefs .pf-rows > *:not(:first-child) {
+	:scope .sf-prefs .pf .pf-rows > *:not(:first-child) {
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
-	:scope .sf-prefs .pf-lbl .t {
+	:scope .sf-prefs .pf .pf-lbl .t {
 		font: 500 13px/1.4 var(--sans);
 		letter-spacing: -0.003em;
 	}
-	:scope .sf-prefs .pf-lbl .h {
+	:scope .sf-prefs .pf .pf-lbl .h {
 		font-size: 13px;
 		line-height: 1.45;
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-row.pf-key {
+	:scope .sf-prefs .pf .pf-row.pf-key {
 		min-height: 36px;
 		padding: 5px 8px;
 	}
-	:scope .sf-prefs .pf-dot {
+	:scope .sf-prefs .pf .pf-dot {
 		left: -14px;
 		top: calc(50% - 3px);
 		width: 6px;
 		height: 6px;
 	}
-	:scope .sf-prefs .pf-row.focus,
-	:scope .sf-prefs .pf-rows > .pf-row.focus:not(:first-child) {
+	:scope .sf-prefs .pf .pf-row.focus,
+	:scope .sf-prefs .pf .pf-rows > .pf-row.focus:not(:first-child) {
 		border-radius: var(--ctl-r);
 		background: var(--l1);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	/* keyboard focus on a section: its title as it is, its rows as one focused row */
-	:scope .sf-prefs .pf-sec.focus > .pf-sec-t {
+	:scope .sf-prefs .pf .pf-sec.focus > .pf-sec-t {
 		color: var(--t1);
 	}
-	:scope .sf-prefs .pf-sec.focus > .pf-rows {
+	:scope .sf-prefs .pf .pf-sec.focus > .pf-rows {
 		border-radius: var(--ctl-r);
 		background: var(--l1);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
-	:scope .sf-prefs .pf-reset {
+	:scope .sf-prefs .pf .pf-reset {
 		height: 26px;
 	}
-	:scope .sf-prefs .pf-lbl mark {
+	:scope .sf-prefs .pf .pf-lbl mark {
 		background: none;
 		color: var(--t1);
 		font-weight: 600;
@@ -3163,70 +3164,70 @@
 		padding: 0 10px;
 		font: 500 13px var(--sans);
 	}
-	:scope .sf-prefs .pf-in {
+	:scope .sf-prefs .pf .pf-in {
 		height: 28px;
 		font-size: 13px;
 	}
-	:scope .sf-prefs .pf-chip {
+	:scope .sf-prefs .pf .pf-chip {
 		height: 26px;
 		padding: 0 9px;
 		font-size: 12px;
 	}
-	:scope .sf-prefs .pf-chip.sel,
-	:scope .sf-prefs .pf-oi.sel {
+	:scope .sf-prefs .pf .pf-chip.sel,
+	:scope .sf-prefs .pf .pf-oi.sel {
 		outline: 1px solid rgb(from var(--accent) r g b/60%);
 		outline-offset: 1px;
 	}
-	:scope .sf-prefs .pf-order {
+	:scope .sf-prefs .pf .pf-order {
 		padding: 0;
 		border-radius: 0;
 		background: none;
 		box-shadow: none;
 	}
-	:scope .sf-prefs .pf-oi {
+	:scope .sf-prefs .pf .pf-oi {
 		min-height: 30px;
 		border-radius: var(--ctl-r);
 		box-shadow: inset 0 -1px 0 var(--l1);
 	}
-	:scope .sf-prefs .pf-oi .n {
+	:scope .sf-prefs .pf .pf-oi .n {
 		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
 	}
-	:scope .sf-prefs .pf-oi.on .n {
+	:scope .sf-prefs .pf .pf-oi.on .n {
 		color: var(--t2);
 	}
-	:scope .sf-prefs .pf-status {
+	:scope .sf-prefs .pf .pf-status {
 		min-height: 40px;
 		padding: 8px;
 	}
-	:scope .sf-prefs .pf-status.loading {
+	:scope .sf-prefs .pf .pf-status.loading {
 		border-radius: 0;
 		background: none;
 		box-shadow:
 			inset 0 1px 0 var(--l2),
 			inset 0 -1px 0 var(--l2);
 	}
-	:scope .sf-prefs .pf-item {
+	:scope .sf-prefs .pf .pf-item {
 		height: 28px;
 		border-radius: var(--ctl-r);
 	}
-	:scope .sf-prefs .pf-item > .ico {
+	:scope .sf-prefs .pf .pf-item > .ico {
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-preview {
+	:scope .sf-prefs .pf .pf-preview {
 		border-radius: 8px;
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
-	:scope .sf-prefs .pf-part-h {
+	:scope .sf-prefs .pf .pf-part-h {
 		border-radius: var(--ctl-r);
 	}
-	:scope .sf-prefs .pf-none-ic {
+	:scope .sf-prefs .pf .pf-none-ic {
 		background: var(--sp-node, var(--tv-bg, var(--panel)));
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	/* the value menu and sub-editors are paper too */
-	:scope .sf-prefs .pf-menu {
+	:scope .sf-prefs .pf .pf-menu {
 		padding: 4px;
 		border-radius: 8px;
 		background: var(--tv-bg, var(--panel));
@@ -3235,20 +3236,20 @@
 			0 0 0 1px var(--l2),
 			0 4px 16px -5px rgba(0, 0, 0, 0.3);
 	}
-	:scope .sf-prefs .pf-menu .mi {
+	:scope .sf-prefs .pf .pf-menu .mi {
 		min-height: 28px;
 		padding: 4px 8px 4px 6px;
 		border-radius: 6px;
 		font-size: 13px;
 	}
-	:scope .sf-prefs .pf-menu .mi.sel {
+	:scope .sf-prefs .pf .pf-menu .mi.sel {
 		background: var(--l1);
 		color: var(--t1);
 	}
-	:scope .sf-prefs .pf-check {
+	:scope .sf-prefs .pf .pf-check {
 		color: var(--t1);
 	}
-	:scope .sf-prefs .pf-editor > .sf-col {
+	:scope .sf-prefs .pf .pf-editor > .sf-col {
 		--ov-r: 10px;
 		--ov-face: var(--tv-bg, var(--panel));
 		--ov-frost: none;

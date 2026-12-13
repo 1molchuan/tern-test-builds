@@ -2563,7 +2563,8 @@
 				padding: 0;
 			}
 			/* (over the chat styles' fence card: their rules name `.sf-md .md .mfig`) */
-			> .md > .mfig {
+			/* content.css's `.mfig:is([data-m], .sfig):not(…)` is nearer its root */
+			> .md > .mfig:is([data-m], .sfig) {
 				position: relative;
 				display: flex;
 				flex-direction: column;

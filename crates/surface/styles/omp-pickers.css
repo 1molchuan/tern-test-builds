@@ -1217,7 +1217,8 @@
 		box-shadow: inset 0 0 0 1px var(--l2);
 		overflow: hidden;
 	}
-	.pk-tab {
+	/* `.kit-tabs` is nearer to the tab than this scope, so name it: beats the kit tab's `@scope (.kit-tabs) .kit-tab` color */
+	.pk-tabs .pk-tab {
 		flex: none;
 		display: inline-flex;
 		align-items: center;
@@ -2336,7 +2337,8 @@
 		letter-spacing: -0.018em;
 		color: var(--t1);
 	}
-	.pk-pv-slot .sf-kv {
+	/* the preview's own gutter: `.sf-kv.inline` (data.css) is nearer its root, so name the row */
+	.pk-pv-slot .sf.sf-kv {
 		column-gap: 16px;
 		row-gap: 5px;
 		font-size: 13px;

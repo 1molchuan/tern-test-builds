@@ -982,8 +982,9 @@
 		margin: 0 0 0 20px;
 	}
 
-	/* status chip */
-	.sf-chip {
+	/* status chip; a chip is `span.kit-chip.sf-chip`, so carry `.kit-chip` to outrank the kit chip's
+	   own `@scope (.kit-chip)` (its root is the subject, nearer than this region) */
+	.sf-chip.kit-chip {
 		flex: none;
 		height: 18px;
 		padding: 0 7px 0 6px;

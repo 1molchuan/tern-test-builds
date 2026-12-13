@@ -438,7 +438,8 @@
 	.sf-chat-spine.sf-dock > .sf-editor {
 		font-family: var(--sans);
 	}
-	.sf-chat-reader.sf-dock > .sf-editor {
+	/* `.sf` so the dock's bare editor outranks input.css's `.sf-editor[data-variant='field']` */
+	.sf-chat-reader.sf-dock > .sf-editor.sf {
 		box-sizing: border-box;
 		align-self: center;
 		width: calc(100% - 24px);
@@ -1943,7 +1944,8 @@
 	}
 
 	/* ---------- autocomplete: a glass popover at the caret, above the bar */
-	.sf-overlay[data-role='omp.autocomplete'] .sf-ov-card {
+	/* input.css's `.sf-overlay.sz-sm .sf-ov-card` is nearer its root; name the caret anchor */
+	.sf-overlay[data-role='omp.autocomplete'].at-caret .sf-ov-card {
 		width: auto;
 		min-width: min(420px, calc(100% - 16px));
 		max-width: min(680px, calc(100% - 16px));

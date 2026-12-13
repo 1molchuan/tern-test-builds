@@ -1666,8 +1666,9 @@
 	.sf-tool.st-ask .sf-tool-ic {
 		color: var(--warn);
 	}
-	.sf-tool-askchip,
-	.sf-tool-approved {
+	/* both are kit chips; `.kit-chip` (root == subject) would otherwise beat the tool's own skin */
+	.sf-tool-askchip.kit-chip,
+	.sf-tool-approved.kit-chip {
 		flex: none;
 		align-self: baseline;
 		display: inline-flex;
@@ -1679,7 +1680,7 @@
 		font: 500 12px/1 var(--sans);
 		white-space: nowrap;
 	}
-	.sf-tool-askchip {
+	.sf-tool-askchip.kit-chip {
 		color: var(--warn);
 		background: rgb(from var(--warn) r g b/14%);
 		& .dot {

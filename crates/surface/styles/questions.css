@@ -62,7 +62,7 @@
 			&:empty {
 				display: none;
 			}
-			& > .sf-input {
+			& > .sf-input.sf {
 				font-family: inherit;
 				min-height: 30px;
 				padding: 5px 10px;

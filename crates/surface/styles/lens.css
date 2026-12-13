@@ -64,7 +64,8 @@
 	.sf-list[data-role='output'] .sf-item {
 		cursor: auto;
 	}
-	.sf-list[data-role='output'] .sf-item:hover {
+	/* list.css's `.sf-list .sf-item.sel:hover` is nearer `.sf-item`; name the output list */
+	.sf.sf-list[data-role='output'] .sf-item:hover {
 		background-color: transparent;
 	}
 	.sf-list[data-role='output']:not(.virtual) .sf-item {

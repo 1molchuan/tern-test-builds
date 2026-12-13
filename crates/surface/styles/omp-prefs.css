@@ -137,7 +137,8 @@
 			display: flex;
 		}
 	}
-	.sf-prefs .pf-field > .sf-input {
+	/* `.sf` so this outranks input.css's `.sf-input[data-variant='field'].focused` */
+	.sf-prefs .pf-field > .sf-input.sf {
 		--sf-lh: 18px;
 		flex: 1;
 		height: 100%;

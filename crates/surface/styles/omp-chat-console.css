@@ -4497,7 +4497,7 @@
 	}
 }
 
-[data-theme] .sf-chat-console .sf-prefs .pf-nav {
+[data-theme] .sf-chat-console .sf-prefs .pf .pf-nav {
 	gap: 12px;
 	padding: 10px 0;
 	background: var(--cn-strip);
@@ -4505,23 +4505,23 @@
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-brand {
+	:scope .sf-prefs .pf .pf-brand {
 		height: 28px;
 		gap: var(--sf-cw);
 		padding: 0 12px 0 calc(3 * var(--sf-cw));
 		font-weight: 600;
 	}
-	:scope .sf-prefs .pf-mark {
+	:scope .sf-prefs .pf .pf-mark {
 		width: 18px;
 		height: 18px;
 		border-radius: 3px;
 		box-shadow: none;
 	}
-	:scope .sf-prefs .pf-mark .ico {
+	:scope .sf-prefs .pf .pf-mark .ico {
 		width: 11px;
 		height: 11px;
 	}
-	:scope .sf-prefs .pf-search {
+	:scope .sf-prefs .pf .pf-search {
 		height: 26px;
 		margin: 0 10px;
 		gap: 0;
@@ -4531,19 +4531,19 @@
 		box-shadow: inset 0 0 0 1px var(--l3);
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-search:is(:focus-within, :has(.pf-caret), :has(.sf-input.focused)) {
+	:scope .sf-prefs .pf .pf-search:is(:focus-within, :has(.pf-caret), :has(.sf-input.focused)) {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 	}
-	:scope .sf-prefs .pf-search .ico {
+	:scope .sf-prefs .pf .pf-search .ico {
 		display: none;
 	}
-	:scope .sf-prefs .pf-search::before {
+	:scope .sf-prefs .pf .pf-search::before {
 		content: '❯ ';
 		flex: none;
 		white-space: pre;
 		color: var(--accent);
 	}
-	:scope .sf-prefs .pf-caret {
+	:scope .sf-prefs .pf .pf-caret {
 		width: var(--sf-cw);
 		height: var(--sf-lh);
 		margin: 0 calc(0px - var(--sf-cw)) 0 0;
@@ -4551,17 +4551,17 @@
 		background: var(--t2);
 		opacity: 0.75;
 	}
-	:scope .sf-prefs .pf-groups {
+	:scope .sf-prefs .pf .pf-groups {
 		gap: 10px;
 	}
-	:scope .sf-prefs .pf-nav .nav-head {
+	:scope .sf-prefs .pf .pf-nav .nav-head {
 		height: 22px;
 		padding: 0 10px 0 calc(3 * var(--sf-cw));
 		font-weight: 400;
 		color: var(--t4);
 		text-transform: lowercase;
 	}
-	:scope .sf-prefs .pf-nav .nav-row {
+	:scope .sf-prefs .pf .pf-nav .nav-row {
 		height: 24px;
 		gap: var(--sf-cw);
 		padding: 0 10px 0 calc(3 * var(--sf-cw));
@@ -4570,17 +4570,17 @@
 		box-shadow: none;
 		color: var(--t2);
 	}
-	:scope .sf-prefs .pf-nav .nav-row .ico {
+	:scope .sf-prefs .pf .pf-nav .nav-row .ico {
 		width: 13px;
 		height: 13px;
 		color: var(--t4);
 		stroke: currentColor;
 	}
-	:scope .sf-prefs .pf-nav .nav-row:hover {
+	:scope .sf-prefs .pf .pf-nav .nav-row:hover {
 		background: var(--l1);
 		color: var(--t1);
 	}
-	:scope .sf-prefs .pf-nav .nav-row:active {
+	:scope .sf-prefs .pf .pf-nav .nav-row:active {
 		transform: none;
 	}
 }
@@ -4594,10 +4594,10 @@
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-nav .nav-row.on .ico {
+	:scope .sf-prefs .pf .pf-nav .nav-row.on .ico {
 		color: var(--t2);
 	}
-	:scope .sf-prefs .pf-nav .nav-row.on::after {
+	:scope .sf-prefs .pf .pf-nav .nav-row.on::after {
 		content: '❯';
 		position: absolute;
 		left: calc(0.5 * var(--sf-cw));
@@ -4607,10 +4607,10 @@
 		text-align: center;
 		color: var(--accent);
 	}
-	:scope .sf-prefs .pf-nav .nav-row .meta {
+	:scope .sf-prefs .pf .pf-nav .nav-row .meta {
 		color: var(--t4);
 	}
-	:scope .sf-prefs .pf-nav .nav-row .meta.pf-changed {
+	:scope .sf-prefs .pf .pf-nav .nav-row .meta.pf-changed {
 		color: var(--accent-ink);
 	}
 	/* narrow: the icon rail keeps its cells; ❯ hangs left of the chosen one, counts in the corner */
@@ -4699,58 +4699,58 @@
 		color: var(--accent-ink);
 	}
 	/* the document */
-	:scope .sf-prefs .pf-doc {
+	:scope .sf-prefs .pf .pf-doc {
 		padding-top: 32px;
 	}
 	:scope .sf-prefs .pf.sheet:not(.wide) .pf-doc {
 		padding-top: 14px;
 	}
-	:scope .sf-prefs .pf-head {
+	:scope .sf-prefs .pf .pf-head {
 		padding: 0 0 12px calc(4 * var(--sf-cw));
 		border-bottom: 0;
 		box-shadow: inset 0 -1px 0 var(--l2);
 	}
-	:scope .sf-prefs .pf-eyebrow {
+	:scope .sf-prefs .pf .pf-eyebrow {
 		margin-bottom: 4px;
 		color: var(--t4);
 		text-transform: lowercase;
 	}
-	:scope .sf-prefs .pf-title {
+	:scope .sf-prefs .pf .pf-title {
 		margin: 0 0 2px;
 		font-weight: 600;
 		line-height: var(--sf-lh);
 		color: var(--cn-head);
 	}
-	:scope .sf-prefs .pf-title::before {
+	:scope .sf-prefs .pf .pf-title::before {
 		content: '# ';
 		font-weight: 400;
 		color: var(--t4);
 	}
-	:scope .sf-prefs .pf-lead {
+	:scope .sf-prefs .pf .pf-lead {
 		line-height: var(--sf-lh);
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-sec {
+	:scope .sf-prefs .pf .pf-sec {
 		margin-top: 18px;
 	}
-	:scope .sf-prefs .pf-sec-t {
+	:scope .sf-prefs .pf .pf-sec-t {
 		margin: 0 0 4px calc(4 * var(--sf-cw));
 		font-weight: 600;
 		line-height: var(--sf-lh);
 		color: var(--cn-head);
 	}
-	:scope .sf-prefs .pf-sec-t::before {
+	:scope .sf-prefs .pf .pf-sec-t::before {
 		content: '## ';
 		white-space: pre;
 		font-weight: 400;
 		color: var(--t4);
 	}
 	/* keyboard focus on a section: its heading in accent, the rows' ❯ in its gutter */
-	:scope .sf-prefs .pf-sec.focus > .pf-sec-t {
+	:scope .sf-prefs .pf .pf-sec.focus > .pf-sec-t {
 		position: relative;
 		color: var(--accent-ink);
 	}
-	:scope .sf-prefs .pf-sec.focus > .pf-sec-t::after {
+	:scope .sf-prefs .pf .pf-sec.focus > .pf-sec-t::after {
 		content: '❯';
 		position: absolute;
 		left: calc(-3.5 * var(--sf-cw));
@@ -4761,32 +4761,32 @@
 		font-weight: 400;
 		color: var(--accent);
 	}
-	:scope .sf-prefs .pf-rows {
+	:scope .sf-prefs .pf .pf-rows {
 		border-radius: 0;
 		background: none;
 		box-shadow: none;
 	}
-	:scope .sf-prefs .pf-rows > *:not(:first-child) {
+	:scope .sf-prefs .pf .pf-rows > *:not(:first-child) {
 		box-shadow: none;
 	}
-	:scope .sf-prefs .pf-row {
+	:scope .sf-prefs .pf .pf-row {
 		align-items: flex-start;
 		gap: 4px calc(2 * var(--sf-cw));
 		min-height: 0;
 		padding: 5px 12px 5px calc(4 * var(--sf-cw));
 	}
-	:scope .sf-prefs .pf-row.stack {
+	:scope .sf-prefs .pf .pf-row.stack {
 		align-items: stretch;
 		gap: 6px;
 	}
-	:scope .sf-prefs .pf-lbl .t {
+	:scope .sf-prefs .pf .pf-lbl .t {
 		overflow: hidden;
 		font-weight: 400;
 		line-height: var(--sf-lh);
 		color: var(--t1);
 	}
 	/* the leader: a full-width inline rule after the label that takes no room, clipped at the label's edge */
-	:scope .sf-prefs .pf-row:not(.stack) .pf-lbl .t::after {
+	:scope .sf-prefs .pf .pf-row:not(.stack) .pf-lbl .t::after {
 		content: '';
 		display: inline-block;
 		width: 100%;
@@ -4795,42 +4795,42 @@
 		vertical-align: middle;
 		background: var(--cn-lead);
 	}
-	:scope .sf-prefs .pf-lbl .h {
+	:scope .sf-prefs .pf .pf-lbl .h {
 		margin-top: 0;
 		line-height: var(--sf-lh);
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-lbl .t .ico.pf-warn-ic {
+	:scope .sf-prefs .pf .pf-lbl .t .ico.pf-warn-ic {
 		display: inline-block;
 		width: 12px;
 		height: 12px;
 		margin: 0 var(--sf-cw) 0 0;
 		vertical-align: -1px;
 	}
-	:scope .sf-prefs .pf-lbl mark {
+	:scope .sf-prefs .pf .pf-lbl mark {
 		padding: 0;
 		border-radius: 0;
 		background: none;
 		color: var(--accent-ink);
 	}
-	:scope .sf-prefs .pf-ctl {
+	:scope .sf-prefs .pf .pf-ctl {
 		gap: var(--sf-cw);
 		min-height: var(--sf-lh);
 		margin-block: calc((var(--sf-lh) - 22px) / 2) 0;
 	}
-	:scope .sf-prefs .pf-row.stack .pf-ctl {
+	:scope .sf-prefs .pf .pf-row.stack .pf-ctl {
 		margin-block: 0;
 	}
 	/* keyboard focus: the selection line; a changed row's • in the gutter */
-	:scope .sf-prefs .pf-row.focus,
-	:scope .sf-prefs .pf-rows > .pf-row.focus:not(:first-child) {
+	:scope .sf-prefs .pf .pf-row.focus,
+	:scope .sf-prefs .pf .pf-rows > .pf-row.focus:not(:first-child) {
 		border-radius: 0;
 		background: var(--cn-sel);
 		box-shadow:
 			inset 0 1px 0 var(--l1),
 			inset 0 -1px 0 var(--l1);
 	}
-	:scope .sf-prefs .pf-row.focus::after {
+	:scope .sf-prefs .pf .pf-row.focus::after {
 		content: '❯';
 		position: absolute;
 		left: calc(0.5 * var(--sf-cw));
@@ -4840,7 +4840,7 @@
 		text-align: center;
 		color: var(--accent);
 	}
-	:scope .sf-prefs .pf-dot {
+	:scope .sf-prefs .pf .pf-dot {
 		left: calc(2.5 * var(--sf-cw));
 		top: 5px;
 		width: var(--sf-cw);
@@ -4852,10 +4852,10 @@
 		color: var(--accent-ink);
 		animation: none;
 	}
-	:scope .sf-prefs .pf-dot::before {
+	:scope .sf-prefs .pf .pf-dot::before {
 		content: '•';
 	}
-	:scope .sf-prefs .pf-reset {
+	:scope .sf-prefs .pf .pf-reset {
 		height: 22px;
 		padding: 0 var(--sf-cw);
 		border-radius: 3px;
@@ -4910,10 +4910,10 @@
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-pick .ico {
+	:scope .sf-prefs .pf .pf-pick .ico {
 		display: none;
 	}
-	:scope .sf-prefs .pf-pick::after {
+	:scope .sf-prefs .pf .pf-pick::after {
 		content: '▾';
 		color: var(--t4);
 	}
@@ -4925,8 +4925,8 @@
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-sw,
-	:scope .sf-prefs .pf-sw.sm {
+	:scope .sf-prefs .pf .pf-sw,
+	:scope .sf-prefs .pf .pf-sw.sm {
 		width: auto;
 		height: 22px;
 		border-radius: 0;
@@ -4948,20 +4948,20 @@
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-sw .knob {
+	:scope .sf-prefs .pf .pf-sw .knob {
 		display: none;
 	}
-	:scope .sf-prefs .pf-sw::before {
+	:scope .sf-prefs .pf .pf-sw::before {
 		content: '[ ]';
 		white-space: pre;
 	}
-	:scope .sf-prefs .pf-sw.on {
+	:scope .sf-prefs .pf .pf-sw.on {
 		color: var(--accent-ink);
 	}
-	:scope .sf-prefs .pf-sw.on::before {
+	:scope .sf-prefs .pf .pf-sw.on::before {
 		content: '[x]';
 	}
-	:scope .sf-prefs .pf-seg {
+	:scope .sf-prefs .pf .pf-seg {
 		height: 22px;
 		gap: 0;
 		padding: 0;
@@ -4973,7 +4973,7 @@
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-seg button {
+	:scope .sf-prefs .pf .pf-seg button {
 		height: 100%;
 		padding: 0 var(--sf-cw);
 		border-radius: 0;
@@ -4984,7 +4984,7 @@
 	}
 }
 
-[data-theme] .sf-chat-console .sf-prefs .pf-seg button.on {
+[data-theme] .sf-chat-console .sf-prefs .pf .pf-seg button.on {
 	height: 100%;
 	padding: 0 var(--sf-cw);
 	border-radius: 0;
@@ -4995,46 +4995,46 @@
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-seg button:last-child {
+	:scope .sf-prefs .pf .pf-seg button:last-child {
 		box-shadow: none;
 	}
 }
 
-[data-theme] .sf-chat-console .sf-prefs .pf-seg button.on {
+[data-theme] .sf-chat-console .sf-prefs .pf .pf-seg button.on {
 	background: rgb(from var(--accent) r g b/16%);
 	font-weight: 500;
 	color: var(--accent-ink);
 }
 
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-prefs .pf-step {
+	:scope .sf-prefs .pf .pf-step {
 		height: 22px;
 		border-radius: 3px;
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
-	:scope .sf-prefs .pf-step button {
+	:scope .sf-prefs .pf .pf-step button {
 		width: 22px;
 		height: 22px;
 		border-radius: 0;
 	}
-	:scope .sf-prefs .pf-step .v {
+	:scope .sf-prefs .pf .pf-step .v {
 		min-width: calc(8 * var(--sf-cw));
 	}
-	:scope .sf-prefs .pf-in,
-	:scope .sf-prefs .pf-area {
+	:scope .sf-prefs .pf .pf-in,
+	:scope .sf-prefs .pf .pf-area {
 		height: 22px;
 		padding: 0 var(--sf-cw);
 		border-radius: 3px;
 		background: var(--cn-box);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
-	:scope .sf-prefs .pf-area {
+	:scope .sf-prefs .pf .pf-area {
 		height: 150px;
 		padding: 4px var(--sf-cw);
 		line-height: var(--sf-lh);
 	}
-	:scope .sf-prefs .pf-in.editing {
+	:scope .sf-prefs .pf .pf-in.editing {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 	}
 	/* the choice menu: a hairline box of rows; ✓ marks the current value */
@@ -5056,36 +5056,36 @@
 	:scope .sf-prefs .pop .mi:hover {
 		background: var(--l1);
 	}
-	:scope .sf-prefs .pf-menu .mi.sel {
+	:scope .sf-prefs .pf .pf-menu .mi.sel {
 		background: var(--cn-sel);
 		box-shadow:
 			inset 0 1px 0 var(--l1),
 			inset 0 -1px 0 var(--l1);
 	}
-	:scope .sf-prefs .pf-check {
+	:scope .sf-prefs .pf .pf-check {
 		width: calc(2 * var(--sf-cw));
 		color: var(--omp-success, var(--ok));
 	}
-	:scope .sf-prefs .pf-check .ico {
+	:scope .sf-prefs .pf .pf-check .ico {
 		display: none;
 	}
 	:scope .sf-prefs .mi.cur .pf-check::before {
 		content: '✓';
 	}
-	:scope .sf-prefs .pf-menu .mi.sel .pf-check::before {
+	:scope .sf-prefs .pf .pf-menu .mi.sel .pf-check::before {
 		content: '❯';
 		color: var(--accent);
 	}
-	:scope .sf-prefs .pf-ml .d {
+	:scope .sf-prefs .pf .pf-ml .d {
 		line-height: var(--sf-lh);
 		color: var(--t3);
 	}
 	/* multiselect and ordered lists: [x] toggles */
-	:scope .sf-prefs .pf-chips {
+	:scope .sf-prefs .pf .pf-chips {
 		gap: 2px calc(2 * var(--sf-cw));
 	}
-	:scope .sf-prefs .pf-chip,
-	:scope .sf-prefs .pf-chip.on {
+	:scope .sf-prefs .pf .pf-chip,
+	:scope .sf-prefs .pf .pf-chip.on {
 		height: var(--sf-lh);
 		gap: 0;
 		padding: 0 2px;
@@ -5094,18 +5094,18 @@
 		box-shadow: none;
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-chip .ico {
+	:scope .sf-prefs .pf .pf-chip .ico {
 		display: none;
 	}
-	:scope .sf-prefs .pf-chip::before {
+	:scope .sf-prefs .pf .pf-chip::before {
 		content: '[ ] ';
 		white-space: pre;
 		color: var(--t4);
 	}
-	:scope .sf-prefs .pf-chip.on {
+	:scope .sf-prefs .pf .pf-chip.on {
 		color: var(--t1);
 	}
-	:scope .sf-prefs .pf-chip.on::before {
+	:scope .sf-prefs .pf .pf-chip.on::before {
 		content: '[x] ';
 		color: var(--accent-ink);
 	}
@@ -5113,48 +5113,48 @@
 		outline: 1px solid rgb(from var(--accent) r g b/60%);
 		outline-offset: 0;
 	}
-	:scope .sf-prefs .pf-order {
+	:scope .sf-prefs .pf .pf-order {
 		gap: 0;
 		padding: 0;
 		border-radius: 3px;
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
-	:scope .sf-prefs .pf-oi {
+	:scope .sf-prefs .pf .pf-oi {
 		min-height: 0;
 		gap: var(--sf-cw);
 		padding: 3px var(--sf-cw) 3px 0;
 		border-radius: 0;
 	}
-	:scope .sf-prefs .pf-oi .n {
+	:scope .sf-prefs .pf .pf-oi .n {
 		color: var(--t4);
 	}
 	/* status lines, definition lists, item lists, empty and found states */
-	:scope .sf-prefs .pf-status {
+	:scope .sf-prefs .pf .pf-status {
 		min-height: 0;
 		gap: var(--sf-cw);
 		padding: 5px 12px 5px calc(4 * var(--sf-cw));
 	}
-	:scope .sf-prefs .pf-status.loading {
+	:scope .sf-prefs .pf .pf-status.loading {
 		border-radius: 3px;
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
-	:scope .sf-prefs .pf-status code {
+	:scope .sf-prefs .pf .pf-status code {
 		padding: 0;
 		background: none;
 		color: var(--t1);
 	}
-	:scope .sf-prefs .pf-dl {
+	:scope .sf-prefs .pf .pf-dl {
 		gap: 2px var(--sf-cw);
 		padding: 0 12px 8px calc(4 * var(--sf-cw));
 	}
-	:scope .sf-prefs .pf-dl dt {
+	:scope .sf-prefs .pf .pf-dl dt {
 		display: flex;
 		align-items: baseline;
 		color: var(--t3);
 	}
-	:scope .sf-prefs .pf-dl dt::after {
+	:scope .sf-prefs .pf .pf-dl dt::after {
 		content: '';
 		flex: 1 1 0;
 		min-width: var(--sf-cw);
@@ -5163,35 +5163,35 @@
 		margin-left: var(--sf-cw);
 		background: var(--cn-lead);
 	}
-	:scope .sf-prefs .pf-item {
+	:scope .sf-prefs .pf .pf-item {
 		height: 24px;
 		gap: var(--sf-cw);
 		padding: 0 6px 0 calc(4 * var(--sf-cw));
 		border-radius: 0;
 	}
-	:scope .sf-prefs .pf-item > .ico {
+	:scope .sf-prefs .pf .pf-item > .ico {
 		width: 13px;
 		height: 13px;
 	}
-	:scope .sf-prefs .pf-none-ic {
+	:scope .sf-prefs .pf .pf-none-ic {
 		border-radius: 3px;
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
-	:scope .sf-prefs .pf-none .t {
+	:scope .sf-prefs .pf .pf-none .t {
 		font-weight: 600;
 	}
-	:scope .sf-prefs .pf-part-h {
+	:scope .sf-prefs .pf .pf-part-h {
 		border-radius: 0;
 		font-weight: 600;
 		color: var(--cn-head);
 	}
-	:scope .sf-prefs .pf-preview {
+	:scope .sf-prefs .pf .pf-preview {
 		border-radius: 3px;
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
-	:scope .sf-prefs .pf-editor > .sf-col {
+	:scope .sf-prefs .pf .pf-editor > .sf-col {
 		--ov-r: 6px;
 		--ov-face: var(--cn-pane);
 		--ov-frost: none;
@@ -5326,9 +5326,10 @@
 	:scope :is([data-role^='omp.app.git.body'], [data-role^='omp.app.git.field']) {
 		border-radius: 3px;
 	}
-	:scope [data-role='omp.app.git.summary.on'] .sf-input,
-	:scope .sf-editor[data-role='omp.app.git.body.on'],
-	:scope .sf-input[data-role='omp.app.git.field.on'] {
+	/* `.sf` so these outrank input.css's `.sf-*[data-variant='field'](.focused)` (root == subject) */
+	:scope [data-role='omp.app.git.summary.on'] .sf-input.sf,
+	:scope .sf-editor.sf[data-role='omp.app.git.body.on'],
+	:scope .sf-input.sf[data-role='omp.app.git.field.on'] {
 		background: none;
 		box-shadow: none;
 	}

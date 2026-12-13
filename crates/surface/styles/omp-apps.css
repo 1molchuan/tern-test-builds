@@ -356,7 +356,8 @@
 		width: 14px;
 		height: 14px;
 	}
-	.sf-item[data-role^='omp.app.git.dir'] .sf-item-ic,
+	/* list.css's tone rules on the icon are nearer the row; carry the row's own `.sf` */
+	.sf-item.sf[data-role^='omp.app.git.dir'] .sf-item-ic,
 	.sf-item[data-role^='omp.app.git.dir'] {
 		color: var(--t3);
 	}
@@ -450,9 +451,13 @@
 		background: var(--row-cur);
 	}
 	/* live fields: the kit input with no chrome, in the composer's type */
-	[data-role='omp.app.git.summary.on'] .sf-input,
-	.sf-editor[data-role='omp.app.git.body.on'],
-	.sf-input[data-role='omp.app.git.field.on'] {
+	/* the kit field variant (input.css, root == subject) is nearer than this scope: name `.sf` */
+	[data-role='omp.app.git.summary.on'] .sf-input.sf,
+	[data-role='omp.app.git.summary.on'] .sf-input.sf.focused,
+	.sf-editor.sf[data-role='omp.app.git.body.on'],
+	.sf-editor.sf.focused[data-role='omp.app.git.body.on'],
+	.sf-input.sf[data-role='omp.app.git.field.on'],
+	.sf-input.sf.focused[data-role='omp.app.git.field.on'] {
 		background: none;
 		box-shadow: none;
 		padding: 0;

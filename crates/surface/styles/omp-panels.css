@@ -2647,8 +2647,9 @@
 			min-height: 72px;
 			white-space: pre-wrap;
 		}
-		.sf-input,
-		.sf-editor {
+		/* `.sf` so the well outranks input.css's `.sf-*[data-variant='field']` ring on focus */
+		.sf-input.sf,
+		.sf-editor.sf {
 			padding: 0 12px;
 			border-radius: var(--ctl-r);
 			background: var(--fld-bg);
@@ -2673,7 +2674,8 @@
 			display: none;
 		}
 	}
-	.sf-list[data-role='omp.ask.options'] {
+	/* list.css's `.sf-list .sf-item.sel:hover` is nearer the row; carry `.sf-list`'s own `.sf` */
+	.sf.sf-list[data-role='omp.ask.options'] {
 		--ask-row-y: 8px;
 		--ask-mark: 16px;
 		--ask-line: 20px;
@@ -2793,7 +2795,8 @@
 	/* Review: one hairline-ruled row per question, its answer under its name. A name is a tab's word
 	   or a form label a sentence long: stacked, either leaves the answer the whole row (the kind's
 	   key column, as wide as the widest key, would leave a long label's answer none) */
-	.sf-kv[data-role='omp.ask.answers'] {
+	/* its rows' `gap`/`display` must beat data.css's `.sf-kv.inline > .sf-kv-item` */
+	.sf.sf-kv[data-role='omp.ask.answers'] {
 		row-gap: 0;
 		margin: 0 4px;
 		.sf-kv-item {
@@ -4821,7 +4824,8 @@
 	}
 	.sf-col[data-role='omp.mcpAdd.field'] {
 		gap: 7px;
-		.sf-input {
+		/* `.sf` so the field outranks input.css's field ring */
+		.sf-input.sf {
 			--sf-lh: 20px;
 			height: 38px;
 			padding: 0 12px;
