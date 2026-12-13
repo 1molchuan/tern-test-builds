@@ -17820,6 +17820,9 @@ vi = "đang làm việc"
 zh-Hans = "运行中"
 zh-Hant = "執行中"
 
+[stage.draft.already_sent]
+en = "Already sent"
+
 [stage.draft.attachments]
 en = "Attachments"
 ar = "المرفقات"
@@ -18224,6 +18227,9 @@ ur = "پیسٹ کریں"
 vi = "Dán"
 zh-Hans = "粘贴"
 zh-Hant = "貼上"
+
+[stage.draft.pasted_text]
+en = "Pasted text"
 
 [stage.draft.rendered]
 en = "Rendered"

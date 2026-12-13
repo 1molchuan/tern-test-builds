@@ -43,6 +43,10 @@
 //! `md` node `fleet.thread=<id>`, which opens that item: omp shows an agent's
 //! chat, else unfolds the item's thread.
 //!
+//! A mark with an `expansion` (the whole text a collapsed paste stands for,
+//! omp's `📄 #3`) is a button (`span.sf-pasted`): a click asks the host to
+//! show that text ([`Output::Pasted`]).
+//!
 //! The body of a thought (an `md` right under a thought section,
 //! [`view::is_thought`]) reads math strictly ([`Math::Strict`]): a model
 //! thinking aloud writes shell (`$HOME/…=$HOME`) beside its TeX, so only
@@ -123,13 +127,19 @@ type MarkHosts = Rc<RefCell<Vec<(NodeId, String)>>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Mark {
-	span: Span,
-	part: Option<String>,
+	span:      Span,
+	part:      Option<String>,
+	/// The text a collapsed paste the mark labels stands for.
+	expansion: Option<Rc<str>>,
 }
+
+/// The pasted text a drawn mark (`.sf-pasted`) stands for
+/// ([`Mark::expansion`]).
+struct Pasted(Rc<str>);
 
 fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 	if let Some(label) = p.str("marks") {
-		return vec![Mark { span: Span::plain(label), part: None }];
+		return vec![Mark { span: Span::plain(label), ..Mark::default() }];
 	}
 	p.arr("marks")
 		.iter()
@@ -140,7 +150,8 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 				let part = format!("marks.{i}");
 				node.part_card(&part).map(|_| part)
 			});
-			Some(Mark { span, part })
+			let expansion = item.get("expansion").and_then(|v| v.as_str()).map(Rc::from);
+			Some(Mark { span, part, expansion })
 		})
 		.collect()
 }
@@ -493,10 +504,19 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	if first {
 		let copy = MdCopy { st: Rc::downgrade(cx.rc), id: node.id().to_owned() };
 		cx.ui.set_copy_source(el, Some(Rc::new(copy)));
-		// A fleet chip unfolds its item's thread; a thought's step head opens
-		// or folds its step.
+		// A pasted text's label shows its text; a fleet chip unfolds its
+		// item's thread; a thought's step head opens or folds its step.
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+			if let Some(chip) = ui.closest(ev.target, ".sf-pasted") {
+				if !view::click_selected(ui)
+					&& let Some(Pasted(text)) = ui.state::<Pasted>(chip)
+				{
+					ev.stop();
+					st.out.push(Output::Pasted(text.to_string()));
+				}
+				return;
+			}
 			let Some(chip) = ui.closest(ev.target, ".sf-fleet") else {
 				rail::press(st, ui, &id, ev);
 				return;
@@ -1145,35 +1165,42 @@ fn tables_in<'d, 'a>(blocks: &'d [Block<'a>], out: &mut Vec<&'d Block<'a>>) {
 fn marked_spans(
 	ui: &mut Document,
 	el: NodeId,
-	spans: Vec<(Span, Option<&str>)>,
+	spans: Vec<(Span, Option<&Mark>)>,
 	linked: bool,
 	hosts: &MarkHosts,
 ) {
 	let mut run = Vec::new();
-	for (span, part) in spans {
-		if let Some(part) = part {
-			prose_spans(ui, el, std::mem::take(&mut run), linked);
-			let start = ui.children(el).len();
-			prose_spans(ui, el, vec![span], linked);
-			let chip = match ui.children(el).get(start..) {
-				Some(&[only]) if !ui.node(only).is_text() => only,
-				Some(children) if !children.is_empty() => {
-					// A plain or icon-split mark needs one inline box for its whole
-					// hit area.
-					let count = children.len();
-					let chip = ui.create(Tag::Span);
-					ui.append(el, chip);
-					for _ in 0..count {
-						let child = ui.children(el)[start];
-						ui.append(chip, child);
-					}
-					chip
-				},
-				_ => continue,
-			};
-			hosts.borrow_mut().push((chip, part.to_owned()));
-		} else {
+	for (span, mark) in spans {
+		let Some(mark) = mark.filter(|m| m.part.is_some() || m.expansion.is_some()) else {
 			run.push(span);
+			continue;
+		};
+		prose_spans(ui, el, std::mem::take(&mut run), linked);
+		let start = ui.children(el).len();
+		prose_spans(ui, el, vec![span], linked);
+		let chip = match ui.children(el).get(start..) {
+			Some(&[only]) if !ui.node(only).is_text() => only,
+			Some(children) if !children.is_empty() => {
+				// A plain or icon-split mark needs one inline box for its whole
+				// hit area.
+				let count = children.len();
+				let chip = ui.create(Tag::Span);
+				ui.append(el, chip);
+				for _ in 0..count {
+					let child = ui.children(el)[start];
+					ui.append(chip, child);
+				}
+				chip
+			},
+			_ => continue,
+		};
+		if let Some(part) = &mark.part {
+			hosts.borrow_mut().push((chip, part.clone()));
+		}
+		if let Some(text) = &mark.expansion {
+			ui.add_class(chip, "sf-pasted");
+			ui.set_attr(chip, "role", "button");
+			ui.set_state(chip, Pasted(Rc::clone(text)));
 		}
 	}
 	prose_spans(ui, el, run, linked);
@@ -1246,7 +1273,7 @@ fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
 
 /// Split text when a mark occurs. Earliest match wins; longer wins a tie.
 /// Identical labels use the first mark, including its part card.
-fn marked<'a>(prose: &str, marks: &'a [Mark]) -> Option<Vec<(Span, Option<&'a str>)>> {
+fn marked<'a>(prose: &str, marks: &'a [Mark]) -> Option<Vec<(Span, Option<&'a Mark>)>> {
 	let mut out = Vec::new();
 	let mut rest = prose;
 	loop {
@@ -1259,7 +1286,7 @@ fn marked<'a>(prose: &str, marks: &'a [Mark]) -> Option<Vec<(Span, Option<&'a st
 		if at > 0 {
 			out.push((Span::plain(&rest[..at]), None));
 		}
-		out.push((mark.span.clone(), mark.part.as_deref()));
+		out.push((mark.span.clone(), Some(mark)));
 		rest = &rest[at + mark.span.t.len()..];
 	}
 	if out.is_empty() {
@@ -1471,21 +1498,22 @@ mod tests {
 	#[test]
 	fn marks_take_the_earliest_then_longest_match() {
 		let mark = |t: &str, part: Option<&str>| Mark {
-			span: Span { t: t.into(), s: "accent strong".into(), ..Span::default() },
-			part: part.map(str::to_owned),
+			span:      Span { t: t.into(), s: "accent strong".into(), ..Span::default() },
+			part:      part.map(str::to_owned),
+			expansion: None,
 		};
 		let marks = [mark("#1", None), mark("#12", Some("marks.1")), mark("", None)];
 		assert_eq!(marked("see #12 and #1.", &marks).unwrap(), [
 			(Span::plain("see "), None),
-			(marks[1].span.clone(), Some("marks.1")),
+			(marks[1].span.clone(), Some(&marks[1])),
 			(Span::plain(" and "), None),
-			(marks[0].span.clone(), None),
+			(marks[0].span.clone(), Some(&marks[0])),
 			(Span::plain("."), None),
 		]);
 		assert!(marked("plain", &marks).is_none());
 		assert_eq!(marked("#1#1", &marks).unwrap(), [
-			(marks[0].span.clone(), None),
-			(marks[0].span.clone(), None),
+			(marks[0].span.clone(), Some(&marks[0])),
+			(marks[0].span.clone(), Some(&marks[0])),
 		]);
 	}
 }

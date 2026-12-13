@@ -872,6 +872,10 @@ pub enum Output {
 	/// Show this mermaid diagram large, to pan and zoom (its figure's
 	/// Open, or a click on its drawing).
 	Diagram(String),
+	/// Show the whole text a collapsed paste stands for, to read: a click on
+	/// an `md` mark that carries it (`expansion`, omp's `📄 #3` in a sent
+	/// prompt).
+	Pasted(String),
 	/// Show this SVG figure large, to pan and zoom (a click on its drawing).
 	Figure {
 		/// A standalone SVG drawn as the figure shows

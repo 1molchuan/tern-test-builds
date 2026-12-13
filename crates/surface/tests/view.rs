@@ -4772,7 +4772,11 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 						{"id": "c5t", "k": "text", "p": {"spans": [{"s": "dim", "t": "0:12 · MP3"}]}},
 					]},
 				]},
-				{"id": "ed", "k": "editor", "p": {"text": "img #1 txt #1 vid #1 txt #2 🎵 #1", "cursor": 0}},
+				// omp sends a paste's text as the `plain` of the range its label
+				// owns, not on its card.
+				{"id": "ed", "k": "editor", "p": {"text": "img #1 txt #1 vid #1 txt #2 🎵 #1", "cursor": 0,
+					"decor": [{"from": 21, "to": 27, "s": "accent strong", "atom": true,
+						"richAtom": {"type": "paste", "n": 2}, "plain": "hello\nworld"}]}},
 			]},
 		]}],
 	]));
@@ -4826,7 +4830,7 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 				Vec::new(),
 				Some("hello"),
 				Some("5 chars"),
-				None
+				Some("hello\nworld"),
 			),
 			attachment(
 				"🎵 #1",
@@ -13504,6 +13508,39 @@ fn a_runs_picture_previews_larger_in_its_image_nodes_card() {
 	wait(&mut pane, 200.0);
 	assert!(with_class(&pane, "sf-hovercard").is_empty(), "closed once the pointer left");
 	assert_eq!(attr(&pane, shot, "title").as_deref(), Some("shot.png"), "its name back");
+}
+
+/// omp labels a collapsed paste in a sent prompt (`📄 #1`) with a mark
+/// carrying its text: a click on the label asks the host to show it.
+#[test]
+fn a_pasted_texts_label_shows_its_text_on_a_click() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "say", "k": "md", "p": {
+			"text": "Read 📄 #1, then #2.",
+			"marks": [
+				{"t": "📄 #1", "s": "accent strong", "expansion": "line one\nline two",
+					"hovercard": {"k": "text", "p": {"text": "Attachment #1 · 2 lines"}}},
+				{"t": "#2", "s": "accent strong"},
+			],
+		}},
+	]}]]));
+	pane.sync();
+	let chips = with_class(&pane, "sf-pasted");
+	assert_eq!(chips.len(), 1, "only the mark with an expansion is a button");
+	assert_eq!(pane.app.ui.text_content(chips[0]), "📄 #1");
+	pane.view.take();
+	pane.click(chips[0]);
+	let shown: Vec<String> = pane
+		.view
+		.take()
+		.into_iter()
+		.filter_map(|o| match o {
+			Output::Pasted(text) => Some(text),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(shown, ["line one\nline two"], "the click asks the host to show the text");
 }
 
 #[test]

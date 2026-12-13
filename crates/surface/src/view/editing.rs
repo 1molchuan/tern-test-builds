@@ -372,10 +372,10 @@ impl View {
 	/// The dock composer's draft, for a host editing it elsewhere (Tern's
 	/// draft editor, ⌃G): its focused editor, else the composer's first,
 	/// with the attachments `surface` shows in the composer's chips row
-	/// ([`attachments`]). `None` without a drawn composer editor, while
-	/// native editing steps aside from it ([`kinds::editor::content`]) or
-	/// when the program does not apply `edit` events, which
-	/// [`View::redraft`] sends.
+	/// ([`attachments`], pasted texts [`unfolded`]). `None` without a drawn
+	/// composer editor, while native editing steps aside from it
+	/// ([`kinds::editor::content`]) or when the program does not apply
+	/// `edit` events, which [`View::redraft`] sends.
 	pub fn draft(&self, ui: &stencil_ui::Document, surface: &Surface) -> Option<Draft> {
 		let st = self.st.borrow();
 		if !st.host.features.edit {
@@ -385,8 +385,11 @@ impl View {
 		let (text, cursor) = kinds::editor::content(ui, m)?;
 		let cursor = utf16_to_byte(&text, cursor);
 		let doc = surface.doc();
-		let attachments =
+		let mut attachments =
 			composer::composer_node(&st, doc).map_or_default(|col| attachments(doc, col));
+		if let Some(editor) = doc.get(node) {
+			unfolded(editor, &mut attachments);
+		}
 		Some(Draft { node: node.to_owned(), text, cursor, attachments })
 	}
 
@@ -474,7 +477,9 @@ pub struct Attachment {
 	pub preview:   Option<String>,
 	/// The card's caption (`800x600`, `+42 lines`).
 	pub caption:   Option<String>,
-	/// Pasted text's full content, when the program sends it.
+	/// Pasted text's full content, when the program sends it: the `plain`
+	/// of the composer editor's `decor` range over the label, else the
+	/// card's `expansion`.
 	pub expansion: Option<String>,
 }
 
@@ -571,6 +576,35 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 			})
 		})
 		.collect()
+}
+
+/// Gives each pasted text among `attachments` the `plain` of the `decor`
+/// range over its label in composer editor `editor`: the text that label
+/// stands for (omp sends it there, on the range it owns, rather than on the
+/// card).
+fn unfolded(editor: &Node, attachments: &mut [Attachment]) {
+	if !attachments.iter().any(|a| a.kind == AttachmentKind::Text) {
+		return;
+	}
+	let text = editor.text();
+	for decor in Props(editor.props()).arr("decor") {
+		let Some(d) = decor.as_object().map(Props) else {
+			continue;
+		};
+		let (Some(plain), Some(from), Some(to)) = (d.str("plain"), d.count("from"), d.count("to"))
+		else {
+			continue;
+		};
+		let Some(label) = text.get(utf16_to_byte(text, from)..utf16_to_byte(text, to)) else {
+			continue;
+		};
+		if let Some(a) = attachments
+			.iter_mut()
+			.find(|a| a.kind == AttachmentKind::Text && a.label == label)
+		{
+			a.expansion = Some(plain.to_owned());
+		}
+	}
 }
 
 /// Has the editor `want` names leave that range of its text (UTF-16

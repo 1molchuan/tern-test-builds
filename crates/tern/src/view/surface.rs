@@ -470,6 +470,14 @@ pub enum Ask {
 		/// The pane.
 		pane: u64,
 	},
+	/// Show a pasted text of a message sent in pane `pane`'s chat in the
+	/// draft editor, read-only ([`super::draft::open_pasted`]).
+	Pasted {
+		/// The pane.
+		pane: u64,
+		/// The text.
+		text: String,
+	},
 	/// Type into pane `pane`'s composer: on a phone it unfolds over the
 	/// keyboard ([`super::softkeys::resume`]); elsewhere it takes the keys.
 	Compose {
@@ -1183,6 +1191,7 @@ impl Views {
 					Output::Compose => asks.push(Ask::Compose { pane }),
 					Output::Attach { anchor } => asks.push(Ask::Attach { pane, anchor }),
 					Output::EditDraft => asks.push(Ask::EditDraft { pane }),
+					Output::Pasted(text) => asks.push(Ask::Pasted { pane, text }),
 					Output::ReadFile { id, path, limit } => {
 						asks.push(Ask::ReadFile { pane, key: m.key, id, path, limit });
 					},
@@ -2718,6 +2727,9 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Attach { pane, anchor } => super::attach::menu(app, pane, anchor),
 			Ask::EditDraft { pane } => {
 				super::draft::open(app, pane);
+			},
+			Ask::Pasted { pane, text } => {
+				super::draft::open_pasted(app, pane, &text);
 			},
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
 		}

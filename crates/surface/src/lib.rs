@@ -56,6 +56,7 @@
 //!         | Output::Annotate { .. } // then a `change` for its node, once drawn on
 //!         | Output::Image { .. }
 //!         | Output::Diagram(_)
+//!         | Output::Pasted(_)
 //!         | Output::Figure { .. }
 //!         | Output::Model { .. } => { /* host UI */ },
 //!     }

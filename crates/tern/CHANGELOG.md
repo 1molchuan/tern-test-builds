@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Rich blocks in replies**: titled callouts (including a new insight callout), folds that open on a click, tabs you click through, side-by-side columns, and an inference pill marking unverified claims. Markdown files show them too
+- Click a pasted text's label (such as 📄 #3) in a message you sent to read all of it in the draft editor
 
 ### Changed
 
@@ -67,6 +68,7 @@ versions (`src/changelog.rs`).
 - The selected tab's highlight no longer blinks as it lands on a tab (tiles, float and studio layouts)
 - In omp chats, pictures from `bash`, `eval` and other tools now appear alongside file previews under Working and Worked for
 - In omp chats, opening a subagent's chat no longer blanks the pane, composer included, for a moment
+- In omp chats, pasted text opens as text again in the draft editor (⌃G, Ctrl+G) instead of as its label
 
 ### Removed
 

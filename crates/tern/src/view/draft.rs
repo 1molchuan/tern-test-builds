@@ -20,7 +20,9 @@
 //! holds a strip of the composer's chips, and pictures or files pasted or
 //! dropped here are attached by the program ([`attach`]). Structured values
 //! use the same plain-text file view and apply only the value on dismissal.
-//! Discard closes either kind without applying the draft.
+//! Discard closes either kind without applying the draft. A pasted text in a
+//! sent message (a click on its label, [`stencil_surface::Output::Pasted`])
+//! opens here read-only ([`open_pasted`]).
 //!
 //! Its view is the [`BLOCK`] of the window's editor host
 //! (`view/file/editor_host.rs`, `code_host.rs`).
@@ -70,21 +72,41 @@ pub struct DraftEditor {
 /// A draft being edited.
 struct Open {
 	/// The pane the draft originated from.
-	pane:     u64,
-	/// The composer to update on dismissal, or `None` for a structured value.
-	composer: Option<Composer>,
+	pane:   u64,
+	/// What it is, and where its text goes on dismissal.
+	source: Source,
 	/// Its `.tn-pane.tn-draft`.
-	root:     NodeId,
+	root:   NodeId,
 	/// The editor.
-	view:     FileHandle,
+	view:   FileHandle,
 	/// The text being edited.
-	doc:      Rc<RefCell<Document>>,
+	doc:    Rc<RefCell<Document>>,
 	/// Its light dismiss.
-	layer:    Option<AttachedPopover>,
+	layer:  Option<AttachedPopover>,
 	/// A hidden owner has already requested dismissal after stage sync.
-	hidden:   bool,
+	hidden: bool,
 	/// Its attachments.
-	att:      attach::Attach,
+	att:    attach::Attach,
+}
+
+impl Open {
+	/// The composer the draft goes back to, when it is a composer's.
+	const fn composer(&self) -> Option<&Composer> {
+		match &self.source {
+			Source::Composer(composer) => Some(composer),
+			Source::Value | Source::Pasted => None,
+		}
+	}
+}
+
+/// What the editor shows.
+enum Source {
+	/// A composer's draft, put back in the composer.
+	Composer(Composer),
+	/// A structured value of the pane's file view, saved into it.
+	Value,
+	/// A pasted text of a sent message, to read.
+	Pasted,
 }
 
 /// The composer node and its text and caret before editing.
@@ -139,13 +161,14 @@ fn composer_open(app: &Tern) -> bool {
 	app.draft
 		.open
 		.as_ref()
-		.is_some_and(|o| o.composer.is_some())
+		.is_some_and(|o| o.composer().is_some())
 }
 
-/// The structured value editor has focus, rather than the file behind it.
+/// The editor of a structured value or a pasted text has focus, rather than
+/// the pane behind it: Save and Close close it.
 pub fn value_focused(app: &Tern) -> bool {
 	app.draft.open.as_ref().is_some_and(|o| {
-		o.composer.is_none()
+		o.composer().is_none()
 			&& o
 				.view
 				.view(&app.ui)
@@ -224,7 +247,7 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 	let view = mount_file(app, body, &doc, String::from(NAME), caret, Mode::Source);
 	present(app, Open {
 		pane,
-		composer: Some(Composer { node: draft.node, was: (text, caret) }),
+		source: Source::Composer(Composer { node: draft.node, was: (text, caret) }),
 		root,
 		view,
 		doc,
@@ -258,7 +281,56 @@ pub fn open_value(app: &mut Tern, pane: u64, draft: ValueDraft) -> bool {
 	let (root, body, strip) = mount_card(app, &title, &file, title.clone(), header);
 	let view = mount_file(app, body, &doc, path, caret, Mode::Text);
 	let att = attach::Attach::new(strip, Vec::new());
-	present(app, Open { pane, composer: None, root, view, doc, layer: None, hidden: false, att });
+	present(app, Open {
+		pane,
+		source: Source::Value,
+		root,
+		view,
+		doc,
+		layer: None,
+		hidden: false,
+		att,
+	});
+	true
+}
+
+/// Shows `text`, a pasted text of a message sent in pane `pane`'s chat,
+/// read-only as Markdown source, as ⌃G opens a draft; false when the
+/// editor is open already.
+pub fn open_pasted(app: &mut Tern, pane: u64, text: &str) -> bool {
+	if is_open(app) {
+		return false;
+	}
+	super::menus::close(app);
+	let program = app
+		.session
+		.pane(pane)
+		.map_or_default(crate::session::Pane::label);
+	let name = tr!("stage.draft.pasted_text");
+	let label = tr!("stage.draft.draft_program", name = &name, program = program.as_str());
+	let (root, body, strip) = mount_card(app, &name, &program, label.into(), Header::ReadOnly);
+	let mut meta = FileMeta::new(
+		format!("{NAME}.md"),
+		Kind::Markdown,
+		text.len() as u64,
+		stencil_textbuf::encoding::Meta::default(),
+		false,
+	);
+	meta.read_only = Some(tr!("stage.draft.already_sent").into_owned());
+	let waker = file::editor_host::waker(app);
+	let doc = Rc::new(RefCell::new(Document::new(Rope::from(text), meta, &waker)));
+	let view = mount_file(app, body, &doc, name.into_owned(), 0, Mode::Source);
+	let att = attach::Attach::new(strip, Vec::new());
+	present(app, Open {
+		pane,
+		source: Source::Pasted,
+		root,
+		view,
+		doc,
+		layer: None,
+		hidden: false,
+		att,
+	});
 	true
 }
 
@@ -444,7 +516,7 @@ fn dispatch_code(app: &mut Tern, action: CodeAction) {
 
 fn present(app: &mut Tern, mut open: Open) {
 	let root = open.root;
-	let composer = open.composer.is_some();
+	let composer = open.composer().is_some();
 	open.layer = Some(dismissible(&mut app.ui, root));
 	app.ui.add_class(app.draft.scrim, "on");
 	app.draft.open = Some(open);
@@ -487,7 +559,7 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 		layer.close(&mut app.ui);
 	}
 	if exit == Exit::Apply
-		&& open.composer.is_none()
+		&& matches!(open.source, Source::Value)
 		&& !open.doc.borrow().read_only()
 		&& let Some(file_root) = app
 			.stage
@@ -510,29 +582,27 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 		return false;
 	}
 	attach::close(&mut app.ui, &mut open.att);
-	let pane = open.pane;
-	let from_composer = open.composer.is_some();
-	let composer = open
-		.composer
-		.take()
-		.filter(|_| exit == Exit::Apply)
-		.map(|composer| {
-			let doc = open.doc.borrow();
+	let Open { pane, source, root, view, doc, .. } = open;
+	let value = matches!(source, Source::Value);
+	let composer = match source {
+		Source::Composer(composer) if exit == Exit::Apply => {
+			let doc = doc.borrow();
 			let text = doc.text.to_string();
-			let caret = open
-				.view
+			let caret = view
 				.with_view(&mut app.ui, |ui, v| v.position(ui, &doc))
 				.flatten()
 				.map_or(text.len(), |p| p.selection.head);
-			(composer, text, caret)
-		});
-	open.view.with_view(&mut app.ui, |ui, v| v.reset(ui));
-	if app.ui.contains(open.root) {
-		app.ui.remove(open.root);
+			Some((composer, text, caret))
+		},
+		_ => None,
+	};
+	view.with_view(&mut app.ui, |ui, v| v.reset(ui));
+	if app.ui.contains(root) {
+		app.ui.remove(root);
 	}
 	let scrim = app.draft.scrim;
 	app.ui.remove_class(scrim, "on");
-	if !from_composer {
+	if value {
 		let focused = app.session.focus_id() == Some(pane);
 		let Tern { ui, stage, .. } = app;
 		if let Some(handle) = stage.registered::<FileHandle>(pane).copied() {
@@ -585,7 +655,8 @@ pub fn sync(app: &mut Tern) {
 		return;
 	};
 	let pane = open.pane;
-	let composer = open.composer.is_some();
+	let composer = open.composer().is_some();
+	let value = matches!(open.source, Source::Value);
 	let shown = app
 		.stage
 		.pane_root(pane)
@@ -599,7 +670,7 @@ pub fn sync(app: &mut Tern) {
 			.and_then(|d| d.outline(&app.ui))
 			.is_some_and(OutlineView::has_expanded)
 	};
-	if !composer && !active_value() {
+	if value && !active_value() {
 		shut(app, Exit::Discard);
 	} else if shown {
 		open.hidden = false;
@@ -612,7 +683,8 @@ pub fn sync(app: &mut Tern) {
 		if composer {
 			attach::sync(app);
 		}
-	} else if composer {
+	} else if !value {
+		// A draft goes back to its composer; a pasted text just closes.
 		shut(app, Exit::Apply);
 	} else if !open.hidden {
 		open.hidden = true;
@@ -714,7 +786,7 @@ pub fn mode(app: &mut Tern, mode: Mode) {
 	let Some(open) = draft.open.as_ref() else {
 		return;
 	};
-	if open.composer.is_none() && mode != Mode::Text {
+	if open.doc.borrow().meta.kind != Kind::Markdown && mode != Mode::Text {
 		return;
 	}
 	let doc = open.doc.borrow();
@@ -822,7 +894,7 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 		MenuContext::More { invoker } => {
 			let file = &app.session.settings.files;
 			let mut items = Vec::new();
-			let wraps = if open.composer.is_some() {
+			let wraps = if open.doc.borrow().meta.kind == Kind::Markdown {
 				let current = open.view.view(&app.ui).map_or(Mode::Source, FileView::mode);
 				let show = |label: &str, m: Mode| {
 					MenuItem::new(label)
@@ -875,7 +947,7 @@ pub fn state(app: &mut Tern) -> Value {
 	let view = open.view.view(ui);
 	json!({
 		"pane": open.pane,
-		"node": open.composer.as_ref().map(|c| &c.node),
+		"node": open.composer().map(|c| &c.node),
 		"text": text,
 		"caret": caret,
 		"mode": view.map_or("", |v| v.mode().name()),

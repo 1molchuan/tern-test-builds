@@ -455,7 +455,7 @@ pub(super) fn sync(app: &mut Tern) {
 		return;
 	}
 	open.att.seq = now;
-	let Some(composer) = open.composer.as_ref() else {
+	let Some(composer) = open.composer() else {
 		return;
 	};
 	let node = composer.node.clone();
@@ -465,7 +465,7 @@ pub(super) fn sync(app: &mut Tern) {
 	};
 	let mut landed = None;
 	if let Some(text) = text
-		&& let Some(composer) = open.composer.as_mut()
+		&& let super::Source::Composer(composer) = &mut open.source
 		&& let Some(watch) = open.att.watch.take_if(|w| w.before != text)
 	{
 		app.ui.cancel_timer_for(open.att.strip, watch.timer);
@@ -937,7 +937,7 @@ fn show_peek(app: &mut Tern, label: &str, rect: gfx::Rect) {
 /// ([`super::super::window`]), and the editor watches for what it inserts.
 /// False when the editor is closed or `data` holds neither.
 pub fn paste(app: &mut Tern, data: stencil_window::ClipboardData) -> bool {
-	let Some(open) = app.draft.open.as_ref().filter(|o| o.composer.is_some()) else {
+	let Some(open) = app.draft.open.as_ref().filter(|o| o.composer().is_some()) else {
 		return false;
 	};
 	if data.files.is_empty() && data.image.is_none() && data.custom.is_empty() {
@@ -1016,7 +1016,7 @@ fn watch(app: &mut Tern) {
 	let Some(open) = app.draft.open.as_ref() else {
 		return;
 	};
-	let Some(composer) = open.composer.as_ref() else {
+	let Some(composer) = open.composer() else {
 		return;
 	};
 	let before = composer_text(app, open.pane, &composer.node);
@@ -1024,7 +1024,7 @@ fn watch(app: &mut Tern) {
 	let Some(open) = draft.open.as_mut() else {
 		return;
 	};
-	let Some(composer) = open.composer.as_ref() else {
+	let super::Source::Composer(composer) = &open.source else {
 		return;
 	};
 	let strip = open.att.strip;

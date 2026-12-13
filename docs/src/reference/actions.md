@@ -149,7 +149,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `previous_prompt` | Jump to previous prompt | ⌘↑ | Ctrl+Shift+Z | |
 | `next_prompt` | Jump to next prompt | ⌘↓ | Ctrl+Shift+X | |
 | `reply_start` | Jump to start of reply | ⌘↑ | Ctrl+Shift+Z | In a chat (omp's): the start of the reply above the view; ⌘↑ / Ctrl+Shift+Z there |
-| `edit_draft` | Edit Draft in Editor | ⌃G | Ctrl+G | In a chat (omp's): its composer's draft in a Markdown editor over the tab; Esc, ⌃G / Ctrl+G or a click outside puts it back in the composer. Attachment labels are pills (hover one to peek at it) and its foot holds a card per attachment (click to select or put back its label; Expand pastes text in full); pictures and files pasted or dropped into it are attached. Without a draft, the key goes to the program |
+| `edit_draft` | Edit Draft in Editor | ⌃G | Ctrl+G | In a chat (omp's): its composer's draft in a Markdown editor over the tab; Esc, ⌃G / Ctrl+G or a click outside puts it back in the composer. Pasted text opens as text; other attachment labels are pills (hover one to peek at it) and its foot holds a card per attachment (click to select or put back its label); pictures and files pasted or dropped into it are attached. Without a draft, the key goes to the program |
 | `open_scrollback` | Open scrollback in editor | | Ctrl+Shift+H | |
 | `toggle_output_fold` | Fold or unfold long output | | | The long command output nearest the view; clicking its `▸ N more lines` marker does the same |
 | `clear` | Clear screen and scrollback | ⇧⌘K | Ctrl+Shift+K | |
