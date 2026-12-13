@@ -324,19 +324,7 @@ fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 }
 
 fn grid_columns(app: &mut Tern, pane_id: u64) -> usize {
-	let Some(stage_el) = app.stage.explorer(pane_id).map(|v| v.stage_el) else {
-		return 1;
-	};
-	let stage_w = app.ui.rect(stage_el).w;
-	let tile = app
-		.session
-		.pane(pane_id)
-		.and_then(|p| p.explorer())
-		.map_or(108.0, |b| f32::from(b.grid_size));
-	let zoom = crate::view::zoom::factor(app);
-	let stride = (tile + 10.0) * zoom;
-	if stride <= 0.0 || stage_w <= 0.0 {
-		return 4;
-	}
-	((stage_w - 24.0 * zoom) / stride).floor().max(1.0) as usize
+	app.stage
+		.explorer(pane_id)
+		.map_or(1, |v| v.shown.stage.cols())
 }

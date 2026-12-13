@@ -782,10 +782,12 @@
 	zoom: var(--tn-zoom, 1);
 }
 
-.ex-grid {
+/* One virtual item: a row of `--ex-cols` tiles (`items::build_lines`). */
+.ex-grid-row {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(var(--ex-tile, 108px), 1fr));
+	grid-template-columns: repeat(var(--ex-cols, 4), minmax(0, 1fr));
 	gap: 8px;
+	padding-bottom: 8px;
 }
 
 .ex-tile {
@@ -817,9 +819,12 @@
 	}
 }
 
+/* Tile rows are as tall as `items::tile_row_h` says: art, then a 16px name and
+   a 14px size. */
 .ex-tile-art {
 	position: relative;
 	width: 100%;
+	height: var(--ex-art-h, 72px);
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -877,6 +882,7 @@
 
 .ex-tile-lbl {
 	width: 100%;
+	height: 16px;
 	display: flex;
 	justify-content: center;
 }
@@ -884,7 +890,7 @@
 .ex-tile-name {
 	max-width: 100%;
 	font-size: 12px;
-	line-height: 15px;
+	line-height: 16px;
 	color: var(--t1);
 	text-align: center;
 	white-space: nowrap;
@@ -894,10 +900,11 @@
 }
 
 .ex-tile-sub {
+	height: 14px;
 	font-size: 11px;
+	line-height: 14px;
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
-	text-box: trim-both cap alphabetic;
 }
 
 /* ---------- Miller Columns view */
@@ -917,9 +924,6 @@
 	overflow-y: auto;
 	padding: 6px;
 	border-right: 1px solid var(--l1);
-	display: flex;
-	flex-direction: column;
-	gap: 1px;
 	zoom: var(--tn-zoom, 1);
 }
 
@@ -1106,12 +1110,16 @@
 	height: 92px;
 	border-top: 1px solid var(--l1);
 	padding: 8px 12px;
-	display: flex;
-	align-items: center;
-	gap: 8px;
 	overflow-x: auto;
 	overflow-y: hidden;
 	zoom: var(--tn-zoom, 1);
+}
+
+/* The filmstrip's virtual container: items run along its row. */
+.ex-strip-items {
+	height: 100%;
+	display: flex;
+	align-items: center;
 }
 
 .ex-strip-item {

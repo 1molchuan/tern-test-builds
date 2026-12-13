@@ -15,7 +15,7 @@ use std::{
 use stencil_files::model::Load;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, Ui,
+	Component, Event, EventKind, NodeId, PointerButton, Ui,
 	css::{Length, Property as P},
 	ui,
 };
@@ -23,24 +23,21 @@ use stencil_ui::{
 use super::{
 	ExplorerView,
 	backend::ExplorerBackend,
+	items::{self, Cx},
 	model::{
 		EntryItem, PlaceItem, breadcrumbs, format_mode, format_mtime, format_size, git_badge,
-		group_entries, local_volumes, sort_entries, standard_favorites,
+		local_volumes, sort_entries, standard_favorites,
 	},
 	ops,
-	thumbs::{ThumbCache, ThumbKey},
 };
 use crate::{
 	session::{
-		explorer::{ExplorerBlock, MAX_GRID_SIZE, MIN_GRID_SIZE, SortKey, ViewMode},
+		explorer::{ExplorerBlock, MAX_GRID_SIZE, MIN_GRID_SIZE, ViewMode},
 		file::{FileRef, Where},
 		hosts::{self, HostId},
 	},
 	view::Tern,
 };
-
-/// Maximum entries one stage draws, to keep huge directories snappy.
-const MAX_RENDERED_ITEMS: usize = 1200;
 
 /// Stage widths (in the sheet's px) below which the root gets each class:
 /// the List drops its Kind, then Date, then Size column.
@@ -52,100 +49,51 @@ const NARROW: [(f32, &str); 3] = [(600.0, "w-md"), (440.0, "w-sm"), (300.0, "w-x
 #[derive(Default)]
 pub struct Shown {
 	/// Key of the breadcrumbs.
-	crumbs:     u64,
+	crumbs:           u64,
 	/// Key of the Places list.
-	places:     u64,
+	places:           u64,
 	/// Places rows and the folder each opens; the current folder's is `on`.
-	place_rows: Vec<(PathBuf, NodeId)>,
+	place_rows:       Vec<(PathBuf, NodeId)>,
 	/// Local volumes, read once: listing `/Volumes` stalls on sleeping
 	/// network mounts.
-	volumes:    Option<Vec<PlaceItem>>,
+	volumes:          Option<Vec<PlaceItem>>,
 	/// Widths last written to the sidebar and the inspector.
-	side_width: u16,
-	insp_width: u16,
+	side_width:       u16,
+	insp_width:       u16,
 	/// Key of the inputs of [`ExplorerView::visible`].
-	visible:    u64,
+	visible:          u64,
 	/// Key of what the visible entries show, so a listing event that changes
 	/// none of it redraws nothing.
-	entries:    u64,
+	entries:          u64,
 	/// Load state and error of the listing `visible` came from.
-	load:       Load,
-	error:      Option<String>,
-	/// Key of the stage's frame: its mode, or the card standing in for entries.
-	frame:      u64,
-	/// Key of the drawn entries.
-	content:    u64,
-	/// Bumps whenever stage nodes are rebuilt, so the details drawn inside
-	/// them redraw.
-	generation: u64,
-	slots:      Slots,
-	/// Drawn item per index into `visible` (`None` past [`MAX_RENDERED_ITEMS`]).
-	items:      Vec<Option<NodeId>>,
-	/// The inline rename field, while one is drawn.
-	rename:     Option<NodeId>,
-	/// Tile width last written to the grid.
-	grid_size:  u16,
+	pub(super) load:  Load,
+	pub(super) error: Option<String>,
+	/// The stage's frame and items.
+	pub(super) stage: items::Stage,
 	/// Key of the selection's details: inspector, gallery and Miller
 	/// headers, Quick Look.
-	detail:     u64,
+	detail:           u64,
 	/// Key of the status bar.
-	foot:       u64,
-}
-
-/// Containers of the drawn stage frame; `None` where its mode has none.
-#[derive(Clone, Copy, Default)]
-struct Slots {
-	/// List: the column header.
-	head:      Option<NodeId>,
-	/// The items' container: list body, grid scroller, Miller columns or the
-	/// gallery's filmstrip.
-	body:      Option<NodeId>,
-	/// Gallery: the header naming the current item, and the stage hosting
-	/// its preview.
-	gal_head:  Option<NodeId>,
-	gal_stage: Option<NodeId>,
-	/// Gallery: the card standing in for a folder's preview.
-	gal_card:  Option<NodeId>,
-	/// Columns: the preview slot and the metadata under it.
-	col_view:  Option<NodeId>,
-	col_meta:  Option<NodeId>,
-}
-
-/// What the stage builders read.
-struct Cx<'a> {
-	pane_id:  u64,
-	host:     HostId,
-	block:    &'a ExplorerBlock,
-	/// Paths cut to the clipboard, drawn dimmed.
-	cut:      &'a [PathBuf],
-	now_secs: i64,
-}
-
-/// Items one content pass drew.
-#[derive(Default)]
-struct Drawn {
-	items:  Vec<Option<NodeId>>,
-	rename: Option<NodeId>,
-	thumbs: Vec<(ThumbKey, NodeId, bool)>,
-}
-
-/// What the stage shows in place of entries.
-#[derive(Hash)]
-enum Card {
-	Loading,
-	Failed(String),
-	Empty(&'static str, &'static str),
+	foot:             u64,
 }
 
 /// Size observer of the stage ([`Ui::observe_size`]): marks the root with the
-/// [`NARROW`] classes its width (window px) falls under.
+/// [`NARROW`] classes its width (window px) falls under, and lays the Grid out
+/// again (on the next tick, outside layout) when its rows fit another number
+/// of tiles.
 pub fn fit_width(app: &mut Tern, pane_id: u64, width: f32) {
-	let zoom = crate::view::zoom::factor(app).max(0.5);
-	let Some(root) = app.stage.explorer(pane_id).map(|v| v.root) else {
+	let width = width / crate::view::zoom::factor(app).max(0.5);
+	let Tern { ui, stage, session, .. } = app;
+	let (Some(view), Some(block)) =
+		(stage.explorer_mut(pane_id), session.pane(pane_id).and_then(|p| p.explorer()))
+	else {
 		return;
 	};
 	for (limit, class) in NARROW {
-		app.ui.toggle_class(root, class, width / zoom < limit);
+		ui.toggle_class(view.root, class, width < limit);
+	}
+	if items::set_width(view, block, width) {
+		ui.after(0.0, move |app: &mut Tern| super::sync(app, pane_id));
 	}
 }
 
@@ -414,7 +362,6 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		.unwrap_or_default();
 	let cx = Cx { pane_id, host, block, cut: &cut, now_secs: jiff::Timestamp::now().as_second() };
 
-	let mut thumbs = Vec::new();
 	let (show, cleared) = {
 		let Tern { ui, stage, .. } = app;
 		let Some(view) = stage.explorer_mut(pane_id) else {
@@ -430,45 +377,8 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		ui.toggle_class(view.root, "ql-open", ql);
 		ui.toggle_class(view.ql_overlay, "off", !ql);
 
-		// Frame and content: rebuilt only when the entries or their layout
-		// change.
-		let card = card(view, block, rec);
-		let frame = stencil_hash::hash((block.mode, rec, &card));
-		if frame != view.shown.frame {
-			view.shown.frame = frame;
-			build_frame(ui, view, &cx, rec, card.as_ref());
-		}
-		if card.is_none() {
-			// Ancestor Miller columns come from the listing, not `visible`.
-			let columns = (block.mode == ViewMode::Columns).then_some(view.backend.rev);
-			let content = stencil_hash::hash((
-				(view.shown.entries, columns),
-				frame,
-				(block.group, block.sort, block.descending),
-				&cut,
-				view.renaming.as_deref(),
-				today,
-			));
-			if content != view.shown.content {
-				view.shown.content = content;
-				park_preview(ui, view);
-				let drawn = build_content(ui, view, &cx, rec);
-				view.shown.items = drawn.items;
-				view.shown.rename = drawn.rename;
-				view.shown.generation += 1;
-				thumbs = drawn.thumbs;
-			}
-			if block.mode == ViewMode::Grid
-				&& !rec
-				&& let Some(body) = view.shown.slots.body
-				&& view.shown.grid_size != block.grid_size
-			{
-				view.shown.grid_size = block.grid_size;
-				ui.set_attr(body, "style", format!("--ex-tile:{}px", block.grid_size));
-			}
-		}
-
-		sync_selection(ui, view);
+		let entries = view.shown.entries;
+		items::sync(ui, view, &cx, (entries, today));
 
 		// Right Inspector (List and Grid).
 		let insp = block.preview_open && matches!(block.mode, ViewMode::List | ViewMode::Grid);
@@ -488,7 +398,7 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			.filter(|e| view.selected.contains(&e.path))
 			.fold((0usize, 0u64), |(n, b), e| (n + 1, b + if e.is_dir() { 0 } else { e.size }));
 		let detail = stencil_hash::hash((
-			(block.mode, rec, ql, insp, view.shown.generation, view.shown.entries),
+			(block.mode, rec, ql, insp, view.shown.stage.generation, view.shown.entries),
 			primary.as_ref().map(entry_key),
 			(n_sel, sel_bytes, view.cursor, view.visible.len()),
 			(&block.dir, &block.pinned, view.backend.repo.as_deref(), today),
@@ -511,17 +421,17 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 					view.backend.repo.as_deref(),
 				);
 			}
-			if let Some(meta) = view.shown.slots.col_meta {
+			if let Some(meta) = view.shown.stage.slots.col_meta {
 				draw_column_meta(ui, &cx, meta, primary.as_ref());
 			}
 			if let (Some(head), Some(gal_stage)) =
-				(view.shown.slots.gal_head, view.shown.slots.gal_stage)
+				(view.shown.stage.slots.gal_head, view.shown.stage.slots.gal_stage)
 			{
 				draw_gallery_head(
 					ui,
 					&cx,
 					(head, gal_stage),
-					&mut view.shown.slots.gal_card,
+					&mut view.shown.stage.slots.gal_card,
 					primary.as_ref(),
 				);
 			}
@@ -544,9 +454,9 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			.map(|e| FileRef { host, path: e.path.clone() });
 		let (slot, folds) = if ql {
 			(Some(view.ql_slot), false)
-		} else if let Some(gal_stage) = view.shown.slots.gal_stage {
+		} else if let Some(gal_stage) = view.shown.stage.slots.gal_stage {
 			(Some(gal_stage), false)
-		} else if let Some(col_view) = view.shown.slots.col_view {
+		} else if let Some(col_view) = view.shown.stage.slots.col_view {
 			(Some(col_view), true)
 		} else if insp {
 			(Some(view.inspector_pv_slot), true)
@@ -599,9 +509,6 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		(show, cleared)
 	};
 
-	for (key, node, cover) in thumbs {
-		ThumbCache::request(app, pane_id, key, node, cover);
-	}
 	if let Some(file) = show {
 		super::preview::show_file(app, pane_id, &file);
 	}
@@ -703,7 +610,6 @@ fn search_entries(backend: &ExplorerBackend) -> Vec<EntryItem> {
 		.search
 		.matches
 		.iter()
-		.take(MAX_RENDERED_ITEMS)
 		.map(|m| {
 			let raw_name = m
 				.path
@@ -741,501 +647,6 @@ fn search_entries(backend: &ExplorerBackend) -> Vec<EntryItem> {
 		.collect()
 }
 
-/// The card the stage shows instead of entries, if any.
-fn card(view: &ExplorerView, block: &ExplorerBlock, rec: bool) -> Option<Card> {
-	if let Some(error) = &view.shown.error {
-		return Some(Card::Failed(error.clone()));
-	}
-	if !view.visible.is_empty() {
-		return None;
-	}
-	if matches!(view.shown.load, Load::Unloaded | Load::Loading) {
-		return Some(Card::Loading);
-	}
-	Some(if rec {
-		Card::Empty("No matching files", "Try a shorter search query or clear the filter.")
-	} else if block.mode == ViewMode::Columns {
-		return None;
-	} else if !view.filter.is_empty() {
-		Card::Empty("No matching items", "Nothing in this folder matches your filter.")
-	} else {
-		Card::Empty(
-			"This folder is empty",
-			"Create a new folder or file from the toolbar or context menu.",
-		)
-	})
-}
-
-/// Moves the live preview out of the stage before stage nodes are freed.
-fn park_preview(ui: &mut Ui<Tern>, view: &ExplorerView) {
-	view.preview.attach_to(ui, view.inspector_pv_slot);
-}
-
-/// Rebuilds the stage's containers for the mode, or the card standing in for
-/// entries.
-fn build_frame(
-	ui: &mut Ui<Tern>,
-	view: &mut ExplorerView,
-	cx: &Cx,
-	rec: bool,
-	card: Option<&Card>,
-) {
-	park_preview(ui, view);
-	let stage_el = view.stage_el;
-	ui.clear_children(stage_el);
-	let shown = &mut view.shown;
-	shown.slots = Slots::default();
-	shown.items.clear();
-	shown.rename = None;
-	shown.content = 0;
-	shown.grid_size = 0;
-	shown.generation += 1;
-	let pane_id = cx.pane_id;
-	let background = move |app: &mut Tern, ev: &mut Event| {
-		if ev.button == PointerButton::Secondary {
-			ev.stop();
-			super::menu::show_background_menu(app, pane_id, ev.x, ev.y);
-		}
-	};
-	match card {
-		Some(Card::Loading) => draw_skeleton(ui, stage_el),
-		Some(Card::Failed(error)) => {
-			draw_card(ui, stage_el, Icon::Warn, "Cannot open folder", error);
-		},
-		Some(Card::Empty(title, detail)) => draw_card(ui, stage_el, Icon::Folder, title, detail),
-		None if rec || cx.block.mode == ViewMode::List => {
-			let r = ui!(ui, stage_el =>
-				<div class="ex-list-wrap">
-					<div ref=head class="ex-cols-head" role="row"/>
-					<div ref=body class="ex-list-body" role="listbox" aria-multiselectable="true"
-						on:pointerdown={background}/>
-				</div>
-			);
-			shown.slots.head = Some(r.head);
-			shown.slots.body = Some(r.body);
-		},
-		None => match cx.block.mode {
-			ViewMode::Grid => {
-				let body = ui!(ui, stage_el =>
-					<div class="ex-grid-scroll" role="listbox" aria-multiselectable="true"
-						on:pointerdown={background}/>
-				)
-				.root;
-				shown.slots.body = Some(body);
-			},
-			ViewMode::Columns => {
-				let body = ui!(ui, stage_el => <div class="ex-columns"/>).root;
-				shown.slots.body = Some(body);
-			},
-			ViewMode::Gallery | ViewMode::List => {
-				let r = ui!(ui, stage_el =>
-					<div class="ex-gal">
-						<div ref=head class="ex-gal-head"/>
-						<div ref=stage class="ex-gal-stage"/>
-						<div ref=strip class="ex-gal-strip" role="listbox"/>
-					</div>
-				);
-				shown.slots.gal_head = Some(r.head);
-				shown.slots.gal_stage = Some(r.stage);
-				shown.slots.body = Some(r.strip);
-			},
-		},
-	}
-}
-
-/// Rebuilds the drawn entries inside the frame's containers.
-fn build_content(ui: &mut Ui<Tern>, view: &mut ExplorerView, cx: &Cx, rec: bool) -> Drawn {
-	let slots = view.shown.slots;
-	let Some(body) = slots.body else {
-		return Drawn::default();
-	};
-	ui.clear_children(body);
-	let renaming = view.renaming.as_deref();
-	let mut drawn = Drawn { items: vec![None; view.visible.len()], ..Drawn::default() };
-	match (rec, cx.block.mode) {
-		(true, _) | (false, ViewMode::List) => {
-			if let Some(head) = slots.head {
-				draw_column_head(ui, cx, head);
-			}
-			draw_list(ui, cx, body, &view.visible, renaming, rec, &mut drawn);
-		},
-		(false, ViewMode::Grid) => draw_grid(ui, cx, body, &view.visible, renaming, &mut drawn),
-		(false, ViewMode::Columns) => {
-			let (col_view, col_meta) =
-				draw_columns(ui, cx, body, &view.backend, &view.visible, &mut drawn);
-			view.shown.slots.col_view = Some(col_view);
-			view.shown.slots.col_meta = Some(col_meta);
-		},
-		(false, ViewMode::Gallery) => draw_strip(ui, cx, body, &view.visible, &mut drawn),
-	}
-	drawn
-}
-
-/// Marks the drawn items `sel` and `cur`, focuses a new rename field and
-/// scrolls the cursor into view when asked.
-fn sync_selection(ui: &mut Ui<Tern>, view: &mut ExplorerView) {
-	for (idx, item) in view.shown.items.iter().enumerate() {
-		let Some(node) = *item else {
-			continue;
-		};
-		let sel = view
-			.visible
-			.get(idx)
-			.is_some_and(|e| view.selected.contains(&e.path));
-		if ui.has_class(node, "sel") != sel {
-			ui.toggle_class(node, "sel", sel);
-			ui.set_attr(node, "aria-selected", if sel { "true" } else { "false" });
-		}
-		ui.toggle_class(node, "cur", view.cursor == Some(idx));
-	}
-	if let Some(input) = view.shown.rename
-		&& std::mem::take(&mut view.rename_needs_focus)
-	{
-		ui.focus(input);
-		// Finder selects the name without its extension.
-		let stem = view
-			.renaming
-			.as_deref()
-			.filter(|p| !view.visible.iter().any(|e| e.path == *p && e.is_dir()))
-			.and_then(Path::file_stem)
-			.map(|s| s.to_string_lossy().chars().count());
-		match stem {
-			Some(end) => ui.select_input_range(input, 0, end),
-			None => ui.select_input(input),
-		}
-	}
-	if std::mem::take(&mut view.scroll_cursor_into_view)
-		&& let Some(node) = view
-			.cursor
-			.and_then(|c| view.shown.items.get(c).copied().flatten())
-	{
-		ui.scroll_into_view(node, ScrollBlock::Nearest);
-	}
-}
-
-/// Pointer-down on drawn item `idx`: the context menu, open on a double
-/// click, else select.
-fn item_down(app: &mut Tern, pane_id: u64, idx: usize, entry: &EntryItem, ev: &mut Event) {
-	ev.stop();
-	if ev.button == PointerButton::Secondary {
-		select_on_context(app, pane_id, idx, &entry.path);
-		super::menu::show_entry_menu(app, pane_id, entry.clone(), ev.x, ev.y);
-		return;
-	}
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	if ev.clicks >= 2 {
-		ops::activate_entry(app, pane_id, entry, ev.mods.alt);
-	} else {
-		select_index(app, pane_id, idx, ev.mods.primary, ev.mods.shift);
-	}
-}
-
-/// Rebuilds the sortable column header of the List view.
-fn draw_column_head(ui: &mut Ui<Tern>, cx: &Cx, head: NodeId) {
-	ui.clear_children(head);
-	let pane_id = cx.pane_id;
-	for (key, label, col) in [
-		(SortKey::Name, "Name", "ex-ch-name"),
-		(SortKey::Modified, "Date Modified", "ex-ch-date"),
-		(SortKey::Size, "Size", "ex-ch-size"),
-		(SortKey::Kind, "Kind", "ex-ch-kind"),
-	] {
-		let on = cx.block.sort == key;
-		let arrow = match (on, cx.block.descending) {
-			(false, _) => "",
-			(true, false) => " ↑",
-			(true, true) => " ↓",
-		};
-		let btn = ui!(ui, head =>
-			<button class="ex-ch" class:on={on} type="button"
-				on:click={move |app: &mut Tern, _| {
-					app.session.update_explorer(pane_id, |b| b.toggle_sort(key));
-					app.render();
-				}}>
-				<span class="ex-ch-lbl">{format!("{label}{arrow}")}</span>
-			</button>
-		)
-		.root;
-		ui.add_class(btn, col);
-	}
-}
-
-/// Draws the List (Details) rows, grouped; `rel` (recursive search) shows
-/// each match's folder before its name.
-fn draw_list(
-	ui: &mut Ui<Tern>,
-	cx: &Cx,
-	body: NodeId,
-	entries: &[EntryItem],
-	renaming: Option<&Path>,
-	rel: bool,
-	drawn: &mut Drawn,
-) {
-	let pane_id = cx.pane_id;
-	let groups = if rel {
-		vec![super::model::EntryGroup {
-			title:   String::new(),
-			indices: (0..entries.len()).collect(),
-		}]
-	} else {
-		group_entries(entries, cx.block.group, cx.now_secs)
-	};
-	let mut rendered = 0;
-	for group in groups {
-		if rendered >= MAX_RENDERED_ITEMS {
-			break;
-		}
-		if !group.title.is_empty() {
-			draw_group_head(ui, body, group.title, group.indices.len());
-		}
-		for idx in group.indices {
-			if rendered >= MAX_RENDERED_ITEMS {
-				break;
-			}
-			rendered += 1;
-			let entry = &entries[idx];
-			let date = format_mtime(entry.mtime, entry.has_meta, cx.now_secs);
-			let size = if entry.is_dir() || !entry.has_meta {
-				String::from("—")
-			} else {
-				format_size(entry.size)
-			};
-			let e = entry.clone();
-			let row = ui!(ui, body =>
-				<div class="ex-row" class:cut={cx.cut.contains(&entry.path)}
-					class:ign={entry.is_ignored()} class:hid={entry.is_hidden()}
-					role="option" aria-selected="false"
-					on:pointerdown={move |app: &mut Tern, ev: &mut Event| item_down(app, pane_id, idx, &e, ev)}>
-					<div ref=name class="ex-c-name">
-						<span ref=ico class="ex-row-ico" aria-hidden="true"/>
-					</div>
-					<div class="ex-c-date">{date}</div>
-					<div class="ex-c-size">{size}</div>
-					<div class="ex-c-kind">{entry.kind_label}</div>
-				</div>
-			);
-			Component::<Tern>::mount(entry.icon, ui, row.ico);
-			if renaming == Some(entry.path.as_path()) {
-				drawn.rename =
-					Some(mount_rename_input(ui, pane_id, row.name, &entry.path, &entry.name));
-			} else {
-				let rel_dir = rel
-					.then(|| String::from_utf8_lossy(&entry.rel).into_owned())
-					.and_then(|r| r.rsplit_once('/').map(|(dir, _)| format!("{dir}/")));
-				match rel_dir {
-					Some(dir) => {
-						ui!(ui, row.name =>
-							<span class="ex-row-name" title={entry.path.display().to_string()}>
-								<span class="ex-rel-dir">{dir}</span>{entry.name.clone()}
-							</span>
-						);
-					},
-					None => {
-						ui!(ui, row.name => <span class="ex-row-name">{entry.name.clone()}</span>);
-					},
-				}
-				if entry.is_link() {
-					ui!(ui, row.name => <span class="ex-link-tag" title="Symbolic link">"↗"</span>);
-				}
-				draw_git_badge(ui, row.name, entry, "ex-git-b");
-			}
-			drawn.items[idx] = Some(row.root);
-		}
-	}
-}
-
-/// Appends a group header with its item count.
-fn draw_group_head(ui: &mut Ui<Tern>, parent: NodeId, title: String, count: usize) {
-	ui!(ui, parent =>
-		<div class="ex-group-head">
-			<span class="ex-group-lbl">{title}</span>
-			<span class="ex-group-cnt">{count.format_into(&mut std::fmt::NumBuffer::new()).to_owned()}</span>
-		</div>
-	);
-}
-
-/// Appends `entry`'s git status letter, if it has one.
-fn draw_git_badge(ui: &mut Ui<Tern>, parent: NodeId, entry: &EntryItem, class: &str) {
-	if let Some((letter, tone)) = git_badge(entry.status) {
-		let badge = ui!(ui, parent => <span>{letter}</span>).root;
-		ui.add_class(badge, class);
-		ui.add_class(badge, tone);
-	}
-}
-
-/// Draws the Grid (Icons) tiles, grouped, asking for thumbnails.
-fn draw_grid(
-	ui: &mut Ui<Tern>,
-	cx: &Cx,
-	scroll: NodeId,
-	entries: &[EntryItem],
-	renaming: Option<&Path>,
-	drawn: &mut Drawn,
-) {
-	let pane_id = cx.pane_id;
-	let mut rendered = 0;
-	for group in group_entries(entries, cx.block.group, cx.now_secs) {
-		if rendered >= MAX_RENDERED_ITEMS {
-			break;
-		}
-		if !group.title.is_empty() {
-			draw_group_head(ui, scroll, group.title, group.indices.len());
-		}
-		let grid = ui!(ui, scroll => <div class="ex-grid"/>).root;
-		for idx in group.indices {
-			if rendered >= MAX_RENDERED_ITEMS {
-				break;
-			}
-			rendered += 1;
-			let entry = &entries[idx];
-			let sub = if entry.is_dir() {
-				String::from("Folder")
-			} else if entry.has_meta {
-				format_size(entry.size)
-			} else {
-				entry.kind_label.to_owned()
-			};
-			let e = entry.clone();
-			let tile = ui!(ui, grid =>
-				<div class="ex-tile" class:cut={cx.cut.contains(&entry.path)}
-					class:ign={entry.is_ignored()} class:hid={entry.is_hidden()}
-					role="option" aria-selected="false" title={entry.name.clone()}
-					on:pointerdown={move |app: &mut Tern, ev: &mut Event| item_down(app, pane_id, idx, &e, ev)}>
-					<div ref=art class="ex-tile-art">
-						<span ref=ico class="ex-tile-ico" aria-hidden="true"/>
-					</div>
-					<div ref=lbl class="ex-tile-lbl"/>
-					<div class="ex-tile-sub">{sub}</div>
-				</div>
-			);
-			Component::<Tern>::mount(entry.icon, ui, tile.ico);
-			if entry.is_thumbnailable() {
-				let thumb = ui!(ui, tile.art => <div class="ex-thumb"/>).root;
-				drawn.thumbs.push((thumb_key(cx, entry), thumb, false));
-			}
-			draw_git_badge(ui, tile.art, entry, "ex-tile-git");
-			if renaming == Some(entry.path.as_path()) {
-				drawn.rename =
-					Some(mount_rename_input(ui, pane_id, tile.lbl, &entry.path, &entry.name));
-			} else {
-				ui!(ui, tile.lbl => <span class="ex-tile-name">{entry.name.clone()}</span>);
-			}
-			drawn.items[idx] = Some(tile.root);
-		}
-	}
-}
-
-/// Thumbnail cache key of `entry` on this block's host.
-fn thumb_key(cx: &Cx, entry: &EntryItem) -> ThumbKey {
-	ThumbKey { host: cx.host, path: entry.path.clone(), mtime: entry.mtime, size: entry.size }
-}
-
-/// Draws the Miller columns from the column root down to the current folder,
-/// whose column holds `entries`, then the preview column; returns the
-/// preview's slot and the metadata under it.
-fn draw_columns(
-	ui: &mut Ui<Tern>,
-	cx: &Cx,
-	wrap: NodeId,
-	backend: &ExplorerBackend,
-	entries: &[EntryItem],
-	drawn: &mut Drawn,
-) -> (NodeId, NodeId) {
-	let block = cx.block;
-	let chain = backend.column_chain();
-	let last = chain.len().saturating_sub(1);
-	for (col_idx, (_, rel, active_child)) in chain.into_iter().enumerate() {
-		let col = ui!(ui, wrap => <div class="ex-col" role="listbox"/>).root;
-		if col_idx == last {
-			for (idx, entry) in entries.iter().take(MAX_RENDERED_ITEMS).enumerate() {
-				drawn.items[idx] = Some(column_row(ui, cx, col, entry, Some(idx), false));
-			}
-			continue;
-		}
-		let (_, _, mut items) = backend.entries_in(&rel, block.show_hidden, block.show_ignored);
-		sort_entries(&mut items, block.sort, block.descending, block.folders_first);
-		for entry in items.iter().take(MAX_RENDERED_ITEMS) {
-			let anc = active_child.as_deref() == Some(entry.raw.as_slice());
-			column_row(ui, cx, col, entry, None, anc);
-		}
-	}
-	let pv = ui!(ui, wrap =>
-		<div class="ex-col-pv">
-			<div ref=view class="ex-col-pv-view"/>
-			<div ref=meta class="ex-col-pv-meta"/>
-		</div>
-	);
-	(pv.view, pv.meta)
-}
-
-/// Appends a Miller column row; `last` is its index into the current
-/// folder's entries, `None` in an ancestor column, where `anc` marks the
-/// folder leading to the current one.
-fn column_row(
-	ui: &mut Ui<Tern>,
-	cx: &Cx,
-	col: NodeId,
-	entry: &EntryItem,
-	last: Option<usize>,
-	anc: bool,
-) -> NodeId {
-	let pane_id = cx.pane_id;
-	let e = entry.clone();
-	let row = ui!(ui, col =>
-		<div class="ex-col-row" class:anc={anc} class:cut={cx.cut.contains(&entry.path)}
-			class:ign={entry.is_ignored()} role="option" aria-selected="false"
-			on:pointerdown={move |app: &mut Tern, ev: &mut Event| column_down(app, pane_id, last, &e, ev)}>
-			<span ref=ico class="ex-row-ico" aria-hidden="true"/>
-			<span class="ex-col-name">{entry.name.clone()}</span>
-		</div>
-	);
-	Component::<Tern>::mount(entry.icon, ui, row.ico);
-	if entry.is_dir() {
-		let chev = ui!(ui, row.root => <span class="ex-col-chev" aria-hidden="true"/>).root;
-		Component::<Tern>::mount(Icon::ChevR, ui, chev);
-	} else {
-		draw_git_badge(ui, row.root, entry, "ex-git-b");
-	}
-	row.root
-}
-
-/// Pointer-down on a Miller row: a folder opens in the next column, a file
-/// in an ancestor column opens its folder with the file selected, a file in
-/// the current column selects as in the other views.
-fn column_down(
-	app: &mut Tern,
-	pane_id: u64,
-	last: Option<usize>,
-	entry: &EntryItem,
-	ev: &mut Event,
-) {
-	let opens = ev.button == PointerButton::Primary && entry.is_dir();
-	if let Some(idx) = last
-		&& !opens
-	{
-		item_down(app, pane_id, idx, entry, ev);
-		return;
-	}
-	ev.stop();
-	if ev.button == PointerButton::Secondary {
-		super::menu::show_entry_menu(app, pane_id, entry.clone(), ev.x, ev.y);
-		return;
-	}
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	if opens {
-		ops::navigate(app, pane_id, entry.path.clone());
-	} else if let Some(parent) = entry.path.parent().map(Path::to_path_buf) {
-		if let Some(v) = app.stage.explorer_mut(pane_id) {
-			v.pending_select = Some(entry.path.clone());
-		}
-		ops::navigate(app, pane_id, parent);
-	}
-}
-
 /// Rebuilds the metadata under the Miller preview column.
 fn draw_column_meta(ui: &mut Ui<Tern>, cx: &Cx, meta: NodeId, primary: Option<&EntryItem>) {
 	ui.clear_children(meta);
@@ -1266,30 +677,6 @@ fn summary(cx: &Cx, entry: &EntryItem) -> String {
 	};
 	let mtime = format_mtime(entry.mtime, entry.has_meta, cx.now_secs);
 	format!("{} · {size} · {mtime}", entry.kind_label)
-}
-
-/// Draws the Gallery filmstrip, asking for thumbnails.
-fn draw_strip(ui: &mut Ui<Tern>, cx: &Cx, strip: NodeId, entries: &[EntryItem], drawn: &mut Drawn) {
-	let pane_id = cx.pane_id;
-	for (idx, entry) in entries.iter().take(MAX_RENDERED_ITEMS).enumerate() {
-		let e = entry.clone();
-		let item = ui!(ui, strip =>
-			<div class="ex-strip-item" class:cut={cx.cut.contains(&entry.path)}
-				role="option" aria-selected="false" title={entry.name.clone()}
-				on:pointerdown={move |app: &mut Tern, ev: &mut Event| item_down(app, pane_id, idx, &e, ev)}>
-				<div ref=art class="ex-strip-art">
-					<span ref=ico class="ex-strip-ico" aria-hidden="true"/>
-				</div>
-				<div class="ex-strip-lbl">{entry.name.clone()}</div>
-			</div>
-		);
-		Component::<Tern>::mount(entry.icon, ui, item.ico);
-		if entry.is_thumbnailable() {
-			let thumb = ui!(ui, item.art => <div class="ex-thumb"/>).root;
-			drawn.thumbs.push((thumb_key(cx, entry), thumb, true));
-		}
-		drawn.items[idx] = Some(item.root);
-	}
 }
 
 /// Rebuilds the Gallery header for the current item, and the folder card that
@@ -1646,128 +1033,6 @@ fn draw_status_bar(
 			</div>
 		);
 	}
-}
-
-/// Mounts the inline rename field for `path` inside `parent`.
-fn mount_rename_input(
-	ui: &mut Ui<Tern>,
-	pane_id: u64,
-	parent: NodeId,
-	path: &Path,
-	current_name: &str,
-) -> NodeId {
-	let from_enter = path.to_path_buf();
-	let from_blur = path.to_path_buf();
-	let input = ui!(ui, parent =>
-		<input class="ex-ren" type="text"
-			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.stop()}
-			on:keydown={move |app: &mut Tern, ev: &mut Event| {
-				match ev.key {
-					Some(Key::Enter) => {
-						ev.prevent();
-						ev.stop();
-						let val = app.ui.input_value(ev.target).to_owned();
-						ops::commit_rename(app, pane_id, from_enter.clone(), &val);
-						super::focus_content(app, pane_id);
-					},
-					Some(Key::Escape) => {
-						ev.prevent();
-						ev.stop();
-						ops::cancel_rename(app, pane_id);
-						super::focus_content(app, pane_id);
-					},
-					_ => {},
-				}
-			}}
-			on:blur={move |app: &mut Tern, ev: &mut Event| {
-				let still = app
-					.stage
-					.explorer(pane_id)
-					.is_some_and(|v| v.renaming.as_deref() == Some(from_blur.as_path()));
-				if still {
-					let val = app.ui.input_value(ev.target).to_owned();
-					ops::commit_rename(app, pane_id, from_blur.clone(), &val);
-				}
-			}}/>
-	)
-	.root;
-	ui.set_input_value(input, current_name);
-	input
-}
-
-/// Draws a centered state card (an error or an empty folder).
-fn draw_card(ui: &mut Ui<Tern>, parent: NodeId, icon: Icon, title: &str, detail: &str) {
-	let card = ui!(ui, parent =>
-		<div class="ex-state">
-			<span ref=ico class="ex-state-ico" aria-hidden="true"/>
-			<div class="ex-state-title">{title}</div>
-			<div class="ex-state-sub">{detail}</div>
-		</div>
-	);
-	Component::<Tern>::mount(icon, ui, card.ico);
-}
-
-/// Draws the loading skeleton.
-fn draw_skeleton(ui: &mut Ui<Tern>, parent: NodeId) {
-	let wrap = ui!(ui, parent => <div class="ex-skel-wrap"/>).root;
-	for i in 0..8 {
-		let w = 28 + ((i * 19) % 34);
-		ui!(ui, wrap =>
-			<div class="ex-skel-row">
-				<span class="ex-skel-bar" style={format!("width:{w}%")}/>
-			</div>
-		);
-	}
-}
-
-/// Selects item `idx`: alone, toggled into the selection (`toggle`), or as
-/// the range from the anchor (`range`).
-fn select_index(app: &mut Tern, pane_id: u64, idx: usize, toggle: bool, range: bool) {
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
-		let Some(path) = view.visible.get(idx).map(|e| e.path.clone()) else {
-			return;
-		};
-		if range {
-			let anchor = view.anchor.unwrap_or(view.cursor.unwrap_or(idx));
-			view.anchor = Some(anchor);
-			view.selected.clear();
-			let (lo, hi) = if anchor <= idx {
-				(anchor, idx)
-			} else {
-				(idx, anchor)
-			};
-			for e in view.visible.iter().take(hi + 1).skip(lo) {
-				view.selected.insert(e.path.clone());
-			}
-		} else if toggle {
-			if !view.selected.remove(&path) {
-				view.selected.insert(path);
-			}
-			view.anchor = Some(idx);
-		} else {
-			view.selected.clear();
-			view.selected.insert(path);
-			view.anchor = Some(idx);
-		}
-		view.cursor = Some(idx);
-	}
-	app.session.focus(pane_id);
-	super::focus_content(app, pane_id);
-	app.render();
-}
-
-/// Selects item `idx` for its context menu unless it is already selected.
-fn select_on_context(app: &mut Tern, pane_id: u64, idx: usize, path: &Path) {
-	if let Some(view) = app.stage.explorer_mut(pane_id)
-		&& !view.selected.contains(path)
-	{
-		view.selected.clear();
-		view.selected.insert(path.to_path_buf());
-		view.cursor = Some(idx);
-		view.anchor = Some(idx);
-	}
-	app.session.focus(pane_id);
-	app.render();
 }
 
 /// Wires a sidebar (`left_side`) or inspector divider so dragging it resizes

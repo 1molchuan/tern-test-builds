@@ -7,6 +7,7 @@
 
 mod backend;
 mod input;
+mod items;
 mod menu;
 mod model;
 mod ops;
