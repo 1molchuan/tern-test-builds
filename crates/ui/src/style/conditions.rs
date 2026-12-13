@@ -1,6 +1,6 @@
 //! Conditions that depend on the target's ancestors rather than the viewport.
 use std::{
-	ops::{BitOr, BitOrAssign},
+	hash::{Hash, Hasher},
 	rc::Rc,
 };
 
@@ -38,7 +38,6 @@ pub(super) struct ScopeMask([u64; 2]);
 
 impl ScopeMask {
 	pub(super) const EMPTY: Self = Self([0; 2]);
-	const UNIQUE_BITS: u32 = 128;
 
 	const fn bit(id: ScopeId) -> (usize, u64) {
 		let idx = (id.0 as usize) & 127;
@@ -60,18 +59,46 @@ impl ScopeMask {
 	}
 }
 
-impl BitOr for ScopeMask {
-	type Output = Self;
-
-	fn bitor(self, rhs: Self) -> Self {
-		Self([self.0[0] | rhs.0[0], self.0[1] | rhs.0[1]])
-	}
+/// Inclusive scope membership and the nearest component boundaries. A part
+/// can itself be a host, so its exporter and that exporter's parent may be
+/// the second and third hosts respectively.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ActiveScopes {
+	mask:  ScopeMask,
+	hosts: [Option<Host>; 3],
 }
 
-impl BitOrAssign for ScopeMask {
-	fn bitor_assign(&mut self, rhs: Self) {
-		self.0[0] |= rhs.0[0];
-		self.0[1] |= rhs.0[1];
+#[derive(Clone, Copy, Debug)]
+struct Host {
+	node: NodeId,
+	hops: u32,
+}
+
+impl ActiveScopes {
+	/// Whether the subject could be inside every required scope.
+	pub(super) const fn contains(&self, required: ScopeMask) -> bool {
+		self.mask.contains(required)
+	}
+
+	fn host(&self, doc: &Document, component: &str, through_part: bool) -> Option<Host> {
+		let mut hosts = self.hosts.iter().flatten().copied();
+		let mut host = hosts.next()?;
+		if through_part && host.hops == 0 {
+			host = hosts.next()?;
+		}
+		let key = host_attribute();
+		let matches = |host: Host| {
+			with_attribute_text(doc.nodes[host.node].attr(key), |name| name == Some(component))
+		};
+		if matches(host) {
+			return Some(host);
+		}
+		// Nested hosts participate in the parent's layout. Below them only
+		// an exposed part is visible, and only across one boundary.
+		if host.hops != 0 && !through_part {
+			return None;
+		}
+		hosts.next().filter(|&host| matches(host))
 	}
 }
 
@@ -225,13 +252,17 @@ impl ScopeRegistry {
 		id
 	}
 
+	fn retain(&mut self, id: ScopeId) {
+		self.entries[id.0 as usize]
+			.as_mut()
+			.expect("live scope entry")
+			.refcount += 1;
+	}
+
 	fn acquire_component(&mut self, component: &'static str) -> ScopeId {
 		let key = ScopeKey::Component(component);
-		if let Some(&id) = self.by_key.get(&key) {
-			self.entries[id.0 as usize]
-				.as_mut()
-				.expect("live scope entry")
-				.refcount += 1;
+		if let Some(&id) = self.by_component.get(component) {
+			self.retain(id);
 			return id;
 		}
 		let id = self.alloc(key, Rc::from([]));
@@ -246,10 +277,7 @@ impl ScopeRegistry {
 	) -> ScopeId {
 		let key = ScopeKey::Roots(source);
 		if let Some(&id) = self.by_key.get(&key) {
-			self.entries[id.0 as usize]
-				.as_mut()
-				.expect("live scope entry")
-				.refcount += 1;
+			self.retain(id);
 			return id;
 		}
 		let id = self.alloc(key, Rc::clone(&compiled));
@@ -290,20 +318,32 @@ impl ScopeRegistry {
 		}
 	}
 
-	/// Bitmask of scopes introduced by `node` itself.
-	pub(super) fn own(&self, doc: &Document, node: NodeId) -> ScopeMask {
-		let mut mask = ScopeMask::EMPTY;
-		let n = &doc.nodes[node];
-		if !self.by_component.is_empty() && !n.attrs.is_empty() {
-			with_attribute_text(n.attr(host_attribute()), |text| {
-				if let Some(&id) = text.and_then(|t| self.by_component.get(t)) {
-					mask.insert(id);
-				}
-			});
+	/// Advance the parent's scope state to `node`. Unregistered component
+	/// hosts still hide their descendants from the enclosing sheet.
+	fn extend(&self, doc: &Document, node: NodeId, active: &mut ActiveScopes) {
+		if !self.by_component.is_empty() {
+			for host in active.hosts.iter_mut().flatten() {
+				host.hops += 1;
+			}
+			let n = &doc.nodes[node];
+			if !n.attrs.is_empty() {
+				with_attribute_text(n.attr(host_attribute()), |name| {
+					let Some(name) = name else { return };
+					active.hosts.rotate_right(1);
+					active.hosts[0] = Some(Host { node, hops: 0 });
+					if let Some(&id) = self.by_component.get(name) {
+						active.mask.insert(id);
+					}
+				});
+			}
+			if self.active_count == self.by_component.len() {
+				return;
+			}
 		}
 		self.buckets.each(doc, node, |ids| {
 			for &id in ids {
-				if id.0 < ScopeMask::UNIQUE_BITS && mask.contains_id(id) {
+				// Even a folded bit already present cannot change the mask.
+				if active.mask.contains_id(id) {
 					continue;
 				}
 				if let Some(entry) = &self.entries[id.0 as usize]
@@ -312,11 +352,10 @@ impl ScopeRegistry {
 						.iter()
 						.any(|s| s.matches_candidate(doc, node, false))
 				{
-					mask.insert(id);
+					active.mask.insert(id);
 				}
 			}
 		});
-		mask
 	}
 }
 
@@ -325,21 +364,15 @@ impl ScopeRegistry {
 #[derive(Debug, Default)]
 pub(super) struct ScopeCache {
 	epoch: Option<u64>,
-	last:  Option<(NodeId, ScopeMask)>,
-	masks: HashMap<NodeId, ScopeMask>,
+	last:  Option<(NodeId, ActiveScopes)>,
+	nodes: HashMap<NodeId, ActiveScopes>,
 }
 
 impl ScopeCache {
 	pub(super) fn clear_all(&mut self) {
 		self.epoch = None;
 		self.last = None;
-		self.masks.clear();
-	}
-
-	fn reset(&mut self, epoch: u64) {
-		self.epoch = Some(epoch);
-		self.last = None;
-		self.masks.clear();
+		self.nodes.clear();
 	}
 
 	pub(super) fn active(
@@ -347,69 +380,75 @@ impl ScopeCache {
 		registry: &ScopeRegistry,
 		doc: &Document,
 		node: NodeId,
-	) -> ScopeMask {
+	) -> ActiveScopes {
 		let epoch = doc.styles.has_epoch;
 		if self.epoch != Some(epoch) {
-			self.reset(epoch);
+			self.clear_all();
+			self.epoch = Some(epoch);
 		}
-		let parent_mask = if let Some(parent) = doc.nodes[node].parent {
-			if let Some((cached, mask)) = self.last
-				&& cached == parent
-			{
-				mask
-			} else if let Some(&mask) = self.masks.get(&parent) {
-				self.last = Some((parent, mask));
-				mask
-			} else {
-				let mut chain: SmallVec<[NodeId; 16]> = SmallVec::new();
-				let mut cur = Some(parent);
-				let mut base = ScopeMask::EMPTY;
-				while let Some(id) = cur {
-					if let Some(&mask) = self.masks.get(&id) {
-						base = mask;
-						break;
-					}
-					chain.push(id);
-					cur = doc.nodes[id].parent;
+		// Probes outside a walk must see pending mutations. Don't read or
+		// publish any ancestor state until the next walk starts.
+		let cache = !doc.styles.dirty;
+		let mut active = ActiveScopes::default();
+		let mut chain: SmallVec<[NodeId; 16]> = SmallVec::new();
+		let mut cur = doc.nodes[node].parent;
+		while let Some(id) = cur {
+			if cache {
+				if let Some((cached, scopes)) = self.last
+					&& cached == id
+				{
+					active = scopes;
+					break;
 				}
-				for &id in chain.iter().rev() {
-					base |= registry.own(doc, id);
-					self.masks.insert(id, base);
+				if let Some(&scopes) = self.nodes.get(&id) {
+					self.last = Some((id, scopes));
+					active = scopes;
+					break;
 				}
-				self.last = Some((parent, base));
-				base
 			}
-		} else {
-			ScopeMask::EMPTY
-		};
-		let active = parent_mask | registry.own(doc, node);
-		if !doc.nodes[node].children.is_empty() {
-			self.masks.insert(node, active);
+			chain.push(id);
+			cur = doc.nodes[id].parent;
+		}
+		for &id in chain.iter().rev() {
+			registry.extend(doc, id, &mut active);
+			if cache {
+				self.nodes.insert(id, active);
+				self.last = Some((id, active));
+			}
+		}
+		registry.extend(doc, node, &mut active);
+		if cache && !doc.nodes[node].children.is_empty() {
+			self.nodes.insert(node, active);
 			self.last = Some((node, active));
 		}
 		active
 	}
 }
 
-fn uses_scope_or_host(selector: &Selector) -> bool {
-	fn compound(c: &Compound) -> bool {
+/// Ancestor combinators may cross a scope root. In component sheets, however,
+/// `:has()` cannot see private children and sibling links stop at the host.
+fn needs_context(selector: &Selector, component: bool) -> bool {
+	fn compound(c: &Compound, component: bool) -> bool {
 		c.pseudo.iter().any(|p| match p {
 			PseudoClass::Scope | PseudoClass::Host => true,
+			PseudoClass::Has(_) if component => true,
 			PseudoClass::Not(list)
 			| PseudoClass::Is(list)
 			| PseudoClass::Where(list)
-			| PseudoClass::Has(list) => list.iter().any(uses_scope_or_host),
+			| PseudoClass::Has(list) => list.iter().any(|s| needs_context(s, component)),
 			PseudoClass::NthChild(_, Some(of)) | PseudoClass::NthLastChild(_, Some(of)) => {
-				of.iter().any(compound)
+				of.iter().any(|c| compound(c, component))
 			},
 			_ => false,
 		})
 	}
-	selector.parts.iter().any(|(_, c)| compound(c))
+	selector.parts.iter().any(|(link, c)| {
+		*link == Combinator::Part || (component && link.is_sibling()) || compound(c, component)
+	})
 }
 
 #[derive(Debug)]
-pub(super) enum Condition {
+enum Condition {
 	Scope { roots: Rc<[CompiledSelector]>, limits: Box<[CompiledSelector]> },
 	Container(Rc<ContainerQuery>),
 }
@@ -427,12 +466,66 @@ fn boundary(styles: &mut Styles, root: &Selector, subjects: &[Selector]) {
 	}
 }
 
-pub(super) fn compile(
+/// A sheet's rules share the complete condition chain, not just its root
+/// mask: limits, nested scope order and container queries all affect matching.
+#[derive(Debug)]
+pub(super) struct Conditions {
+	component: Option<&'static str>,
+	chain:     Box<[Condition]>,
+	/// Necessary (but not sufficient) ancestor features.
+	pub mask:  ScopeMask,
+	/// One registry reference per rule using this chain.
+	pub ids:   SmallVec<[ScopeId; 2]>,
+}
+
+type Group = (Vec<css::RuleCondition>, Rc<Conditions>);
+
+/// Temporary interner for one sheet, whose rules all have the same binding.
+#[derive(Default)]
+pub(super) struct Groups(HashMap<u64, SmallVec<[Group; 1]>>);
+
+impl Groups {
+	/// File invalidation dependencies for every subject, compiling each
+	/// distinct chain of matching predicates only once.
+	pub(super) fn compile(
+		&mut self,
+		styles: &mut Styles,
+		conditions: Vec<css::RuleCondition>,
+		component: Option<&'static str>,
+		subjects: &[Selector],
+	) -> Option<Rc<Conditions>> {
+		record_boundaries(styles, &conditions, component, subjects);
+		if component.is_none() && conditions.is_empty() {
+			return None;
+		}
+		// Container bounds contain floats. Bucket by name and check the full
+		// queries for equality, just as the container watches do.
+		let mut hash = stencil_hash::hasher();
+		for condition in &conditions {
+			match condition {
+				css::RuleCondition::Scope { roots, limits } => (roots, limits).hash(&mut hash),
+				css::RuleCondition::Container(query) => query.name.hash(&mut hash),
+			}
+		}
+		let bucket = self.0.entry(hash.finish()).or_default();
+		if let Some((_, group)) = bucket.iter().find(|(source, _)| *source == conditions) {
+			for &id in &group.ids {
+				styles.index.scopes.retain(id);
+			}
+			return Some(Rc::clone(group));
+		}
+		let group = Rc::new(Conditions::compile(styles, &conditions, component));
+		bucket.push((conditions, Rc::clone(&group)));
+		Some(group)
+	}
+}
+
+fn record_boundaries(
 	styles: &mut Styles,
-	conditions: Vec<css::RuleCondition>,
+	conditions: &[css::RuleCondition],
 	component: Option<&'static str>,
 	subjects: &[Selector],
-) -> (Box<[Condition]>, ScopeMask, SmallVec<[ScopeId; 2]>) {
+) {
 	if component.is_some()
 		|| subjects
 			.iter()
@@ -453,140 +546,175 @@ pub(super) fn compile(
 		};
 		boundary(styles, &boundary_selector, subjects);
 	}
-	let mut pending_scopes: SmallVec<[(Vec<Selector>, Rc<[CompiledSelector]>); 2]> = SmallVec::new();
-	let compiled: Box<[Condition]> = conditions
-		.into_iter()
-		.map(|cond| match cond {
-			css::RuleCondition::Container(q) => {
-				styles.uses_containers = true;
-				Condition::Container(Rc::new(q))
-			},
-			css::RuleCondition::Scope { roots, limits } => {
-				let mut list = |list: &[Selector]| -> Vec<CompiledSelector> {
-					list
-						.iter()
-						.map(|s| {
-							boundary(styles, s, subjects);
-							CompiledSelector::new(s, &mut styles.deps)
-						})
-						.collect()
-				};
-				let compiled_roots: Rc<[CompiledSelector]> = list(&roots).into();
-				let compiled_limits: Box<[CompiledSelector]> = list(&limits).into();
-				if !roots.is_empty() && !roots.iter().any(uses_scope_or_host) {
-					pending_scopes.push((roots, Rc::clone(&compiled_roots)));
-				}
-				Condition::Scope { roots: compiled_roots, limits: compiled_limits }
-			},
-		})
-		.collect();
-	let mut mask = ScopeMask::EMPTY;
-	let mut ids = SmallVec::new();
-	if let Some(component) = component {
-		let id = styles.index.scopes.acquire_component(component);
-		mask.insert(id);
-		ids.push(id);
+	for condition in conditions {
+		if let css::RuleCondition::Scope { roots, limits } = condition {
+			for selector in roots.iter().chain(limits) {
+				boundary(styles, selector, subjects);
+			}
+		}
 	}
-	for (roots, compiled_roots) in pending_scopes {
-		let id = styles
-			.index
-			.scopes
-			.acquire_roots(roots.into_boxed_slice(), compiled_roots);
-		mask.insert(id);
-		ids.push(id);
-	}
-	(compiled, mask, ids)
 }
 
+impl Conditions {
+	fn compile(
+		styles: &mut Styles,
+		conditions: &[css::RuleCondition],
+		component: Option<&'static str>,
+	) -> Self {
+		let mut mask = ScopeMask::EMPTY;
+		let mut ids = SmallVec::new();
+		if let Some(component) = component {
+			let id = styles.index.scopes.acquire_component(component);
+			mask.insert(id);
+			ids.push(id);
+		}
+		let chain = conditions
+			.iter()
+			.map(|condition| match condition {
+				css::RuleCondition::Container(q) => {
+					styles.uses_containers = true;
+					Condition::Container(Rc::new(q.clone()))
+				},
+				css::RuleCondition::Scope { roots, limits } => {
+					let mut list = |list: &[Selector]| -> Vec<CompiledSelector> {
+						list
+							.iter()
+							.map(|s| CompiledSelector::new(s, &mut styles.deps))
+							.collect()
+					};
+					let compiled: Rc<[CompiledSelector]> = list(roots).into();
+					let limits = list(limits).into_boxed_slice();
+					// The registry matches roots without a host or enclosing scope.
+					// A negative contextual test could otherwise prune a valid rule.
+					if !roots.is_empty()
+						&& !roots.iter().any(|s| needs_context(s, component.is_some()))
+					{
+						let id = styles
+							.index
+							.scopes
+							.acquire_roots(roots.as_slice().into(), Rc::clone(&compiled));
+						mask.insert(id);
+						ids.push(id);
+					}
+					Condition::Scope { roots: compiled, limits }
+				},
+			})
+			.collect();
+		Self { component, chain, mask, ids }
+	}
+
+	/// Whether the subject test needs the resolved scope or host.
+	pub(super) fn contextual(&self, selector: &Selector) -> bool {
+		needs_context(selector, self.component.is_some())
+	}
+
+	/// Evaluate the chain for an isolated probe or a new candidate group.
+	pub(super) fn resolve(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		active: &ActiveScopes,
+		through_part: bool,
+	) -> Option<Context> {
+		let mut ctx = Context { root: None, host: None, hops: u32::MAX };
+		if let Some(component) = self.component {
+			let host = active.host(doc, component, through_part)?;
+			ctx.host = Some(host.node);
+			ctx.root = Some(host.node);
+			ctx.hops = host.hops;
+		}
+		// An explicit outer @scope can test the window or any intervening
+		// ancestor, while the component still bounds the subjects it can style.
+		// Nested @scopes must stay inside the preceding CSS scope.
+		let host_hops = ctx.hops;
+		let mut outer = doc.root();
+		for condition in &self.chain {
+			match condition {
+				Condition::Scope { roots, limits } => {
+					let (root, hops) = css::scoped_ancestor(
+						node,
+						outer,
+						|n| doc.nodes[n].parent,
+						|n| {
+							(roots.is_empty() && ctx.root.unwrap_or(outer) == n)
+								|| roots.iter().any(|s| s.matches_in_scope(doc, n, ctx.root, ctx.host))
+						},
+						(!limits.is_empty()).then_some(|n, root| {
+							limits.iter().any(|s| s.matches_in_scope(doc, n, Some(root), ctx.host))
+						}),
+					)?;
+					outer = root;
+					ctx.root = Some(root);
+					ctx.hops = hops.min(host_hops);
+				},
+				Condition::Container(q) => {
+					let container = doc
+						.inclusive_ancestors(doc.nodes[node].parent?)
+						.find(|&n| eligible(doc, n, q))?;
+					let mut sizes = doc.styles.container_sizes.borrow_mut();
+					let watches = &mut sizes.observed.entry(container).or_default().tests;
+					let result = if let Some(test) = watches
+						.iter()
+						.find(|test| Rc::ptr_eq(&test.query, q) || *test.query == **q)
+					{
+						test.matched
+					} else {
+						let test = QueryTest::new(doc, container, q);
+						let result = test.matched;
+						watches.push(test);
+						result
+					};
+					if !result {
+						return None;
+					}
+				},
+			}
+		}
+		Some(ctx)
+	}
+}
+
+/// Scope and proximity for a matching subject.
+#[derive(Clone, Copy)]
 pub(super) struct Context {
+	/// The innermost scope root, defaulting to the component host.
 	pub root: Option<NodeId>,
+	/// The component sheet's binding for `:host`.
 	pub host: Option<NodeId>,
+	/// Distance to the closest applicable root.
 	pub hops: u32,
 }
 
-pub(super) fn context(
-	doc: &Document,
-	node: NodeId,
-	component: Option<&str>,
-	conditions: &[Condition],
-	through_part: bool,
-) -> Option<Context> {
-	let ancestors = |start| std::iter::successors(Some(start), |&n| doc.nodes[n].parent);
-	let mut ctx = Context { root: None, host: None, hops: u32::MAX };
-	if let Some(component) = component {
-		let key = host_attribute();
-		// Like the ::part combinator, find the exporting host strictly
-		// above the part. The exported node may itself be a component.
-		let mut hosts = ancestors(node)
-			.enumerate()
-			.skip(usize::from(through_part))
-			.filter_map(|(i, n)| doc.nodes[n].attr(key)?.text().map(|v| (i, n, v)));
-		let (mut distance, mut host, mut value) = hosts.next()?;
-		if value != component {
-			// The nested host itself participates in its parent's layout.
-			// Beyond it, only an exposed part is visible to that parent.
-			if distance != 0 && !through_part {
-				return None;
-			}
-			(distance, host, value) = hosts.next()?;
-			if value != component {
-				return None;
-			}
+/// Positive and negative resolutions for one subject. The rules keep the
+/// interned chains alive throughout matching, across all candidate buckets.
+#[derive(Default)]
+pub(super) struct Contexts {
+	resolved: SmallVec<[(*const Conditions, bool, Option<Context>); 4]>,
+}
+
+impl Contexts {
+	/// Resolve each condition chain once per distinct way of crossing a host.
+	pub(super) fn get(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		active: &ActiveScopes,
+		conditions: &Conditions,
+		through_part: bool,
+	) -> Option<Context> {
+		let through_part = conditions.component.is_some() && through_part;
+		let key = std::ptr::from_ref(conditions);
+		if let Some((_, _, result)) = self
+			.resolved
+			.iter()
+			.find(|&&(group, part, _)| group == key && part == through_part)
+		{
+			return *result;
 		}
-		ctx.host = Some(host);
-		ctx.root = Some(host);
-		ctx.hops = distance as u32;
+		let result = conditions.resolve(doc, node, active, through_part);
+		self.resolved.push((key, through_part, result));
+		result
 	}
-	// An explicit outer @scope can test the window or any intervening
-	// ancestor, while the component still bounds the subjects it can style.
-	// Nested @scopes must stay inside the preceding CSS scope.
-	let host_hops = ctx.hops;
-	let mut outer = doc.root();
-	for condition in conditions {
-		match condition {
-			Condition::Scope { roots, limits } => {
-				let (root, hops) = css::scoped_ancestor(
-					node,
-					outer,
-					|n| doc.nodes[n].parent,
-					|n| {
-						(roots.is_empty() && ctx.root.unwrap_or(outer) == n)
-							|| roots
-								.iter()
-								.any(|s| s.matches_in_scope(doc, n, ctx.root, ctx.host))
-					},
-					(!limits.is_empty()).then_some(|n, root| {
-						limits
-							.iter()
-							.any(|s| s.matches_in_scope(doc, n, Some(root), ctx.host))
-					}),
-				)?;
-				outer = root;
-				ctx.root = Some(root);
-				ctx.hops = hops.min(host_hops);
-			},
-			Condition::Container(q) => {
-				let container = ancestors(doc.nodes[node].parent?).find(|&n| eligible(doc, n, q))?;
-				let mut sizes = doc.styles.container_sizes.borrow_mut();
-				let watches = &mut sizes.observed.entry(container).or_default().tests;
-				let result = if let Some(test) = watches
-					.iter()
-					.find(|test| Rc::ptr_eq(&test.query, q) || *test.query == **q)
-				{
-					test.matched
-				} else {
-					let test = QueryTest::new(doc, container, q);
-					let result = test.matched;
-					watches.push(test);
-					result
-				};
-				if !result {
-					return None;
-				}
-			},
-		}
-	}
-	Some(ctx)
 }
 
 fn inline(axis: SizeAxis, vertical: bool) -> bool {

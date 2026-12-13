@@ -7,12 +7,12 @@ use std::{
 	rc::Rc,
 };
 
-use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
 use super::{
 	Longhands, Styles,
 	cascade::WORDS,
+	conditions::{ActiveScopes, Conditions, Context, Contexts, Groups, ScopeMask},
 	has_longhand,
 	matching::{
 		AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing, with_attribute_text,
@@ -231,10 +231,7 @@ pub(super) struct Rule {
 	/// Enclosing `@media` condition.
 	pub media:     Option<MediaQuery>,
 	pub starting:  bool,
-	component:     Option<&'static str>,
-	conditions:    Box<[super::conditions::Condition]>,
-	scopes:        super::conditions::ScopeMask,
-	scope_ids:     SmallVec<[super::conditions::ScopeId; 2]>,
+	conditions:    Option<Rc<Conditions>>,
 	/// Origin.
 	pub origin:    SheetOrigin,
 	/// Its cascade layer: an index into its sheet's
@@ -355,17 +352,40 @@ impl Rule {
 		proven: bool,
 		trivial: bool,
 	) -> Option<u32> {
-		if self.conditions.is_empty() && self.component.is_none() {
-			return (trivial || selector.matches_candidate(doc, node, proven)).then_some(u32::MAX);
+		// Isolated media and inspector probes don't have an index entry.
+		let contextual = self.conditions.as_ref().is_some_and(|group| {
+			self.source.iter().any(|source| group.contextual(source))
+		});
+		let test = SubjectTest::new(proven, trivial, contextual);
+		self.match_selector(doc, node, selector, test, |group| {
+			let active = doc.styles.index.active_scopes(doc, node);
+			group.resolve(doc, node, &active, selector.exposes_part())
+		})
+	}
+
+	fn match_selector(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		selector: &CompiledSelector,
+		test: SubjectTest,
+		context: impl FnOnce(&Conditions) -> Option<Context>,
+	) -> Option<u32> {
+		if let SubjectTest::Candidate { proven } = test
+			&& !selector.matches_candidate(doc, node, proven)
+		{
+			return None;
 		}
-		let cx = super::conditions::context(
-			doc,
-			node,
-			self.component,
-			&self.conditions,
-			selector.exposes_part(),
-		)?;
-		(trivial || selector.matches_in_scope(doc, node, cx.root, cx.host)).then_some(cx.hops)
+		let Some(group) = &self.conditions else {
+			return Some(u32::MAX);
+		};
+		let cx = context(group)?;
+		if matches!(test, SubjectTest::Contextual)
+			&& !selector.matches_in_scope(doc, node, cx.root, cx.host)
+		{
+			return None;
+		}
+		Some(cx.hops)
 	}
 
 	/// Its declarations in source order, parsed now if they waited in a
@@ -449,6 +469,26 @@ impl PartialEq for Matched {
 	}
 }
 
+/// What remains of selector matching after the bucket and state checks.
+#[derive(Clone, Copy, Debug)]
+enum SubjectTest {
+	Trivial,
+	Candidate { proven: bool },
+	Contextual,
+}
+
+impl SubjectTest {
+	const fn new(proven: bool, trivial: bool, contextual: bool) -> Self {
+		if trivial {
+			Self::Trivial
+		} else if contextual {
+			Self::Contextual
+		} else {
+			Self::Candidate { proven }
+		}
+	}
+}
+
 /// An index entry: a rule and which of its selectors is filed here.
 #[derive(Debug)]
 struct Entry {
@@ -457,18 +497,14 @@ struct Entry {
 	filter:   AncestorFilter,
 	/// Required `@scope` / component scopes, pruned in O(1) before reading
 	/// `rule`.
-	scopes:   super::conditions::ScopeMask,
+	scopes:   ScopeMask,
 	/// The rule.
 	rule:     Rc<Rule>,
 	/// Selector index within the rule.
 	selector: u16,
 	/// Required state of the subject.
 	state:    ElementState,
-	/// Once the state is checked the filing proves the whole subject.
-	proven:   bool,
-	/// Single-compound selector whose subject is already proven: no
-	/// `matches_candidate` call needed after `state` passes.
-	trivial:  bool,
+	test:     SubjectTest,
 }
 
 /// The registration boundary follows a slot across editor replacement and
@@ -742,15 +778,17 @@ impl RuleIndex {
 		let compiled = &rule.selectors[usize::from(selector)];
 		let filter = compiled.ancestor_filter(values);
 		let (filing, state, proven) = compiled.filing();
-		let trivial = proven && compiled.is_single();
+		let (scopes, contextual) = rule.conditions.as_ref().map_or((ScopeMask::EMPTY, false), |group| {
+			(group.mask, group.contextual(&rule.source[usize::from(selector)]))
+		});
+		let test = SubjectTest::new(proven, proven && compiled.is_single(), contextual);
 		let entry = || Entry {
 			filter: filter.clone(),
-			scopes: rule.scopes,
+			scopes,
 			rule: Rc::clone(rule),
 			selector,
 			state,
-			proven,
-			trivial,
+			test,
 		};
 		match filing {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
@@ -768,7 +806,9 @@ impl RuleIndex {
 		self.parent.retain(&mut keep);
 		self.universal.retain(&mut keep);
 		for rule in rules {
-			self.scopes.release(&rule.scope_ids);
+			if let Some(group) = &rule.conditions {
+				self.scopes.release(&group.ids);
+			}
 		}
 		self.scope_cache.get_mut().clear_all();
 	}
@@ -777,16 +817,9 @@ impl RuleIndex {
 		self.scope_cache.get_mut().clear_all();
 	}
 
-	fn active_scopes(&self, doc: &Document, node: NodeId) -> super::conditions::ScopeMask {
+	fn active_scopes(&self, doc: &Document, node: NodeId) -> ActiveScopes {
 		if self.scopes.is_empty() {
-			return super::conditions::ScopeMask::EMPTY;
-		}
-		if doc.styles.dirty {
-			let mut mask = super::conditions::ScopeMask::EMPTY;
-			for ancestor in doc.inclusive_ancestors(node) {
-				mask |= self.scopes.own(doc, ancestor);
-			}
-			return mask;
+			return ActiveScopes::default();
 		}
 		self
 			.scope_cache
@@ -881,6 +914,7 @@ fn add_parsed<D>(
 		rules: Vec::new(),
 		keyframes: Vec::new(),
 	};
+	let mut groups = Groups::default();
 	for rule in sheet.rules {
 		let selectors: Box<[CompiledSelector]> = rule
 			.selectors
@@ -896,8 +930,7 @@ fn add_parsed<D>(
 		let layer = rule
 			.layer
 			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
-		let (conditions, scopes, scope_ids) =
-			super::conditions::compile(styles, rule.conditions, component, &rule.selectors);
+		let conditions = groups.compile(styles, rule.conditions, component, &rule.selectors);
 		let compiled = Rc::new(Rule {
 			selectors,
 			source: rule.selectors,
@@ -906,10 +939,7 @@ fn add_parsed<D>(
 			noted: Cell::new(false),
 			media: rule.media,
 			starting: rule.starting,
-			component,
 			conditions,
-			scopes,
-			scope_ids,
 			origin,
 			layer,
 			// Layered rules get theirs from `order_layers` below.
@@ -1610,6 +1640,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 	}
 	let index = &doc.styles.index;
 	let active_scopes = index.active_scopes(doc, node);
+	let mut contexts = Contexts::default();
 	let env = doc.media_env();
 	let mut consider = |bucket: &Bucket| {
 		for entry in &bucket.entries {
@@ -1626,8 +1657,9 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];
-			let Some(proximity) = rule.proximity(doc, node, selector, entry.proven, entry.trivial)
-			else {
+			let Some(proximity) = rule.match_selector(doc, node, selector, entry.test, |group| {
+				contexts.get(doc, node, &active_scopes, group, selector.exposes_part())
+			}) else {
 				continue;
 			};
 			note(&doc.styles, rule);
@@ -1680,12 +1712,26 @@ fn merge_duplicates(out: &mut Vec<Matched>) {
 mod tests {
 	use std::rc::Rc;
 
-	use crate::{Document, ElementState, Tag, style::restyle};
+	use super::Sheet;
+	use crate::{Document, ElementState, NodeId, Tag, css::Property, style::restyle};
+
+	fn div(doc: &mut Document, parent: NodeId, class: &str) -> NodeId {
+		let node = doc.create(Tag::Div);
+		doc.add_class(node, class);
+		doc.append(parent, node);
+		node
+	}
+
+	fn opacity(doc: &Document, node: NodeId) -> f32 {
+		doc.nodes[node]
+			.style
+			.computed
+			.number(Property::Opacity)
+			.unwrap_or(1.0)
+	}
 
 	#[test]
 	fn candidate_buckets_follow_rule_changes_and_live_parent_keys() {
-		use crate::css::Property;
-
 		let mut doc = Document::new();
 		doc.remove_sheet("ua.css");
 		let parent = doc.create(Tag::Div);
@@ -1800,6 +1846,98 @@ mod tests {
 	}
 
 	#[test]
+	fn scope_proximity_and_limits_distinguish_chains_with_the_same_root() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"proximity.css",
+			"@scope (.inner) to (.stop) {
+				.outer .item { opacity: .25 }
+				.outer .item { opacity: .5 }
+			}
+			@scope (.inner) to (.other) { .outer .item { opacity: .625 } }
+			@scope (.outer) { .outer .item { opacity: .75 } }",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let outer = div(&mut doc, body, "outer");
+		let inner = div(&mut doc, outer, "inner");
+		let stop = div(&mut doc, inner, "stop");
+		let item = div(&mut doc, stop, "item");
+		restyle(&mut doc);
+		// The ancestor in `.outer .item` lies outside the nearer scope.
+		assert_eq!(opacity(&doc, item), 0.625);
+		doc.add_class(stop, "other");
+		restyle(&mut doc);
+		assert_eq!(opacity(&doc, item), 0.75);
+		doc.remove_class(stop, "stop");
+		restyle(&mut doc);
+		assert_eq!(opacity(&doc, item), 0.5);
+	}
+
+	#[test]
+	fn nested_scope_rebinds_scope_for_roots_limits_and_subjects() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"nested.css",
+			"@scope (.outer) {
+				@scope (:scope > .inner) to (:scope > .stop) {
+					:scope .item { opacity: .5 }
+					:is(:scope) > .item { opacity: .25 }
+				}
+			}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let outer = div(&mut doc, body, "outer");
+		let inner = div(&mut doc, outer, "inner");
+		let visible = div(&mut doc, inner, "item");
+		let stop = div(&mut doc, inner, "stop");
+		let hidden = div(&mut doc, stop, "item");
+		let other = div(&mut doc, body, "inner");
+		let outside = div(&mut doc, other, "item");
+		restyle(&mut doc);
+		assert_eq!(opacity(&doc, visible), 0.25);
+		assert_eq!(opacity(&doc, hidden), 1.0);
+		assert_eq!(opacity(&doc, outside), 1.0);
+	}
+
+	#[test]
+	fn component_context_separates_private_children_hosts_and_exported_parts() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		div(&mut doc, body, "before");
+		let host = div(&mut doc, body, "outer");
+		let nested = div(&mut doc, host, "inner");
+		let private = div(&mut doc, nested, "private");
+		let part = div(&mut doc, nested, "private");
+		let leaf = div(&mut doc, part, "private");
+		let outside = div(&mut doc, body, "private");
+		doc.set_attr(nested, "data-component", "Inner");
+		doc.set_attr(part, "data-component", "Leaf");
+		doc.set_attr(part, "part", "icon label");
+		doc.set_attr(leaf, "part", "label");
+		doc.attach_component_sheets(host, "Outer", &[Sheet {
+			name:    "outer.css",
+			css:     ":host { opacity: .25 }
+				.before + .outer { opacity: .125 }
+				.private { opacity: .375 }
+				.inner::part(label) { opacity: .5 }
+				@scope (.inner:not(:has(.private))) { :scope { opacity: .75 } }",
+			include: None,
+		}]);
+		restyle(&mut doc);
+		assert_eq!(opacity(&doc, host), 0.25);
+		assert_eq!(opacity(&doc, nested), 0.75);
+		assert_eq!(opacity(&doc, private), 1.0);
+		assert_eq!(opacity(&doc, part), 0.5);
+		assert_eq!(opacity(&doc, leaf), 1.0);
+		assert_eq!(opacity(&doc, outside), 1.0);
+		doc.set_attr(nested, "data-component", "Outer");
+		restyle(&mut doc);
+		assert_eq!(opacity(&doc, private), 0.375);
+	}
+
+	#[test]
 	fn scope_bitmask_prunes_out_of_scope_rules_and_releases_on_removal() {
 		let mut doc = Document::new();
 		doc.remove_sheet("ua.css");
@@ -1834,8 +1972,8 @@ mod tests {
 		restyle(&mut doc);
 
 		let rules = &doc.styles.sheets.last().unwrap().rules;
-		let card_scope_mask = rules[0].scopes;
-		let panel_scope_mask = rules[2].scopes;
+		let card_scope_mask = rules[0].conditions.as_ref().unwrap().mask;
+		let panel_scope_mask = rules[2].conditions.as_ref().unwrap().mask;
 		assert_ne!(card_scope_mask, super::super::conditions::ScopeMask::EMPTY);
 		assert_ne!(panel_scope_mask, super::super::conditions::ScopeMask::EMPTY);
 		assert_ne!(card_scope_mask, panel_scope_mask);
