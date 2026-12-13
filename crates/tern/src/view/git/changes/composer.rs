@@ -521,11 +521,11 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 					<i:amend/>
 				</button>
 				<div class="ki-split">
-					<button ref=commit class="btn sm accent ki-commit" title={commit_title()}
+					<button ref=commit class="btn sm ki-commit" title={commit_title()}
 						on:click={move |app: &mut Tern, _| commit(app, sheet, false)}>
 						<span class="ki-spin"/><span ref=label>{tr!("git.changes_composer.commit")}</span>
 					</button>
-					<button ref=chev class="btn sm accent ki-chev" title={tr!("git.changes_composer.commit_options")} aria-label={tr!("git.changes_composer.commit_options")}
+					<button ref=chev class="btn sm ki-chev" title={tr!("git.changes_composer.commit_options")} aria-label={tr!("git.changes_composer.commit_options")}
 						on:click={move |app: &mut Tern, ev| options(app, sheet, ev.current)}><i:chev/></button>
 				</div>
 			</div>

@@ -1867,8 +1867,8 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* the submit, the view's one solid primary (.btn.accent), spans the sheet without dipping; its two
-	   halves stay joined, a hairline between them */
+	/* the submit spans the sheet without dipping: a neutral chip, since a solid accent bar that wide
+	   outshouts the message being written; its two halves stay joined, a hairline between them */
 	.ki-split .btn {
 		height: 26px;
 		font-size: 12px;
@@ -1892,7 +1892,7 @@
 		padding: 0;
 		justify-content: center;
 		border-radius: 0 var(--ctl-r) var(--ctl-r) 0;
-		box-shadow: inset 1px 0 0 rgb(0 0 0/18%);
+		box-shadow: inset 1px 0 0 var(--l2);
 		.ico {
 			width: 11px;
 			height: 11px;
