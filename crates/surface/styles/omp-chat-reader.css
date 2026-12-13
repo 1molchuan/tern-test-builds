@@ -437,6 +437,11 @@
 		background: none;
 		box-shadow: none;
 	}
+	/* no state tint either: `omp-tools.css` scopes its tints at the card itself,
+	   which is nearer than the reader, so these need the extra class to win */
+	:scope .sf-tool.card:is(.st-running, .st-pending, .st-error) {
+		background: none;
+	}
 	:scope .sf-tool > .sf-tool-bar {
 		display: none;
 	}
