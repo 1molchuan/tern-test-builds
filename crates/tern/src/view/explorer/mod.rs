@@ -68,7 +68,9 @@ pub struct ExplorerView {
 	pub(crate) btn_forward: NodeId,
 	pub(crate) btn_up: NodeId,
 	pub(crate) addr_wrap: NodeId,
+	/// The breadcrumbs' clip box and the row of crumbs inside it.
 	pub(crate) crumbs_el: NodeId,
+	pub(crate) crumbs_row: NodeId,
 	pub(crate) path_input: NodeId,
 	pub(crate) btn_pin: NodeId,
 	pub(crate) filter_input: NodeId,
@@ -133,8 +135,8 @@ pub struct ExplorerView {
 	pub(crate) type_ahead_at: f64,
 	/// Active resize grip drag.
 	pub(crate) dragging_grip: Option<GripDrag>,
-	/// Last rendered sync signature to avoid redundant DOM rebuilds.
-	last_sync: u64,
+	/// What each region last drew; `views` rebuilds only what changed.
+	pub(super) shown: views::Shown,
 }
 
 impl ExplorerView {
@@ -193,7 +195,6 @@ impl ExplorerView {
 		self.rename_needs_focus = false;
 		self.editing_path = false;
 		self.quicklook_open = false;
-		self.last_sync = 0;
 	}
 }
 
@@ -220,7 +221,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ExplorerBlock) ->
 
 				<div ref=addr_wrap class="ex-addr"
 					on:click={move |app: &mut Tern, _| start_path_edit(app, id)}>
-					<div ref=crumbs_el class="ex-crumbs"/>
+					<div ref=crumbs_el class="ex-crumbs">
+						<div ref=crumbs_row class="ex-crumbs-row"/>
+					</div>
 					<input ref=path_input class="ex-path-in" type="text" placeholder="Enter path…"
 						on:click={|_: &mut Tern, ev: &mut Event| ev.stop()}
 						on:keydown={move |app: &mut Tern, ev: &mut Event| {
@@ -355,6 +358,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ExplorerBlock) ->
 
 	views::attach_grip(ui, r.grip_left, id, true);
 	views::attach_grip(ui, r.grip_right, id, false);
+	ui.observe_size(r.stage_el, move |app: &mut Tern, _, size| views::fit_width(app, id, size.w));
+	ui.observe_size(r.crumbs_el, move |app: &mut Tern, _, _| views::fit_crumbs(app, id));
+	ui.observe_size(r.crumbs_row, move |app: &mut Tern, _, _| views::fit_crumbs(app, id));
 
 	let preview = EmbeddedPreview::mount(ui, r.inspector_pv_slot);
 
@@ -367,6 +373,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ExplorerBlock) ->
 		btn_up: r.btn_up,
 		addr_wrap: r.addr_wrap,
 		crumbs_el: r.crumbs_el,
+		crumbs_row: r.crumbs_row,
 		path_input: r.path_input,
 		btn_pin: r.btn_pin,
 		filter_input: r.filter_input,
@@ -413,7 +420,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ExplorerBlock) ->
 		type_ahead: String::new(),
 		type_ahead_at: 0.0,
 		dragging_grip: None,
-		last_sync: 0,
+		shown: views::Shown::default(),
 	}
 }
 
@@ -619,18 +626,23 @@ pub fn toggle_quicklook(app: &mut Tern, pane_id: u64) {
 	}
 }
 
-/// Enters inline editable path-bar mode (`⌘L` or clicking the breadcrumb bar).
+/// Enters inline editable path-bar mode (`⌘L` or clicking the breadcrumb bar)
+/// with the current folder's path selected.
 pub fn start_path_edit(app: &mut Tern, pane_id: u64) {
-	let input_node = if let Some(view) = app.stage.explorer_mut(pane_id) {
-		view.editing_path = true;
-		Some(view.path_input)
-	} else {
-		None
+	let dir = app
+		.session
+		.pane(pane_id)
+		.and_then(|p| p.explorer())
+		.map(|b| b.dir.display().to_string());
+	let Some((view, dir)) = app.stage.explorer_mut(pane_id).zip(dir) else {
+		return;
 	};
+	view.editing_path = true;
+	let node = view.path_input;
+	app.ui.set_input_value(node, &dir);
 	app.render();
-	if let Some(node) = input_node {
-		app.ui.focus(node);
-	}
+	app.ui.focus(node);
+	app.ui.select_input(node);
 }
 
 fn commit_path_edit(app: &mut Tern, pane_id: u64, raw: &str) {
