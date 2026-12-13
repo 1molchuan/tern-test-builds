@@ -303,10 +303,15 @@ pub enum FileEvent {
 		/// Diagnostics with UTF-8 byte ranges.
 		diagnostics: Vec<LspDiagnostic>,
 	},
-	/// Language server lifecycle status update on `host`.
+	/// A disconnected host's reported server states are no longer current.
+	LspDisconnected {
+		/// The host whose link went away.
+		host: HostId,
+	},
+	/// Language server lifecycle status for an open document on its owning host.
 	LspStatus {
-		/// Host running the server.
-		host:         HostId,
+		/// The client document resolved from (host, hub handle).
+		doc:          u64,
 		/// Server registry name.
 		server:       String,
 		/// Language ID.
@@ -494,8 +499,8 @@ pub struct Files {
 	events:     Vec<FileEvent>,
 	/// Note deletions waiting for their host's link.
 	deletions:  Vec<(HostId, String)>,
-	/// Latest LSP configuration pushed to connected hubs (default: disabled).
-	lsp_config: stencil_lsp::LspConfig,
+	/// Preferences this window has supplied, replayed before documents resume.
+	lsp_config: Option<stencil_lsp::LspConfig>,
 }
 
 impl std::fmt::Debug for Files {
@@ -527,7 +532,7 @@ impl Files {
 			next: 1,
 			events: Vec::new(),
 			deletions: Vec::new(),
-			lsp_config: stencil_lsp::LspConfig::default(),
+			lsp_config: None,
 		}
 	}
 
@@ -549,11 +554,6 @@ impl Files {
 		self
 			.links
 			.insert(host, Link::Daemon { id, client: client.clone(), up: true });
-		if self.lsp_config.enabled
-			&& let Some(link) = self.links.get(&host)
-		{
-			link.send(Request::LspConfig { config: self.lsp_config.clone() });
-		}
 		self.resume(host);
 	}
 
@@ -574,11 +574,6 @@ impl Files {
 		self
 			.links
 			.insert(host, Link::Hub { id, hub: Arc::clone(hub), conn });
-		if self.lsp_config.enabled
-			&& let Some(link) = self.links.get(&host)
-		{
-			link.send(Request::LspConfig { config: self.lsp_config.clone() });
-		}
 		self.resume(host);
 	}
 
@@ -598,8 +593,13 @@ impl Files {
 	/// stay, their changes queued, until it connects again; what its link
 	/// still says is not heard.
 	pub fn disconnect(&mut self, host: HostId) {
-		if let Some(Link::Daemon { client, .. }) = &self.links.remove(&host) {
-			client.set_files(None);
+		if let Some(link) = self.links.remove(&host) {
+			match &link {
+				Link::Daemon { client, .. } => client.set_files(None),
+				#[cfg(native)]
+				Link::Hub { .. } => {},
+			}
+			self.events.push(FileEvent::LspDisconnected { host });
 		}
 		self.fail_reads(host, "the host is not connected");
 	}
@@ -743,16 +743,32 @@ impl Files {
 		self.tickets.remove(&ticket);
 	}
 
+	/// The effective configuration sent to host hubs, including user command
+	/// overrides.
+	pub fn lsp_config(&self) -> Option<&stencil_lsp::LspConfig> {
+		self.lsp_config.as_ref()
+	}
+
 	/// Pushes `config` to every linked host's file hub (if it differs from the
 	/// last pushed config).
 	pub fn set_lsp_config(&mut self, config: stencil_lsp::LspConfig) {
-		if self.lsp_config == config {
-			return;
+		if self.lsp_config.as_ref() != Some(&config) {
+			for link in self.links.values().filter(|link| link.up()) {
+				link.send(Request::LspConfig { config: config.clone() });
+			}
+			self.lsp_config = Some(config);
 		}
-		self.lsp_config = config.clone();
-		for link in self.links.values() {
-			link.send(Request::LspConfig { config: config.clone() });
-		}
+	}
+
+	/// Whether position-based requests will see the same text as the local
+	/// editor.
+	pub fn lsp_synced(&self, doc: u64) -> bool {
+		self.docs.get(&doc).is_some_and(|d| {
+			d.handle.is_some()
+				&& d.resuming.is_none()
+				&& d.sync.is_synced()
+				&& self.links.get(&d.host).is_some_and(Link::up)
+		})
 	}
 
 	/// Sends an LSP code-intelligence request for open document `doc`.
@@ -1110,6 +1126,9 @@ impl Files {
 	/// answered.
 	fn resume(&mut self, host: HostId) {
 		if let Some(link) = self.links.get(&host).filter(|l| l.up()) {
+			if let Some(config) = &self.lsp_config {
+				link.send(Request::LspConfig { config: config.clone() });
+			}
 			self.deletions.retain(|(h, path)| {
 				let here = *h == host;
 				if here {
@@ -1169,6 +1188,7 @@ impl Files {
 					if let Some(Link::Daemon { up, .. }) = self.links.get_mut(&host) {
 						*up = false;
 					}
+					self.events.push(FileEvent::LspDisconnected { host });
 					self.fail_reads(host, "the host's link is down");
 				},
 				Inbound::Up => {
@@ -1483,15 +1503,17 @@ impl Files {
 						.push(FileEvent::LspDiagnostics { doc, diagnostics });
 				}
 			},
-			Reply::LspStatus { handle: _, server, language, workspace, status, capabilities } => {
-				self.events.push(FileEvent::LspStatus {
-					host,
-					server,
-					language,
-					workspace,
-					status,
-					capabilities,
-				});
+			Reply::LspStatus { handle, server, language, workspace, status, capabilities } => {
+				if let Some(doc) = self.doc_of(host, handle) {
+					self.events.push(FileEvent::LspStatus {
+						doc,
+						server,
+						language,
+						workspace,
+						status,
+						capabilities,
+					});
+				}
 			},
 		}
 	}

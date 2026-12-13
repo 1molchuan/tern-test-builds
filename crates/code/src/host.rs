@@ -122,7 +122,13 @@ pub trait CodeHost: HasUi + Sized + 'static {
 	/// Handles ⌘-click (PC: Ctrl-click) at document byte `byte` in `id` for
 	/// LSP Go to Definition; returns `true` if handled, or `false` to fall
 	/// back to URL/path links or normal click handling.
-	fn lsp_click(&mut self, _id: u64, _byte: usize, _mods: Modifiers) -> bool {
+	fn lsp_click(
+		&mut self,
+		_id: u64,
+		_byte: usize,
+		_mods: Modifiers,
+		_fallback: Option<&OpenTarget>,
+	) -> bool {
 		false
 	}
 
@@ -134,6 +140,9 @@ pub trait CodeHost: HasUi + Sized + 'static {
 	/// Called after text `text` is inserted by typing in `id`, so the host can
 	/// trigger or update autocomplete / signature help.
 	fn lsp_typed(&mut self, _id: u64, _text: &str) {}
+
+	/// The editor lost keyboard focus; discard completions anchored to it.
+	fn lsp_blur(&mut self, _id: u64) {}
 	/// The user submitted an Inline AI edit prompt in code view `slot` of `id`:
 	/// the host streams response chunks back via
 	/// [`CodeView::push_inline_ai_chunk`], [`CodeView::finish_inline_ai`], or

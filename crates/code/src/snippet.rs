@@ -335,6 +335,8 @@ fn group_selections(group: &TabstopGroup) -> Selections {
 /// Parses and expands a TextMate/LSP snippet `template` for insertion at
 /// `base_offset`, preserving `line_indent` on subsequent lines and expanding
 /// `\t` to `indent_unit`.
+/// Returns `None` for malformed or unsupported braced directives (e.g.
+/// regex transforms), rather than inserting snippet syntax into the buffer.
 #[must_use]
 pub fn expand(
 	template: &str,
@@ -343,9 +345,12 @@ pub fn expand(
 	indent_unit: &str,
 	eol: &str,
 	env: &SnippetEnv,
-) -> ExpandedSnippet {
+) -> Option<ExpandedSnippet> {
 	let mut parser = Parser::new(template);
 	let nodes = parser.parse_until(None);
+	if !parser.valid {
+		return None;
+	}
 
 	// First pass: find the default placeholder text for each tabstop index so
 	// mirrored tabstops (`$1` paired with `${1:name}`) expand identically.
@@ -393,7 +398,7 @@ pub fn expand(
 		groups.push(TabstopGroup { index: 0, ranges: zero, choices: Vec::new() });
 	}
 
-	ExpandedSnippet { text, groups }
+	Some(ExpandedSnippet { text, groups })
 }
 
 fn collect_defaults(
@@ -535,13 +540,14 @@ fn push_formatted(s: &str, line_indent: &str, indent_unit: &str, eol: &str, out:
 
 /// Recursive-descent parser for `TextMate` / LSP snippet grammar.
 struct Parser<'a> {
-	src: &'a str,
-	pos: usize,
+	src:   &'a str,
+	pos:   usize,
+	valid: bool,
 }
 
 impl<'a> Parser<'a> {
 	const fn new(src: &'a str) -> Self {
-		Self { src, pos: 0 }
+		Self { src, pos: 0, valid: true }
 	}
 
 	fn rest(&self) -> &'a str {
@@ -600,6 +606,10 @@ impl<'a> Parser<'a> {
 					continue;
 				}
 				self.pos = saved;
+				if self.rest().starts_with("${") {
+					self.valid = false;
+					break;
+				}
 			}
 			self.bump();
 			text.push(c);
@@ -619,13 +629,11 @@ impl<'a> Parser<'a> {
 				}
 				if self.eat(':') {
 					let children = self.parse_until(Some('}'));
-					self.eat('}');
-					return Some(Node::Tabstop { index, children });
+					return self.eat('}').then_some(Node::Tabstop { index, children });
 				}
 				if self.eat('|') {
 					let options = self.parse_choices();
-					self.eat('}');
-					return Some(Node::Choice { index, options });
+					return self.eat('}').then_some(Node::Choice { index, options });
 				}
 				return None;
 			}
@@ -635,8 +643,7 @@ impl<'a> Parser<'a> {
 			}
 			if self.eat(':') {
 				let default = self.parse_until(Some('}'));
-				self.eat('}');
-				return Some(Node::Variable { name, default });
+				return self.eat('}').then_some(Node::Variable { name, default });
 			}
 			return None;
 		}
@@ -1078,7 +1085,7 @@ mod tests {
 		let env = fixed_env();
 		let body = "fn ${1:run(${2:arg})}(x: ${3|i32,u64,String|}) { // \
 		            $TM_FILENAME:$TM_LINE_NUMBER $CURRENT_YEAR\n\t$0\n}";
-		let exp = expand(body, 4, "  ", "  ", "\n", &env);
+		let exp = expand(body, 4, "  ", "  ", "\n", &env).expect("snippet");
 		assert_eq!(exp.text, "fn run(arg)(x: i32) { // widget.rs:10 2026\n    \n  }");
 		assert_eq!(exp.groups.len(), 4);
 		assert_eq!(exp.groups[0].index, 1);
@@ -1093,7 +1100,7 @@ mod tests {
 	#[test]
 	fn mirrored_tabstops_update_together_and_session_navigates() {
 		let env = fixed_env();
-		let exp = expand("<${1:div}>$2</$1>$0", 0, "", "  ", "\n", &env);
+		let exp = expand("<${1:div}>$2</$1>$0", 0, "", "  ", "\n", &env).expect("snippet");
 		assert_eq!(exp.text, "<div></div>");
 		let mut rope = Rope::from(exp.text.as_str());
 		let (session, sels) = SnippetSession::start(exp.groups);
@@ -1135,7 +1142,8 @@ mod tests {
 	#[test]
 	fn choice_cycling_and_vscode_jsonc_loading() {
 		let env = fixed_env();
-		let exp = expand("let x = ${1|alpha,beta,gamma|};$0", 0, "", "  ", "\n", &env);
+		let exp =
+			expand("let x = ${1|alpha,beta,gamma|};$0", 0, "", "  ", "\n", &env).expect("snippet");
 		let mut rope = Rope::from(exp.text.as_str());
 		let (session, _) = SnippetSession::start(exp.groups);
 		let mut session = session.expect("session");

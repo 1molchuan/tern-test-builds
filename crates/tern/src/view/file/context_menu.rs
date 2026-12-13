@@ -143,6 +143,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			{
 				items.push(send_item(&file, true));
 			}
+			lsp::append_symbol_actions(app, id, x, y, &mut items);
 			items.push(item(Command::GoToLine));
 			if app.stage.file(id).is_some_and(|v| v.mode().is_code()) {
 				items.push(item(Command::ToggleGitBlameGutter));

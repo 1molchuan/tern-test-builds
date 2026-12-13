@@ -384,6 +384,24 @@ pub fn word_starts(s: &str) -> Vec<usize> {
 	out
 }
 
+/// The alphanumeric or underscore identifier touching `at`, including a caret
+/// at its end.
+pub fn identifier_at<T: Text + ?Sized>(text: &T, at: usize) -> Option<Range<usize>> {
+	let at = text.floor_char(at.min(text.text_len()));
+	let ident = |c: &char| c.is_alphanumeric() || *c == '_';
+	let before: usize = text
+		.chars_until(at)
+		.take_while(ident)
+		.map(char::len_utf8)
+		.sum();
+	let after: usize = text
+		.chars_from(at)
+		.take_while(ident)
+		.map(char::len_utf8)
+		.sum();
+	(before != 0 || after != 0).then_some(at - before..at + after)
+}
+
 /// The run of same-class chars around caret `at` (double-click selection);
 /// a caret right after a word selects that word.
 pub fn word_at<T: Text + ?Sized>(t: &T, at: usize) -> (usize, usize) {

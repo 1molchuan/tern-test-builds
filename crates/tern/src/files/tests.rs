@@ -864,19 +864,6 @@ fn lsp_is_off_by_default_and_workspace_edits_apply_to_open_and_closed_files() {
 	});
 	assert_eq!(w.text(), "fn new_name() {}\n");
 	assert_eq!(std::fs::read_to_string(&closed_path).unwrap(), "fn call() { new_name(); }\n");
-
-	// Toggling LSP off broadcasts empty diagnostics to clear open windows.
-	let mut cfg = stencil_lsp::LspConfig::default();
-	cfg.enabled = true;
-	w.files.set_lsp_config(cfg.clone());
-	cfg.enabled = false;
-	w.files.set_lsp_config(cfg);
-	let mut cleared = Vec::new();
-	wait(
-		&mut w.files,
-		&mut cleared,
-		|e| matches!(e, FileEvent::LspDiagnostics { doc, diagnostics } if *doc == w.doc && diagnostics.is_empty()),
-	);
 }
 
 #[test]

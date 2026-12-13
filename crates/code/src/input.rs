@@ -45,6 +45,13 @@ pub fn wire<A: CodeHost>(
 ) {
 	ui.on(root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, slot, ev));
 	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, slot, ev));
+	ui.on(root, EventKind::Blur, move |app: &mut A, _| {
+		// Focus notifications are queued. A palette command can already have
+		// returned focus to this editor and opened its completion list.
+		if app.code(id, slot).is_some_and(|cx| !cx.view.focused(cx.ui)) {
+			app.lsp_blur(id);
+		}
+	});
 	ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| modifiers(app, id, slot, ev.mods));
 	ui.on(text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, slot, ev));
 	ui.on(text, EventKind::Click, move |app: &mut A, ev| tap(app, id, slot, ev));
@@ -182,13 +189,24 @@ fn report<A: CodeHost>(app: &mut A, id: u64, did: Did) {
 /// Runs editing operation `op` on the view's selections and applies what it
 /// produced.
 fn run<A: CodeHost>(app: &mut A, id: u64, slot: u32, op: impl FnOnce(&edit::Ctx<'_>) -> Outcome) {
+	run_edit(app, id, slot, op);
+}
+
+fn run_edit<A: CodeHost>(
+	app: &mut A,
+	id: u64,
+	slot: u32,
+	op: impl FnOnce(&edit::Ctx<'_>) -> Outcome,
+) -> bool {
 	let did = {
 		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
+			return false;
 		};
 		view.edit(ui, &mut doc, op)
 	};
+	let edited = matches!(did, Did::Edited(_));
 	report(app, id, did);
+	edited
 }
 
 impl CodeView {
@@ -742,6 +760,12 @@ impl CodeView {
 		link_at(&doc.text, at)
 	}
 
+	/// Enables pointer affordances only for capabilities the file's server
+	/// advertises.
+	pub fn set_language_pointer(&mut self, language: crate::LanguagePointer) {
+		self.input.language = language;
+	}
+
 	/// Pointer feedback at rest over viewport (`x`, `y`) with `mods` held:
 	/// the arrow over the gutter, and with ⌘ (PC: Ctrl) the link under the
 	/// pointer underlined with the pointing hand.
@@ -782,7 +806,22 @@ impl CodeView {
 					.is_some_and(|(_, row, col)| self.chip_at(doc, row, col).is_some()));
 		ui.toggle_class(self.nodes.text, "chip", chip);
 		let link = if mods.primary && !gutter {
-			self.link_under(ui, doc, x, y).map(|(r, _)| r)
+			self.link_under(ui, doc, x, y).map(|(r, _)| r).or_else(|| {
+				let available = if mods.shift {
+					self.input.language.type_definition
+				} else {
+					self.input.language.definition
+				};
+				if !available {
+					return None;
+				}
+				let (byte, _, col) = self.hit_at(ui, doc, x, y)?;
+				let (_, _, shown) = self.text.map.point(&doc.text, byte);
+				if col - f64::from(shown) >= 1.0 {
+					return None;
+				}
+				stencil_textbuf::segment::identifier_at(&doc.text, byte)
+			})
 		} else {
 			None
 		};
@@ -954,14 +993,16 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 					view.vim.state.record_insert_text(&s);
 				}
 			}
-			if s == "\n" || s == "\r" {
-				run(app, id, slot, edit::newline);
+			let edited = if s == "\n" || s == "\r" {
+				run_edit(app, id, slot, edit::newline)
 			} else if overwrite {
-				run(app, id, slot, |cx| edit::overwrite(cx, &s));
+				run_edit(app, id, slot, |cx| edit::overwrite(cx, &s))
 			} else {
-				run(app, id, slot, |cx| edit::insert(cx, &s));
+				run_edit(app, id, slot, |cx| edit::insert(cx, &s))
+			};
+			if edited {
+				app.lsp_typed(id, &s);
 			}
-			app.lsp_typed(id, &s);
 			if let Some(mut ghost) = saved_ghost
 				&& let Some(CodeMut { ui, view, doc }) = app.code(id, slot)
 				&& view.sels.len() == 1
@@ -1314,7 +1355,9 @@ fn history<A: CodeHost>(app: &mut A, id: u64, slot: u32, redo: bool) {
 /// Types `s` at every selection, as the keyboard would (a phone's key
 /// strip).
 pub fn type_text<A: CodeHost>(app: &mut A, id: u64, slot: u32, s: &str) {
-	run(app, id, slot, |cx| edit::insert(cx, s));
+	if run_edit(app, id, slot, |cx| edit::insert(cx, s)) {
+		app.lsp_typed(id, s);
+	}
 }
 
 /// "Revert change" in the hunk peek: one undoable edit back to the base.
@@ -2035,20 +2078,25 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 		},
 		Then::Run(runnable) => app.run_target(id, &runnable),
 		Then::LspClick(at, fallback) => {
-			if !app.lsp_click(id, at, mods) {
-				if let Some(target) = fallback {
-					app.open(id, &target, mods);
-				} else {
-					let moved = if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-						view.set_caret(ui, &doc, at);
-						true
-					} else {
-						false
-					};
-					if moved {
-						app.selection_changed(id);
-					}
-				}
+			// A dotted member can look like a filename. Give the server first
+			// refusal there, but never intercept explicit URLs or directory paths.
+			let explicit_link = match &fallback {
+				Some(OpenTarget::Url(_)) => true,
+				Some(OpenTarget::Path { path, .. }) => path.contains(['/', '\\']),
+				_ => false,
+			};
+			if !explicit_link && app.lsp_click(id, at, mods, fallback.as_ref()) {
+				return true;
+			}
+			if let Some(target) = fallback {
+				app.open(id, &target, mods);
+			} else {
+				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+					return false;
+				};
+				view.set_caret(ui, &doc, at);
+				drop(doc);
+				app.selection_changed(id);
 			}
 		},
 		Then::Moved => app.selection_changed(id),
@@ -2200,7 +2248,7 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		if let Some(prev) = view.input.hover_timer.take() {
 			ui.cancel_timer(prev);
 		}
-		if !gutter {
+		if view.input.language.hover && !gutter && !ev.mods.primary {
 			let (px, py) = (ev.x, ev.y);
 			let timer = ui.after(350.0, move |app: &mut A| {
 				let target = app.code(id, slot).and_then(|CodeMut { ui, view, doc }| {

@@ -40,6 +40,14 @@ pub enum LspError {
 		#[source]
 		source:  std::io::Error,
 	},
+	/// The process could not complete its initialize handshake.
+	#[error("could not initialize `{server}`: {detail}")]
+	Initialize {
+		/// Server name.
+		server: String,
+		/// Protocol failure, including recent stderr when available.
+		detail: String,
+	},
 	/// Transport I/O error.
 	#[error("transport I/O error: {0}")]
 	Io(#[from] std::io::Error),

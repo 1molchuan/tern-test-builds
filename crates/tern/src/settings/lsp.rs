@@ -1,8 +1,5 @@
-//! Preferences for daemon-side Language Servers (`Settings › Files › Language
-//! Servers`).
-//!
-//! **Default OFF**: [`LspSettings::enabled`] defaults to `false`. While off,
-//! zero language servers spawn and zero runtime overhead is incurred.
+//! Preferences for installed language servers (Settings › Files & Editor ›
+//! Language Servers).
 
 use std::collections::BTreeMap;
 
@@ -13,7 +10,8 @@ use stencil_lsp::{LspConfig, ServerOverride};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LspSettings {
-	/// Enable daemon-side Language Servers (default: `false`).
+	/// Start installed language servers on the file's host when a supported file
+	/// opens.
 	pub enabled:         bool,
 	/// Show inline type and parameter inlay hints when LSP is enabled.
 	pub inlay_hints:     bool,
@@ -38,7 +36,7 @@ pub struct LspSettings {
 impl Default for LspSettings {
 	fn default() -> Self {
 		Self {
-			enabled:         false,
+			enabled:         true,
 			inlay_hints:     true,
 			hover:           true,
 			completion:      true,
@@ -69,11 +67,9 @@ impl LspSettings {
 				continue;
 			}
 			let args: Vec<String> = parts.map(str::to_owned).collect();
-			servers.insert(lang.to_owned(), ServerOverride {
-				command: Some(cmd.to_owned()),
-				args: (!args.is_empty()).then_some(args),
-				..ServerOverride::default()
-			});
+			let server = servers.entry(lang.to_owned()).or_default();
+			server.command = Some(cmd.to_owned());
+			server.args = Some(args);
 		}
 		LspConfig {
 			enabled: self.enabled,
@@ -92,13 +88,21 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn lsp_is_disabled_by_default_and_parses_custom_commands() {
-		let def = LspSettings::default();
-		assert!(!def.enabled, "LSP must default to OFF");
-		assert!(!def.to_lsp_config().enabled);
+	fn missing_preferences_enable_installed_servers_but_an_explicit_opt_out_survives() {
+		let missing: LspSettings = serde_json::from_str("{}").unwrap();
+		let off: LspSettings = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+		assert!(missing.to_lsp_config().enabled);
+		assert!(!off.to_lsp_config().enabled);
+	}
 
+	#[test]
+	fn language_commands_override_server_launch() {
 		let custom = LspSettings {
-			enabled: true,
+			servers: BTreeMap::from([(String::from("rust"), ServerOverride {
+				disabled: true,
+				initialization_options: Some(serde_json::json!({"checkOnSave": false})),
+				..ServerOverride::default()
+			})]),
 			custom_commands: String::from(
 				"rust=/usr/local/bin/ra; python=pylsp --check-parent-process",
 			),
@@ -107,7 +111,12 @@ mod tests {
 		let cfg = custom.to_lsp_config();
 		assert!(cfg.enabled);
 		assert_eq!(cfg.servers["rust"].command.as_deref(), Some("/usr/local/bin/ra"));
-		assert_eq!(cfg.servers["rust"].args, None);
+		assert!(cfg.servers["rust"].args.as_ref().is_some_and(Vec::is_empty));
+		assert!(cfg.servers["rust"].disabled);
+		assert_eq!(
+			cfg.servers["rust"].initialization_options,
+			custom.servers["rust"].initialization_options
+		);
 		assert_eq!(cfg.servers["python"].command.as_deref(), Some("pylsp"));
 		assert_eq!(cfg.servers["python"].args, Some(vec![String::from("--check-parent-process")]));
 	}

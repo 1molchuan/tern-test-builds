@@ -582,6 +582,30 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(command @ (Command::Save | Command::SaveAs | Command::Revert)) => {
 			command.available(app)
 		},
+		Action::Run(Command::LspGoToDefinition)
+			if draft.is_none()
+				&& !super::files::has_focus(app)
+				&& super::file::lsp::focused_server(app).is_some_and(|s| {
+					matches!(
+						s.state,
+						super::file::lsp::Status::Waiting | super::file::lsp::Status::Starting
+					)
+				}) =>
+		{
+			true
+		},
+		Action::Run(
+			cmd @ (Command::LspGoToDefinition
+			| Command::LspGoToTypeDefinition
+			| Command::LspGoToImplementation
+			| Command::LspFindReferences
+			| Command::LspCodeActions
+			| Command::LspRenameSymbol
+			| Command::LspHover
+			| Command::LspTriggerCompletion
+			| Command::LspNextDiagnostic
+			| Command::LspPrevDiagnostic),
+		) => draft.is_none() && !super::files::has_focus(app) && cmd.available(app),
 		Action::Run(Command::GoToLine) => {
 			file.is_some_and(Mode::is_text) || super::draft::value_focused(app)
 		},

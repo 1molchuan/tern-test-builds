@@ -2,23 +2,42 @@
 //! `LspClient` against a real child process speaking LSP 3.17 over
 //! stdin/stdout.
 //!
-//! When invoked with `STENCIL_MOCK_LSP=1`, this binary acts as the mock LSP
+//! When invoked with `--mock-server`, this binary acts as the mock LSP
 //! server; otherwise it runs the integration test suite spawning itself as the
 //! server.
 
-use std::{io::BufWriter, sync::Arc, time::Duration};
+use std::{
+	io::BufWriter,
+	path::Path,
+	sync::{Arc, Mutex},
+	time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 use stencil_lsp::{
 	LspConfig, LspManager, ManagerEvent, ServerOverride, ServerStatus,
+	manager::{DocumentStatus, HostEnvironment},
 	position::text_edits_to_changeset,
 	rpc::{IncomingMessage, OutgoingNotification, OutgoingResponse, read_frame, write_frame},
 	types::{CompletionContext, CompletionTriggerKind, FormattingOptions, Position, Range},
 };
 use stencil_textbuf::{ChangeSet, Rope};
 
+// Pause exactly one executable search on demand so the test edits an open
+// buffer during startup without timing sleeps or depending on machine load.
+static SEARCH_GATE: Mutex<Option<(flume::Sender<()>, flume::Receiver<()>)>> = Mutex::new(None);
+
+fn test_env(_program: &str) -> HostEnvironment {
+	let gate = SEARCH_GATE.lock().unwrap().take();
+	if let Some((entered, release)) = gate {
+		entered.send(()).unwrap();
+		release.recv_timeout(Duration::from_secs(5)).unwrap();
+	}
+	HostEnvironment::Inherit(Default::default())
+}
+
 fn main() {
-	if std::env::var_os("STENCIL_MOCK_LSP").is_some() {
+	if std::env::args().nth(1).as_deref() == Some("--mock-server") {
 		run_mock_server();
 		return;
 	}
@@ -33,10 +52,39 @@ fn run_mock_server() {
 	let mut writer = BufWriter::new(stdout.lock());
 	let mut doc_text = String::new();
 	let mut doc_uri = String::new();
+	let mut canceled_hover = false;
+	let mut held_hover = None;
 
 	while let Ok(Some(msg)) = read_frame(&mut reader) {
 		match msg {
 			IncomingMessage::Request { id, method, params } => {
+				if method == "fixture/crash" {
+					break;
+				}
+				if method == "textDocument/hover" && params["position"]["line"] == 999 {
+					held_hover = Some(id);
+					write_frame(&mut writer, &OutgoingNotification {
+						jsonrpc: "2.0",
+						method:  "textDocument/publishDiagnostics",
+						params:  Some(json!({ "uri": doc_uri, "diagnostics": [] })),
+					})
+					.unwrap();
+					continue;
+				}
+				if method == "initialize" && Path::new("fail-initialize").is_file() {
+					write_frame(&mut writer, &OutgoingResponse {
+						jsonrpc: "2.0",
+						id,
+						result: None,
+						error: Some(stencil_lsp::rpc::RpcError {
+							code:    -32002,
+							message: "workspace unavailable".to_owned(),
+							data:    None,
+						}),
+					})
+					.unwrap();
+					continue;
+				}
 				let result: Value = match method.as_str() {
 					"initialize" => json!({
 						"capabilities": {
@@ -93,6 +141,9 @@ fn run_mock_server() {
 						}
 						item
 					},
+					"textDocument/hover" if params["position"]["line"] == 998 => json!({
+						"contents": if canceled_hover { "canceled" } else { "still pending" },
+					}),
 					"textDocument/hover" => json!({
 						"contents": {
 							"kind": "markdown",
@@ -114,8 +165,18 @@ fn run_mock_server() {
 						"activeSignature": 0,
 						"activeParameter": 1
 					}),
-					"textDocument/definition"
-					| "textDocument/declaration"
+					"textDocument/definition" => json!([{
+						"targetUri": doc_uri,
+						"targetRange": {
+							"start": { "line": 0, "character": 0 },
+							"end": { "line": 2, "character": 1 }
+						},
+						"targetSelectionRange": {
+							"start": { "line": 0, "character": 3 },
+							"end": { "line": 0, "character": 8 }
+						}
+					}]),
+					"textDocument/declaration"
 					| "textDocument/typeDefinition"
 					| "textDocument/implementation" => json!({
 						"uri": doc_uri,
@@ -243,6 +304,11 @@ fn run_mock_server() {
 				});
 			},
 			IncomingMessage::Notification { method, params } => match method.as_str() {
+				"$/cancelRequest" => {
+					if let Some(held) = held_hover.take() {
+						canceled_hover = serde_json::to_value(held).unwrap() == params["id"];
+					}
+				},
 				"textDocument/didOpen" => {
 					params["textDocument"]["uri"]
 						.as_str()
@@ -295,7 +361,7 @@ fn publish_diag<W: std::io::Write>(writer: &mut W, uri: &str, text: &str) {
 			},
 			"severity": 2,
 			"source": "mock",
-			"message": "unused function greet"
+			"message": if text.contains("// LIVE") { "edited during startup" } else { "unused function greet" }
 		}])
 	};
 	let _ = write_frame(writer, &OutgoingNotification {
@@ -317,7 +383,9 @@ fn run_tests() {
 	// 1. Default config MUST be disabled and spawn zero servers.
 	let default_cfg = LspConfig::default();
 	assert!(!default_cfg.enabled, "LSP must be default OFF");
-	let mgr = LspManager::new(default_cfg);
+	// An empty host search path makes installed-server discovery independent
+	// of the developer's machine. The explicit test command is absolute.
+	let mgr = LspManager::with_host_env(default_cfg, test_env);
 	mgr.did_open(file.clone(), 1, Rope::from(initial));
 	assert!(mgr.client_for(&file).is_none(), "no server may spawn when LSP is disabled");
 	assert!(mgr.events().try_recv().is_err(), "no events emitted when disabled");
@@ -325,11 +393,15 @@ fn run_tests() {
 	// 2. Enable LSP with our mock server override: must immediately start &
 	//    attach open doc!
 	let mut enabled_cfg = LspConfig { enabled: true, ..LspConfig::default() };
+	mgr.set_config(enabled_cfg.clone());
+	let missing = await_status(&mgr, &file, |s| matches!(s, ServerStatus::Error(_)));
+	assert!(matches!(&missing.status, ServerStatus::Error(msg) if msg.contains("rust-analyzer")));
+	assert_eq!(missing.workspace, dir);
 	enabled_cfg
 		.servers
 		.insert("rust".to_owned(), ServerOverride {
-			command: Some("/usr/bin/env".to_owned()),
-			args: Some(vec!["STENCIL_MOCK_LSP=1".to_owned(), exe.to_string_lossy().into_owned()]),
+			command: Some(exe.to_string_lossy().into_owned()),
+			args: Some(vec!["--mock-server".to_owned()]),
 			..ServerOverride::default()
 		});
 	mgr.set_config(enabled_cfg.clone());
@@ -341,7 +413,11 @@ fn run_tests() {
 	while !(saw_ready && saw_diag) && std::time::Instant::now() < deadline {
 		if let Ok(ev) = mgr.events().recv_timeout(Duration::from_millis(200)) {
 			match ev {
-				ManagerEvent::Status { status: ServerStatus::Ready, capabilities, .. } => {
+				ManagerEvent::Status {
+					path,
+					info: DocumentStatus { status: ServerStatus::Ready, capabilities, .. },
+				} => {
+					assert_eq!(path, file);
 					let caps = capabilities.expect("capabilities on Ready");
 					assert!(caps.incremental_sync);
 					assert!(caps.completion);
@@ -363,7 +439,8 @@ fn run_tests() {
 	assert!(saw_ready, "expected server Ready event");
 	assert!(saw_diag, "expected initial publishDiagnostics");
 
-	let client = mgr.client_for(&file).expect("ready client");
+	let process = mgr.client_for(&file).expect("ready client");
+	let client = process.queries(None);
 
 	// 3. Completion + completionItem/resolve.
 	let comp = client
@@ -396,7 +473,8 @@ fn run_tests() {
 
 	// 6. Definition, References, DocumentHighlight.
 	let defs = client.definition(&file, Position::new(1, 5)).expect("def");
-	assert_eq!(defs.len(), 1);
+	assert_eq!(defs[0].uri, stencil_lsp::uri::path_to_uri(&file));
+	assert_eq!(defs[0].range, Range::new(Position::new(0, 3), Position::new(0, 8)));
 	let refs = client
 		.references(&file, Position::new(0, 4), true)
 		.expect("refs");
@@ -482,18 +560,131 @@ fn run_tests() {
 	assert!(saw_cleared, "toggling LSP off must clear diagnostics");
 
 	// 11. Toggle back ON: re-spawns server and re-opens tracked file!
+	let ts_override = enabled_cfg.servers["rust"].clone();
+	enabled_cfg.servers.insert("vtsls".to_owned(), ts_override);
+	let (entered, waiting) = flume::bounded(1);
+	let (release, latch) = flume::bounded(1);
+	*SEARCH_GATE.lock().unwrap() = Some((entered, latch));
 	mgr.set_config(enabled_cfg);
-	let mut saw_restarted_ready = false;
-	let deadline = std::time::Instant::now() + Duration::from_secs(10);
-	while !saw_restarted_ready && std::time::Instant::now() < deadline {
-		if let Ok(ManagerEvent::Status { status: ServerStatus::Ready, .. }) =
-			mgr.events().recv_timeout(Duration::from_millis(200))
+	waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+	let before = Rope::from(format!("// ERR\n{initial}").as_str());
+	let change = ChangeSet::from_edits(before.len(), vec![(3..6, Arc::from("LIVE"))]).unwrap();
+	let mut after = before.clone();
+	change.apply(&mut after);
+	mgr.did_change(&file, 3, &before, &change, after);
+	release.send(()).unwrap();
+	await_status(&mgr, &file, |s| matches!(s, ServerStatus::Ready));
+	let event = mgr.events().recv_timeout(Duration::from_secs(5)).unwrap();
+	assert!(
+		matches!(event, ManagerEvent::Diagnostics { path, diagnostics } if path == file && diagnostics[0].message == "edited during startup")
+	);
+	let rust = mgr.client_for(&file).unwrap();
+
+	// A handshake failure in another workspace is retained, including the
+	// server's error. Opening its second language must not launch again.
+	let web = dir.join("web");
+	let src = web.join("src");
+	std::fs::create_dir_all(&src).unwrap();
+	std::fs::write(web.join("package.json"), "{}").unwrap();
+	std::fs::write(web.join("fail-initialize"), "").unwrap();
+	let ts = src.join("main.ts");
+	let js = src.join("util.js");
+	mgr.did_open(ts.clone(), 1, Rope::from("const x = 1"));
+	let failed = await_status(&mgr, &ts, |s| matches!(s, ServerStatus::Error(_)));
+	assert!(
+		matches!(&failed.status, ServerStatus::Error(msg) if msg.contains("workspace unavailable"))
+	);
+	assert_eq!(failed.workspace, web);
+	std::fs::remove_file(web.join("fail-initialize")).unwrap();
+	mgr.did_open(js.clone(), 1, Rope::from("const y = 2"));
+	assert_eq!(mgr.status_for(&js).unwrap().status, failed.status);
+	assert_eq!(mgr.status_for(&js).unwrap().language, "javascript");
+	assert!(!mgr.restart(Some(&dir.join("not-open.rs"))));
+	assert!(Arc::ptr_eq(&rust, &mgr.client_for(&file).unwrap()));
+
+	// Retrying either document recovers both, without disturbing Rust.
+	assert!(mgr.restart(Some(&js)));
+	await_status(&mgr, &ts, |s| matches!(s, ServerStatus::Ready));
+	assert!(Arc::ptr_eq(&mgr.client_for(&js).unwrap(), &mgr.client_for(&ts).unwrap()));
+	assert!(Arc::ptr_eq(&rust, &mgr.client_for(&file).unwrap()));
+	let info = mgr.status_for(&js).unwrap();
+	assert_eq!(
+		(info.server.as_str(), info.language.as_str(), info.workspace.as_path()),
+		("vtsls", "javascript", web.as_path())
+	);
+
+	// Cancel after the process has received the request, not just before
+	// it gets dispatched. The next hover sees the matching JSON-RPC cancel.
+	std::thread::scope(|scope| {
+		let (alive, stop) = flume::bounded(0);
+		let server = &rust;
+		let path = file.as_path();
+		let slow = scope.spawn(move || {
+			server
+				.queries(Some(&stop))
+				.hover(path, Position::new(999, 0))
+		});
+		let deadline = Instant::now() + Duration::from_secs(5);
+		loop {
+			let event = mgr
+				.events()
+				.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+				.unwrap();
+			if matches!(event, ManagerEvent::Diagnostics { path, diagnostics } if path == file && diagnostics.is_empty())
+			{
+				break;
+			}
+		}
+		drop(alive);
+		assert!(matches!(slow.join().unwrap(), Err(stencil_lsp::LspError::Canceled)));
+		let ack = rust
+			.queries(None)
+			.hover(&file, Position::new(998, 0))
+			.unwrap()
+			.unwrap();
+		assert_eq!(ack.contents.to_markdown(), "canceled");
+	});
+
+	// An initialized process that exits is replaced; the current text is
+	// opened on the replacement before it becomes queryable.
+	let (_, answer) = rust.send_request("fixture/crash", None).unwrap();
+	assert!(matches!(
+		answer.recv_timeout(Duration::from_secs(5)).unwrap(),
+		Err(stencil_lsp::LspError::Closed)
+	));
+	await_status(&mgr, &file, |s| matches!(s, ServerStatus::Ready));
+	assert!(!Arc::ptr_eq(&rust, &mgr.client_for(&file).unwrap()));
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		let event = mgr
+			.events()
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.unwrap();
+		if matches!(event, ManagerEvent::Diagnostics { path, diagnostics } if path == file && diagnostics.iter().any(|d| d.message == "edited during startup"))
 		{
-			saw_restarted_ready = true;
+			break;
 		}
 	}
-	assert!(saw_restarted_ready, "toggling LSP back on must restart server");
-
 	mgr.shutdown_all();
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn await_status(
+	mgr: &LspManager,
+	path: &Path,
+	accept: impl Fn(&ServerStatus) -> bool,
+) -> DocumentStatus {
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		let event = mgr
+			.events()
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.expect("expected a document status transition");
+		if let ManagerEvent::Status { path: p, info } = event
+			&& p == path
+			&& accept(&info.status)
+		{
+			return info;
+		}
+	}
 }

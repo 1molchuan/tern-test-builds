@@ -7798,6 +7798,7 @@ dependencies = [
  "serde_json",
  "stencil-cfg",
  "stencil-hash",
+ "stencil-os",
  "stencil-textbuf",
  "stencil-thread",
  "thiserror 2.0.21",

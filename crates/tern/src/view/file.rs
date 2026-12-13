@@ -82,7 +82,7 @@ mod handles;
 mod info;
 pub mod inline_ai;
 mod loading;
-mod lsp;
+pub(in crate::view) mod lsp;
 pub mod nav;
 mod notes;
 mod opening;
@@ -141,6 +141,7 @@ pub use handles::{
 };
 use loading::*;
 pub(crate) use lsp::request_format;
+pub(in crate::view) use lsp::supports as supports_lsp;
 use notes::*;
 pub use notes::{new_note, note_undo_pending, reopen_last_note, seeded_note};
 pub(super) use opening::open_source;
@@ -1056,6 +1057,7 @@ impl Files {
 	fn reopen(&mut self, doc: u64) {
 		self.retain_docs(|d| d.id != doc);
 		self.client.close(doc);
+		self.lsp.forget_doc(doc);
 		self.retain_blocks(|s| s.doc != doc);
 		for b in &mut self.handles {
 			if b.doc == Some(doc) {
@@ -1087,8 +1089,9 @@ impl Files {
 
 	/// Closes the documents no block shows and no handle binds.
 	fn close_unused(&mut self) {
-		let Self { client, blocks, handles, docs, doc_index, peeked, blame, editorconfigs, .. } =
-			self;
+		let Self {
+			client, lsp, blocks, handles, docs, doc_index, peeked, blame, editorconfigs, ..
+		} = self;
 		let before = docs.len();
 		docs.retain(|d| {
 			let used = blocks.iter().any(|s| s.doc == d.id)
@@ -1096,6 +1099,7 @@ impl Files {
 				|| *peeked == Some(d.id);
 			if !used {
 				client.close(d.id);
+				lsp.forget_doc(d.id);
 			}
 			used
 		});

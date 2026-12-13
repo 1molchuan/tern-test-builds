@@ -526,6 +526,90 @@ fn text_of(app: &Tern, h: DocHandle) -> Option<String> {
 	document(app, h)?.text.map(|t| t.to_string())
 }
 
+#[test]
+fn language_server_follows_the_focused_source_not_its_neighbours() {
+	use lsp::{Status, focused_server};
+	use stencil_lsp::ServerStatus;
+
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, left) = window_on(&hub(), dir.path());
+	app.session.set_file_mode(left, Mode::Rendered);
+	assert!(focused_server(&app).is_none());
+	app.session.set_file_mode(left, Mode::Source);
+	let doc = app.files.doc_of_block(left).unwrap().id;
+	lsp::on_status(
+		&mut app,
+		doc,
+		"marksman".into(),
+		"markdown".into(),
+		"/project".into(),
+		ServerStatus::Error("server exited".into()),
+		None,
+	);
+
+	// Focus moves before the second document is bound. Same language, same
+	// host, but no report for this file yet.
+	let other = FileRef::local(dir.path().join("two.MD"));
+	let right = app
+		.session
+		.open_file(&Open::new(other, Where::Beside))
+		.unwrap()
+		.id;
+	app.session.set_file_mode(right, Mode::Source);
+	let waiting = focused_server(&app).unwrap();
+	assert_eq!((waiting.block, waiting.state, waiting.server), (right, Status::Waiting, None));
+	app.session.focus(left);
+	let failed = focused_server(&app).unwrap();
+	assert_eq!((failed.block, failed.host, failed.language), (left, LOCAL, "markdown"));
+	assert_eq!(
+		(failed.state, failed.server, failed.workspace, failed.error),
+		(Status::Error, Some("marksman"), Some("/project"), Some("server exited"))
+	);
+	app.files.client.disconnect(LOCAL);
+	let disconnected = focused_server(&app).unwrap();
+	assert!(!disconnected.online);
+	assert_eq!((disconnected.state, disconnected.error), (Status::Waiting, None));
+
+	let unsupported = FileRef::local(dir.path().join("plain.txt"));
+	app.session
+		.open_file(&Open::new(unsupported, Where::Replace(left)))
+		.unwrap();
+	assert!(focused_server(&app).is_none());
+}
+
+#[test]
+fn lsp_definition_lands_on_the_symbol_in_loaded_and_unopened_files() {
+	use stencil_lsp::{
+		types::{Location, Position, Range},
+		uri::path_to_uri,
+	};
+
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, origin) = window_on(&hub(), dir.path());
+	let source = "\t/*🦀*/ int answer;\n\tint other;\n";
+	let file = file_in(dir.path(), "symbols.txt", source);
+	let location = |line, character| {
+		let pos = Position::new(line, character);
+		Location { uri: path_to_uri(&file.path), range: Range::new(pos, pos) }
+	};
+	let head = |app: &Tern, id| app.stage.file(id)?.code().map(|code| code.primary_head());
+
+	lsp::jump_to_location(&mut app, origin, LOCAL, &location(0, 12), false);
+	let target = focused(&app).unwrap();
+	until(&mut app, "definition in newly opened source", |app| {
+		head(app, target) == source.find("answer")
+	});
+	assert_eq!(app.files.doc_of_block(target).unwrap().file, file);
+
+	lsp::jump_to_location(&mut app, target, LOCAL, &location(1, 5), false);
+	assert_eq!(head(&app, target), source.find("other"));
+	lsp::jump_to_location(&mut app, target, LOCAL, &location(0, 12), true);
+	let beside = focused(&app).unwrap();
+	assert_ne!(beside, target);
+	assert_eq!(head(&app, beside), source.find("answer"));
+	assert_eq!(head(&app, target), source.find("other"));
+}
+
 /// The palette's Search scope finds a line through the hub, marks the
 /// match and opens the file at it.
 #[test]

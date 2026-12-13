@@ -1,5 +1,5 @@
 //! Window-side Language Server Protocol (LSP) UX:
-//! - Config sync (`settings.lsp`, default OFF: zero overhead when disabled)
+//! - Host configuration and server lifecycle for installed language servers
 //! - Diagnostics feeding `CodeView::set_diagnostics`
 //! - Inlay hints feeding `CodeView::set_inlay_hints`
 //! - Fuzzy-filtered autocomplete popup (`Ctrl+Space` or trigger characters)
@@ -11,19 +11,18 @@
 //! - Rename Symbol inline input (`F2`) applying multi-file `WorkspaceEdit` via
 //!   hub
 //! - Document Formatting (`⌥⇧F`)
-//! - Toolbar LSP status chip (Starting / Ready / Error)
-
-use std::path::PathBuf;
+//! - The widget bar's focused language server status
 
 use serde_json::{Value, json};
 use stencil_code::{Diagnostic as CodeDiag, InlayHint as CodeInlay, InlayKind, Severity};
-use stencil_editor::{LspChip, LspChipTone};
 use stencil_hash::HashMap;
-use stencil_kit::{MenuItem, ToastLevel, toast_level};
+use stencil_kit::{
+	Completion as CompletionView, ListboxReveal, ListboxRow, MenuItem, ToastLevel, toast_level,
+};
 use stencil_lsp::{
-	LspConfig, ServerStatus,
-	position::{text_edits_to_changeset, word_range_at},
-	registry::language_id_for_path,
+	ServerStatus,
+	position::text_edits_to_changeset,
+	registry::{ServerPreference, language_id_for_path, preferred_server},
 	types::{
 		CodeActionOrCommand, CompletionContext, CompletionItem, CompletionList,
 		CompletionTriggerKind, DiagnosticSeverity, Hover, Location, PrepareRenameResponse,
@@ -31,7 +30,7 @@ use stencil_lsp::{
 	},
 	uri::uri_to_path,
 };
-use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction, fuzzy, trigger};
+use stencil_textbuf::{EditKind, fuzzy, segment::identifier_at};
 use stencil_ui::{Key, KeyPress, Modifiers, NodeId, css::Property as P, gfx, ui};
 
 use super::*;
@@ -43,18 +42,18 @@ const MAX_COMPLETIONS: usize = 40;
 /// What a pending `Files::lsp_request` ticket is waiting for.
 #[derive(Clone, Debug)]
 enum Pending {
-	/// Autocomplete list for `(block, doc, prefix_start_byte)`.
-	Completion { block: u64, doc: u64, prefix_start: usize },
-	/// Resolving docs for item index `index` in the open completion list.
-	CompletionResolve { block: u64, index: usize },
+	/// The active completion query, synchronized with the hub before sending.
+	Completion,
+	/// Resolving an item (documentation, detail and possibly import edits).
+	CompletionResolve { index: usize },
 	/// Hover popover anchored at `rect`.
-	Hover { block: u64, rect: gfx::Rect },
+	Hover { block: u64, doc: u64, rect: gfx::Rect },
 	/// Signature help bar anchored at caret.
-	SignatureHelp { block: u64 },
+	SignatureHelp { block: u64, doc: u64 },
 	/// Jump to definition / type definition / implementation.
-	Goto { block: u64, host: HostId, beside: bool },
+	Goto(Navigation),
 	/// Find references list.
-	References { block: u64, host: HostId },
+	References { block: u64, doc: u64, host: HostId },
 	/// Code actions quick-fix popup.
 	CodeActions { block: u64, host: HostId },
 	/// `prepareRename` before opening the inline rename input.
@@ -62,13 +61,36 @@ enum Pending {
 	/// `rename` returning a `WorkspaceEdit`.
 	Rename { host: HostId },
 	/// Document formatting returning `Vec<TextEdit>`.
-	Format { block: u64, doc: u64 },
+	Format { block: u64, doc: u64, version: u64 },
 	/// Applying a `WorkspaceEdit` through the hub.
 	ApplyWorkspaceEdit { label: String },
 	/// Inlay hints for `(block, doc, doc_version)`.
 	InlayHints { block: u64, doc: u64, version: u64 },
 	/// Manual server restart.
 	Restart,
+}
+
+/// Coordinates and disposition of the latest definition gesture.
+#[derive(Clone, Debug)]
+struct Navigation {
+	block:    u64,
+	doc:      u64,
+	version:  u64,
+	byte:     usize,
+	method:   &'static str,
+	beside:   bool,
+	fallback: Option<(OpenTarget, Modifiers)>,
+}
+
+impl Navigation {
+	fn current(&self, app: &Tern) -> bool {
+		current_source(app, self.block, self.doc)
+			&& app
+				.files
+				.doc(self.doc)
+				.and_then(|d| d.text.as_ref())
+				.is_some_and(|t| t.borrow().version == self.version)
+	}
 }
 
 /// Active status of one language server reported by a host.
@@ -81,22 +103,67 @@ struct RunningServer {
 	capabilities: Option<ServerCapabilities>,
 }
 
-/// Open autocomplete popup state.
-struct CompletionPopup {
+#[derive(Clone, Copy)]
+struct CompletionSite {
 	block:        u64,
 	doc:          u64,
+	version:      u64,
+	head:         usize,
 	prefix_start: usize,
-	items:        Vec<CompletionItem>,
-	filtered:     Vec<usize>,
-	selected:     usize,
-	root:         NodeId,
-	list:         NodeId,
-	doc_el:       NodeId,
+}
+
+impl CompletionSite {
+	fn current(self, app: &Tern) -> bool {
+		app.session.settings.lsp.enabled
+			&& app.session.settings.lsp.completion
+			&& app
+				.files
+				.lsp
+				.capabilities(self.doc)
+				.is_some_and(|c| c.completion)
+			&& app.files.doc_of_block(self.block).is_some_and(|d| {
+				d.id == self.doc
+					&& d.text.as_ref().is_some_and(|t| {
+						let doc = t.borrow();
+						!doc.read_only() && doc.version == self.version
+					})
+			})
+			&& app
+				.stage
+				.file(self.block)
+				.and_then(|v| v.code())
+				.is_some_and(|v| {
+					v.focused(&app.ui)
+						&& v.selections().len() == 1
+						&& v.selections().primary().is_empty()
+						&& v.primary_head() == self.head
+				})
+	}
+}
+
+struct CompletionQuery {
+	site:    CompletionSite,
+	context: CompletionContext,
+	ticket:  Option<u64>,
+}
+
+/// Open autocomplete popup state.
+struct CompletionPopup {
+	site:      CompletionSite,
+	resolving: Option<(u64, usize)>,
+	accepting: bool,
+	items:     Vec<CompletionCandidate>,
+	view:      CompletionView<Tern>,
+}
+
+struct CompletionCandidate {
+	item:     CompletionItem,
+	resolved: bool,
 }
 
 /// Open references or code-actions list popup.
 enum ListKind {
-	References { host: HostId, items: Vec<Location> },
+	References { host: HostId, items: Vec<Location>, beside: bool },
 	CodeActions { host: HostId, items: Vec<CodeActionOrCommand> },
 }
 
@@ -121,52 +188,118 @@ struct RenamePopup {
 /// All window-side LSP state stored in [`Files`].
 #[derive(Default)]
 pub(super) struct LspState {
-	/// Last config pushed to hubs.
-	config:       LspConfig,
+	/// Last preferences translated into a hub configuration.
+	config:           Option<crate::settings::lsp::LspSettings>,
+	/// Navigation waits for pending edits to reach the host before sending byte
+	/// positions.
+	navigation:       Option<Navigation>,
+	/// Exact target to reveal once a definition's source text has loaded.
+	landing:          Option<(u64, u64, stencil_lsp::types::Position)>,
 	/// Pending hub LSP requests keyed by ticket.
-	pending:      HashMap<u64, Pending>,
-	/// Active servers reported by hosts.
-	servers:      Vec<(HostId, RunningServer)>,
+	pending:          HashMap<u64, Pending>,
+	/// Last server snapshot for each client document (resolved from its host and
+	/// hub handle).
+	servers:          HashMap<u64, RunningServer>,
 	/// Cached LSP diagnostics per open document id.
-	diagnostics:  HashMap<u64, Vec<LspDiagnostic>>,
+	diagnostics:      HashMap<u64, Vec<LspDiagnostic>>,
 	/// Last `(doc_version, visible_start, visible_end)` queried for inlay hints
 	/// per block.
-	inlay_synced: HashMap<u64, (u64, usize, usize)>,
+	inlay_synced:     HashMap<u64, (u64, usize, usize)>,
+	/// Newest autocomplete query (may be waiting for the hub to catch up).
+	completion_query: Option<CompletionQuery>,
 	/// Active autocomplete popup.
-	completion:   Option<CompletionPopup>,
+	completion:       Option<CompletionPopup>,
 	/// Active hover popover `(block, root)`.
-	hover:        Option<(u64, NodeId)>,
+	hover:            Option<(u64, NodeId)>,
 	/// Active signature help bar `(block, root)`.
-	signature:    Option<(u64, NodeId)>,
+	signature:        Option<(u64, NodeId)>,
 	/// Active references / code-actions list popup.
-	list:         Option<ListPopup>,
+	list:             Option<ListPopup>,
 	/// Active inline rename input box.
-	rename:       Option<RenamePopup>,
+	rename:           Option<RenamePopup>,
 }
 
-/// Syncs `settings.lsp` to every connected host hub and refreshes inlay hints
-/// for visible code views when enabled. When `settings.lsp.enabled` is `false`,
-/// this is a zero-cost check (after clearing any state from an earlier toggle).
-pub(super) fn sync(app: &mut Tern) {
-	let desired = app.session.settings.lsp.to_lsp_config();
-	if app.files.lsp.config != desired {
-		let turning_off = !desired.enabled && app.files.lsp.config.enabled;
-		let inlays_off = !desired.inlay_hints && app.files.lsp.config.inlay_hints;
-		app.files.lsp.config = desired.clone();
-		app.files.client.set_lsp_config(desired.clone());
-		if turning_off {
+/// Sends changed preferences to file hosts before binding their documents.
+pub(super) fn sync_config(app: &mut Tern) {
+	let desired = &app.session.settings.lsp;
+	if app.files.lsp.config.as_ref() != Some(desired) {
+		let previous = app.files.lsp.config.replace(desired.clone());
+		let turning_off = !desired.enabled && previous.as_ref().is_some_and(|p| p.enabled);
+		let inlays_off = !desired.inlay_hints && previous.as_ref().is_some_and(|p| p.inlay_hints);
+		let hover_off = !desired.hover && previous.as_ref().is_some_and(|p| p.hover);
+		let signatures_off =
+			!desired.signature_help && previous.as_ref().is_some_and(|p| p.signature_help);
+		let config = desired.to_lsp_config();
+		let rebind = app
+			.files
+			.client
+			.lsp_config()
+			.is_some_and(|sent| sent.servers != config.servers);
+		app.files.client.set_lsp_config(config);
+		if turning_off || rebind {
 			clear_all(app);
 			return;
 		}
 		if inlays_off {
 			clear_inlays(app);
 		}
+		if hover_off {
+			close_hover(app);
+		}
+		if signatures_off {
+			close_signature(app);
+		}
 	}
-	if !desired.enabled {
+}
+
+/// Applies pending editor updates after file views are bound and laid out.
+pub(super) fn sync(app: &mut Tern) {
+	if !app.session.settings.lsp.enabled {
 		return;
 	}
-	if desired.inlay_hints {
+	finish_landing(app);
+	sync_queries(app);
+	if app.session.settings.lsp.inlay_hints {
 		request_visible_inlays(app);
+	}
+}
+
+/// Releases position queries only after the daemon has the editor's snapshot.
+pub(super) fn sync_queries(app: &mut Tern) {
+	sync_completion(app);
+	if let Some(nav) = &app.files.lsp.navigation {
+		if !nav.current(app) {
+			app.files.lsp.navigation = None;
+		} else if app.files.client.lsp_synced(nav.doc) {
+			let state = focused_server(app).map(|s| s.state);
+			if matches!(state, Some(Status::Waiting | Status::Starting)) {
+				return;
+			}
+			let nav = app.files.lsp.navigation.take().expect("checked above");
+			let supported = app
+				.files
+				.lsp
+				.capabilities(nav.doc)
+				.is_some_and(|c| match nav.method {
+					"typeDefinition" => c.type_definition,
+					"implementation" => c.implementation,
+					_ => c.definition,
+				});
+			if !supported {
+				missing_target(
+					app,
+					nav.block,
+					nav.doc,
+					nav.fallback,
+					"Navigation unavailable for this file",
+				);
+				return;
+			}
+			let params = json!({ "byte": nav.byte }).to_string();
+			if let Some(ticket) = app.files.client.lsp_request(nav.doc, nav.method, params) {
+				app.files.lsp.pending.insert(ticket, Pending::Goto(nav));
+			}
+		}
 	}
 }
 
@@ -175,6 +308,8 @@ pub(super) fn sync(app: &mut Tern) {
 fn clear_all(app: &mut Tern) {
 	close_all_popups(app);
 	app.files.lsp.pending.clear();
+	app.files.lsp.navigation = None;
+	app.files.lsp.landing = None;
 	app.files.lsp.servers.clear();
 	app.files.lsp.diagnostics.clear();
 	app.files.lsp.inlay_synced.clear();
@@ -216,66 +351,110 @@ pub(super) fn close_all_popups(app: &mut Tern) {
 }
 
 impl LspState {
-	/// Builds the toolbar LSP status chip for a file on `host` of `lang` at
-	/// `path_str`.
-	pub(super) fn chip_for(&self, host: HostId, lang: &str, path_str: &str) -> Option<LspChip> {
-		let matching = self
-			.servers
-			.iter()
-			.filter(|(h, s)| *h == host && s.language == lang)
-			.find(|(_, s)| path_str.starts_with(&s.workspace))
-			.or_else(|| {
-				self
-					.servers
-					.iter()
-					.find(|(h, s)| *h == host && s.language == lang)
-			});
-		let (_, srv) = matching?;
-		match &srv.status {
-			ServerStatus::Stopped => None,
-			ServerStatus::Starting => Some(LspChip {
-				label: format!("LSP · {}…", srv.server),
-				title: format!("Starting {} — click to restart or disable LSP", srv.server),
-				tone:  LspChipTone::Starting,
-			}),
-			ServerStatus::Ready => Some(LspChip {
-				label: format!("LSP · {}", srv.server),
-				title: format!("{} ready — click to restart or disable LSP", srv.server),
-				tone:  LspChipTone::Ready,
-			}),
-			ServerStatus::Error(err) => Some(LspChip {
-				label: format!("LSP · {} !", srv.server),
-				title: format!("{} error: {err} — click to restart or disable LSP", srv.server),
-				tone:  LspChipTone::Error,
-			}),
+	/// Capabilities negotiated by this document's own ready server.
+	pub(super) fn capabilities(&self, doc: u64) -> Option<&ServerCapabilities> {
+		let server = self.servers.get(&doc)?;
+		if server.status != ServerStatus::Ready {
+			return None;
+		}
+		server.capabilities.as_ref()
+	}
+
+	pub(super) fn forget_doc(&mut self, doc: u64) {
+		self.servers.remove(&doc);
+		self.diagnostics.remove(&doc);
+	}
+}
+
+/// Lifecycle of the focused file's server. Waiting means the host has not
+/// reported for this document, not that another project has a server running.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum Status {
+	Off,
+	Waiting,
+	Stopped,
+	Starting,
+	Ready,
+	Error,
+}
+
+impl Status {
+	pub(in crate::view) const fn label(self) -> &'static str {
+		match self {
+			Self::Off => "Off",
+			Self::Waiting => "Waiting",
+			Self::Stopped => "Stopped",
+			Self::Starting => "Starting",
+			Self::Ready => "Ready",
+			Self::Error => "Error",
 		}
 	}
 }
 
-/// Opens a quick popover menu when the user clicks the LSP toolbar status chip.
-pub(super) fn open_chip_menu(app: &mut Tern, id: u64) {
-	let Some(bar) = app.stage.file(id).map(stencil_editor::FileView::toolbar) else {
-		return;
+/// Borrowed facts about the focused source, including while its host is
+/// offline.
+pub(in crate::view) struct FocusedServer<'a> {
+	pub(in crate::view) block:     u64,
+	pub(in crate::view) host:      HostId,
+	pub(in crate::view) language:  &'a str,
+	pub(in crate::view) server:    Option<&'a str>,
+	pub(in crate::view) workspace: Option<&'a str>,
+	pub(in crate::view) error:     Option<&'a str>,
+	pub(in crate::view) state:     Status,
+	pub(in crate::view) enabled:   bool,
+	pub(in crate::view) online:    bool,
+}
+
+/// Reads only the focused source's host report; unsupported views have no
+/// widget face.
+pub(in crate::view) fn focused_server(app: &Tern) -> Option<FocusedServer<'_>> {
+	let block = app.session.focus_id()?;
+	let pane = app.session.pane(block)?.file()?;
+	if !pane.mode.is_code() || pane.is_note() {
+		return None;
+	}
+	let host = pane.file.host;
+	let online = app.files.client.reaches(host);
+	// A retargeted block may still be bound to the previous document until
+	// the next stage sync. Never show that file's server in the meantime.
+	let report = app
+		.files
+		.doc_of_block(block)
+		.filter(|doc| online && doc.file == pane.file)
+		.and_then(|doc| app.files.lsp.servers.get(&doc.id));
+	let language = report
+		.map(|s| s.language.as_str())
+		.or_else(|| language_id_for_path(&pane.file.path))?;
+	let preference = preferred_server(language, app.files.client.lsp_config()?)?;
+	let enabled = app.session.settings.lsp.enabled;
+	let off = !enabled || matches!(preference, ServerPreference::Disabled);
+	let report = report.filter(|_| !off);
+	let (state, error) = match report.map(|s| &s.status) {
+		None if off => (Status::Off, None),
+		None => (Status::Waiting, None),
+		Some(ServerStatus::Stopped) => (Status::Stopped, None),
+		Some(ServerStatus::Starting) => (Status::Starting, None),
+		Some(ServerStatus::Ready) => (Status::Ready, None),
+		Some(ServerStatus::Error(message)) => (Status::Error, Some(message.as_str())),
 	};
-	let r = app.ui.rect(bar);
-	let items = vec![
-		MenuItem::new("Restart Language Server").on_click(move |app: &mut Tern| {
-			restart(app, Some(id));
-		}),
-		MenuItem::new("Disable Language Server (LSP)").on_click(|app: &mut Tern| {
-			toggle_lsp(app);
-		}),
-		MenuItem::separator(),
-		MenuItem::new("Language Server Settings…").on_click(|app: &mut Tern| {
-			crate::view::prefs::open(app, Some(crate::view::prefs::Page::Files));
-		}),
-	];
-	let _ = EditorHost::popup(app, id, r.x + r.w - 180.0, r.y + r.h, bar, items);
+	Some(FocusedServer {
+		block,
+		host,
+		language,
+		server: report.map(|s| s.server.as_str()),
+		workspace: report.map(|s| s.workspace.as_str()),
+		error,
+		state,
+		enabled,
+		online,
+	})
 }
 
 /// Handles `FileEvent::LspDiagnostics`.
 pub(super) fn on_diagnostics(app: &mut Tern, doc_id: u64, diagnostics: Vec<LspDiagnostic>) -> bool {
-	if !app.session.settings.lsp.enabled || !app.session.settings.lsp.diagnostics {
+	if !app.session.settings.lsp.enabled
+		|| (!app.session.settings.lsp.diagnostics && !diagnostics.is_empty())
+	{
 		return false;
 	}
 	let code_diags: Vec<CodeDiag> = diagnostics
@@ -321,37 +500,28 @@ pub(super) fn on_diagnostics(app: &mut Tern, doc_id: u64, diagnostics: Vec<LspDi
 /// Handles `FileEvent::LspStatus`.
 pub(super) fn on_status(
 	app: &mut Tern,
-	host: HostId,
+	doc: u64,
 	server: String,
 	language: String,
 	workspace: String,
 	status: ServerStatus,
 	capabilities: Option<ServerCapabilities>,
 ) -> bool {
-	if let Some((_, existing)) = app
-		.files
-		.lsp
-		.servers
-		.iter_mut()
-		.find(|(h, s)| *h == host && s.server == server && s.workspace == workspace)
-	{
-		existing.status = status.clone();
-		if capabilities.is_some() {
-			existing.capabilities = capabilities;
-		}
-	} else {
-		app.files.lsp.servers.push((host, RunningServer {
-			server,
-			language,
-			workspace,
-			status: status.clone(),
-			capabilities,
-		}));
+	if !app.session.settings.lsp.enabled || app.files.doc(doc).is_none() {
+		return false;
 	}
-	if matches!(status, ServerStatus::Ready) {
-		// Server just became ready: clear inlay cache so visible files request
-		// hints.
-		app.files.lsp.inlay_synced.clear();
+	let ready = matches!(status, ServerStatus::Ready);
+	app.files.lsp.servers.insert(doc, RunningServer {
+		server,
+		language,
+		workspace,
+		status,
+		capabilities,
+	});
+	if ready && app.session.settings.lsp.inlay_hints {
+		for block in app.files.blocks.iter().filter(|b| b.doc == doc) {
+			app.files.lsp.inlay_synced.remove(&block.id);
+		}
 		request_visible_inlays(app);
 	}
 	true
@@ -362,10 +532,27 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 	let Some(pending) = app.files.lsp.pending.remove(&ticket) else {
 		return false;
 	};
+	if let Pending::Goto(nav) = &pending
+		&& !nav.current(app)
+	{
+		return false;
+	}
 	if !ok {
 		let msg = serde_json::from_str::<String>(&payload_json).unwrap_or(payload_json);
 		match pending {
-			Pending::Goto { .. }
+			Pending::Completion => {
+				app.files.lsp.completion_query = None;
+			},
+			Pending::CompletionResolve { .. } => {
+				if let Some(cmp) = &mut app.files.lsp.completion {
+					cmp.resolving = None;
+					if cmp.accepting {
+						close_completion(app);
+						toast_level(&mut app.ui, ToastLevel::Warning, "Completion", &msg);
+					}
+				}
+			},
+			Pending::Goto(_)
 			| Pending::References { .. }
 			| Pending::CodeActions { .. }
 			| Pending::PrepareRename { .. }
@@ -379,31 +566,50 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 		return false;
 	}
 	match pending {
-		Pending::Completion { block, doc, prefix_start } => {
-			if let Ok(list) = serde_json::from_str::<CompletionList>(&payload_json) {
-				show_completion(app, block, doc, prefix_start, list.items);
-				return true;
-			}
-		},
-		Pending::CompletionResolve { block, index } => {
-			if let Ok(item) = serde_json::from_str::<CompletionItem>(&payload_json)
-				&& let Some(cmp) = app.files.lsp.completion.as_mut()
-				&& cmp.block == block
-				&& let Some(slot) = cmp.items.get_mut(index)
+		Pending::Completion => {
+			if let Some(query) = app.files.lsp.completion_query.take()
+				&& query.site.current(app)
+				&& let Ok(list) = serde_json::from_str::<CompletionList>(&payload_json)
 			{
-				*slot = item;
-				update_completion_doc(app);
+				show_completion(app, query.site, list.items);
 				return true;
 			}
 		},
-		Pending::Hover { block, rect } => {
+		Pending::CompletionResolve { index } => {
+			if let Some(cmp) = app.files.lsp.completion.as_mut() {
+				cmp.resolving = None;
+				if let Ok(item) = serde_json::from_str::<CompletionItem>(&payload_json) {
+					if let Some(detail) = &item.detail
+						&& let Some(node) = cmp.view.row(index).and_then(|r| r.detail)
+					{
+						app.ui.set_text(node, detail);
+					}
+					cmp.items[index] = CompletionCandidate { item, resolved: true };
+					if cmp.accepting {
+						accept_completion(app);
+					} else {
+						update_completion_doc(app);
+					}
+				} else {
+					close_completion(app);
+				}
+				return true;
+			}
+		},
+		Pending::Hover { block, doc, rect } => {
+			if !app.files.doc_of_block(block).is_some_and(|d| d.id == doc) {
+				return false;
+			}
 			if let Ok(Some(hover)) = serde_json::from_str::<Option<Hover>>(&payload_json) {
 				show_hover(app, block, rect, &hover);
 				return true;
 			}
 			close_hover(app);
 		},
-		Pending::SignatureHelp { block } => {
+		Pending::SignatureHelp { block, doc } => {
+			if !current_source(app, block, doc) {
+				return false;
+			}
 			if let Ok(Some(sig)) = serde_json::from_str::<Option<SignatureHelp>>(&payload_json)
 				&& !sig.signatures.is_empty()
 			{
@@ -412,24 +618,33 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 			}
 			close_signature(app);
 		},
-		Pending::Goto { block, host, beside } => {
+		Pending::Goto(Navigation { block, doc, beside, fallback, .. }) => {
+			let host = app
+				.files
+				.doc(doc)
+				.expect("current navigation document")
+				.file
+				.host;
 			if let Ok(locs) = serde_json::from_str::<Vec<Location>>(&payload_json) {
 				if locs.is_empty() {
-					toast_level(&mut app.ui, ToastLevel::Info, "Language Server", "No definition found");
+					missing_target(app, block, doc, fallback, "No definition found");
 				} else if locs.len() == 1 {
 					jump_to_location(app, block, host, &locs[0], beside);
 				} else {
-					show_references(app, block, host, locs, "Definitions");
+					show_references(app, block, host, locs, "Definitions", beside);
 				}
 				return true;
 			}
 		},
-		Pending::References { block, host } => {
+		Pending::References { block, doc, host } => {
+			if !current_source(app, block, doc) {
+				return false;
+			}
 			if let Ok(locs) = serde_json::from_str::<Vec<Location>>(&payload_json) {
 				if locs.is_empty() {
 					toast_level(&mut app.ui, ToastLevel::Info, "Language Server", "No references found");
 				} else {
-					show_references(app, block, host, locs, "References");
+					show_references(app, block, host, locs, "References", false);
 				}
 				return true;
 			}
@@ -455,9 +670,8 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 				.flatten()
 				.and_then(|resp| match resp {
 					PrepareRenameResponse::RangeWithPlaceholder { placeholder, .. } => Some(placeholder),
-					_ => None,
-				})
-				.or_else(|| current_word(app, doc, byte));
+					_ => current_word(app, doc, byte),
+				});
 			if let Some(word) = placeholder {
 				show_rename(app, block, doc, byte, &word);
 				return true;
@@ -471,11 +685,18 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 			}
 			toast_level(&mut app.ui, ToastLevel::Info, "Rename Symbol", "Server returned no edits");
 		},
-		Pending::Format { block, doc } => {
-			if let Ok(edits) = serde_json::from_str::<Vec<TextEdit>>(&payload_json)
+		Pending::Format { block, doc, version } => {
+			if let Some(text) = app
+				.files
+				.doc_of_block(block)
+				.filter(|d| d.id == doc)
+				.and_then(|d| d.text.as_ref())
+				&& text.borrow().version == version
+				&& let Ok(edits) = serde_json::from_str::<Vec<TextEdit>>(&payload_json)
 				&& !edits.is_empty()
 			{
-				apply_local_text_edits(app, block, doc, &edits, None);
+				let changes = text_edits_to_changeset(&text.borrow().text, &edits);
+				stencil_code::apply_changes(app, block, 0, changes, EditKind::Replace);
 				return true;
 			}
 		},
@@ -493,7 +714,10 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 			return true;
 		},
 		Pending::InlayHints { block, doc, version } => {
-			if !app.session.settings.lsp.enabled || !app.session.settings.lsp.inlay_hints {
+			if !app.session.settings.lsp.enabled
+				|| !app.session.settings.lsp.inlay_hints
+				|| !app.files.doc_of_block(block).is_some_and(|d| d.id == doc)
+			{
 				return false;
 			}
 			if let Ok(items) = serde_json::from_str::<Vec<Value>>(&payload_json) {
@@ -550,6 +774,106 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 
 // ---- Commands ----
 
+/// Whether this file's ready server offers `cmd` and the editor can use it.
+pub(in crate::view) fn supports(app: &Tern, block: u64, cmd: Command) -> bool {
+	let settings = &app.session.settings.lsp;
+	if !settings.enabled
+		|| !app
+			.stage
+			.file(block)
+			.is_some_and(|view| view.mode().is_code())
+	{
+		return false;
+	}
+	let Some(doc) = app.files.doc_of_block(block) else {
+		return false;
+	};
+	let Some(caps) = app.files.lsp.capabilities(doc.id) else {
+		return false;
+	};
+	match cmd {
+		Command::LspGoToDefinition => caps.definition,
+		Command::LspGoToTypeDefinition => caps.type_definition,
+		Command::LspGoToImplementation => caps.implementation,
+		Command::LspFindReferences => caps.references,
+		Command::LspCodeActions => caps.code_action,
+		Command::LspRenameSymbol => {
+			caps.rename && doc.text.as_ref().is_some_and(|t| !t.borrow().read_only())
+		},
+		Command::LspHover => caps.hover && settings.hover,
+		Command::LspTriggerCompletion => caps.completion && settings.completion,
+		Command::LspNextDiagnostic | Command::LspPrevDiagnostic => settings.diagnostics,
+		_ => false,
+	}
+}
+
+/// Appends actions for the symbol under a secondary click; selecting one, not
+/// opening the menu, moves the caret to the clicked byte.
+pub(super) fn append_symbol_actions(
+	app: &mut Tern,
+	block: u64,
+	x: f32,
+	y: f32,
+	items: &mut Vec<MenuItem<Tern>>,
+) {
+	let Some(id) = app.files.doc_of_block(block).map(|d| d.id) else {
+		return;
+	};
+	if app.files.lsp.capabilities(id).is_none() {
+		return;
+	}
+	let Some((at, symbol, version)) = app.code(block, 0).and_then(|code| {
+		let byte = code.view.offset_at(code.ui, &code.doc, x, y)?;
+		Some((byte, identifier_at(&code.doc.text, byte).is_some(), code.doc.version))
+	}) else {
+		return;
+	};
+	let start = items.len();
+	for (cmd, beside) in [
+		(Command::LspGoToDefinition, false),
+		(Command::LspGoToDefinition, true),
+		(Command::LspGoToTypeDefinition, false),
+		(Command::LspGoToImplementation, false),
+		(Command::LspFindReferences, false),
+		(Command::LspRenameSymbol, false),
+		(Command::LspCodeActions, false),
+	] {
+		if (!symbol && cmd != Command::LspCodeActions) || !supports(app, block, cmd) {
+			continue;
+		}
+		if items.len() == start {
+			items.push(MenuItem::separator())
+		}
+		let row = if beside {
+			MenuItem::new("Open Definition Beside").lead(cmd.icon())
+		} else {
+			crate::view::menus::item(cmd)
+		};
+		items.push(row.on_click(move |app: &mut Tern| {
+			if !current_source(app, block, id) {
+				return;
+			}
+			let Some(code) = app.code(block, 0) else {
+				return;
+			};
+			if code.doc.version != version {
+				return;
+			}
+			code.view.set_caret(code.ui, &code.doc, at);
+			drop(code);
+			CodeHost::selection_changed(app, block);
+			if beside {
+				request_goto(app, "definition", true);
+			} else {
+				run_command(app, cmd);
+			}
+		}));
+	}
+	if items.len() != start {
+		items.push(MenuItem::separator())
+	}
+}
+
 /// Runs an LSP command from the Command Palette or keyboard shortcut.
 pub(super) fn run_command(app: &mut Tern, cmd: Command) {
 	match cmd {
@@ -565,7 +889,10 @@ pub(super) fn run_command(app: &mut Tern, cmd: Command) {
 		Command::LspCodeActions => request_code_actions(app),
 		Command::LspHover => request_hover_at_caret(app),
 		Command::LspTriggerCompletion => {
-			if let Some(id) = focused(app) {
+			if let Some(id) = focused(app)
+				&& let Some(view) = app.stage.file_mut(id).and_then(|v| v.code_mut())
+			{
+				view.focus(&mut app.ui);
 				trigger_completion(app, id, CompletionTriggerKind::Invoked, None);
 			}
 		},
@@ -579,7 +906,7 @@ pub(super) fn toggle_lsp(app: &mut Tern) {
 	let next = !app.session.settings.lsp.enabled;
 	app.session.settings.lsp.enabled = next;
 	app.session.save_settings();
-	sync(app);
+	sync_config(app);
 	toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -590,7 +917,7 @@ pub(super) fn toggle_lsp(app: &mut Tern) {
 }
 
 /// Restarts the active language server for `block` (or all servers if `None`).
-pub(super) fn restart(app: &mut Tern, block: Option<u64>) {
+pub(in crate::view) fn restart(app: &mut Tern, block: Option<u64>) {
 	if !app.session.settings.lsp.enabled {
 		toast_level(
 			&mut app.ui,
@@ -600,11 +927,19 @@ pub(super) fn restart(app: &mut Tern, block: Option<u64>) {
 		);
 		return;
 	}
-	if let Some(id) = block
-		&& let Some(doc) = app.files.doc_of_block(id).map(|d| d.id)
-		&& let Some(ticket) = app.files.client.lsp_request(doc, "restart", "null")
-	{
-		app.files.lsp.pending.insert(ticket, Pending::Restart);
+	if let Some(id) = block {
+		if let Some(doc) = app.files.doc_of_block(id).map(|d| d.id)
+			&& let Some(ticket) = app.files.client.lsp_request(doc, "restart", "null")
+		{
+			app.files.lsp.pending.insert(ticket, Pending::Restart);
+		} else {
+			toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				"Language Server",
+				"Waiting for the file to open on its host",
+			);
+		}
 		return;
 	}
 	let ticket = app
@@ -636,20 +971,72 @@ fn focused_code_context(app: &Tern) -> Option<(u64, u64, HostId, usize)> {
 	Some((block, doc.id, doc.file.host, head))
 }
 
-fn request_goto(app: &mut Tern, method: &str, beside: bool) {
-	if !app.session.settings.lsp.enabled {
-		return;
+fn current_source(app: &Tern, block: u64, doc: u64) -> bool {
+	focused(app) == Some(block) && app.files.doc_of_block(block).is_some_and(|d| d.id == doc)
+}
+
+/// A dotted expression can also be a filename. Only follow the latter if the
+/// host confirms it exists; `open` alone would create an empty `value.member`
+/// buffer.
+fn missing_target(
+	app: &mut Tern,
+	block: u64,
+	doc: u64,
+	fallback: Option<(OpenTarget, Modifiers)>,
+	reason: &'static str,
+) {
+	if let Some((target, mods)) = fallback
+		&& let OpenTarget::Path { path, .. } = &target
+		&& let Some(file) = linked_file(app, block, path)
+	{
+		stat(app, &file, move |app, result| {
+			if current_source(app, block, doc) {
+				if result.is_ok_and(|entry| entry.kind == wire::EntryKind::File) {
+					CodeHost::open(app, block, &target, mods);
+				} else {
+					toast_level(&mut app.ui, ToastLevel::Info, "Language Server", reason);
+				}
+			}
+		});
+	} else {
+		toast_level(&mut app.ui, ToastLevel::Info, "Language Server", reason);
 	}
-	let Some((block, doc, host, byte)) = focused_code_context(app) else {
-		return;
+}
+
+fn request_goto(app: &mut Tern, method: &'static str, beside: bool) {
+	if let Some((block, _, _, byte)) = focused_code_context(app) {
+		navigate(app, block, byte, method, beside, None);
+	}
+}
+
+fn navigate(
+	app: &mut Tern,
+	block: u64,
+	byte: usize,
+	method: &'static str,
+	beside: bool,
+	fallback: Option<(OpenTarget, Modifiers)>,
+) -> bool {
+	let Some(doc) = app.files.doc_of_block(block) else {
+		return false;
 	};
-	let params = json!({ "byte": byte }).to_string();
-	if let Some(ticket) = app.files.client.lsp_request(doc, method, params) {
-		app.files
-			.lsp
-			.pending
-			.insert(ticket, Pending::Goto { block, host, beside });
-	}
+	let Some(text) = &doc.text else { return false };
+	let nav = Navigation {
+		block,
+		doc: doc.id,
+		version: text.borrow().version,
+		byte,
+		method,
+		beside,
+		fallback,
+	};
+	app.files
+		.lsp
+		.pending
+		.retain(|_, req| !matches!(req, Pending::Goto(_)));
+	app.files.lsp.navigation = Some(nav);
+	sync_queries(app);
+	true
 }
 
 fn request_references(app: &mut Tern) {
@@ -664,7 +1051,7 @@ fn request_references(app: &mut Tern) {
 		app.files
 			.lsp
 			.pending
-			.insert(ticket, Pending::References { block, host });
+			.insert(ticket, Pending::References { block, doc, host });
 	}
 }
 
@@ -691,6 +1078,17 @@ fn request_rename(app: &mut Tern) {
 	let Some((block, doc, _host, byte)) = focused_code_context(app) else {
 		return;
 	};
+	if !app
+		.files
+		.lsp
+		.capabilities(doc)
+		.is_some_and(|caps| caps.prepare_rename)
+	{
+		if let Some(word) = current_word(app, doc, byte) {
+			show_rename(app, block, doc, byte, &word);
+		}
+		return;
+	}
 	let params = json!({ "byte": byte }).to_string();
 	if let Some(ticket) = app.files.client.lsp_request(doc, "prepareRename", params) {
 		app.files
@@ -709,12 +1107,13 @@ fn request_hover_at_caret(app: &mut Tern) {
 	};
 	let rect =
 		caret_rect_of(app, block, doc).unwrap_or_else(|| gfx::Rect::new(80.0, 80.0, 8.0, 16.0));
+	close_hover(app);
 	let params = json!({ "byte": byte }).to_string();
 	if let Some(ticket) = app.files.client.lsp_request(doc, "hover", params) {
 		app.files
 			.lsp
 			.pending
-			.insert(ticket, Pending::Hover { block, rect });
+			.insert(ticket, Pending::Hover { block, doc, rect });
 	}
 }
 
@@ -728,14 +1127,28 @@ pub(crate) fn request_format(app: &mut Tern) -> bool {
 	let Some((block, doc, _host, _byte)) = focused_code_context(app) else {
 		return false;
 	};
-	let (tab_size, insert_spaces) =
-		app.files
-			.doc(doc)
-			.and_then(|d| d.text.as_ref())
-			.map_or((4, false), |t| match t.borrow().meta.indent {
-				stencil_textbuf::encoding::Indent::Tabs => (4, false),
-				stencil_textbuf::encoding::Indent::Spaces(n) => (u32::from(n.max(1)), true),
-			});
+	if !app
+		.files
+		.lsp
+		.capabilities(doc)
+		.is_some_and(|caps| caps.formatting)
+	{
+		return false;
+	}
+	if !app.files.client.lsp_synced(doc) {
+		return false;
+	}
+	let Some((version, tab_size, insert_spaces)) =
+		app.files.doc(doc).and_then(|d| d.text.as_ref()).map(|t| {
+			let t = t.borrow();
+			match t.meta.indent {
+				stencil_textbuf::encoding::Indent::Tabs => (t.version, 4, false),
+				stencil_textbuf::encoding::Indent::Spaces(n) => (t.version, u32::from(n.max(1)), true),
+			}
+		})
+	else {
+		return false;
+	};
 	let params = json!({
 		"options": {
 			"tabSize": tab_size,
@@ -749,7 +1162,7 @@ pub(crate) fn request_format(app: &mut Tern) -> bool {
 		app.files
 			.lsp
 			.pending
-			.insert(ticket, Pending::Format { block, doc });
+			.insert(ticket, Pending::Format { block, doc, version });
 		true
 	} else {
 		false
@@ -779,18 +1192,12 @@ fn request_visible_inlays(app: &mut Tern) {
 		if app.files.lsp.inlay_synced.get(&block_id) == Some(&key) {
 			continue;
 		}
-		// Only query if a ready server supports inlay hints for this
-		// host/language.
-		let lang = language_id_for_path(&doc.file.path);
-		let supports = lang.is_some_and(|l| {
-			app.files.lsp.servers.iter().any(|(h, s)| {
-				*h == doc.file.host
-					&& s.language == l
-					&& matches!(s.status, ServerStatus::Ready)
-					&& s.capabilities.as_ref().is_some_and(|c| c.inlay_hint)
-			})
-		});
-		if !supports {
+		if !app
+			.files
+			.lsp
+			.capabilities(doc_id)
+			.is_some_and(|caps| caps.inlay_hint)
+		{
 			continue;
 		}
 		let version = borrowed.version;
@@ -811,32 +1218,30 @@ fn request_visible_inlays(app: &mut Tern) {
 
 /// Intercepts keys when an LSP overlay is open on `block`.
 pub(super) fn on_key(app: &mut Tern, block: u64, press: &KeyPress) -> bool {
+	if press.key == Key::Escape
+		&& app
+			.files
+			.lsp
+			.completion_query
+			.as_ref()
+			.is_some_and(|q| q.site.block == block)
+	{
+		close_completion(app);
+		return true;
+	}
 	if let Some(cmp) = app.files.lsp.completion.as_mut()
-		&& cmp.block == block
+		&& cmp.site.block == block
+		&& press.mods == Modifiers::default()
 	{
 		match &press.key {
-			Key::Down => {
-				if !cmp.filtered.is_empty() {
-					cmp.selected = (cmp.selected + 1) % cmp.filtered.len();
-					render_completion_rows(app);
-					resolve_selected_completion(app);
-				}
+			Key::Down | Key::Up => {
+				let next = cmp
+					.view
+					.step_to(if press.key == Key::Down { 1 } else { -1 });
+				select_completion(app, next, ListboxReveal::Nearest);
 				return true;
 			},
-			Key::Up => {
-				if !cmp.filtered.is_empty() {
-					cmp.selected = cmp
-						.selected
-						.checked_sub(1)
-						.unwrap_or(cmp.filtered.len() - 1);
-					render_completion_rows(app);
-					resolve_selected_completion(app);
-				}
-				return true;
-			},
-			Key::Enter | Key::Tab
-				if !press.mods.alt && !press.mods.secondary && !press.mods.primary =>
-			{
+			Key::Enter | Key::Tab => {
 				accept_completion(app);
 				return true;
 			},
@@ -897,31 +1302,50 @@ pub(super) fn on_key(app: &mut Tern, block: u64, press: &KeyPress) -> bool {
 /// Handles `⌘`-click at `byte`: if LSP is enabled and `byte` sits on an
 /// identifier, sends `textDocument/definition` and returns `true`; otherwise
 /// returns `false` so URL/path links work untouched.
-pub(super) fn on_cmd_click(app: &mut Tern, block: u64, byte: usize, mods: Modifiers) -> bool {
+pub(super) fn on_cmd_click(
+	app: &mut Tern,
+	block: u64,
+	byte: usize,
+	mods: Modifiers,
+	fallback: Option<&OpenTarget>,
+) -> bool {
 	if !app.session.settings.lsp.enabled {
 		return false;
 	}
 	let Some(doc) = app.files.doc_of_block(block) else {
 		return false;
 	};
-	let doc_id = doc.id;
-	let host = doc.file.host;
+	let participates = language_id_for_path(&doc.file.path)
+		.zip(app.files.client.lsp_config())
+		.and_then(|(lang, config)| preferred_server(lang, config))
+		.is_some_and(|pref| !matches!(pref, ServerPreference::Disabled));
+	if !participates {
+		return false;
+	}
+	let method = if mods.shift {
+		"typeDefinition"
+	} else {
+		"definition"
+	};
 	let has_ident = doc
 		.text
 		.as_ref()
-		.is_some_and(|t| word_range_at(&t.borrow().text, byte).is_some());
+		.is_some_and(|t| identifier_at(&t.borrow().text, byte).is_some());
 	if !has_ident {
 		return false;
 	}
-	let params = json!({ "byte": byte }).to_string();
-	if let Some(ticket) = app.files.client.lsp_request(doc_id, "definition", params) {
-		app.files
-			.lsp
-			.pending
-			.insert(ticket, Pending::Goto { block, host, beside: mods.alt });
-		return true;
+	// Jump history returns to the clicked symbol, not the caret the pointer left
+	// behind.
+	if let Some(text) = &doc.text
+		&& let Some(view) = app.stage.file_mut(block).and_then(|v| v.code_mut())
+	{
+		view.set_caret(&mut app.ui, &text.borrow(), byte);
 	}
-	false
+	if focused(app) != Some(block) {
+		app.session.focus(block);
+	}
+	CodeHost::selection_changed(app, block);
+	navigate(app, block, byte, method, mods.alt, fallback.cloned().map(|t| (t, mods)))
 }
 
 /// Handles 350ms mouse dwell hover notifications from `CodeView`.
@@ -942,26 +1366,34 @@ pub(super) fn on_hover_dwell(
 		return;
 	};
 	let doc_id = doc.id;
+	if !app
+		.files
+		.lsp
+		.capabilities(doc_id)
+		.is_some_and(|caps| caps.hover)
+	{
+		close_hover(app);
+		return;
+	}
 	let has_ident = doc
 		.text
 		.as_ref()
-		.is_some_and(|t| word_range_at(&t.borrow().text, byte).is_some());
+		.is_some_and(|t| identifier_at(&t.borrow().text, byte).is_some());
 	if !has_ident {
 		close_hover(app);
 		return;
 	}
+	close_hover(app);
 	let params = json!({ "byte": byte }).to_string();
 	if let Some(ticket) = app.files.client.lsp_request(doc_id, "hover", params) {
 		app.files
 			.lsp
 			.pending
-			.insert(ticket, Pending::Hover { block, rect });
+			.insert(ticket, Pending::Hover { block, doc: doc_id, rect });
 	}
 }
 
-/// Handles typing inside a code block: updates live autocomplete filtering,
-/// triggers completion on trigger characters / identifiers, and updates
-/// signature help inside `(...)`.
+/// Requests completion for the new prefix and updates signature help.
 pub(super) fn on_typed(app: &mut Tern, block: u64, inserted: &str) {
 	if !app.session.settings.lsp.enabled {
 		return;
@@ -974,66 +1406,48 @@ pub(super) fn on_typed(app: &mut Tern, block: u64, inserted: &str) {
 
 	// Signature help triggers.
 	if app.session.settings.lsp.signature_help {
-		if last_ch == '(' || last_ch == ',' {
+		let mut buf = [0; char::MAX_LEN_UTF8];
+		let ch = last_ch.encode_utf8(&mut buf);
+		let retrigger = app
+			.files
+			.lsp
+			.signature
+			.as_ref()
+			.is_some_and(|(id, _)| *id == block);
+		let trigger = app
+			.files
+			.doc_of_block(block)
+			.and_then(|d| app.files.lsp.capabilities(d.id))
+			.is_some_and(|c| {
+				c.signature_help
+					&& (c.signature_triggers.iter().any(|t| t == ch)
+						|| (retrigger && c.signature_retriggers.iter().any(|t| t == ch)))
+			});
+		if trigger {
 			trigger_signature_help(app, block);
 		} else if last_ch == ')' || last_ch == '\n' {
 			close_signature(app);
 		}
 	}
 
-	// Completion live filtering & auto-triggering.
 	if !app.session.settings.lsp.completion {
 		return;
 	}
-	let is_trigger = matches!(last_ch, '.' | ':');
-	let is_ident = last_ch.is_alphanumeric() || last_ch == '_';
-
-	if is_trigger {
-		trigger_completion(
-			app,
-			block,
-			CompletionTriggerKind::TriggerCharacter,
-			Some(last_ch.to_string()),
-		);
-		return;
-	}
-	if app
+	let Some(caps) = app
 		.files
-		.lsp
-		.completion
-		.as_ref()
-		.is_some_and(|c| c.block == block)
-	{
-		if is_ident {
-			refilter_completion(app);
-		} else {
-			close_completion(app);
-		}
+		.doc_of_block(block)
+		.and_then(|d| app.files.lsp.capabilities(d.id))
+	else {
 		return;
-	}
-	if is_ident {
-		// Trigger completion automatically once the user has typed at least 1
-		// identifier char after a non-identifier boundary (using
-		// `stencil_textbuf::trigger`!).
-		let should_trigger = app
-			.files
-			.doc_of_block(block)
-			.and_then(|d| d.text.as_ref())
-			.and_then(|t| {
-				let head = app.stage.file(block)?.code()?.primary_head();
-				let rope = &t.borrow().text;
-				let line = rope.byte_to_line(head);
-				let lr = rope.line_range(line);
-				let line_text = rope.text(lr.clone());
-				let rel = head.saturating_sub(lr.start);
-				let trigger_match = trigger::find(&line_text, rel, ".", trigger::Start::Anywhere, None)
-					.or_else(|| trigger::find(&line_text, rel, "::", trigger::Start::Anywhere, None));
-				Some(trigger_match.is_some() || word_range_at(rope, head).is_some_and(|w| w.len() >= 2))
-			})
-			.unwrap_or(false);
-		if should_trigger {
-			trigger_completion(app, block, CompletionTriggerKind::Invoked, None);
-		}
+	};
+	let mut buf = [0; char::MAX_LEN_UTF8];
+	let ch: &str = last_ch.encode_utf8(&mut buf);
+	if caps.completion_triggers.iter().any(|trigger| trigger == ch) {
+		trigger_completion(app, block, CompletionTriggerKind::TriggerCharacter, Some(ch.to_owned()));
+	} else if last_ch.is_alphanumeric() || last_ch == '_' {
+		// Request against the new snapshot: a previous item's textEdit and
+		// additionalTextEdits are coordinates in the *previous* document.
+		trigger_completion(app, block, CompletionTriggerKind::Invoked, None);
 	}
 }
 
@@ -1043,34 +1457,59 @@ fn trigger_completion(
 	kind: CompletionTriggerKind,
 	trigger_char: Option<String>,
 ) {
-	if !app.session.settings.lsp.enabled || !app.session.settings.lsp.completion {
+	close_completion(app);
+	let Some(d) = app.files.doc_of_block(block) else {
+		return;
+	};
+	let Some(view) = app.stage.file(block).and_then(|v| v.code()) else {
+		return;
+	};
+	let Some(text) = &d.text else { return };
+	let head = view.primary_head();
+	let doc = text.borrow();
+	let site = CompletionSite {
+		block,
+		doc: d.id,
+		version: doc.version,
+		head,
+		prefix_start: identifier_at(&doc.text, head).map_or(head, |w| w.start),
+	};
+	drop(doc);
+	app.files.lsp.completion_query = Some(CompletionQuery {
+		site,
+		context: CompletionContext { trigger_kind: kind, trigger_character: trigger_char },
+		ticket: None,
+	});
+	sync_completion(app);
+}
+
+/// Wait for local OT edits to reach the hub before sending byte positions.
+pub(super) fn sync_completion(app: &mut Tern) {
+	if let Some(site) = app
+		.files
+		.lsp
+		.completion_query
+		.as_ref()
+		.map(|q| q.site)
+		.or_else(|| app.files.lsp.completion.as_ref().map(|c| c.site))
+		&& !site.current(app)
+	{
+		close_completion(app);
 		return;
 	}
-	let Some(doc) = app.files.doc_of_block(block) else {
-		return;
-	};
-	let doc_id = doc.id;
-	let Some(head) = app
-		.stage
-		.file(block)
-		.and_then(|v| v.code())
-		.map(|c| c.primary_head())
-	else {
-		return;
-	};
-	let prefix_start = doc
-		.text
-		.as_ref()
-		.and_then(|t| word_range_at(&t.borrow().text, head).map(|r| r.start))
-		.unwrap_or(head);
-	let ctx = CompletionContext { trigger_kind: kind, trigger_character: trigger_char };
-	let params = json!({ "byte": head, "context": ctx }).to_string();
-	if let Some(ticket) = app.files.client.lsp_request(doc_id, "completion", params) {
-		app.files.lsp.pending.insert(ticket, Pending::Completion {
-			block,
-			doc: doc_id,
-			prefix_start,
-		});
+	if let Some(query) = &mut app.files.lsp.completion_query
+		&& query.ticket.is_none()
+		&& app.files.client.lsp_synced(query.site.doc)
+	{
+		let params = json!({ "byte": query.site.head, "context": query.context }).to_string();
+		if let Some(ticket) = app
+			.files
+			.client
+			.lsp_request(query.site.doc, "completion", params)
+		{
+			query.ticket = Some(ticket);
+			app.files.lsp.pending.insert(ticket, Pending::Completion);
+		}
 	}
 }
 
@@ -1096,326 +1535,291 @@ fn trigger_signature_help(app: &mut Tern, block: u64) {
 		app.files
 			.lsp
 			.pending
-			.insert(ticket, Pending::SignatureHelp { block });
+			.retain(|_, req| !matches!(req, Pending::SignatureHelp { .. }));
+		app.files
+			.lsp
+			.pending
+			.insert(ticket, Pending::SignatureHelp { block, doc: doc_id });
 	}
 }
 
 // ---- Autocomplete Popup ----
 
-fn show_completion(
-	app: &mut Tern,
-	block: u64,
-	doc: u64,
-	prefix_start: usize,
-	items: Vec<CompletionItem>,
-) {
-	close_completion(app);
-	if items.is_empty() {
-		return;
-	}
-	let Some(anchor) = caret_rect_of(app, block, doc) else {
+fn show_completion(app: &mut Tern, site: CompletionSite, items: Vec<CompletionItem>) {
+	let Some(text) = app.files.doc(site.doc).and_then(|d| d.text.as_ref()) else {
 		return;
 	};
-	let parent = app.ui.root();
-	let r = ui!(&mut app.ui, parent =>
-		<div class="lsp-pop lsp-cmp" role="listbox" aria-label="Autocomplete">
-			<div ref=list class="lsp-cmp-list"/>
-			<div ref=doc_el class="lsp-cmp-doc"/>
-		</div>
+	let doc = text.borrow();
+	let prefix = doc.text.text(site.prefix_start..site.head);
+	let matches = completion_matches(items, &prefix);
+	drop(doc);
+	if matches.is_empty() {
+		return;
+	}
+	let Some(anchor) = caret_rect_of(app, site.block, site.doc) else {
+		return;
+	};
+	let (items, rows): (Vec<_>, Vec<_>) = matches
+		.into_iter()
+		.map(|(item, hits)| {
+			let row = ListboxRow {
+				label: item.label.clone(),
+				detail: item
+					.detail
+					.clone()
+					.unwrap_or_else(|| completion_kind_tag(item.kind).to_owned()),
+				marks: Some(hits),
+				..Default::default()
+			};
+			(CompletionCandidate { item, resolved: false }, row)
+		})
+		.unzip();
+	let view = CompletionView::mount_capped(
+		&mut app.ui,
+		"lsp-cmp",
+		"Autocomplete",
+		&rows,
+		anchor,
+		MAX_COMPLETIONS,
+		|app, index| {
+			select_completion(app, index, ListboxReveal::None);
+			accept_completion(app);
+		},
+		|app, index| select_completion(app, index, ListboxReveal::None),
 	);
-	place_popup(&mut app.ui, r.root, anchor, 320.0, 300.0, false);
-	app.files.lsp.completion = Some(CompletionPopup {
-		block,
-		doc,
-		prefix_start,
-		items,
-		filtered: Vec::new(),
-		selected: 0,
-		root: r.root,
-		list: r.list,
-		doc_el: r.doc_el,
-	});
-	refilter_completion(app);
+	app.files.lsp.completion =
+		Some(CompletionPopup { site, items, view, resolving: None, accepting: false });
+	update_completion_doc(app);
 	resolve_selected_completion(app);
 }
 
-fn refilter_completion(app: &mut Tern) {
-	let query = {
-		let Some(cmp) = app.files.lsp.completion.as_ref() else {
-			return;
-		};
-		let head = app
-			.stage
-			.file(cmp.block)
-			.and_then(|v| v.code())
-			.map_or(cmp.prefix_start, |c| c.primary_head());
-		app.files
-			.doc(cmp.doc)
-			.and_then(|d| d.text.as_ref())
-			.map(|t| {
-				let rope = &t.borrow().text;
-				let start = cmp.prefix_start.min(rope.len());
-				let end = head.clamp(start, rope.len());
-				rope.text(start..end).into_owned()
-			})
-			.unwrap_or_default()
-	};
-	let Some(cmp) = app.files.lsp.completion.as_mut() else {
-		return;
-	};
-	let mut scored: Vec<(f64, usize)> = cmp
-		.items
-		.iter()
+fn completion_matches(
+	items: Vec<CompletionItem>,
+	query: &str,
+) -> Vec<(CompletionItem, Vec<usize>)> {
+	let mut matches: Vec<_> = items
+		.into_iter()
 		.enumerate()
 		.filter_map(|(i, item)| {
 			let key = item.filter_text.as_deref().unwrap_or(&item.label);
-			let m = fuzzy::fuzzy(&query, key)?;
-			let preselect_bonus = if item.preselect == Some(true) {
-				100.0
+			let m = fuzzy::fuzzy(query, key)?;
+			let hits = if key == item.label {
+				m.hits
 			} else {
-				0.0
+				Vec::new()
 			};
-			Some((m.score + preselect_bonus, i))
+			Some((item, m.score, hits, i))
 		})
 		.collect();
-	scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-	scored.truncate(MAX_COMPLETIONS);
-	cmp.filtered = scored.into_iter().map(|(_, i)| i).collect();
-	if cmp.filtered.is_empty() {
-		close_completion(app);
-		return;
+	let rank = |a: &(CompletionItem, f64, Vec<usize>, usize),
+	            b: &(CompletionItem, f64, Vec<usize>, usize)| {
+		(b.0.preselect == Some(true))
+			.cmp(&(a.0.preselect == Some(true)))
+			.then_with(|| b.1.total_cmp(&a.1))
+			.then_with(|| {
+				a.0.sort_text
+					.as_deref()
+					.unwrap_or(&a.0.label)
+					.cmp(b.0.sort_text.as_deref().unwrap_or(&b.0.label))
+			})
+			.then_with(|| a.3.cmp(&b.3))
+	};
+	if matches.len() > MAX_COMPLETIONS {
+		matches.select_nth_unstable_by(MAX_COMPLETIONS, rank);
+		matches.truncate(MAX_COMPLETIONS);
 	}
-	cmp.selected = cmp.selected.min(cmp.filtered.len() - 1);
-	render_completion_rows(app);
+	matches.sort_unstable_by(rank);
+	matches
+		.into_iter()
+		.map(|(item, _, hits, _)| (item, hits))
+		.collect()
 }
 
-fn render_completion_rows(app: &mut Tern) {
-	let Some(cmp) = app.files.lsp.completion.as_ref() else {
-		return;
-	};
-	let list_node = cmp.list;
-	let selected = cmp.selected;
-	let rows: Vec<(usize, &'static str, String, String)> = cmp
-		.filtered
-		.iter()
-		.enumerate()
-		.map(|(vis_idx, &item_idx)| {
-			let item = &cmp.items[item_idx];
-			(
-				vis_idx,
-				completion_kind_tag(item.kind),
-				item.label.clone(),
-				item.detail.clone().unwrap_or_default(),
-			)
-		})
-		.collect();
-	app.ui.clear_children(list_node);
-	for (vis_idx, kind, label, detail) in rows {
-		let is_sel = vis_idx == selected;
-		ui!(&mut app.ui, list_node =>
-			<button class="lsp-cmp-row" class:sel={is_sel}
-				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-				on:click={move |app: &mut Tern, _| {
-					if let Some(cmp) = app.files.lsp.completion.as_mut() {
-						cmp.selected = vis_idx;
-					}
-					accept_completion(app);
-				}}>
-				<span class="lsp-cmp-kind">{kind}</span>
-				<span class="lsp-cmp-label">{label}</span>
-				<span class="lsp-cmp-detail">{detail}</span>
-			</button>
-		);
+#[cfg(test)]
+mod completion_tests {
+	use super::*;
+
+	#[test]
+	fn typed_prefix_uses_server_filter_and_sort_keys_before_capping() {
+		let mut items: Vec<_> = (0..MAX_COMPLETIONS + 4)
+			.map(|i| CompletionItem { label: format!("print{i:02}"), ..Default::default() })
+			.collect();
+		items.push(CompletionItem { label: "unrelated".to_owned(), ..Default::default() });
+		items.push(CompletionItem {
+			label: "format!".to_owned(),
+			filter_text: Some("print".to_owned()),
+			sort_text: Some("000".to_owned()),
+			..Default::default()
+		});
+		let shown = completion_matches(items, "pri");
+		assert_eq!(shown[0].0.label, "format!");
+		assert!(shown[0].1.is_empty(), "filterText positions aren't positions in the label");
+		assert_eq!(shown[1].1, [0, 1, 2]);
+		assert_eq!(shown.last().unwrap().0.label, format!("print{:02}", MAX_COMPLETIONS - 2));
 	}
-	update_completion_doc(app);
+}
+
+fn select_completion(app: &mut Tern, index: usize, reveal: ListboxReveal) {
+	if let Some(cmp) = &mut app.files.lsp.completion
+		&& cmp.view.select(&mut app.ui, index, reveal)
+	{
+		cmp.accepting = false;
+		update_completion_doc(app);
+		resolve_selected_completion(app);
+	}
 }
 
 fn update_completion_doc(app: &mut Tern) {
-	let Some(cmp) = app.files.lsp.completion.as_ref() else {
-		return;
-	};
-	let doc_el = cmp.doc_el;
-	let doc_text = cmp
-		.filtered
-		.get(cmp.selected)
-		.and_then(|&i| cmp.items.get(i))
-		.and_then(|it| it.documentation.as_ref().map(|d| d.as_str().to_owned()))
-		.unwrap_or_default();
-	app.ui.clear_children(doc_el);
-	app.ui.toggle_class(doc_el, "hidden", doc_text.is_empty());
-	if !doc_text.is_empty() {
-		ui!(&mut app.ui, doc_el => <span>{doc_text}</span>);
+	if let Some(cmp) = &app.files.lsp.completion {
+		let item = &cmp.items[cmp.view.sel()].item;
+		cmp.view
+			.set_doc(&mut app.ui, item.documentation.as_ref().map(|d| d.as_str()));
 	}
 }
 
 fn resolve_selected_completion(app: &mut Tern) {
-	let req = app.files.lsp.completion.as_ref().and_then(|cmp| {
-		let &idx = cmp.filtered.get(cmp.selected)?;
-		let item = cmp.items.get(idx)?;
-		if item.documentation.is_some() || item.data.is_none() {
-			return None;
+	let Some(cmp) = &mut app.files.lsp.completion else {
+		return;
+	};
+	let index = cmp.view.sel();
+	if let Some((ticket, prev)) = cmp.resolving {
+		if prev == index {
+			return;
 		}
-		let json = serde_json::to_string(item).ok()?;
-		Some((cmp.block, cmp.doc, idx, json))
-	});
-	if let Some((block, doc, index, json)) = req
+		app.files.client.lsp_cancel(ticket);
+		app.files.lsp.pending.remove(&ticket);
+		cmp.resolving = None;
+	}
+	let doc = cmp.site.doc;
+	if cmp.items[index].resolved
+		|| !app
+			.files
+			.lsp
+			.capabilities(doc)
+			.is_some_and(|c| c.completion_resolve)
+	{
+		return;
+	}
+	let cmp = app.files.lsp.completion.as_mut().expect("open completion");
+	if let Ok(json) = serde_json::to_string(&cmp.items[index].item)
 		&& let Some(ticket) = app.files.client.lsp_request(doc, "completionResolve", json)
 	{
+		cmp.resolving = Some((ticket, index));
 		app.files
 			.lsp
 			.pending
-			.insert(ticket, Pending::CompletionResolve { block, index });
+			.insert(ticket, Pending::CompletionResolve { index });
 	}
 }
 
 fn accept_completion(app: &mut Tern) {
-	let Some(cmp) = app.files.lsp.completion.take() else {
+	let Some(site) = app.files.lsp.completion.as_ref().map(|c| c.site) else {
 		return;
 	};
-	app.ui.remove(cmp.root);
-	let Some(&idx) = cmp.filtered.get(cmp.selected) else {
+	if !site.current(app) {
+		close_completion(app);
+		return;
+	}
+	resolve_selected_completion(app);
+	if let Some(cmp) = &mut app.files.lsp.completion
+		&& cmp.resolving.is_some()
+	{
+		// The server may add import edits during resolve. Accept the whole
+		// item when that reply arrives, unless typing/motion dismisses it.
+		cmp.accepting = true;
+		return;
+	}
+	let Some(mut cmp) = app.files.lsp.completion.take() else {
 		return;
 	};
-	let Some(item) = cmp.items.get(idx).cloned() else {
+	let item = cmp.items.swap_remove(cmp.view.sel()).item;
+	cmp.view.remove(&mut app.ui);
+	let Some(d) = app.files.doc(site.doc) else {
 		return;
 	};
-	let is_snippet = item.insert_text_format == Some(2);
-	let mut edits: Vec<TextEdit> = Vec::new();
-	let mut caret_delta: Option<usize> = None;
-
-	if let Some(te) = item.text_edit {
-		let mut edit = te.into_text_edit();
-		if is_snippet {
-			let (plain, offset) = expand_snippet(&edit.new_text);
-			edit.new_text = plain;
-			caret_delta = offset;
-		}
-		edits.push(edit);
-	} else {
-		let raw = item.insert_text.unwrap_or(item.label);
-		let (plain, offset) = if is_snippet {
-			expand_snippet(&raw)
-		} else {
-			(raw, None)
+	let Some(text) = d.text.clone() else { return };
+	let mut doc = text.borrow_mut();
+	let bytes = |r| {
+		let range = stencil_lsp::position::lsp_range_to_byte(&doc.text, r);
+		(stencil_lsp::position::byte_range_to_lsp(&doc.text, range.clone()) == r).then_some(range)
+	};
+	let (range, body) = if let Some(edit) = item.text_edit {
+		let edit = edit.into_text_edit();
+		let Some(range) = bytes(edit.range) else {
+			return;
 		};
-		caret_delta = offset;
-		let head = app
-			.stage
-			.file(cmp.block)
-			.and_then(|v| v.code())
-			.map_or(cmp.prefix_start, |c| c.primary_head());
-		if let Some(text) = app.files.doc(cmp.doc).and_then(|d| d.text.as_ref()) {
-			let rope = &text.borrow().text;
-			let start = cmp.prefix_start.min(rope.len());
-			let end = head.clamp(start, rope.len());
-			let range = stencil_lsp::position::byte_range_to_lsp(rope, start..end);
-			edits.push(TextEdit { range, new_text: plain });
+		if edit.range.start.line != edit.range.end.line
+			|| !(range.start..=range.end).contains(&site.head)
+		{
+			return;
 		}
+		(range, edit.new_text)
+	} else {
+		(site.prefix_start..site.head, item.insert_text.unwrap_or(item.label))
+	};
+	let Some(other) = item
+		.additional_text_edits
+		.into_iter()
+		.flatten()
+		.map(|edit| Some((bytes(edit.range)?, edit.new_text.into())))
+		.collect::<Option<Vec<_>>>()
+	else {
+		return;
+	};
+	let env = (item.insert_text_format == Some(2)).then(|| {
+		stencil_code::SnippetEnv::from_path(
+			Some(&d.file.path),
+			doc.text.byte_to_line(range.start),
+			String::new(),
+			String::new(),
+		)
+	});
+	let Some(view) = app.stage.file_mut(site.block).and_then(|v| v.code_mut()) else {
+		return;
+	};
+	let tx = view.replace_completion(&mut app.ui, &mut doc, range, &body, env.as_ref(), other);
+	drop(doc);
+	if let Some(tx) = tx {
+		CodeHost::edited(app, site.block, &tx);
+		CodeHost::selection_changed(app, site.block);
+	} else {
+		toast_level(
+			&mut app.ui,
+			ToastLevel::Warning,
+			"Completion",
+			"Unsupported snippet or conflicting edits. The file was not changed.",
+		);
 	}
-	if let Some(additional) = item.additional_text_edits {
-		edits.extend(additional);
-	}
-	if !edits.is_empty() {
-		apply_local_text_edits(app, cmp.block, cmp.doc, &edits, caret_delta);
+}
+
+pub(super) fn dismiss_completion_for(app: &mut Tern, block: u64) {
+	if app
+		.files
+		.lsp
+		.completion_query
+		.as_ref()
+		.is_some_and(|q| q.site.block == block)
+		|| app
+			.files
+			.lsp
+			.completion
+			.as_ref()
+			.is_some_and(|c| c.site.block == block)
+	{
+		close_completion(app);
 	}
 }
 
 fn close_completion(app: &mut Tern) {
-	if let Some(cmp) = app.files.lsp.completion.take() {
-		app.ui.remove(cmp.root);
+	let ticket = app.files.lsp.completion_query.take().and_then(|q| q.ticket);
+	let resolve = app.files.lsp.completion.take().and_then(|cmp| {
+		cmp.view.remove(&mut app.ui);
+		cmp.resolving.map(|(ticket, _)| ticket)
+	});
+	for ticket in ticket.into_iter().chain(resolve) {
+		app.files.client.lsp_cancel(ticket);
+		app.files.lsp.pending.remove(&ticket);
 	}
-}
-
-/// Expands LSP snippet placeholders (`$1`, `${1:default}`, `$0`) into plain
-/// text and returns `(expanded_text, caret_byte_offset_inside_text)`.
-pub(super) fn expand_snippet(snippet: &str) -> (String, Option<usize>) {
-	let mut out = String::with_capacity(snippet.len());
-	let mut first_stop: Option<usize> = None;
-	let mut final_stop: Option<usize> = None;
-	let bytes = snippet.as_bytes();
-	let mut i = 0;
-	while i < bytes.len() {
-		if bytes[i] == b'\\' && i + 1 < bytes.len() {
-			out.push(bytes[i + 1] as char);
-			i += 2;
-			continue;
-		}
-		if bytes[i] == b'$' && i + 1 < bytes.len() {
-			if bytes[i + 1] == b'{' {
-				// `${n:placeholder}` or `${n}`
-				let mut j = i + 2;
-				let num_start = j;
-				while j < bytes.len() && bytes[j].is_ascii_digit() {
-					j += 1;
-				}
-				let tabstop = std::str::from_utf8(&bytes[num_start..j])
-					.ok()
-					.and_then(|s| s.parse::<u32>().ok());
-				if let Some(n) = tabstop {
-					if j < bytes.len() && bytes[j] == b':' {
-						j += 1;
-						let val_start = j;
-						let mut depth = 1usize;
-						while j < bytes.len() && depth > 0 {
-							match bytes[j] {
-								b'{' => depth += 1,
-								b'}' => depth -= 1,
-								_ => {},
-							}
-							if depth > 0 {
-								j += 1;
-							}
-						}
-						if depth == 0 {
-							let pos = out.len();
-							let default_val = std::str::from_utf8(&bytes[val_start..j]).unwrap_or("");
-							out.push_str(default_val);
-							if n == 0 {
-								final_stop = Some(pos);
-							} else if first_stop.is_none() {
-								first_stop = Some(pos);
-							}
-							i = j + 1;
-							continue;
-						}
-					} else if j < bytes.len() && bytes[j] == b'}' {
-						let pos = out.len();
-						if n == 0 {
-							final_stop = Some(pos);
-						} else if first_stop.is_none() {
-							first_stop = Some(pos);
-						}
-						i = j + 1;
-						continue;
-					}
-				}
-			} else if bytes[i + 1].is_ascii_digit() {
-				let mut j = i + 1;
-				while j < bytes.len() && bytes[j].is_ascii_digit() {
-					j += 1;
-				}
-				let n = std::str::from_utf8(&bytes[i + 1..j])
-					.ok()
-					.and_then(|s| s.parse::<u32>().ok())
-					.unwrap_or(0);
-				let pos = out.len();
-				if n == 0 {
-					final_stop = Some(pos);
-				} else if first_stop.is_none() {
-					first_stop = Some(pos);
-				}
-				i = j;
-				continue;
-			}
-		}
-		if let Some(ch) = snippet[i..].chars().next() {
-			out.push(ch);
-			i += ch.len_utf8();
-		} else {
-			break;
-		}
-	}
-	(out, first_stop.or(final_stop))
 }
 
 // ---- Hover Popover ----
@@ -1437,6 +1841,10 @@ fn show_hover(app: &mut Tern, block: u64, rect: gfx::Rect, hover: &Hover) {
 }
 
 fn close_hover(app: &mut Tern) {
+	app.files
+		.lsp
+		.pending
+		.retain(|_, request| !matches!(request, Pending::Hover { .. }));
 	if let Some((_, node)) = app.files.lsp.hover.take() {
 		app.ui.remove(node);
 	}
@@ -1499,6 +1907,10 @@ fn show_signature(app: &mut Tern, block: u64, sig: &SignatureHelp) {
 }
 
 fn close_signature(app: &mut Tern) {
+	app.files
+		.lsp
+		.pending
+		.retain(|_, req| !matches!(req, Pending::SignatureHelp { .. }));
 	if let Some((_, node)) = app.files.lsp.signature.take() {
 		app.ui.remove(node);
 	}
@@ -1506,7 +1918,14 @@ fn close_signature(app: &mut Tern) {
 
 // ---- References & Code Actions Popups ----
 
-fn show_references(app: &mut Tern, block: u64, host: HostId, items: Vec<Location>, title: &str) {
+fn show_references(
+	app: &mut Tern,
+	block: u64,
+	host: HostId,
+	items: Vec<Location>,
+	title: &str,
+	beside: bool,
+) {
 	close_list(app);
 	let Some(doc_id) = app.files.doc_of_block(block).map(|d| d.id) else {
 		return;
@@ -1527,7 +1946,7 @@ fn show_references(app: &mut Tern, block: u64, host: HostId, items: Vec<Location
 	place_popup(&mut app.ui, r.root, anchor, 420.0, 280.0, false);
 	app.files.lsp.list = Some(ListPopup {
 		block,
-		kind: ListKind::References { host, items },
+		kind: ListKind::References { host, items, beside },
 		selected: 0,
 		root: r.root,
 		body: r.body,
@@ -1625,9 +2044,9 @@ fn accept_list_item(app: &mut Tern) {
 	};
 	app.ui.remove(list.root);
 	match list.kind {
-		ListKind::References { host, items } => {
+		ListKind::References { host, items, beside } => {
 			if let Some(loc) = items.get(list.selected) {
-				jump_to_location(app, list.block, host, loc, false);
+				jump_to_location(app, list.block, host, loc, beside);
 			}
 		},
 		ListKind::CodeActions { host, items } => {
@@ -1726,28 +2145,78 @@ fn close_rename(app: &mut Tern) {
 
 // ---- Navigation & Edit Application Helpers ----
 
-fn jump_to_location(app: &mut Tern, block: u64, host: HostId, loc: &Location, beside: bool) {
+/// Follows a server location without converting its UTF-16 column to a display
+/// column.
+pub(super) fn jump_to_location(
+	app: &mut Tern,
+	block: u64,
+	host: HostId,
+	loc: &Location,
+	beside: bool,
+) {
 	let Ok(path) = uri_to_path(&loc.uri) else {
+		toast_level(
+			&mut app.ui,
+			ToastLevel::Warning,
+			"Go to definition",
+			"The server returned a location outside the file system",
+		);
 		return;
 	};
-	let target_line = loc.range.start.line;
-	let target_col = loc.range.start.character;
+	let mut file = FileRef { host, path };
+	file.path = resolve(app, &file);
+	nav::record_current(app);
 	let same_file = app
 		.files
 		.doc_of_block(block)
-		.is_some_and(|d| d.file.host == host && d.file.path == path);
-	if same_file && !beside {
-		goto(app, block, target_line, target_col);
+		.is_some_and(|d| d.file == file);
+	let id = if same_file && !beside {
+		block
+	} else {
+		let how = if beside {
+			Where::Beside
+		} else {
+			Where::Replace(block)
+		};
+		let Some(id) = open_source(app, Open::new(file, how)) else {
+			return;
+		};
+		id
+	};
+	if let Some(shown) = app.files.block_mut(id) {
+		shown.first = FirstChange::Off;
+		shown.placed = true;
+		app.files.lsp.landing = Some((id, shown.doc, loc.range.start));
+		finish_landing(app);
+	}
+}
+
+fn finish_landing(app: &mut Tern) {
+	let Some((block, doc, position)) = app.files.lsp.landing else {
+		return;
+	};
+	if !current_source(app, block, doc) {
+		app.files.lsp.landing = None;
 		return;
 	}
-	let file = FileRef { host, path: PathBuf::from(&path) };
-	let how = if beside {
-		Where::Beside
-	} else {
-		Where::Replace(block)
+	let Some(target) = app.files.doc(doc) else {
+		return;
 	};
-	let req = Open { file, line: Some(target_line + 1), col: Some(target_col + 1), how };
-	let _ = open(app, req);
+	if matches!(target.load, Load::Opening | Load::Loading { .. }) {
+		return;
+	}
+	if let Some(text) = &target.text
+		&& let Some(view) = app.stage.file_mut(block).and_then(|v| v.code_mut())
+	{
+		let doc = text.borrow();
+		view.goto_byte(
+			&mut app.ui,
+			&doc,
+			stencil_lsp::position::position_to_byte(&doc.text, position),
+		);
+		view.focus(&mut app.ui);
+	}
+	app.files.lsp.landing = None;
 }
 
 fn apply_workspace_edit(app: &mut Tern, host: HostId, edit: &WorkspaceEdit, label: &str) {
@@ -1764,60 +2233,10 @@ fn apply_workspace_edit(app: &mut Tern, host: HostId, edit: &WorkspaceEdit, labe
 		.insert(ticket, Pending::ApplyWorkspaceEdit { label: label.to_owned() });
 }
 
-/// Applies local LSP `TextEdit`s directly to an open code view's `Document`
-/// (creating a proper undo entry and syncing to the hub via
-/// `CodeHost::edited`).
-fn apply_local_text_edits(
-	app: &mut Tern,
-	block: u64,
-	doc_id: u64,
-	edits: &[TextEdit],
-	caret_delta: Option<usize>,
-) {
-	let Some(text_rc) = app.files.doc(doc_id).and_then(|d| d.text.clone()) else {
-		return;
-	};
-	let tx = {
-		let mut doc = text_rc.borrow_mut();
-		if doc.read_only() {
-			return;
-		}
-		let cs: ChangeSet = text_edits_to_changeset(&doc.text, edits);
-		if cs.is_empty() {
-			return;
-		}
-		let after_head = if let Some(delta) = caret_delta
-			&& let Some(first) = cs.edits().first()
-		{
-			first.range.start + delta
-		} else if let Some(first) = cs.edits().first() {
-			first.range.start + first.text.len()
-		} else {
-			0
-		};
-		let before = Selections::caret(
-			app.stage
-				.file(block)
-				.and_then(|v| v.code())
-				.map_or(0, |c| c.primary_head()),
-		);
-		let after = Selections::caret(after_head);
-		let tx = Transaction { changes: cs, before, after, kind: EditKind::Other, at_ms: app.ui.now };
-		doc.apply(&tx);
-		tx
-	};
-	if let Some(view) = app.stage.file_mut(block).and_then(|v| v.code_mut()) {
-		let doc = text_rc.borrow();
-		view.set_selections(&mut app.ui, &doc, tx.after.clone());
-		view.layout(&mut app.ui, &doc);
-	}
-	CodeHost::edited(app, block, &tx);
-}
-
 fn current_word(app: &Tern, doc_id: u64, byte: usize) -> Option<String> {
 	let text = app.files.doc(doc_id)?.text.as_ref()?;
 	let rope = &text.borrow().text;
-	let r = word_range_at(rope, byte)?;
+	let r = identifier_at(rope, byte)?;
 	Some(rope.text(r).into_owned())
 }
 
@@ -1856,19 +2275,4 @@ fn place_popup<A: 'static>(
 	};
 	let x = anchor.x.min((vw - est_w - 8.0).max(8.0)).max(8.0);
 	ui.style(node).set(P::Left, x).set(P::Top, y);
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn snippet_expansion_handles_placeholders_and_tabstops() {
-		assert_eq!(expand_snippet("println!(\"$1\")"), ("println!(\"\")".to_owned(), Some(10)));
-		assert_eq!(
-			expand_snippet("foo(${1:bar}, ${2:baz})$0"),
-			("foo(bar, baz)".to_owned(), Some(4))
-		);
-		assert_eq!(expand_snippet("plain_ident"), ("plain_ident".to_owned(), None));
-	}
 }

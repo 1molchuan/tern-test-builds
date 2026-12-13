@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-#[cfg(native)]
 use crate::types::{LspConfig, ServerOverride};
 
 /// Static specification of a built-in language server candidate.
@@ -28,12 +27,13 @@ pub struct ServerSpec {
 pub struct ResolvedServer {
 	/// Registry key or language key.
 	pub name:                   String,
-	/// Resolved executable path or command string.
-	pub command:                String,
+	/// Absolute path of the host-installed executable.
+	pub command:                PathBuf,
+	/// Absolute host search directories used by this server and its
+	/// subprocesses.
+	pub path:                   std::ffi::OsString,
 	/// Command arguments.
 	pub args:                   Vec<String>,
-	/// LSP language ID for the file.
-	pub language_id:            String,
 	/// Workspace root directory.
 	pub workspace_root:         PathBuf,
 	/// Optional initialization options from user override.
@@ -203,37 +203,39 @@ pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
 		"Makefile" | "makefile" | "GNUmakefile" => return Some("makefile"),
 		_ => {},
 	}
-	let ext = path
-		.extension()
-		.and_then(|e| e.to_str())?
-		.to_ascii_lowercase();
-	Some(match ext.as_str() {
-		"rs" => "rust",
-		"ts" | "mts" | "cts" => "typescript",
-		"tsx" => "typescriptreact",
-		"js" | "mjs" | "cjs" => "javascript",
-		"jsx" => "javascriptreact",
-		"py" | "pyi" | "pyw" => "python",
-		"go" => "go",
-		"c" | "h" => "c",
-		"cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => "cpp",
-		"m" => "objc",
-		"mm" => "objcpp",
-		"zig" | "zon" => "zig",
-		"lua" => "lua",
-		"luau" => "luau",
-		"nix" => "nix",
-		"sh" | "bash" | "zsh" => "shellscript",
-		"html" | "htm" => "html",
-		"css" => "css",
-		"scss" => "scss",
-		"less" => "less",
-		"json" => "json",
-		"jsonc" => "jsonc",
-		"yaml" | "yml" => "yaml",
-		"toml" => "toml",
-		"md" | "markdown" | "mdx" => "markdown",
-		_ => return None,
+	let ext = path.extension()?.to_str()?;
+	const LANGUAGES: &[(&str, &[&str])] = &[
+		("rust", &["rs"]),
+		("typescript", &["ts", "mts", "cts"]),
+		("typescriptreact", &["tsx"]),
+		("javascript", &["js", "mjs", "cjs"]),
+		("javascriptreact", &["jsx"]),
+		("python", &["py", "pyi", "pyw"]),
+		("go", &["go"]),
+		("c", &["c", "h"]),
+		("cpp", &["cc", "cpp", "cxx", "hh", "hpp", "hxx"]),
+		("objc", &["m"]),
+		("objcpp", &["mm"]),
+		("zig", &["zig", "zon"]),
+		("lua", &["lua"]),
+		("luau", &["luau"]),
+		("nix", &["nix"]),
+		("shellscript", &["sh", "bash", "zsh"]),
+		("html", &["html", "htm"]),
+		("css", &["css"]),
+		("scss", &["scss"]),
+		("less", &["less"]),
+		("json", &["json"]),
+		("jsonc", &["jsonc"]),
+		("yaml", &["yaml", "yml"]),
+		("toml", &["toml"]),
+		("markdown", &["md", "markdown", "mdx"]),
+	];
+	LANGUAGES.iter().find_map(|&(lang, extensions)| {
+		extensions
+			.iter()
+			.any(|e| e.eq_ignore_ascii_case(ext))
+			.then_some(lang)
 	})
 }
 
@@ -246,137 +248,139 @@ pub fn find_workspace_root(file: &Path, markers: &[&str]) -> PathBuf {
 	} else {
 		file.parent().unwrap_or(file)
 	};
-	for marker in markers {
-		let mut cur = Some(start);
-		while let Some(dir) = cur {
-			if dir.join(marker).exists() {
-				return dir.to_path_buf();
-			}
-			cur = dir.parent();
+	for dir in start.ancestors() {
+		if markers.iter().any(|marker| dir.join(marker).exists()) {
+			return dir.to_path_buf();
 		}
 	}
 	start.to_path_buf()
 }
 
-/// Locates an executable `binary` on `$PATH` (or accepts an explicit path with
-/// separators).
-#[cfg(native)]
+fn builtins(lang: &str) -> impl Iterator<Item = &'static ServerSpec> + '_ {
+	BUILTIN_SERVERS
+		.iter()
+		.filter(move |s| s.languages.contains(&lang))
+}
+
+fn enabled(spec: &ServerSpec, config: &LspConfig) -> bool {
+	!config.servers.get(spec.name).is_some_and(|o| o.disabled)
+}
+
+fn command(ov: Option<&ServerOverride>) -> Option<&str> {
+	ov?.command.as_deref().filter(|cmd| !cmd.is_empty())
+}
+
+/// Which server the configuration selects, before checking the host's PATH.
+#[derive(Clone, Copy, Debug)]
+pub enum ServerPreference {
+	/// Supported but disabled globally, by language, or for every candidate.
+	Disabled,
+	/// An explicit command, using the language's workspace markers.
+	Custom(&'static [&'static str]),
+	/// The first eligible builtin. Another may be installed on the host instead.
+	Builtin(&'static ServerSpec),
+}
+
+/// The configured choice for `lang`, or `None` for an unsupported language.
+/// No allocation, PATH lookup, or workspace discovery.
 #[must_use]
-pub fn find_binary(binary: &str) -> Option<PathBuf> {
-	if binary.is_empty() {
+pub fn preferred_server(lang: &str, config: &LspConfig) -> Option<ServerPreference> {
+	let ov = config.servers.get(lang);
+	let custom = command(ov).is_some();
+	let mut specs = builtins(lang).peekable();
+	if !custom && specs.peek().is_none() {
 		return None;
 	}
-	let candidate = Path::new(binary);
-	if candidate.components().count() > 1 {
-		return is_executable(candidate).then(|| candidate.to_path_buf());
+	if !config.enabled || ov.is_some_and(|o| o.disabled) {
+		return Some(ServerPreference::Disabled);
 	}
-	let path_env = std::env::var_os("PATH")?;
-	for dir in std::env::split_paths(&path_env) {
-		let full = dir.join(binary);
-		if is_executable(&full) {
-			return Some(full);
-		}
-		#[cfg(windows)]
-		for ext in ["exe", "cmd", "bat"] {
-			let with_ext = dir.join(format!("{binary}.{ext}"));
-			if is_executable(&with_ext) {
-				return Some(with_ext);
-			}
-		}
-	}
-	None
+	let primary = specs.find(|s| enabled(s, config));
+	Some(if custom {
+		ServerPreference::Custom(primary.map_or(&[".git"][..], |s| s.root_markers))
+	} else {
+		primary.map_or(ServerPreference::Disabled, ServerPreference::Builtin)
+	})
 }
 
 #[cfg(native)]
-fn is_executable(path: &Path) -> bool {
-	let Ok(meta) = std::fs::metadata(path) else {
-		return false;
+pub(crate) fn server_group(
+	file: &Path,
+	lang: &str,
+	config: &LspConfig,
+) -> Option<(String, PathBuf)> {
+	let (name, markers) = match preferred_server(lang, config)? {
+		ServerPreference::Disabled => return None,
+		ServerPreference::Custom(markers) => (format!("custom:{lang}"), markers),
+		ServerPreference::Builtin(spec) => (spec.name.to_owned(), spec.root_markers),
 	};
-	if !meta.is_file() {
-		return false;
-	}
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt as _;
-		meta.permissions().mode() & 0o111 != 0
-	}
-	#[cfg(not(unix))]
-	{
-		true
-	}
+	Some((name, find_workspace_root(file, markers)))
 }
 
-/// Resolves the language server to launch for `file`, consulting `config`
-/// overrides first and then installed built-in servers on `$PATH`.
+/// Chooses the first installed candidate on the host. A configured command is
+/// authoritative; a typo must not silently launch another server. Never
+/// search relative PATH entries (including the workspace via an empty entry).
 #[cfg(native)]
-#[must_use]
-pub fn resolve_server(file: &Path, config: &LspConfig) -> Option<ResolvedServer> {
-	if !config.enabled {
-		return None;
-	}
-	let lang = language_id_for_path(file)?;
-	let lang_override: Option<&ServerOverride> = config.servers.get(lang);
-	if lang_override.is_some_and(|o| o.disabled) {
-		return None;
-	}
-
-	// If the user explicitly set a command override by language ID, honor it
-	// directly.
-	if let Some(ov) = lang_override
-		&& let Some(cmd) = ov.command.as_deref().filter(|c| !c.is_empty())
-	{
-		let markers = BUILTIN_SERVERS
-			.iter()
-			.find(|s| s.languages.contains(&lang))
-			.map_or(&[".git"][..], |s| s.root_markers);
-		let root = find_workspace_root(file, markers);
-		return Some(ResolvedServer {
-			name:                   format!("custom:{lang}"),
-			command:                cmd.to_owned(),
-			args:                   ov.args.clone().unwrap_or_default(),
-			language_id:            lang.to_owned(),
-			workspace_root:         root,
-			initialization_options: ov.initialization_options.clone(),
+pub(crate) fn resolve_server(
+	lang: &str,
+	workspace_root: &Path,
+	config: &LspConfig,
+	path: &std::ffi::OsStr,
+) -> Result<ResolvedServer, String> {
+	let path = std::env::join_paths(std::env::split_paths(path).filter(|dir| dir.is_absolute()))
+		.map_err(|err| format!("Invalid host PATH: {err}"))?;
+	let locate = |program: &str| {
+		if (program.contains('/') || (cfg!(windows) && program.contains('\\')))
+			&& !Path::new(program).is_absolute()
+		{
+			return Err(format!("Use an absolute host path for `{program}`."));
+		}
+		stencil_os::path::which(program, &path, None)
+			.ok_or_else(|| format!("Executable `{program}` not found on the host."))
+	};
+	let ov = config.servers.get(lang);
+	if let Some(program) = command(ov) {
+		let binary = locate(program)?;
+		return Ok(ResolvedServer {
+			name: format!("custom:{lang}"),
+			command: binary,
+			path,
+			args: ov.and_then(|o| o.args.clone()).unwrap_or_default(),
+			workspace_root: workspace_root.to_owned(),
+			initialization_options: ov.and_then(|o| o.initialization_options.clone()),
 		});
 	}
 
-	// Otherwise try built-in servers for this language in preference order.
-	for spec in BUILTIN_SERVERS
-		.iter()
-		.filter(|s| s.languages.contains(&lang))
-	{
+	for spec in builtins(lang).filter(|s| enabled(s, config)) {
 		let server_ov = config.servers.get(spec.name);
-		if server_ov.is_some_and(|o| o.disabled) {
-			continue;
-		}
-		let custom_cmd = server_ov
-			.and_then(|o| o.command.as_deref())
-			.filter(|c| !c.is_empty());
-		let command = if let Some(cmd) = custom_cmd {
-			cmd.to_owned()
-		} else if let Some(found) = find_binary(spec.binary) {
-			found.to_string_lossy().into_owned()
+		let binary = if let Some(program) = command(server_ov) {
+			locate(program)?
+		} else if let Some(binary) = stencil_os::path::which(spec.binary, &path, None) {
+			binary
 		} else {
 			continue;
 		};
-		let args = server_ov
-			.and_then(|o| o.args.clone())
-			.or_else(|| lang_override.and_then(|o| o.args.clone()))
-			.unwrap_or_else(|| spec.args.iter().map(|s| (*s).to_owned()).collect());
-		let init_opts = server_ov
-			.and_then(|o| o.initialization_options.clone())
-			.or_else(|| lang_override.and_then(|o| o.initialization_options.clone()));
-		let root = find_workspace_root(file, spec.root_markers);
-		return Some(ResolvedServer {
+		return Ok(ResolvedServer {
 			name: spec.name.to_owned(),
-			command,
-			args,
-			language_id: lang.to_owned(),
-			workspace_root: root,
-			initialization_options: init_opts,
+			command: binary,
+			path,
+			args: server_ov
+				.and_then(|o| o.args.clone())
+				.or_else(|| ov.and_then(|o| o.args.clone()))
+				.unwrap_or_else(|| spec.args.iter().map(|s| (*s).to_owned()).collect()),
+			workspace_root: workspace_root.to_owned(),
+			initialization_options: server_ov
+				.and_then(|o| o.initialization_options.clone())
+				.or_else(|| ov.and_then(|o| o.initialization_options.clone())),
 		});
 	}
-	None
+	let programs: Vec<_> = builtins(lang)
+		.filter(|s| enabled(s, config))
+		.map(|s| s.binary)
+		.collect();
+	Err(format!(
+		"No language server on the host PATH. Install {} or configure an absolute command.",
+		programs.join(" or ")
+	))
 }
 
 #[cfg(test)]
@@ -405,6 +409,9 @@ mod tests {
 		let file = nested.join("lib.rs");
 		let root = find_workspace_root(&file, &["Cargo.toml", ".git"]);
 		assert_eq!(root, dir);
+		let nearer = nested.parent().unwrap();
+		std::fs::create_dir(nearer.join(".git")).unwrap();
+		assert_eq!(find_workspace_root(&file, &["Cargo.toml", ".git"]), nearer);
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 
@@ -413,21 +420,21 @@ mod tests {
 	fn disabled_config_resolves_nothing() {
 		let cfg = LspConfig::default();
 		assert!(!cfg.enabled);
-		assert!(resolve_server(Path::new("/tmp/main.rs"), &cfg).is_none());
+		assert!(server_group(Path::new("/tmp/main.rs"), "rust", &cfg).is_none());
 	}
 
 	#[cfg(native)]
 	#[test]
 	fn language_override_resolves_custom_command() {
 		let mut cfg = LspConfig { enabled: true, ..LspConfig::default() };
+		let exe = std::env::current_exe().unwrap();
 		cfg.servers.insert("rust".to_owned(), ServerOverride {
-			command: Some("/custom/my-lsp".to_owned()),
+			command: Some(exe.to_string_lossy().into_owned()),
 			args: Some(vec!["--stdio".to_owned()]),
 			..ServerOverride::default()
 		});
-		let resolved = resolve_server(Path::new("/tmp/main.rs"), &cfg).unwrap();
-		assert_eq!(resolved.command, "/custom/my-lsp");
+		let resolved = resolve_server("rust", Path::new("/tmp"), &cfg, "".as_ref()).unwrap();
+		assert_eq!(resolved.command, exe);
 		assert_eq!(resolved.args, vec!["--stdio"]);
-		assert_eq!(resolved.language_id, "rust");
 	}
 }

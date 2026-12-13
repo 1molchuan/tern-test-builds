@@ -69,6 +69,32 @@ pub(super) fn builtin(cx: &Cx<'_>, b: Builtin, style: Style) -> Face {
 		Builtin::Spacer => Face::Spacer,
 		Builtin::Cwd => Face::Cwd(facts.map_or_default(|f| f.cwd.clone())),
 		Builtin::Git => Face::Git(facts.and_then(|f| f.git.clone())),
+		Builtin::Lsp => {
+			use crate::view::file::lsp::{Status, focused_server};
+
+			let Some(server) = focused_server(cx.app) else {
+				return Face::Blank(b.name().into());
+			};
+			let name = server.server.unwrap_or("LSP");
+			let state = server.state.label();
+			let tone = match server.state {
+				Status::Ready => "ok",
+				Status::Error => "bad",
+				Status::Starting => "accent",
+				Status::Off | Status::Waiting | Status::Stopped => "muted",
+			};
+			meter(Meter {
+				icon: Some(Glyph::Icon(b.icon())),
+				text: format!("{name} · {state}"),
+				title: format!(
+					"{} · {state}\n{}",
+					server.language,
+					server.error.or(server.workspace).unwrap_or(name)
+				),
+				tone: Some(tone.into()),
+				..Meter::default()
+			})
+		},
 		Builtin::Run => Face::Run(facts.map_or_default(|f| f.run.clone())),
 		Builtin::Lines | Builtin::Size => {
 			let line = facts

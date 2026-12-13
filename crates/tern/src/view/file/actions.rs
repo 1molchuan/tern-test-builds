@@ -147,9 +147,6 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				app.files.client.save_creating(doc, None, over);
 			}
 		},
-		FileAction::LspMenu => {
-			lsp::open_chip_menu(app, id);
-		},
 	}
 	app.render();
 }

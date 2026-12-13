@@ -15,11 +15,13 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
 use stencil_lsp::{
-	LspClient, LspConfig, LspError, LspManager, ManagerEvent,
+	LspConfig, LspError, LspManager, ManagerEvent,
+	client::Queries,
+	manager::{DocumentStatus, HostEnvironment},
 	position::{byte_range_to_lsp, byte_to_position, lsp_range_to_byte, text_edits_to_changeset},
 	types::{
 		CodeAction, CompletionContext, CompletionItem, Diagnostic, FormattingOptions, Position,
-		Range, ServerCapabilities, ServerStatus, WorkspaceEdit,
+		Range, ServerStatus, WorkspaceEdit,
 	},
 	uri::uri_to_path,
 };
@@ -33,7 +35,7 @@ use super::{
 };
 
 /// In-flight cancellable LSP request keyed by `(conn, request_id)`.
-type InFlightMap = Arc<Mutex<HashMap<(u64, u64), (Arc<LspClient>, i64)>>>;
+type InFlightMap = Arc<Mutex<HashMap<(u64, u64), Sender<()>>>>;
 
 /// File-hub wrapper around [`LspManager`].
 pub(crate) struct HubLsp {
@@ -41,11 +43,29 @@ pub(crate) struct HubLsp {
 	in_flight: InFlightMap,
 }
 
+/// Use the same host environment as programs in a terminal pane. Unix login
+/// capture runs in the user's home, not the project. Evaluated off the hub.
+fn host_env(program: &str) -> HostEnvironment {
+	stencil_login::env::pane(program, &[])
+		.map_or_else(HostEnvironment::default, HostEnvironment::Login)
+}
+
+pub(super) fn status_reply(handle: u64, info: DocumentStatus) -> Reply {
+	Reply::LspStatus {
+		handle,
+		server: info.server,
+		language: info.language,
+		workspace: info.workspace.to_string_lossy().into_owned(),
+		status: info.status,
+		capabilities: info.capabilities,
+	}
+}
+
 impl HubLsp {
 	/// Creates a new manager with LSP disabled by default (`enabled = false`).
 	pub(crate) fn new() -> Self {
 		Self {
-			manager:   LspManager::new(LspConfig::default()),
+			manager:   LspManager::with_host_env(LspConfig::default(), host_env),
 			in_flight: Arc::new(Mutex::new(HashMap::default())),
 		}
 	}
@@ -53,11 +73,6 @@ impl HubLsp {
 	/// Event stream from the manager (diagnostics and server status updates).
 	pub(crate) fn events(&self) -> &Receiver<ManagerEvent> {
 		self.manager.events()
-	}
-
-	/// Whether LSP is currently enabled.
-	pub(crate) fn is_enabled(&self) -> bool {
-		self.manager.is_enabled()
 	}
 
 	/// Updates LSP configuration.
@@ -96,14 +111,11 @@ impl HubLsp {
 
 	/// Returns cached status and capabilities for `path`, if
 	/// running/starting/errored.
-	pub(crate) fn status_for(
-		&self,
-		path: &Path,
-	) -> Option<(String, String, ServerStatus, Option<ServerCapabilities>)> {
-		let (name, status) = self.manager.status_for(path)?;
-		let lang = stencil_lsp::registry::language_id_for_path(path)?.to_owned();
-		let caps = self.manager.client_for(path).map(|c| c.capabilities());
-		Some((name, lang, status, caps))
+	pub(crate) fn status_for(&self, handle: u64, path: &Path) -> Option<Reply> {
+		self
+			.manager
+			.status_for(path)
+			.map(|info| status_reply(handle, info))
 	}
 
 	/// Returns cached diagnostics for `path`, converted to byte ranges on
@@ -114,14 +126,17 @@ impl HubLsp {
 
 	/// Cancels an in-flight request `(conn, id)`.
 	pub(crate) fn cancel(&self, conn: u64, id: u64) {
-		let entry = self.in_flight.lock().remove(&(conn, id));
-		if let Some((client, rpc_id)) = entry {
-			client.cancel(rpc_id);
-		}
+		self.in_flight.lock().remove(&(conn, id));
+	}
+
+	/// Stops queries whose requesting connection is gone.
+	pub(crate) fn disconnected(&self, conn: u64) {
+		self.in_flight.lock().retain(|(owner, _), _| *owner != conn);
 	}
 
 	/// Shuts down all running servers when the hub stops.
 	pub(crate) fn shutdown(&self) {
+		self.in_flight.lock().clear();
 		self.manager.shutdown_all();
 	}
 
@@ -136,15 +151,6 @@ impl HubLsp {
 		params_json: String,
 		sink: Sink,
 	) {
-		if method == "restart" {
-			let mgr = Arc::clone(&self.manager);
-			let _ = stencil_thread::Builder::new("tern-lsp-restart", Qos::User).spawn(move || {
-				let target = (!path.as_os_str().is_empty()).then_some(path.as_path());
-				mgr.restart(target);
-				sink.send(Reply::LspResponse { id, ok: true, payload_json: "null".to_owned() });
-			});
-			return;
-		}
 		if !self.manager.is_enabled() {
 			sink.send(Reply::LspResponse {
 				id,
@@ -154,30 +160,61 @@ impl HubLsp {
 			});
 			return;
 		}
+		if method == "restart" {
+			let mgr = Arc::clone(&self.manager);
+			let replies = sink.clone();
+			let worker =
+				stencil_thread::Builder::new("tern-lsp-restart", Qos::User).spawn(move || {
+					let target = (!path.as_os_str().is_empty()).then_some(path.as_path());
+					let ok = mgr.restart(target);
+					let payload = if ok {
+						Value::Null
+					} else {
+						Value::String("No server to restart".to_owned())
+					};
+					replies.send(Reply::LspResponse { id, ok, payload_json: payload.to_string() });
+				});
+			if let Err(err) = worker {
+				sink.send(Reply::LspResponse {
+					id,
+					ok: false,
+					payload_json: Value::String(err.to_string()).to_string(),
+				});
+			}
+			return;
+		}
 		let Some(client) = self.manager.client_for(&path) else {
+			let detail = match self.manager.status_for(&path) {
+				Some(info) => match info.status {
+					ServerStatus::Error(msg) => msg,
+					ServerStatus::Starting => format!("{} is starting", info.server),
+					_ => LspError::NoServer(path.display().to_string()).to_string(),
+				},
+				None => LspError::NoServer(path.display().to_string()).to_string(),
+			};
 			sink.send(Reply::LspResponse {
 				id,
 				ok: false,
-				payload_json: serde_json::to_string(
-					&LspError::NoServer(path.display().to_string()).to_string(),
-				)
-				.unwrap_or_else(|_| "\"no server\"".to_owned()),
+				payload_json: Value::String(detail).to_string(),
 			});
 			return;
 		};
 		let mgr = Arc::clone(&self.manager);
 		let in_flight = Arc::clone(&self.in_flight);
-		let _ = stencil_thread::Builder::new("tern-lsp-req", Qos::User).spawn(move || {
+		let (alive, stop) = flume::bounded(0);
+		in_flight.lock().insert((conn, id), alive);
+		let reply_sink = sink.clone();
+		let worker = stencil_thread::Builder::new("tern-lsp-req", Qos::User).spawn(move || {
 			let res =
-				run_method(&mgr, &client, &path, &rope, &method, &params_json, &in_flight, (conn, id));
+				run_method(&mgr, &client.queries(Some(&stop)), &path, &rope, &method, &params_json);
 			in_flight.lock().remove(&(conn, id));
 			match res {
-				Ok(payload) => sink.send(Reply::LspResponse {
+				Ok(payload) => reply_sink.send(Reply::LspResponse {
 					id,
 					ok: true,
 					payload_json: serde_json::to_string(&payload).unwrap_or_else(|_| "null".to_owned()),
 				}),
-				Err(err) => sink.send(Reply::LspResponse {
+				Err(err) => reply_sink.send(Reply::LspResponse {
 					id,
 					ok: false,
 					payload_json: serde_json::to_string(&err.to_string())
@@ -185,6 +222,14 @@ impl HubLsp {
 				}),
 			}
 		});
+		if let Err(err) = worker {
+			self.in_flight.lock().remove(&(conn, id));
+			sink.send(Reply::LspResponse {
+				id,
+				ok: false,
+				payload_json: Value::String(err.to_string()).to_string(),
+			});
+		}
 	}
 }
 
@@ -249,16 +294,13 @@ fn parse_range(rope: &Rope, params: &Value) -> Range {
 }
 
 /// Executes one hub-side LSP request method against `client`.
-#[allow(clippy::too_many_arguments)]
 fn run_method(
 	mgr: &LspManager,
-	client: &Arc<LspClient>,
+	client: &Queries<'_>,
 	path: &Path,
 	rope: &Rope,
 	method: &str,
 	params_json: &str,
-	_in_flight: &InFlightMap,
-	_key: (u64, u64),
 ) -> Result<Value, LspError> {
 	let params: Value = if params_json.trim().is_empty() {
 		Value::Null
@@ -453,7 +495,3 @@ pub(crate) fn apply_closed_edits_async(
 		});
 	});
 }
-
-/// Helper to send a hub message when LSP is queried from outside.
-#[allow(dead_code)]
-pub(crate) type LspEventTx = Sender<ManagerEvent>;

@@ -398,6 +398,9 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			let dirty = app.files.client.dirty(doc);
 			mark_dirty(app, doc, dirty);
+			if ack {
+				lsp::sync_queries(app);
+			}
 			!ack
 		},
 		FileEvent::Saved { doc, disk, clean } => {
@@ -821,8 +824,14 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			lsp::on_response(app, ticket, ok, payload_json)
 		},
 		FileEvent::LspDiagnostics { doc, diagnostics } => lsp::on_diagnostics(app, doc, diagnostics),
-		FileEvent::LspStatus { host, server, language, workspace, status, capabilities } => {
-			lsp::on_status(app, host, server, language, workspace, status, capabilities)
+		FileEvent::LspDisconnected { host } => {
+			for doc in app.files.docs.iter().filter(|d| d.file.host == host) {
+				app.files.lsp.forget_doc(doc.id);
+			}
+			true
+		},
+		FileEvent::LspStatus { doc, server, language, workspace, status, capabilities } => {
+			lsp::on_status(app, doc, server, language, workspace, status, capabilities)
 		},
 	}
 }

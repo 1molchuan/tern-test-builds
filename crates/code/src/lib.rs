@@ -629,6 +629,17 @@ struct Scroll {
 	reveal_due:     Option<bool>,
 }
 
+/// Pointer interactions offered by the language server attached to a code view.
+#[derive(Clone, Copy, Default)]
+pub struct LanguagePointer {
+	/// Mark identifiers as navigable while the platform link modifier is down.
+	pub definition:      bool,
+	/// Mark identifiers as navigable to their type while Shift is also down.
+	pub type_definition: bool,
+	/// Request documentation after the pointer rests over source text.
+	pub hover:           bool,
+}
+
 /// Pointer, finger and IME input in progress, and the touch chrome a
 /// finger brings.
 struct Input {
@@ -666,6 +677,7 @@ struct Input {
 	strip:          Option<NodeId>,
 	/// Timer for pointer dwell hover notifications (`CodeHost::lsp_hover`).
 	hover_timer:    Option<TimerId>,
+	language:       LanguagePointer,
 }
 
 /// How the carets show and type: focus, blink, the host's style, the
@@ -943,6 +955,7 @@ impl CodeView {
 				hunk_bar:       None,
 				strip:          None,
 				hover_timer:    None,
+				language:       LanguagePointer::default(),
 			},
 			carets: Carets {
 				focused:     false,

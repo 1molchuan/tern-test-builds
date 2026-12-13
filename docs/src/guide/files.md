@@ -89,6 +89,29 @@ changed on disk is never saved over.
 session, beside the focused block. **Session note** shows the session's own
 note, which every tab of the session reaches.
 
+## Language servers
+
+Open a source file to start an installed language server on **the host that owns the file**.
+Tern looks on that host’s PATH; it does not download servers. For example, Go uses `gopls`,
+Rust uses `rust-analyzer`, and C and C++ use `clangd`.
+
+To see server status, open **Edit widgets…** in the palette and add **Language Server**
+under **Focused pane**. Like **Branch**, it lives in the widget bar and follows focus.
+It shows the server for the selected source file and disappears on a terminal or an
+unsupported file. Click the widget for server details, to enable servers, or to retry
+after installing one. Settings › Files & Editor › Language Servers lets you turn
+individual features off or specify a different server command.
+
+With a ready server, press **F12** or **⌘-click** (**Ctrl-click** on PCs) on a symbol to
+go to its definition. Hold **Shift** as well to go to its **type definition**, or add
+**Option** (**Alt** on PCs) to open the result beside the current file. Option/Alt-click
+alone still adds a caret. Right-click a symbol for navigation, references, rename and
+code actions, including **Open Definition Beside** without a modifier key.
+Type an identifier for completions, or request them with **Ctrl+Space**. Use ↑/↓ to
+choose, Tab or Enter to accept, and Esc to dismiss. The actions available depend on
+what the server supports. If macOS uses Ctrl+Space to switch input sources, choose
+**Trigger Autocomplete** in Tern’s palette instead.
+
 ## Previews
 
 Besides text, file blocks and glimpses show images, PDFs, video and audio.

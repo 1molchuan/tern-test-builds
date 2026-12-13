@@ -10,7 +10,7 @@
 //!
 //! | id | widget |
 //! |---|---|
-//! | `cwd` `git` `run` `lines` `size` `status` | the focused pane's directory, branch, last command, scrollback, grid size, and the plugins' status segments |
+//! | `cwd` `git` `lsp` `run` `lines` `size` `status` | the focused pane's directory, branch, language server, last command, scrollback, grid size, and plugin status segments |
 //! | `cpu` `memory` `gpu` `disk` `network` `load` | the meters of the focused pane's host ([`stencil_procs::Vitals`]) |
 //! | `agents` `clock` `version` `spacer` | the agents at work, the time, Tern's version (and an update ready), a flexible gap |
 //! | `usage:<provider>` | one provider's usage limits as omp reports them (`crate::usage`) |
@@ -157,6 +157,8 @@ pub enum Builtin {
 	Cwd,
 	/// The focused pane's branch and changes.
 	Git,
+	/// The language server attached to the focused source file.
+	Lsp,
 	/// The focused pane's running command, else how its last one ended.
 	Run,
 	/// The focused pane's scrollback lines.
@@ -190,9 +192,10 @@ pub enum Builtin {
 
 impl Builtin {
 	/// Every builtin, in the editor's order.
-	pub const ALL: [Self; 16] = [
+	pub const ALL: [Self; 17] = [
 		Self::Cwd,
 		Self::Git,
+		Self::Lsp,
 		Self::Run,
 		Self::Lines,
 		Self::Size,
@@ -214,6 +217,7 @@ impl Builtin {
 		match self {
 			Self::Cwd => "cwd",
 			Self::Git => "git",
+			Self::Lsp => "lsp",
 			Self::Run => "run",
 			Self::Lines => "lines",
 			Self::Size => "size",
@@ -241,6 +245,7 @@ impl Builtin {
 		match self {
 			Self::Cwd => "Directory",
 			Self::Git => "Branch",
+			Self::Lsp => "Language Server",
 			Self::Run => "Last command",
 			Self::Lines => "Scrollback",
 			Self::Size => "Grid size",
@@ -263,6 +268,7 @@ impl Builtin {
 		match self {
 			Self::Cwd => "The focused pane's directory",
 			Self::Git => "Its branch and changes",
+			Self::Lsp => "The focused file’s language server and its status",
 			Self::Run => "What it runs, or how the last command ended",
 			Self::Lines => "Lines of scrollback",
 			Self::Size => "Columns × rows",
@@ -285,6 +291,7 @@ impl Builtin {
 		match self {
 			Self::Cwd => Icon::Folder,
 			Self::Git => Icon::Branch,
+			Self::Lsp => Icon::Code,
 			Self::Run => Icon::Run,
 			Self::Lines => Icon::List,
 			Self::Size => Icon::Grid,
@@ -305,7 +312,13 @@ impl Builtin {
 	/// The editor's section it is listed in.
 	pub const fn group(self) -> Group {
 		match self {
-			Self::Cwd | Self::Git | Self::Run | Self::Lines | Self::Size | Self::Status => Group::Pane,
+			Self::Cwd
+			| Self::Git
+			| Self::Lsp
+			| Self::Run
+			| Self::Lines
+			| Self::Size
+			| Self::Status => Group::Pane,
 			Self::Cpu | Self::Memory | Self::Gpu | Self::Disk | Self::Network | Self::Load => {
 				Group::System
 			},

@@ -177,20 +177,15 @@ impl FileView {
 				ui.set_attr(self.head.loc_dot, "aria-hidden", "true");
 			}
 		}
-		let chips = |s: &Status| {
-			(
-				s.new_file,
-				s.restored,
-				s.updated,
-				(s.read_only.is_some(), s.fallback.clone(), s.large.is_some(), s.lsp.clone()),
-			)
-		};
+		let chips =
+			|s: &Status| (s.new_file, s.restored, s.updated, s.read_only.is_some(), s.large.is_some());
 		if first
 			|| old.path != status.path
 			|| old.crumbs != status.crumbs
 			|| old.note != status.note
 			|| old.dirty != status.dirty
 			|| old.saving != status.saving
+			|| old.fallback != status.fallback
 			|| chips(&old) != chips(status)
 		{
 			// Something in the bar changed width: measure it again.
@@ -1098,7 +1093,6 @@ impl FileView {
 				&& o.updated == status.updated
 				&& o.fallback == status.fallback
 				&& o.large == status.large
-				&& o.lsp == status.lsp
 		});
 		if same {
 			return None;
@@ -1151,23 +1145,6 @@ impl FileView {
 				.mount(ui, self.head.chips)
 				.root;
 			ui.add_class(chip, "accent");
-		}
-		if let Some(lsp) = &status.lsp {
-			let (cls, tone) = match lsp.tone {
-				LspChipTone::Starting => ("ed-chip lsp starting", ChipTone::Warning),
-				LspChipTone::Ready => ("ed-chip lsp ready", ChipTone::Accent),
-				LspChipTone::Error => ("ed-chip lsp error", ChipTone::Warning),
-			};
-			let btn = ui!(ui, self.head.chips =>
-				<button class={cls} title={lsp.title.clone()}
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| app.action(id, FileAction::LspMenu)}/>
-			)
-			.root;
-			Chip::<A>::default()
-				.tone(tone)
-				.label(lsp.label.clone())
-				.mount_into(ui, btn);
 		}
 		status.updated.then(|| {
 			let chip = Chip::default()

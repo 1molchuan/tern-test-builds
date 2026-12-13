@@ -34,16 +34,15 @@ pub fn discrete_lsp(
 	crate::settings::lsp::LspSettings { custom_commands: String::new(), ..settings.clone() }
 }
 
-/// Language Servers (LSP): master toggle (default off) and code-intelligence
-/// toggles.
+/// Language servers, their launch commands and the features they provide.
 fn language_servers(app: &mut Tern) {
 	let sec = section(app, "Language Servers (LSP)");
 	switch(
 		app,
 		sec,
 		"Enable Language Servers",
-		"Run language servers in the host daemon for diagnostics, autocomplete, hover, go to \
-		 definition, rename, and inlay hints. Off by default; zero servers run while off.",
+		"Use language servers installed on the file’s host for completions, navigation and \
+		 diagnostics. Turning this off stops the servers.",
 		|s| s.lsp.enabled,
 		|s, v| s.lsp.enabled = v,
 	);

@@ -1984,6 +1984,55 @@ fn vim_mode_updates_caret_shape_facts_and_edits() {
 }
 
 #[test]
+fn completion_rejects_unsupported_transform_without_inserting_its_import() {
+	let (mut app, _) = app("pr", Layout::Block, 320.0, 200.0);
+	let App { ui, view: Some(view), doc, .. } = &mut app else {
+		panic!("mounted")
+	};
+	let tx = view.replace_completion(
+		ui,
+		doc,
+		0..2,
+		"${1/name/NAME/}",
+		Some(&crate::SnippetEnv::default()),
+		vec![(0..0, "use print;\n".into())],
+	);
+	assert!(tx.is_none());
+	assert_eq!(doc.text.text(0..doc.text.len()), "pr");
+	assert!(doc.undo().is_none());
+}
+
+#[test]
+fn completion_applies_import_and_snippet_as_one_undo_step() {
+	let (mut app, _) = app("fn é() {\n  pr\n}\n", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	let App { ui, view: Some(view), doc, .. } = &mut app else {
+		panic!("mounted")
+	};
+	let start = "fn é() {\n  ".len();
+	let import = "use example::print;\n";
+	view.set_selections(ui, doc, Selections::caret(start + 2));
+	view
+		.replace_completion(
+			ui,
+			doc,
+			start..start + 2,
+			"print(${1:é})$0",
+			Some(&crate::SnippetEnv::default()),
+			vec![(0..0, import.into())],
+		)
+		.expect("completion");
+	assert_eq!(doc.text.text(0..doc.text.len()), "use example::print;\nfn é() {\n  print(é)\n}\n");
+	let stop = import.len() + start + "print(".len();
+	assert_eq!(view.selections().primary().range(), stop..stop + "é".len());
+	assert!(view.snippet_step(ui, doc, false));
+	assert_eq!(view.primary_head(), stop + "é)".len());
+	let undo = doc.undo().expect("undo");
+	assert_eq!(doc.text.text(0..doc.text.len()), "fn é() {\n  pr\n}\n");
+	assert_eq!(undo.after.primary().head, start + 2);
+}
+
+#[test]
 fn snippet_session_mirrors_edits_and_steps_tabstops() {
 	let (mut app, _) = app("", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);

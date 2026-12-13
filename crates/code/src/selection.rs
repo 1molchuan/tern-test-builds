@@ -1,7 +1,7 @@
 //! Setting the selections and editing through them: expand and shrink,
 //! goto, the status facts, copy, applying transactions and inserting text.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
 use stencil_ui::Ui;
@@ -117,6 +117,20 @@ impl CodeView {
 				.count();
 			range.start + blanks.min(range.len())
 		};
+		self.land_at(ui, doc, line, at);
+	}
+
+	/// Reveals and flashes an exact byte position, independent of wrapping and
+	/// tab width.
+	pub fn goto_byte<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize) {
+		self.catch_up(doc);
+		let at = doc.text.floor_char(at.min(doc.text.len()));
+		let line = doc.text.byte_to_line(at);
+		self.unfold_hiding(line);
+		self.land_at(ui, doc, line, at);
+	}
+
+	fn land_at<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize, at: usize) {
 		self.sels = Selections::caret(at);
 		self.snap_selections(None);
 		self.carets.epoch = ui.now;
@@ -237,32 +251,70 @@ impl CodeView {
 		body: &str,
 		env: &snippet::SnippetEnv,
 	) -> Option<Transaction> {
-		if doc.read_only() {
+		self.catch_up(doc);
+		self.replace_completion(ui, doc, self.sels.primary().range(), body, Some(env), Vec::new())
+	}
+
+	/// Replaces the completion range and applies any additional edits (such as
+	/// imports) against the same snapshot in one undo step. Snippet stops are
+	/// placed in the *result*, including shifts from edits before the main one.
+	pub fn replace_completion<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		range: Range<usize>,
+		body: &str,
+		env: Option<&snippet::SnippetEnv>,
+		mut other: Vec<(Range<usize>, Arc<str>)>,
+	) -> Option<Transaction> {
+		if doc.read_only()
+			|| range.start > range.end
+			|| range.end > doc.text.len()
+			|| !doc.text.is_char_boundary(range.start)
+			|| !doc.text.is_char_boundary(range.end)
+		{
 			return None;
 		}
 		self.catch_up(doc);
-		let primary = self.sels.primary();
-		let replace_range = primary.range();
-		let line = doc.text.byte_to_line(replace_range.start);
-		let line_range = doc.text.line_range(line);
-		let indent_len = doc
-			.text
-			.chars_at(line_range.start)
-			.take_while(|c| *c == ' ' || *c == '\t')
-			.map(char::len_utf8)
-			.sum::<usize>()
-			.min(replace_range.start.saturating_sub(line_range.start));
-		let line_indent = doc
-			.text
-			.text(line_range.start..line_range.start + indent_len)
-			.into_owned();
-		let indent_unit = crate::document::indent_unit(doc.meta.indent);
-		let eol = eol_str(doc.meta.stored.newline);
-
-		let expanded =
-			snippet::expand(body, replace_range.start, &line_indent, indent_unit, eol, env);
-		let changes = ChangeSet::replace(doc.text.len(), replace_range, expanded.text.as_str());
-		let (session, after) = snippet::SnippetSession::start(expanded.groups);
+		other.sort_unstable_by_key(|(r, _)| (r.start, r.end));
+		let mut base = range.start;
+		let mut previous: Option<&Range<usize>> = None;
+		for (r, text) in &other {
+			if previous.is_some_and(|p| p.end > r.start || p == r)
+				|| r.end < r.start
+				|| r.end > doc.text.len()
+				|| !doc.text.is_char_boundary(r.start)
+				|| !doc.text.is_char_boundary(r.end)
+			{
+				return None;
+			}
+			if r.end <= range.start && *r != range {
+				base = base - r.len() + text.len();
+			} else if r.start < range.end || *r == range {
+				return None;
+			}
+			previous = Some(r);
+		}
+		let (inserted, session, after) = if let Some(env) = env {
+			let start = doc.text.line_to_byte(doc.text.byte_to_line(range.start));
+			let prefix = doc.text.text(start..range.start);
+			let indent = &prefix[..prefix.len() - prefix.trim_start_matches([' ', '\t']).len()];
+			let expanded = snippet::expand(
+				body,
+				base,
+				indent,
+				crate::document::indent_unit(doc.meta.indent),
+				eol_str(doc.meta.stored.newline),
+				env,
+			)?;
+			let (session, after) = snippet::SnippetSession::start(expanded.groups);
+			(Arc::from(expanded.text), session, after)
+		} else {
+			(Arc::from(body), None, Selections::caret(base + body.len()))
+		};
+		let i = other.partition_point(|(r, _)| r.end <= range.start);
+		other.insert(i, (range, inserted));
+		let changes = ChangeSet::from_edits(doc.text.len(), other).ok()?;
 		let tx = Transaction {
 			changes,
 			before: self.sels.clone(),

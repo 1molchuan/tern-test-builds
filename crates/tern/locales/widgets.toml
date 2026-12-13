@@ -225,6 +225,9 @@ vi = "Dung lượng đã dùng trên phân vùng home"
 zh-Hans = "主目录所在卷的已用空间"
 zh-Hant = "主目錄所在卷的已用空間"
 
+[widgets.builtin_descriptions.lsp]
+en = "The focused file’s language server and its status"
+
 [widgets.builtin_descriptions.git]
 en = "Its branch and changes"
 ar = "فرع المستودع وتغييراته"
@@ -944,6 +947,9 @@ ur = "ڈسک"
 vi = "Ổ đĩa"
 zh-Hans = "磁盘"
 zh-Hant = "磁碟"
+
+[widgets.builtin_names.lsp]
+en = "Language Server"
 
 [widgets.builtin_names.git]
 en = "Branch"

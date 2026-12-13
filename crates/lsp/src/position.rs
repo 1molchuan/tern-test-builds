@@ -130,38 +130,6 @@ pub fn text_edits_to_changeset(rope: &Rope, edits: &[TextEdit]) -> ChangeSet {
 	ChangeSet::from_edits(rope.len(), non_overlapping).unwrap_or_else(|_| ChangeSet::new(rope.len()))
 }
 
-/// Extracts the identifier word byte range around `byte` in `rope`, if any.
-#[must_use]
-pub fn word_range_at(rope: &Rope, byte: usize) -> Option<ByteRange<usize>> {
-	let byte = rope.floor_char(byte.min(rope.len()));
-	let line = rope.byte_to_line(byte);
-	let range = rope.line_range(line);
-	let text = rope.text(range.clone());
-	let rel = byte.saturating_sub(range.start).min(text.len());
-	let is_ident = |c: char| c.is_alphanumeric() || c == '_';
-	let mut start = rel;
-	for (idx, ch) in text[..rel].char_indices().rev() {
-		if is_ident(ch) {
-			start = idx;
-		} else {
-			break;
-		}
-	}
-	let mut end = rel;
-	for (idx, ch) in text[rel..].char_indices() {
-		if is_ident(ch) {
-			end = rel + idx + ch.len_utf8();
-		} else {
-			break;
-		}
-	}
-	if start < end {
-		Some((range.start + start)..(range.start + end))
-	} else {
-		None
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;

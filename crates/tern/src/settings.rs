@@ -897,7 +897,7 @@ pub struct Settings {
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
 	pub files:                   FileSettings,
-	/// Language servers (LSP): disabled by default; inlay hints, hover,
+	/// Language servers (LSP): inlay hints, hover,
 	/// completion, diagnostics, and custom server commands.
 	pub lsp:                     lsp::LspSettings,
 	/// The Files pane (the file tree): shown, width, what it lists.

@@ -11,6 +11,7 @@ pub fn sync(app: &mut Tern) {
 	phone::sweep(app);
 	phone::follow_saving(app);
 	link_hosts(app);
+	lsp::sync_config(app);
 	bind_blocks(app);
 	grammars::maybe_auto_download(app);
 	follow_kinds(app);
@@ -66,9 +67,6 @@ pub fn sync(app: &mut Tern) {
 		};
 		let mut status = status(doc, block, trail, now);
 		status.auto_save = auto_save;
-		if session.settings.lsp.enabled && !doc.file.is_note() {
-			status.lsp = lsp_chip_for(files, doc);
-		}
 		view.set_touch(ui, phone_on);
 		view.status(ui, &status, now);
 		let settings = &session.settings;
@@ -124,6 +122,16 @@ pub fn sync(app: &mut Tern) {
 			(None, Some(bytes), _) => view.show_bytes(ui, bytes),
 			(None, None, Some(pages)) => view.show_pages(ui, pages),
 			(None, None, None) => {},
+		}
+		if let Some(code) = view.code_mut() {
+			let caps = files.lsp.capabilities(doc.id);
+			code.set_language_pointer(stencil_code::LanguagePointer {
+				definition:      settings.lsp.enabled && caps.is_some_and(|c| c.definition),
+				type_definition: settings.lsp.enabled && caps.is_some_and(|c| c.type_definition),
+				hover:           settings.lsp.enabled
+					&& settings.lsp.hover
+					&& caps.is_some_and(|c| c.hover),
+			});
 		}
 		// Once the text is in: back where the block stood (a reopen, a
 		// restart, a note's Undo), on a caret target, or a new look waits
@@ -232,14 +240,6 @@ pub fn sync(app: &mut Tern) {
 	disk::sync(app);
 	data::sync(app);
 	lsp::sync(app);
-}
-
-/// Computes the toolbar LSP status chip for `doc` without borrowing all of
-/// `Tern`.
-fn lsp_chip_for(files: &Files, doc: &Doc) -> Option<stencil_editor::LspChip> {
-	let lang = stencil_lsp::registry::language_id_for_path(&doc.file.path)?;
-	let path_str = doc.file.path.to_string_lossy();
-	files.lsp.chip_for(doc.file.host, lang, &path_str)
 }
 
 /// Links every attached host's hub through its daemon connection, again

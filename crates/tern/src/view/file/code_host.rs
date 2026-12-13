@@ -247,6 +247,7 @@ impl CodeHost for Tern {
 		}
 		crate::view::stage::sync_heads(self);
 		crate::view::widgets::sync(self);
+		lsp::dismiss_completion_for(self, id);
 		predict::on_selection_changed(self, id);
 		record_soon(self);
 	}
@@ -399,12 +400,22 @@ impl CodeHost for Tern {
 		lsp::on_key(self, id, press)
 	}
 
-	fn lsp_click(&mut self, id: u64, byte: usize, mods: Modifiers) -> bool {
-		lsp::on_cmd_click(self, id, byte, mods)
+	fn lsp_click(
+		&mut self,
+		id: u64,
+		byte: usize,
+		mods: Modifiers,
+		fallback: Option<&OpenTarget>,
+	) -> bool {
+		lsp::on_cmd_click(self, id, byte, mods, fallback)
 	}
 
 	fn lsp_hover(&mut self, id: u64, byte: Option<usize>, rect: Option<stencil_ui::gfx::Rect>) {
 		lsp::on_hover_dwell(self, id, byte, rect);
+	}
+
+	fn lsp_blur(&mut self, id: u64) {
+		lsp::dismiss_completion_for(self, id);
 	}
 
 	fn lsp_typed(&mut self, id: u64, text: &str) {

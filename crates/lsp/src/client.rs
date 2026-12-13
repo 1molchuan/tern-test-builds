@@ -8,7 +8,7 @@
 
 use std::{
 	io::{BufReader, BufWriter},
-	path::{Path, PathBuf},
+	path::Path,
 	process::{Child, Command, Stdio},
 	sync::{
 		Arc,
@@ -29,16 +29,13 @@ use crate::{
 	LspError,
 	position::{byte_range_to_lsp, changeset_to_lsp_changes},
 	registry::ResolvedServer,
-	rpc::{
-		IncomingMessage, OutgoingNotification, OutgoingRequest, OutgoingResponse, RequestId,
-		read_frame, write_frame,
-	},
+	rpc::{IncomingMessage, OutgoingResponse, RequestId, RpcError, read_frame, write_frame},
 	types::{
 		CodeAction, CodeActionOrCommand, CompletionContext, CompletionItem, CompletionList,
 		CompletionResponse, Diagnostic, DocumentHighlight, DocumentSymbolResponse, FormattingOptions,
 		GotoDefinitionResponse, Hover, InlayHint, Location, Position, PrepareRenameResponse,
-		PublishDiagnosticsParams, Range, ServerCapabilities, ServerStatus, SignatureHelp,
-		SymbolInformation, TextDocumentContentChangeEvent, TextEdit, WorkspaceEdit,
+		PublishDiagnosticsParams, Range, ServerCapabilities, SignatureHelp, SymbolInformation,
+		TextDocumentContentChangeEvent, TextEdit, WorkspaceEdit,
 	},
 	uri::path_to_uri,
 };
@@ -54,33 +51,10 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// Events pushed by a running [`LspClient`] to its owner.
 #[derive(Clone, Debug)]
 pub enum ServerEvent {
-	/// Server status changed.
-	Status {
-		/// Server registry name.
-		server:    String,
-		/// Workspace root path.
-		workspace: PathBuf,
-		/// New status.
-		status:    ServerStatus,
-	},
-	/// Diagnostics published for a document.
-	Diagnostics {
-		/// Server registry name.
-		server:    String,
-		/// Workspace root path.
-		workspace: PathBuf,
-		/// Published diagnostics payload.
-		params:    PublishDiagnosticsParams,
-	},
-	/// Server process exited unexpectedly (not via explicit shutdown).
-	Exited {
-		/// Server registry name.
-		server:    String,
-		/// Workspace root path.
-		workspace: PathBuf,
-		/// Exit summary.
-		reason:    String,
-	},
+	/// Diagnostics published by this process.
+	Diagnostics(PublishDiagnosticsParams),
+	/// The process's transport closed unexpectedly.
+	Exited(String),
 }
 
 /// Outgoing framed bytes sent to the writer thread.
@@ -94,56 +68,87 @@ enum WriteCmd {
 /// Pending request awaiting a JSON-RPC response.
 type PendingSender = Sender<Result<Value, LspError>>;
 
+/// `None` after EOF: no request can be inserted behind the reader's final
+/// drain.
+type PendingRequests = Arc<Mutex<Option<HashMap<i64, PendingSender>>>>;
+
+#[derive(Default)]
+struct SyncOptions {
+	open_close: bool,
+	change:     u64,
+	save:       Option<bool>,
+}
+
+impl SyncOptions {
+	fn from_raw(caps: &Value) -> Self {
+		let sync = &caps["textDocumentSync"];
+		if let Some(change) = sync.as_u64() {
+			return Self { open_close: change != 0, change, save: None };
+		}
+		Self {
+			open_close: sync["openClose"].as_bool().unwrap_or(false),
+			change:     sync["change"].as_u64().unwrap_or(0),
+			save:       match &sync["save"] {
+				Value::Bool(true) => Some(false),
+				Value::Object(options) => Some(
+					options
+						.get("includeText")
+						.and_then(Value::as_bool)
+						.unwrap_or(false),
+				),
+				_ => None,
+			},
+		}
+	}
+}
+
 /// Handle to one running language server process.
 pub struct LspClient {
-	/// Server name (e.g. `"rust-analyzer"`).
-	name:          String,
-	/// Workspace root directory.
-	workspace:     PathBuf,
 	/// Writer thread channel.
 	write_tx:      Sender<WriteCmd>,
 	/// In-flight requests indexed by JSON-RPC request ID.
-	pending:       Arc<Mutex<HashMap<i64, PendingSender>>>,
+	pending:       PendingRequests,
 	/// Monotonic request ID generator.
 	next_id:       AtomicI64,
 	/// Negotiated server capabilities (populated after `initialize`).
-	capabilities:  Arc<Mutex<ServerCapabilities>>,
-	/// Current server status.
-	status:        Arc<Mutex<ServerStatus>>,
+	capabilities:  Mutex<ServerCapabilities>,
+	/// Document synchronization requested in `InitializeResult`.
+	sync:          Mutex<SyncOptions>,
 	/// Child process handle for graceful shutdown / kill.
 	child:         Mutex<Option<Child>>,
 	/// Set to true once explicit shutdown has begun.
 	shutting_down: Arc<AtomicBool>,
-	/// Event sink to notify the manager.
-	events:        Sender<ServerEvent>,
 }
 
 impl LspClient {
 	/// Spawns the language server described by `spec` and performs the LSP 3.17
 	/// `initialize` / `initialized` handshake synchronously (call from a
 	/// worker thread, never the UI thread).
-	pub fn start(spec: &ResolvedServer, events: Sender<ServerEvent>) -> Result<Arc<Self>, LspError> {
-		let _ = events.send(ServerEvent::Status {
-			server:    spec.name.clone(),
-			workspace: spec.workspace_root.clone(),
-			status:    ServerStatus::Starting,
-		});
-
+	pub(crate) fn start(
+		spec: &ResolvedServer,
+		env: Option<&[(String, String)]>,
+		events: Sender<ServerEvent>,
+		stop: &Receiver<()>,
+	) -> Result<Arc<Self>, LspError> {
+		if stop.is_disconnected() {
+			return Err(LspError::Canceled);
+		}
 		let mut cmd = Command::new(&spec.command);
+		if let Some(vars) = env {
+			cmd.env_clear()
+				.envs(vars.iter().map(|(key, value)| (key, value)));
+		}
 		cmd.args(&spec.args)
+			.env("PATH", &spec.path)
+			.env_remove("OSC7577_TOKEN")
 			.current_dir(&spec.workspace_root)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped());
 
-		let mut child = cmd.spawn().map_err(|source| {
-			let msg = format!("failed to spawn `{}`: {source}", spec.command);
-			let _ = events.send(ServerEvent::Status {
-				server:    spec.name.clone(),
-				workspace: spec.workspace_root.clone(),
-				status:    ServerStatus::Error(msg),
-			});
-			LspError::Spawn { command: spec.command.clone(), source }
+		let mut child = cmd.spawn().map_err(|source| LspError::Spawn {
+			command: spec.command.display().to_string(),
+			source,
 		})?;
 
 		let stdin = child.stdin.take().ok_or(LspError::Closed)?;
@@ -151,27 +156,25 @@ impl LspClient {
 		let stderr = child.stderr.take();
 
 		let (write_tx, write_rx) = flume::unbounded::<WriteCmd>();
-		let pending: Arc<Mutex<HashMap<i64, PendingSender>>> =
-			Arc::new(Mutex::new(HashMap::default()));
-		let capabilities = Arc::new(Mutex::new(ServerCapabilities::default()));
-		let status = Arc::new(Mutex::new(ServerStatus::Starting));
+		let pending: PendingRequests = Arc::new(Mutex::new(Some(HashMap::default())));
+		let stderr_tail = Arc::new(Mutex::new(String::new()));
 		let shutting_down = Arc::new(AtomicBool::new(false));
 
 		let client = Arc::new(Self {
-			name:          spec.name.clone(),
-			workspace:     spec.workspace_root.clone(),
 			write_tx:      write_tx.clone(),
 			pending:       Arc::clone(&pending),
 			next_id:       AtomicI64::new(1),
-			capabilities:  Arc::clone(&capabilities),
-			status:        Arc::clone(&status),
+			capabilities:  Mutex::new(ServerCapabilities::default()),
+			sync:          Mutex::new(SyncOptions::default()),
 			child:         Mutex::new(Some(child)),
 			shutting_down: Arc::clone(&shutting_down),
-			events:        events.clone(),
 		});
 
 		// Writer thread.
 		let writer_name = format!("lsp-w-{}", spec.name);
+		let writer_pending = Arc::clone(&pending);
+		let writer_stopping = Arc::clone(&shutting_down);
+		let writer_events = events.clone();
 		stencil_thread::Builder::new(writer_name, Qos::Utility)
 			.spawn(move || {
 				let mut writer = BufWriter::new(stdin);
@@ -179,7 +182,12 @@ impl LspClient {
 					match cmd {
 						WriteCmd::Payload(val) => {
 							if let Err(err) = write_frame(&mut writer, &val) {
-								tracing::debug!(error = %err, "LSP writer closed");
+								close_transport(
+									&writer_pending,
+									&writer_stopping,
+									&writer_events,
+									err.to_string(),
+								);
 								break;
 							}
 						},
@@ -192,6 +200,7 @@ impl LspClient {
 		// Stderr drain thread (prevents pipe deadlocks).
 		if let Some(stderr) = stderr {
 			let srv_name = spec.name.clone();
+			let tail = Arc::downgrade(&stderr_tail);
 			let _ = stencil_thread::Builder::new(format!("lsp-e-{srv_name}"), Qos::Background).spawn(
 				move || {
 					use std::io::BufRead as _;
@@ -205,6 +214,11 @@ impl LspClient {
 								let msg = line.trim_end();
 								if !msg.is_empty() {
 									tracing::debug!(server = %srv_name, stderr = %msg, "LSP stderr");
+									if let Some(tail) = tail.upgrade() {
+										let mut tail = tail.lock();
+										tail.clear();
+										tail.extend(msg.chars().take(512));
+									}
 								}
 							},
 						}
@@ -219,7 +233,6 @@ impl LspClient {
 			let srv_name = spec.name.clone();
 			let workspace = spec.workspace_root.clone();
 			let shutting_down = Arc::clone(&shutting_down);
-			let status = Arc::clone(&status);
 			stencil_thread::Builder::new(format!("lsp-r-{srv_name}"), Qos::Utility)
 				.spawn(move || {
 					let mut reader = BufReader::new(stdout);
@@ -232,67 +245,28 @@ impl LspClient {
 							Err(err) => break err.to_string(),
 						}
 					};
-					// Fail all pending requests.
-					let drained: Vec<_> = pending.lock().drain().collect();
-					for (_, tx) in drained {
-						let _ = tx.send(Err(LspError::Closed));
-					}
-					if !shutting_down.load(Ordering::Acquire) {
-						let err_status = ServerStatus::Error(format!("exited: {exit_reason}"));
-						*status.lock() = err_status.clone();
-						let _ = events.send(ServerEvent::Status {
-							server:    srv_name.clone(),
-							workspace: workspace.clone(),
-							status:    err_status,
-						});
-						let _ = events.send(ServerEvent::Exited {
-							server: srv_name,
-							workspace,
-							reason: exit_reason,
-						});
-					}
+					close_transport(&pending, &shutting_down, &events, exit_reason);
 				})
 				.map_err(LspError::Io)?;
 		}
 
 		// Perform LSP `initialize` handshake.
-		if let Err(err) = client.initialize(spec) {
-			client.shutdown();
-			let msg = err.to_string();
-			*client.status.lock() = ServerStatus::Error(msg.clone());
-			let _ = client.events.send(ServerEvent::Status {
-				server:    spec.name.clone(),
-				workspace: spec.workspace_root.clone(),
-				status:    ServerStatus::Error(msg),
-			});
-			return Err(err);
+		if let Err(err) = client.initialize(spec, stop) {
+			client.shutting_down.store(true, Ordering::Release);
+			let _ = client.write_tx.send(WriteCmd::Stop);
+			if let Some(mut child) = client.child.lock().take() {
+				let _ = child.kill();
+				let _ = child.wait();
+			}
+			let tail = stderr_tail.lock();
+			let detail = if tail.is_empty() {
+				err.to_string()
+			} else {
+				format!("{err}: {tail}")
+			};
+			return Err(LspError::Initialize { server: spec.name.clone(), detail });
 		}
-
-		*client.status.lock() = ServerStatus::Ready;
-		let _ = client.events.send(ServerEvent::Status {
-			server:    spec.name.clone(),
-			workspace: spec.workspace_root.clone(),
-			status:    ServerStatus::Ready,
-		});
 		Ok(client)
-	}
-
-	/// Server name.
-	#[must_use]
-	pub fn name(&self) -> &str {
-		&self.name
-	}
-
-	/// Workspace root path.
-	#[must_use]
-	pub fn workspace(&self) -> &Path {
-		&self.workspace
-	}
-
-	/// Current server status.
-	#[must_use]
-	pub fn status(&self) -> ServerStatus {
-		self.status.lock().clone()
 	}
 
 	/// Negotiated server capabilities.
@@ -302,7 +276,7 @@ impl LspClient {
 	}
 
 	/// Sends `initialize` and `initialized`.
-	fn initialize(&self, spec: &ResolvedServer) -> Result<(), LspError> {
+	fn initialize(&self, spec: &ResolvedServer, stop: &Receiver<()>) -> Result<(), LspError> {
 		let root_uri = path_to_uri(&spec.workspace_root);
 		let workspace_name = spec
 			.workspace_root
@@ -328,10 +302,19 @@ impl LspClient {
 			obj.insert("initializationOptions".to_owned(), opts.clone());
 		}
 
-		let result: Value = self.request_with_timeout("initialize", Some(params), INIT_TIMEOUT)?;
-		if let Some(caps) = result.get("capabilities") {
-			*self.capabilities.lock() = ServerCapabilities::from_raw(caps);
-		}
+		let result: Value =
+			self.request_with_timeout("initialize", Some(params), INIT_TIMEOUT, Some(stop))?;
+		let caps = result
+			.get("capabilities")
+			.filter(|caps| caps.is_object())
+			.ok_or_else(|| {
+				LspError::Io(std::io::Error::new(
+					std::io::ErrorKind::InvalidData,
+					"initialize returned no server capabilities",
+				))
+			})?;
+		*self.capabilities.lock() = ServerCapabilities::from_raw(caps);
+		*self.sync.lock() = SyncOptions::from_raw(caps);
 		self.notify("initialized", Some(json!({})))?;
 		Ok(())
 	}
@@ -342,8 +325,7 @@ impl LspClient {
 		if self.shutting_down.swap(true, Ordering::AcqRel) {
 			return;
 		}
-		*self.status.lock() = ServerStatus::Stopped;
-		let _ = self.request_with_timeout::<Value>("shutdown", None, SHUTDOWN_TIMEOUT);
+		let _ = self.request_with_timeout::<Value>("shutdown", None, SHUTDOWN_TIMEOUT, None);
 		let _ = self.notify("exit", None);
 		let _ = self.write_tx.send(WriteCmd::Stop);
 		let child = self.child.lock().take();
@@ -362,16 +344,11 @@ impl LspClient {
 				std::thread::sleep(Duration::from_millis(10));
 			}
 		}
-		let _ = self.events.send(ServerEvent::Status {
-			server:    self.name.clone(),
-			workspace: self.workspace.clone(),
-			status:    ServerStatus::Stopped,
-		});
 	}
 
 	/// Sends a JSON-RPC notification (no response expected).
 	pub fn notify(&self, method: &str, params: Option<Value>) -> Result<(), LspError> {
-		let msg = serde_json::to_value(OutgoingNotification { jsonrpc: "2.0", method, params })?;
+		let msg = rpc_message(method, params, None);
 		self
 			.write_tx
 			.send(WriteCmd::Payload(msg))
@@ -387,15 +364,17 @@ impl LspClient {
 	) -> Result<(i64, Receiver<Result<Value, LspError>>), LspError> {
 		let id = self.next_id.fetch_add(1, Ordering::Relaxed);
 		let (tx, rx) = flume::bounded(1);
-		self.pending.lock().insert(id, tx);
-		let msg = serde_json::to_value(OutgoingRequest {
-			jsonrpc: "2.0",
-			id: RequestId::Num(id),
-			method,
-			params,
-		})?;
+		let msg = rpc_message(method, params, Some(id));
+		self
+			.pending
+			.lock()
+			.as_mut()
+			.ok_or(LspError::Closed)?
+			.insert(id, tx);
 		if self.write_tx.send(WriteCmd::Payload(msg)).is_err() {
-			self.pending.lock().remove(&id);
+			if let Some(pending) = self.pending.lock().as_mut() {
+				pending.remove(&id);
+			}
 			return Err(LspError::Closed);
 		}
 		Ok((id, rx))
@@ -403,39 +382,52 @@ impl LspClient {
 
 	/// Cancels an in-flight request via `$/cancelRequest`.
 	pub fn cancel(&self, id: i64) {
-		let pending_tx = self.pending.lock().remove(&id);
+		let pending_tx = self
+			.pending
+			.lock()
+			.as_mut()
+			.and_then(|pending| pending.remove(&id));
 		if let Some(tx) = pending_tx {
 			let _ = tx.send(Err(LspError::Canceled));
+			let _ = self.notify("$/cancelRequest", Some(json!({ "id": id })));
 		}
-		let _ = self.notify("$/cancelRequest", Some(json!({ "id": id })));
 	}
 
 	/// Sends a request and waits up to `timeout`, decoding the JSON result.
-	pub fn request_with_timeout<T: DeserializeOwned>(
+	fn request_with_timeout<T: DeserializeOwned>(
 		&self,
 		method: &str,
 		params: Option<Value>,
 		timeout: Duration,
+		stop: Option<&Receiver<()>>,
 	) -> Result<T, LspError> {
-		let (id, rx) = self.send_request(method, params)?;
-		match rx.recv_timeout(timeout) {
-			Ok(Ok(val)) => Ok(serde_json::from_value(val)?),
-			Ok(Err(err)) => Err(err),
-			Err(flume::RecvTimeoutError::Timeout) => {
-				self.cancel(id);
-				Err(LspError::Timeout)
-			},
-			Err(flume::RecvTimeoutError::Disconnected) => Err(LspError::Closed),
+		if stop.is_some_and(Receiver::is_disconnected) {
+			return Err(LspError::Canceled);
 		}
+		let (id, rx) = self.send_request(method, params)?;
+		let result = if let Some(stop) = stop {
+			flume::Selector::new()
+				.recv(&rx, |r| r.unwrap_or(Err(LspError::Closed)))
+				.recv(stop, |_| Err(LspError::Canceled))
+				.wait_timeout(timeout)
+				.unwrap_or(Err(LspError::Timeout))
+		} else {
+			match rx.recv_timeout(timeout) {
+				Ok(result) => result,
+				Err(flume::RecvTimeoutError::Timeout) => Err(LspError::Timeout),
+				Err(flume::RecvTimeoutError::Disconnected) => Err(LspError::Closed),
+			}
+		};
+		if matches!(result, Err(LspError::Timeout | LspError::Canceled)) {
+			self.cancel(id);
+		}
+		Ok(serde_json::from_value(result?)?)
 	}
 
-	/// Sends a request with [`REQUEST_TIMEOUT`].
-	pub fn request<T: DeserializeOwned>(
-		&self,
-		method: &str,
-		params: Option<Value>,
-	) -> Result<T, LspError> {
-		self.request_with_timeout(method, params, REQUEST_TIMEOUT)
+	/// Queries on this client, optionally canceled when `stop` disconnects.
+	#[must_use]
+	pub const fn queries<'a>(&'a self, stop: Option<&'a Receiver<()>>) -> Queries<'a> {
+		Queries { client: self, stop }
 	}
 
 	// ---- Document synchronization ----
@@ -446,19 +438,16 @@ impl LspClient {
 		path: &Path,
 		language_id: &str,
 		version: i32,
-		text: &str,
+		text: &Rope,
 	) -> Result<(), LspError> {
-		self.notify(
-			"textDocument/didOpen",
-			Some(json!({
-				"textDocument": {
-					"uri": path_to_uri(path),
-					"languageId": language_id,
-					"version": version,
-					"text": text,
-				}
-			})),
-		)
+		if !self.sync.lock().open_close {
+			return Ok(());
+		}
+		let mut params = json!({
+			"textDocument": { "uri": path_to_uri(path), "languageId": language_id, "version": version }
+		});
+		params["textDocument"]["text"] = Value::String(text.to_string());
+		self.notify("textDocument/didOpen", Some(params))
 	}
 
 	/// Sends `textDocument/didChange`, using incremental UTF-16 edits when the
@@ -471,11 +460,10 @@ impl LspClient {
 		changes: &ChangeSet,
 		after: &Rope,
 	) -> Result<(), LspError> {
-		let incremental = self.capabilities.lock().incremental_sync;
-		let content_changes: Vec<TextDocumentContentChangeEvent> = if incremental {
-			changeset_to_lsp_changes(before, changes)
-		} else {
-			vec![TextDocumentContentChangeEvent { range: None, text: after.to_string() }]
+		let content_changes = match self.sync.lock().change {
+			2 => changeset_to_lsp_changes(before, changes),
+			1 => vec![TextDocumentContentChangeEvent { range: None, text: after.to_string() }],
+			_ => return Ok(()),
 		};
 		if content_changes.is_empty() {
 			return Ok(());
@@ -493,20 +481,24 @@ impl LspClient {
 	}
 
 	/// Sends `textDocument/didSave`.
-	pub fn did_save(&self, path: &Path, text: Option<&str>) -> Result<(), LspError> {
+	pub fn did_save(&self, path: &Path, text: Option<&Rope>) -> Result<(), LspError> {
+		let Some(include_text) = self.sync.lock().save else {
+			return Ok(());
+		};
 		let mut params = json!({
 			"textDocument": { "uri": path_to_uri(path) }
 		});
-		if let Some(t) = text
-			&& let Some(obj) = params.as_object_mut()
-		{
-			obj.insert("text".to_owned(), Value::String(t.to_owned()));
+		if include_text && let Some(t) = text {
+			params["text"] = Value::String(t.to_string());
 		}
 		self.notify("textDocument/didSave", Some(params))
 	}
 
 	/// Sends `textDocument/didClose`.
 	pub fn did_close(&self, path: &Path) -> Result<(), LspError> {
+		if !self.sync.lock().open_close {
+			return Ok(());
+		}
 		self.notify(
 			"textDocument/didClose",
 			Some(json!({
@@ -514,8 +506,25 @@ impl LspClient {
 			})),
 		)
 	}
+}
 
-	// ---- Code Intelligence requests ----
+/// Typed code intelligence requests on one initialized process. Dropping the
+/// owner of `stop` sends `$/cancelRequest` for the *actual* server request.
+pub struct Queries<'a> {
+	client: &'a LspClient,
+	stop:   Option<&'a Receiver<()>>,
+}
+
+impl Queries<'_> {
+	fn request<T: DeserializeOwned>(
+		&self,
+		method: &str,
+		params: Option<Value>,
+	) -> Result<T, LspError> {
+		self
+			.client
+			.request_with_timeout(method, params, REQUEST_TIMEOUT, self.stop)
+	}
 
 	/// `textDocument/completion`.
 	pub fn completion(
@@ -540,7 +549,7 @@ impl LspClient {
 
 	/// `completionItem/resolve`.
 	pub fn completion_resolve(&self, item: &CompletionItem) -> Result<CompletionItem, LspError> {
-		if !self.capabilities.lock().completion_resolve {
+		if !self.client.capabilities.lock().completion_resolve {
 			return Ok(item.clone());
 		}
 		self.request("completionItem/resolve", Some(serde_json::to_value(item)?))
@@ -679,7 +688,7 @@ impl LspClient {
 		path: &Path,
 		position: Position,
 	) -> Result<Option<PrepareRenameResponse>, LspError> {
-		if !self.capabilities.lock().prepare_rename {
+		if !self.client.capabilities.lock().prepare_rename {
 			return Ok(None);
 		}
 		self.request(
@@ -761,7 +770,7 @@ impl LspClient {
 
 	/// `textDocument/inlayHint`.
 	pub fn inlay_hint(&self, path: &Path, range: Range) -> Result<Vec<InlayHint>, LspError> {
-		if !self.capabilities.lock().inlay_hint {
+		if !self.client.capabilities.lock().inlay_hint {
 			return Ok(Vec::new());
 		}
 		let resp: Option<Vec<InlayHint>> = self.request(
@@ -791,12 +800,44 @@ impl Drop for LspClient {
 	}
 }
 
+/// Either half of the transport can fail first. Wake every waiter and report
+/// the exit only once, without waiting for the other pipe to close.
+fn close_transport(
+	pending: &PendingRequests,
+	stopping: &AtomicBool,
+	events: &Sender<ServerEvent>,
+	reason: String,
+) {
+	let requests = pending.lock().take();
+	if let Some(requests) = requests {
+		for (_, tx) in requests {
+			let _ = tx.send(Err(LspError::Closed));
+		}
+		if !stopping.load(Ordering::Acquire) {
+			let _ = events.send(ServerEvent::Exited(reason));
+		}
+	}
+}
+
+/// Move the payload into its envelope instead of serializing it to a second
+/// JSON value. `didOpen` and full-sync edits can hold an entire file here.
+fn rpc_message(method: &str, params: Option<Value>, id: Option<i64>) -> Value {
+	let mut msg = json!({ "jsonrpc": "2.0", "method": method });
+	if let Some(id) = id {
+		msg["id"] = id.into();
+	}
+	if let Some(params) = params {
+		msg["params"] = params;
+	}
+	msg
+}
+
 /// Processes one incoming message on the reader thread.
 fn handle_incoming(
 	server: &str,
 	workspace: &Path,
 	msg: IncomingMessage,
-	pending: &Arc<Mutex<HashMap<i64, PendingSender>>>,
+	pending: &PendingRequests,
 	write_tx: &Sender<WriteCmd>,
 	events: &Sender<ServerEvent>,
 ) {
@@ -805,7 +846,11 @@ fn handle_incoming(
 			let RequestId::Num(num) = id else {
 				return;
 			};
-			let Some(tx) = pending.lock().remove(&num) else {
+			let Some(tx) = pending
+				.lock()
+				.as_mut()
+				.and_then(|requests| requests.remove(&num))
+			else {
 				return;
 			};
 			let outcome = if let Some(err) = error {
@@ -819,11 +864,7 @@ fn handle_incoming(
 			if method == "textDocument/publishDiagnostics" {
 				match serde_json::from_value::<PublishDiagnosticsParams>(params) {
 					Ok(params) => {
-						let _ = events.send(ServerEvent::Diagnostics {
-							server: server.to_owned(),
-							workspace: workspace.to_path_buf(),
-							params,
-						});
+						let _ = events.send(ServerEvent::Diagnostics(params));
 					},
 					Err(error) => {
 						tracing::debug!(server, %error, "failed to decode publishDiagnostics");
@@ -846,12 +887,29 @@ fn handle_incoming(
 						.map_or(0, Vec::len);
 					Value::Array(vec![Value::Null; count])
 				},
-				"client/registerCapability"
-				| "client/unregisterCapability"
-				| "window/workDoneProgress/create"
-				| "workspace/inlayHint/refresh"
-				| "workspace/semanticTokens/refresh" => Value::Null,
-				_ => Value::Null,
+				"workspace/workspaceFolders" => json!([{
+					"uri": path_to_uri(workspace),
+					"name": workspace.file_name().and_then(|n| n.to_str()).unwrap_or("workspace"),
+				}]),
+				"workspace/applyEdit" => {
+					json!({ "applied": false, "failureReason": "Server-initiated edits are not supported" })
+				},
+				"window/workDoneProgress/create" => Value::Null,
+				_ => {
+					if let Ok(val) = serde_json::to_value(OutgoingResponse {
+						jsonrpc: "2.0",
+						id,
+						result: None,
+						error: Some(RpcError {
+							code:    -32601,
+							message: format!("Unsupported method: {method}"),
+							data:    None,
+						}),
+					}) {
+						let _ = write_tx.send(WriteCmd::Payload(val));
+					}
+					return;
+				},
 			};
 			if let Ok(val) = serde_json::to_value(OutgoingResponse {
 				jsonrpc: "2.0",
@@ -872,10 +930,9 @@ fn client_capabilities_json() -> Value {
 			"positionEncodings": ["utf-16"],
 		},
 		"workspace": {
-			"applyEdit": true,
+			"applyEdit": false,
 			"workspaceEdit": {
 				"documentChanges": true,
-				"resourceOperations": ["create", "rename", "delete"],
 			},
 			"workspaceFolders": true,
 			"configuration": true,
@@ -892,7 +949,6 @@ fn client_capabilities_json() -> Value {
 				"dynamicRegistration": false,
 				"completionItem": {
 					"snippetSupport": true,
-					"commitCharactersSupport": true,
 					"documentationFormat": ["markdown", "plaintext"],
 					"deprecatedSupport": true,
 					"preselectSupport": true,

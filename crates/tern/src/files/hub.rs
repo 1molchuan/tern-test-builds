@@ -1194,9 +1194,21 @@ impl Entry {
 		self.replicas.iter().any(|r| r.conn.is_some())
 	}
 
-	/// Applies `changes` (sequenced as `version`) from `origin`, logs it.
-	fn apply(&mut self, version: u64, origin: u64, seq: u64, changes: ChangeSet) {
+	/// Applies and logs the sequenced edit, keeping the language server in
+	/// step regardless of which editor, disk watcher or bulk replace made it.
+	fn apply(
+		&mut self,
+		lsp: &super::lsp::HubLsp,
+		version: u64,
+		origin: u64,
+		seq: u64,
+		changes: ChangeSet,
+	) {
+		let before = self.note.is_none().then(|| self.rope.snapshot());
 		changes.apply(&mut self.rope);
+		if let Some(before) = before {
+			lsp.did_change(&self.path, version, &before, &changes, self.rope.snapshot());
+		}
 		self.log.push_back(Logged { version, origin, seq, changes });
 		if self.log.len() > KEEP {
 			self.log.pop_front();
@@ -1354,23 +1366,10 @@ impl State {
 				let converted = super::lsp::convert_diagnostics(&entry.rope, diagnostics);
 				self.broadcast(handle, &Reply::LspDiagnostics { handle, diagnostics: converted });
 			},
-			stencil_lsp::ManagerEvent::Status {
-				server,
-				language,
-				workspace,
-				status,
-				capabilities,
-			} => {
-				let reply = Reply::LspStatus {
-					handle: 0,
-					server,
-					language,
-					workspace: workspace.to_string_lossy().into_owned(),
-					status,
-					capabilities,
-				};
-				let sinks: Vec<&Sink> = self.conns.values().map(|c| &c.sink).collect();
-				broadcast(sinks, &reply);
+			stencil_lsp::ManagerEvent::Status { path, info } => {
+				if let Some(&handle) = self.paths.get(&path) {
+					self.broadcast(handle, &super::lsp::status_reply(handle, info));
+				}
 			},
 		}
 	}
@@ -1527,6 +1526,7 @@ impl State {
 	/// Connection `conn` left: its replicas wait for it.
 	fn leave(&mut self, conn: u64) {
 		self.conns.remove(&conn);
+		self.lsp.disconnected(conn);
 		if let Some((_, stop)) = self.searches.remove(&conn) {
 			stop.store(true, Ordering::Relaxed);
 		}
@@ -1879,7 +1879,7 @@ impl State {
 										continue;
 									};
 									let version = entry.server.commit(changes.clone());
-									entry.apply(version, REPLACE, 0, changes.clone());
+									entry.apply(&self.lsp, version, REPLACE, 0, changes.clone());
 									self.after_edit(handle);
 									self.broadcast(handle, &Reply::Edited {
 										handle,
@@ -1990,28 +1990,10 @@ impl State {
 				}
 			},
 			Request::LspConfig { config } => {
-				let turning_on = config.enabled && !self.lsp.is_enabled();
-				let turning_off = !config.enabled && self.lsp.is_enabled();
-				self.lsp.set_config(config);
-				if turning_on {
-					// Open all currently loaded text buffers with the newly enabled
-					// LSP manager.
-					let loaded_docs: Vec<(PathBuf, u64, Rope)> = self
-						.files
-						.values()
-						.filter(|e| e.loading.is_none() && e.note.is_none())
-						.map(|e| (e.path.clone(), e.version(), e.rope.snapshot()))
-						.collect();
-					for (path, version, rope) in loaded_docs {
-						self.lsp.did_open(path, version, rope);
-					}
-				} else if turning_off {
-					// Clear diagnostics in every connected window.
-					let handles: Vec<u64> = self.files.keys().copied().collect();
-					for handle in handles {
-						self
-							.broadcast(handle, &Reply::LspDiagnostics { handle, diagnostics: Vec::new() });
-					}
+				// Launch settings can name an executable: read-only clients
+				// may query a server, never configure one on this host.
+				if self.may_edit(conn, 0) {
+					self.lsp.set_config(config);
 				}
 			},
 			Request::LspRequest { id, handle, method, params_json } => {
@@ -2019,15 +2001,24 @@ impl State {
 					self.apply_workspace_edit(conn, id, &params_json, sink);
 					return;
 				}
-				if method == "restart" {
-					let path = self
-						.files
-						.get(&handle)
-						.map(|e| e.path.clone())
-						.unwrap_or_default();
-					self
-						.lsp
-						.dispatch_request(conn, id, path, Rope::new(), method, params_json, sink);
+				if method == "restart" && self.conns[&conn].access != Access::Edit {
+					sink.send(Reply::LspResponse {
+						id,
+						ok: false,
+						payload_json: "\"read-only\"".to_owned(),
+					});
+					return;
+				}
+				if method == "restart" && handle == 0 {
+					self.lsp.dispatch_request(
+						conn,
+						id,
+						PathBuf::new(),
+						Rope::new(),
+						method,
+						params_json,
+						sink,
+					);
 					return;
 				}
 				let Some(entry) = self.files.get(&handle) else {
@@ -2101,16 +2092,10 @@ impl State {
 				&& let Some(entry) = self.files.get_mut(&handle)
 				&& entry.loading.is_none()
 			{
-				let before = entry.rope.snapshot();
 				let changes = stencil_lsp::position::text_edits_to_changeset(&entry.rope, &edits);
 				if !changes.is_empty() {
 					let version = entry.server.commit(changes.clone());
-					entry.apply(version, DISK, 0, changes.clone());
-					let after = entry.rope.snapshot();
-					let entry_path = entry.path.clone();
-					self
-						.lsp
-						.did_change(&entry_path, version, &before, &changes, after);
+					entry.apply(&self.lsp, version, DISK, 0, changes.clone());
 					self.after_edit(handle);
 					self.broadcast(handle, &Reply::Edited {
 						handle,
@@ -2456,20 +2441,8 @@ impl State {
 			if !diags.is_empty() {
 				self.send(conn, Reply::LspDiagnostics { handle, diagnostics: diags });
 			}
-			if let Some((server, language, status, caps)) = self.lsp.status_for(&entry.path) {
-				let workspace = entry
-					.path
-					.parent()
-					.map(|p| p.to_string_lossy().into_owned())
-					.unwrap_or_default();
-				self.send(conn, Reply::LspStatus {
-					handle,
-					server,
-					language,
-					workspace,
-					status,
-					capabilities: caps,
-				});
+			if let Some(reply) = self.lsp.status_for(handle, &entry.path) {
+				self.send(conn, reply);
 			}
 		}
 	}
@@ -2512,20 +2485,8 @@ impl State {
 			if !diags.is_empty() {
 				self.send(conn, Reply::LspDiagnostics { handle, diagnostics: diags });
 			}
-			if let Some((server, language, status, caps)) = self.lsp.status_for(&entry.path) {
-				let workspace = entry
-					.path
-					.parent()
-					.map(|p| p.to_string_lossy().into_owned())
-					.unwrap_or_default();
-				self.send(conn, Reply::LspStatus {
-					handle,
-					server,
-					language,
-					workspace,
-					status,
-					capabilities: caps,
-				});
+			if let Some(reply) = self.lsp.status_for(handle, &entry.path) {
+				self.send(conn, reply);
 			}
 		}
 	}
@@ -2564,14 +2525,8 @@ impl State {
 				return self.send(conn, Reply::Refused { handle, reason });
 			},
 		};
-		let before = entry.rope.snapshot();
 		let version = entry.server.commit(changes.clone());
-		entry.apply(version, origin, seq, changes.clone());
-		if entry.note.is_none() {
-			self
-				.lsp
-				.did_change(&entry.path, version, &before, &changes, entry.rope.snapshot());
-		}
+		entry.apply(&self.lsp, version, origin, seq, changes.clone());
 		self.after_edit(handle);
 		self.broadcast(handle, &Reply::Edited { handle, version, origin, seq, changes });
 	}
@@ -2918,17 +2873,11 @@ impl State {
 		let Some(entry) = self.files.get_mut(&handle) else {
 			return;
 		};
-		let before = entry.rope.snapshot();
 		let version = entry.server.commit(changes.clone());
 		let meta_changed = entry.text != text || entry.lossy != lossy;
 		entry.text = text;
 		entry.lossy = lossy;
-		entry.apply(version, DISK, 0, changes.clone());
-		if entry.note.is_none() {
-			self
-				.lsp
-				.did_change(&entry.path, version, &before, &changes, entry.rope.snapshot());
-		}
+		entry.apply(&self.lsp, version, DISK, 0, changes.clone());
 		entry.disk = Some(disk);
 		entry.clean = Some(version);
 		entry.restored = false;

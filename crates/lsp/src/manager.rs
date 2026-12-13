@@ -1,15 +1,11 @@
-//! Multi-workspace, multi-language LSP manager.
-//!
-//! Designed to run inside a file hub / daemon so all attached windows share one
-//! language server process per `(server_name, workspace_root)`.
-//!
-//! **Critical invariant**: when [`LspConfig::enabled`] is `false` (the
-//! default), ZERO language servers are spawned and all document/query methods
-//! return immediately without allocating or touching `$PATH`.
+//! Shared language servers for the host's open documents. Disabling LSP keeps
+//! rope snapshots for reattachment but never resolves or launches a program.
 
 use std::{
+	borrow::Cow,
+	ffi::{OsStr, OsString},
 	path::{Path, PathBuf},
-	sync::Arc,
+	sync::{Arc, Weak},
 	time::{Duration, Instant},
 };
 
@@ -21,363 +17,319 @@ use stencil_thread::Qos;
 
 use crate::{
 	client::{LspClient, ServerEvent},
-	registry::{ResolvedServer, resolve_server},
+	registry::{language_id_for_path, resolve_server, server_group},
 	types::{Diagnostic, LspConfig, ServerCapabilities, ServerStatus},
 	uri::uri_to_path,
 };
 
-/// Maximum automatic restarts within [`RESTART_WINDOW`] before marking a server
-/// as [`ServerStatus::Error`].
 const MAX_RESTARTS: usize = 3;
-/// Sliding window for bounded crash restarts.
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 
-/// Key identifying a shared language server instance.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ServerKey {
-	/// Registry server name (e.g. `"rust-analyzer"`).
-	name:      String,
-	/// Canonical workspace root.
-	workspace: PathBuf,
+	group:             String,
+	workspace:         PathBuf,
+	/// One language's arguments/options cannot configure another's process.
+	override_language: Option<&'static str>,
 }
 
-/// Snapshot of an open document tracked by the manager (kept even while LSP is
-/// toggled off so toggling ON can immediately send `didOpen` for open files).
-#[derive(Clone)]
 struct TrackedDoc {
-	/// Current document version.
-	version: i32,
-	/// Latest rope snapshot.
-	text:    Rope,
-	/// Server instance currently synced with this document (if any).
-	server:  Option<ServerKey>,
+	language: &'static str,
+	version:  i32,
+	text:     Rope,
+	server:   Option<ServerKey>,
 }
 
-/// State of one managed server slot.
-enum ServerSlot {
-	/// Currently starting on a background thread.
+enum State {
+	/// Dropping this slot cancels a stale or disabled initialize request.
 	Starting {
-		/// Resolved launch spec.
-		spec: ResolvedServer,
+		_alive: Sender<()>,
 	},
-	/// Running and initialized.
-	Running {
-		/// Resolved launch spec.
-		spec:   ResolvedServer,
-		/// Live client handle.
-		client: Arc<LspClient>,
-	},
-	/// Failed or exceeded crash restart budget.
-	Failed {
-		/// Last error message.
-		error: String,
-	},
+	Running(Arc<LspClient>),
+	Failed(String),
 }
 
-/// Events emitted by [`LspManager`] for the host / file hub to forward to
-/// windows.
+struct Slot {
+	instance: u64,
+	name:     String,
+	state:    State,
+	restarts: Vec<Instant>,
+}
+
+/// The server actually serving an individual document (including its root).
+#[derive(Clone, Debug)]
+pub struct DocumentStatus {
+	/// Registry name or configured language override.
+	pub server:       String,
+	/// This document's language, not the language that started the server.
+	pub language:     String,
+	/// Workspace passed to `initialize`.
+	pub workspace:    PathBuf,
+	/// Current lifecycle state.
+	pub status:       ServerStatus,
+	/// Capabilities after initialization.
+	pub capabilities: Option<ServerCapabilities>,
+}
+
+/// Document-scoped events forwarded by the host to attached windows.
 #[derive(Clone, Debug)]
 pub enum ManagerEvent {
-	/// Diagnostics for `path` were updated (empty vector clears diagnostics).
+	/// Published diagnostics (an empty vector clears the file).
 	Diagnostics {
 		/// File path.
 		path:        PathBuf,
-		/// Current LSP diagnostics.
+		/// Current diagnostics.
 		diagnostics: Vec<Diagnostic>,
 	},
-	/// Language server status changed for a workspace/server.
+	/// This document's server changed state.
 	Status {
-		/// Server name.
-		server:       String,
-		/// Language ID.
-		language:     String,
-		/// Workspace root.
-		workspace:    PathBuf,
-		/// Status.
-		status:       ServerStatus,
-		/// Server capabilities once ready.
-		capabilities: Option<ServerCapabilities>,
+		/// File path.
+		path: PathBuf,
+		/// Server, root and capabilities for this document.
+		info: DocumentStatus,
 	},
 }
 
-/// Shared mutable state inside [`LspManager`].
 struct Inner {
-	config:      LspConfig,
-	docs:        HashMap<PathBuf, TrackedDoc>,
-	servers:     HashMap<ServerKey, ServerSlot>,
-	restarts:    HashMap<ServerKey, Vec<Instant>>,
-	diagnostics: HashMap<PathBuf, Vec<Diagnostic>>,
+	config:        LspConfig,
+	docs:          HashMap<PathBuf, TrackedDoc>,
+	servers:       HashMap<ServerKey, Slot>,
+	next_instance: u64,
+	diagnostics:   HashMap<PathBuf, Vec<Diagnostic>>,
 }
 
-/// Manages language server lifecycles across workspaces and open documents.
+impl Inner {
+	fn client_for(&self, path: &Path) -> Option<&Arc<LspClient>> {
+		let key = self.docs.get(path)?.server.as_ref()?;
+		match &self.servers.get(key)?.state {
+			State::Running(client) => Some(client),
+			_ => None,
+		}
+	}
+
+	fn status_for(&self, path: &Path) -> Option<DocumentStatus> {
+		let doc = self.docs.get(path)?;
+		let key = doc.server.as_ref()?;
+		let slot = self.servers.get(key)?;
+		let (status, capabilities) = match &slot.state {
+			State::Starting { .. } => (ServerStatus::Starting, None),
+			State::Running(client) => (ServerStatus::Ready, Some(client.capabilities())),
+			State::Failed(msg) => (ServerStatus::Error(msg.clone()), None),
+		};
+		Some(DocumentStatus {
+			server: slot.name.clone(),
+			language: doc.language.to_owned(),
+			workspace: key.workspace.clone(),
+			status,
+			capabilities,
+		})
+	}
+}
+
+/// The host environment for executable discovery and for the process itself.
+pub enum HostEnvironment {
+	/// Inherit the daemon environment with this search path.
+	Inherit(OsString),
+	/// A full login environment captured by the host, without daemon-only
+	/// variables.
+	Login(Cow<'static, [(String, String)]>),
+}
+
+impl Default for HostEnvironment {
+	fn default() -> Self {
+		Self::Inherit(std::env::var_os("PATH").unwrap_or_default())
+	}
+}
+
+impl HostEnvironment {
+	fn path(&self) -> &OsStr {
+		match self {
+			Self::Inherit(path) => path,
+			Self::Login(vars) => vars
+				.iter()
+				.rev()
+				.find(|(k, _)| k == "PATH" || (cfg!(windows) && k.eq_ignore_ascii_case("PATH")))
+				.map_or(OsStr::new(""), |(_, path)| OsStr::new(path)),
+		}
+	}
+
+	fn vars(&self) -> Option<&[(String, String)]> {
+		match self {
+			Self::Inherit(_) => None,
+			Self::Login(vars) => Some(vars.as_ref()),
+		}
+	}
+}
+
+/// Manages server processes, workspace routing and open document snapshots.
 pub struct LspManager {
-	inner:      Arc<Mutex<Inner>>,
-	/// Events emitted outward to the host.
-	out_tx:     Sender<ManagerEvent>,
-	/// Receiver for outward events.
-	out_rx:     Receiver<ManagerEvent>,
-	/// Internal channel from `LspClient` instances.
-	server_tx:  Sender<ServerEvent>,
-	/// Generation counter incremented whenever config disables LSP, so in-flight
-	/// background spawns notice and shut down immediately.
-	generation: Arc<std::sync::atomic::AtomicU64>,
+	inner:    Mutex<Inner>,
+	out_tx:   Sender<ManagerEvent>,
+	out_rx:   Receiver<ManagerEvent>,
+	host_env: fn(&str) -> HostEnvironment,
 }
 
 impl LspManager {
-	/// Creates a new manager with `config` (defaults to `enabled = false`).
+	/// Creates a manager that resolves programs on this process's PATH.
 	#[must_use]
 	pub fn new(config: LspConfig) -> Arc<Self> {
-		let (out_tx, out_rx) = flume::unbounded();
-		let (server_tx, server_rx) = flume::unbounded();
-		let inner = Arc::new(Mutex::new(Inner {
-			config,
-			docs: HashMap::default(),
-			servers: HashMap::default(),
-			restarts: HashMap::default(),
-			diagnostics: HashMap::default(),
-		}));
-		let generation = Arc::new(std::sync::atomic::AtomicU64::new(1));
-		let mgr = Arc::new(Self {
-			inner: Arc::clone(&inner),
-			out_tx,
-			out_rx,
-			server_tx,
-			generation: Arc::clone(&generation),
-		});
-
-		// Spawn lightweight forwarder thread handling server events + crash
-		// restarts.
-		let weak = Arc::downgrade(&mgr);
-		let _ = stencil_thread::Builder::new("lsp-manager", Qos::Utility).spawn(move || {
-			while let Ok(ev) = server_rx.recv() {
-				let Some(mgr) = weak.upgrade() else {
-					break;
-				};
-				mgr.handle_server_event(ev);
-			}
-		});
-
-		mgr
+		Self::with_host_env(config, |_| HostEnvironment::default())
 	}
 
-	/// Receiver for [`ManagerEvent`]s (diagnostics & status updates).
+	/// Supplies the host's login environment, evaluated only on a startup
+	/// worker.
+	#[must_use]
+	pub fn with_host_env(config: LspConfig, host_env: fn(&str) -> HostEnvironment) -> Arc<Self> {
+		let (out_tx, out_rx) = flume::unbounded();
+		Arc::new(Self {
+			inner: Mutex::new(Inner {
+				config,
+				docs: HashMap::default(),
+				servers: HashMap::default(),
+				next_instance: 1,
+				diagnostics: HashMap::default(),
+			}),
+			out_tx,
+			out_rx,
+			host_env,
+		})
+	}
+
+	/// Outward diagnostics and status changes.
 	#[must_use]
 	pub const fn events(&self) -> &Receiver<ManagerEvent> {
 		&self.out_rx
 	}
 
-	/// Current configuration snapshot.
+	/// Current configuration.
 	#[must_use]
 	pub fn config(&self) -> LspConfig {
 		self.inner.lock().config.clone()
 	}
 
-	/// Whether LSP is currently enabled.
+	/// Whether the host may launch servers.
 	#[must_use]
 	pub fn is_enabled(&self) -> bool {
 		self.inner.lock().config.enabled
 	}
 
-	/// Updates runtime configuration.
-	///
-	/// - Turning `enabled` OFF immediately shuts down all running servers and
-	///   emits empty diagnostics for every previously diagnosed document.
-	/// - Turning `enabled` ON immediately attaches all currently tracked open
-	///   documents and starts matching servers.
+	/// Applies host configuration and rebinds open files when launch settings
+	/// change.
 	pub fn set_config(self: &Arc<Self>, config: LspConfig) {
-		let (was_enabled, servers_changed, to_shutdown, diag_paths, docs_to_open) = {
-			let mut inner = self.inner.lock();
-			let was_enabled = inner.config.enabled;
-			let servers_changed = inner.config.servers != config.servers;
-			inner.config = config.clone();
-
-			if !config.enabled || (was_enabled && servers_changed) {
-				self
-					.generation
-					.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-				let mut clients = Vec::new();
-				let mut statuses = Vec::new();
-				for (key, slot) in inner.servers.drain() {
-					match slot {
-						ServerSlot::Running { client, spec } => {
-							statuses.push((key.name, spec.language_id, key.workspace));
-							clients.push(client);
-						},
-						ServerSlot::Starting { spec } => {
-							statuses.push((key.name, spec.language_id, key.workspace));
-						},
-						ServerSlot::Failed { .. } => {},
-					}
-				}
-				for doc in inner.docs.values_mut() {
-					doc.server = None;
-				}
-				inner.restarts.clear();
-				let diag_paths: Vec<PathBuf> = inner.diagnostics.drain().map(|(p, _)| p).collect();
-				for (server, language, workspace) in statuses {
-					let _ = self.out_tx.send(ManagerEvent::Status {
-						server,
-						language,
-						workspace,
-						status: ServerStatus::Stopped,
-						capabilities: None,
-					});
-				}
-				let reopen = if config.enabled {
-					inner.docs.keys().cloned().collect::<Vec<_>>()
-				} else {
-					Vec::new()
-				};
-				(was_enabled, servers_changed, clients, diag_paths, reopen)
-			} else if config.enabled && !was_enabled {
-				let reopen = inner.docs.keys().cloned().collect::<Vec<_>>();
-				(was_enabled, false, Vec::new(), Vec::new(), reopen)
-			} else {
-				(was_enabled, false, Vec::new(), Vec::new(), Vec::new())
+		let mut inner = self.inner.lock();
+		if inner.config == config {
+			return;
+		}
+		let rebind = inner.config.enabled != config.enabled || inner.config.servers != config.servers;
+		inner.config = config;
+		if !inner.config.diagnostics {
+			for (path, _) in inner.diagnostics.drain() {
+				let _ = self
+					.out_tx
+					.send(ManagerEvent::Diagnostics { path, diagnostics: Vec::new() });
 			}
-		};
-
-		// Shut down old servers off-lock.
-		if !to_shutdown.is_empty() {
+		}
+		if !rebind {
+			return;
+		}
+		let clients = self.detach(&mut inner, None);
+		if inner.config.enabled {
+			let paths: Vec<_> = inner.docs.keys().cloned().collect();
+			for path in paths {
+				self.attach(&mut inner, &path);
+			}
+		}
+		drop(inner);
+		if !clients.is_empty() {
 			let _ = stencil_thread::Builder::new("lsp-shutdown", Qos::Utility).spawn(move || {
-				for client in to_shutdown {
+				for client in clients {
 					client.shutdown();
 				}
 			});
 		}
-		for path in diag_paths {
-			let _ = self
-				.out_tx
-				.send(ManagerEvent::Diagnostics { path, diagnostics: Vec::new() });
-		}
-		if config.enabled && (!was_enabled || servers_changed) {
-			for path in &docs_to_open {
-				self.ensure_doc_attached(path);
-			}
-		}
 	}
 
-	/// Records an open document; if LSP is enabled, starts or attaches to its
-	/// matching language server.
+	/// Tracks an open buffer, binding it to a process if enabled.
 	pub fn did_open(self: &Arc<Self>, path: PathBuf, version: i32, text: Rope) {
-		{
-			let mut inner = self.inner.lock();
-			inner
-				.docs
-				.insert(path.clone(), TrackedDoc { version, text, server: None });
-			if !inner.config.enabled {
-				return;
-			}
+		let Some(language) = language_id_for_path(&path) else {
+			return;
+		};
+		let mut inner = self.inner.lock();
+		if inner.docs.contains_key(&path) {
+			return;
 		}
-		self.ensure_doc_attached(&path);
+		inner
+			.docs
+			.insert(path.clone(), TrackedDoc { language, version, text, server: None });
+		if inner.config.enabled {
+			self.attach(&mut inner, &path);
+		}
 	}
 
-	/// Applies a document change; forwards incremental `didChange` if a server
-	/// is running for `path`.
+	/// Keeps the latest snapshot during startup. Once ready, the change is
+	/// queued under the same lock as `didOpen`, never ahead of it.
 	pub fn did_change(
-		self: &Arc<Self>,
+		&self,
 		path: &Path,
 		version: i32,
 		before: &Rope,
 		changes: &ChangeSet,
 		after: Rope,
 	) {
-		let client = {
-			let mut inner = self.inner.lock();
-			let server = {
-				let Some(doc) = inner.docs.get_mut(path) else {
-					return;
-				};
-				doc.version = version;
-				doc.text = after.clone();
-				doc.server.clone()
-			};
-			if !inner.config.enabled {
-				return;
-			}
-			server.and_then(|key| match inner.servers.get(&key) {
-				Some(ServerSlot::Running { client, .. }) => Some(Arc::clone(client)),
-				_ => None,
-			})
+		let mut inner = self.inner.lock();
+		let Inner { docs, servers, .. } = &mut *inner;
+		let Some(doc) = docs.get_mut(path) else {
+			return;
 		};
-		if let Some(client) = client {
-			let _ = client.did_change(path, version, before, changes, &after);
+		doc.version = version;
+		doc.text = after;
+		if let Some(Slot { state: State::Running(client), .. }) =
+			doc.server.as_ref().and_then(|k| servers.get(k))
+		{
+			let _ = client.did_change(path, version, before, changes, &doc.text);
 		}
 	}
 
-	/// Notifies `didSave` if LSP is enabled and a server is attached to `path`.
+	/// Sends a save notification to the file's server if running.
 	pub fn did_save(&self, path: &Path, text: Option<&Rope>) {
-		let client = {
-			let inner = self.inner.lock();
-			if !inner.config.enabled {
-				return;
-			}
-			inner
-				.docs
-				.get(path)
-				.and_then(|d| d.server.as_ref())
-				.and_then(|key| match inner.servers.get(key) {
-					Some(ServerSlot::Running { client, .. }) => Some(Arc::clone(client)),
-					_ => None,
-				})
-		};
-		if let Some(client) = client {
-			let owned = text.map(ToString::to_string);
-			let _ = client.did_save(path, owned.as_deref());
+		if let Some(client) = self.inner.lock().client_for(path) {
+			let _ = client.did_save(path, text);
 		}
 	}
 
-	/// Closes a tracked document and sends `didClose` to its server if active.
+	/// Removes the snapshot and sends `didClose` if running.
 	pub fn did_close(&self, path: &Path) {
-		let (client, had_diags) = {
-			let mut inner = self.inner.lock();
-			let had_diags = inner.diagnostics.remove(path).is_some();
-			let server = inner.docs.remove(path).and_then(|d| d.server);
-			let client = server.and_then(|key| match inner.servers.get(&key) {
-				Some(ServerSlot::Running { client, .. }) => Some(Arc::clone(client)),
-				_ => None,
-			});
-			(client, had_diags)
-		};
-		if let Some(client) = client {
+		let mut inner = self.inner.lock();
+		if let Some(client) = inner.client_for(path) {
 			let _ = client.did_close(path);
 		}
-		if had_diags {
-			let _ = self.out_tx.send(ManagerEvent::Diagnostics {
-				path:        path.to_path_buf(),
-				diagnostics: Vec::new(),
+		let key = inner.docs.remove(path).and_then(|doc| doc.server);
+		self.clear_diagnostics(&mut inner.diagnostics, path);
+		if let Some(key) = key
+			&& !inner
+				.docs
+				.values()
+				.any(|doc| doc.server.as_ref() == Some(&key))
+			&& let Some(Slot { state: State::Running(client), .. }) = inner.servers.remove(&key)
+		{
+			drop(inner);
+			let _ = stencil_thread::Builder::new("lsp-close", Qos::Utility).spawn(move || {
+				client.shutdown();
 			});
 		}
 	}
 
-	/// Returns the active [`LspClient`] for `path`, if enabled and ready.
+	/// Returns a ready client only after this document's `didOpen` is queued.
 	#[must_use]
 	pub fn client_for(&self, path: &Path) -> Option<Arc<LspClient>> {
-		let inner = self.inner.lock();
-		if !inner.config.enabled {
-			return None;
-		}
-		let key = inner.docs.get(path)?.server.as_ref()?;
-		match inner.servers.get(key) {
-			Some(ServerSlot::Running { client, .. }) => Some(Arc::clone(client)),
-			_ => None,
-		}
+		self.inner.lock().client_for(path).cloned()
 	}
 
-	/// Returns the current status + server name for `path`, if any.
+	/// Returns one consistent snapshot, including an installation or startup
+	/// error.
 	#[must_use]
-	pub fn status_for(&self, path: &Path) -> Option<(String, ServerStatus)> {
-		let inner = self.inner.lock();
-		if !inner.config.enabled {
-			return None;
-		}
-		let key = inner.docs.get(path)?.server.as_ref()?;
-		let status = match inner.servers.get(key)? {
-			ServerSlot::Starting { .. } => ServerStatus::Starting,
-			ServerSlot::Running { client, .. } => client.status(),
-			ServerSlot::Failed { error } => ServerStatus::Error(error.clone()),
-		};
-		Some((key.name.clone(), status))
+	pub fn status_for(&self, path: &Path) -> Option<DocumentStatus> {
+		self.inner.lock().status_for(path)
 	}
 
 	/// Returns the cached diagnostics for `path`.
@@ -392,266 +344,286 @@ impl LspManager {
 			.unwrap_or_default()
 	}
 
-	/// Restarts the language server serving `path` (or all running servers if
-	/// `path` is `None`).
-	pub fn restart(self: &Arc<Self>, path: Option<&Path>) {
-		let (to_stop, docs_to_reattach) = {
-			let mut inner = self.inner.lock();
-			if !inner.config.enabled {
-				return;
-			}
-			let target_key = path.and_then(|p| inner.docs.get(p)?.server.clone());
-			let keys: Vec<ServerKey> = match target_key {
-				Some(k) => vec![k],
-				None => inner.servers.keys().cloned().collect(),
-			};
-			let mut clients = Vec::new();
-			for k in &keys {
-				inner.restarts.remove(k);
-				if let Some(ServerSlot::Running { client, .. }) = inner.servers.remove(k) {
-					clients.push(client);
-				} else {
-					inner.servers.remove(k);
-				}
-			}
-			let mut docs = Vec::new();
-			for (doc_path, doc) in &mut inner.docs {
-				if doc.server.as_ref().is_some_and(|s| keys.contains(s))
-					|| path == Some(doc_path.as_path())
-				{
-					doc.server = None;
-					docs.push(doc_path.clone());
-				}
-			}
-			(clients, docs)
+	/// Retries executable discovery and initialization for the server of `path`,
+	/// or for all tracked files when explicitly requested with `None`. Returns
+	/// false when disabled or when no matching server exists.
+	pub fn restart(self: &Arc<Self>, path: Option<&Path>) -> bool {
+		let mut inner = self.inner.lock();
+		if !inner.config.enabled || inner.servers.is_empty() {
+			return false;
+		}
+		let key = match path {
+			Some(path) => {
+				let Some(key) = inner.docs.get(path).and_then(|doc| doc.server.clone()) else {
+					return false;
+				};
+				Some(key)
+			},
+			None => None,
 		};
-
-		for client in to_stop {
+		let paths: Vec<_> = inner
+			.docs
+			.iter()
+			.filter(|(_, doc)| key.is_none() || doc.server == key)
+			.map(|(path, _)| path.clone())
+			.collect();
+		let clients = self.detach(&mut inner, key.as_ref());
+		for path in paths {
+			self.attach(&mut inner, &path);
+		}
+		drop(inner);
+		for client in clients {
 			client.shutdown();
 		}
-		for doc_path in docs_to_reattach {
-			self.ensure_doc_attached(&doc_path);
-		}
+		true
 	}
 
-	/// Shuts down all running servers cleanly.
+	/// Stops active processes and invalidates any initialization still in
+	/// flight.
 	pub fn shutdown_all(&self) {
-		self
-			.generation
-			.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-		let clients: Vec<Arc<LspClient>> = {
-			let mut inner = self.inner.lock();
-			inner
-				.servers
-				.drain()
-				.filter_map(|(_, slot)| match slot {
-					ServerSlot::Running { client, .. } => Some(client),
-					_ => None,
-				})
-				.collect()
-		};
+		let mut inner = self.inner.lock();
+		inner.config.enabled = false;
+		let clients = self.detach(&mut inner, None);
+		drop(inner);
 		for client in clients {
 			client.shutdown();
 		}
 	}
 
-	/// Resolves and attaches `path` to an existing or newly spawned server.
-	fn ensure_doc_attached(self: &Arc<Self>, path: &Path) {
-		let (spec, existing_client, doc_snapshot) = {
-			let mut inner = self.inner.lock();
-			if !inner.config.enabled {
-				return;
-			}
-			let Some(spec) = resolve_server(path, &inner.config) else {
-				return;
-			};
-			let key =
-				ServerKey { name: spec.name.clone(), workspace: spec.workspace_root.clone() };
-			let Some(doc) = inner.docs.get_mut(path) else {
-				return;
-			};
-			doc.server = Some(key.clone());
-			let snap = (doc.version, doc.text.to_string(), spec.language_id.clone());
-			match inner.servers.get(&key) {
-				Some(ServerSlot::Running { client, .. }) => {
-					(None, Some(Arc::clone(client)), Some(snap))
-				},
-				Some(ServerSlot::Starting { .. } | ServerSlot::Failed { .. }) => (None, None, None),
-				None => {
-					inner
-						.servers
-						.insert(key, ServerSlot::Starting { spec: spec.clone() });
-					(Some(spec), None, None)
-				},
-			}
-		};
-
-		if let (Some(client), Some((version, text, lang))) = (existing_client, doc_snapshot) {
-			let _ = client.did_open(path, &lang, version, &text);
-			return;
-		}
-		if let Some(spec) = spec {
-			self.spawn_server(spec);
+	fn clear_diagnostics(&self, diagnostics: &mut HashMap<PathBuf, Vec<Diagnostic>>, path: &Path) {
+		if diagnostics.remove(path).is_some() {
+			let _ = self.out_tx.send(ManagerEvent::Diagnostics {
+				path:        path.to_owned(),
+				diagnostics: Vec::new(),
+			});
 		}
 	}
 
-	/// Spawns `spec` on a utility thread and opens all documents bound to its
-	/// key.
-	fn spawn_server(self: &Arc<Self>, spec: ResolvedServer) {
-		let mgr = Arc::clone(self);
-		let start_gen = self.generation.load(std::sync::atomic::Ordering::Acquire);
-		let _ = self.out_tx.send(ManagerEvent::Status {
-			server:       spec.name.clone(),
-			language:     spec.language_id.clone(),
-			workspace:    spec.workspace_root.clone(),
-			status:       ServerStatus::Starting,
-			capabilities: None,
+	fn detach(&self, inner: &mut Inner, target: Option<&ServerKey>) -> Vec<Arc<LspClient>> {
+		for (path, doc) in &mut inner.docs {
+			let Some(key) = &doc.server else { continue };
+			if target.is_some_and(|target| target != key) {
+				continue;
+			}
+			let _ = self.out_tx.send(ManagerEvent::Status {
+				path: path.clone(),
+				info: DocumentStatus {
+					server:       inner.servers[key].name.clone(),
+					workspace:    key.workspace.clone(),
+					language:     doc.language.to_owned(),
+					status:       ServerStatus::Stopped,
+					capabilities: None,
+				},
+			});
+			doc.server = None;
+			self.clear_diagnostics(&mut inner.diagnostics, path);
+		}
+		let mut clients = Vec::new();
+		inner.servers.retain(|key, slot| {
+			if target.is_some_and(|target| target != key) {
+				return true;
+			}
+			if let State::Running(client) = &slot.state {
+				clients.push(Arc::clone(client));
+			}
+			false
 		});
-		let _ = stencil_thread::Builder::new(format!("lsp-init-{}", spec.name), Qos::Utility).spawn(
+		clients
+	}
+
+	fn publish(&self, inner: &Inner, path: &Path) {
+		if let Some(info) = inner.status_for(path) {
+			let _ = self
+				.out_tx
+				.send(ManagerEvent::Status { path: path.to_owned(), info });
+		}
+	}
+
+	fn publish_group(&self, inner: &Inner, key: &ServerKey) {
+		for (path, doc) in &inner.docs {
+			if doc.server.as_ref() == Some(key) {
+				self.publish(inner, path);
+			}
+		}
+	}
+
+	fn attach(self: &Arc<Self>, inner: &mut Inner, path: &Path) {
+		let doc = inner.docs.get_mut(path).expect("tracked document");
+		let Some((group, workspace)) = server_group(path, doc.language, &inner.config) else {
+			return;
+		};
+		let override_language = inner
+			.config
+			.servers
+			.get(doc.language)
+			.filter(|o| o.args.is_some() || o.initialization_options.is_some())
+			.map(|_| doc.language);
+		let key = ServerKey { group, workspace, override_language };
+		doc.server = Some(key.clone());
+		let language = doc.language;
+		if let Some(slot) = inner.servers.get(&key) {
+			if let State::Running(client) = &slot.state {
+				let _ = client.did_open(path, language, doc.version, &doc.text);
+			}
+			self.publish(inner, path);
+		} else {
+			self.start(inner, key, language, Vec::new());
+		}
+	}
+
+	fn start(
+		self: &Arc<Self>,
+		inner: &mut Inner,
+		key: ServerKey,
+		lang: &'static str,
+		restarts: Vec<Instant>,
+	) {
+		let instance = inner.next_instance;
+		inner.next_instance += 1;
+		let (alive, stop) = flume::bounded(0);
+		inner.servers.insert(key.clone(), Slot {
+			instance,
+			name: key.group.clone(),
+			state: State::Starting { _alive: alive },
+			restarts,
+		});
+		self.publish_group(inner, &key);
+		let owner = Arc::downgrade(self);
+		let config = inner.config.clone();
+		let host_env = self.host_env;
+		let worker_key = key.clone();
+		let started = stencil_thread::Builder::new(format!("lsp-{}", key.group), Qos::Utility).spawn(
 			move || {
-				let key =
-					ServerKey { name: spec.name.clone(), workspace: spec.workspace_root.clone() };
-				let result = LspClient::start(&spec, mgr.server_tx.clone());
-				match result {
-					Ok(client) => {
-						// If LSP was disabled while we were initializing, shut down
-						// immediately.
-						if mgr.generation.load(std::sync::atomic::Ordering::Acquire) != start_gen {
-							client.shutdown();
-							return;
-						}
-						let caps = client.capabilities();
-						let docs_to_open: Vec<(PathBuf, i32, String)> = {
-							let mut inner = mgr.inner.lock();
-							if !inner.config.enabled {
-								drop(inner);
-								client.shutdown();
-								return;
-							}
-							inner.servers.insert(key.clone(), ServerSlot::Running {
-								spec:   spec.clone(),
-								client: Arc::clone(&client),
-							});
-							inner
-								.docs
-								.iter()
-								.filter(|(_, d)| d.server.as_ref() == Some(&key))
-								.map(|(p, d)| (p.clone(), d.version, d.text.to_string()))
-								.collect()
-						};
-						for (doc_path, version, text) in docs_to_open {
-							let lang = crate::registry::language_id_for_path(&doc_path)
-								.unwrap_or(&spec.language_id);
-							let _ = client.did_open(&doc_path, lang, version, &text);
-						}
-						let _ = mgr.out_tx.send(ManagerEvent::Status {
-							server:       spec.name.clone(),
-							language:     spec.language_id.clone(),
-							workspace:    spec.workspace_root.clone(),
-							status:       ServerStatus::Ready,
-							capabilities: Some(caps),
-						});
-					},
-					Err(err) => {
-						if mgr.generation.load(std::sync::atomic::Ordering::Acquire) != start_gen {
-							return;
-						}
-						let msg = err.to_string();
-						tracing::warn!(server = %spec.name, error = %msg, "LSP server failed to start");
-						mgr.inner
-							.lock()
-							.servers
-							.insert(key, ServerSlot::Failed { error: msg.clone() });
-						let _ = mgr.out_tx.send(ManagerEvent::Status {
-							server:       spec.name.clone(),
-							language:     spec.language_id.clone(),
-							workspace:    spec.workspace_root.clone(),
-							status:       ServerStatus::Error(msg),
-							capabilities: None,
-						});
-					},
+				if stop.is_disconnected() {
+					return;
 				}
+				let (tx, rx) = flume::unbounded();
+				let env = host_env(&worker_key.group);
+				let launch = match resolve_server(lang, &worker_key.workspace, &config, env.path()) {
+					Ok(spec) => {
+						let result =
+							LspClient::start(&spec, env.vars(), tx, &stop).map_err(|err| err.to_string());
+						(spec.name, result)
+					},
+					Err(err) => (worker_key.group.clone(), Err(err)),
+				};
+				Self::serve(&owner, &worker_key, instance, lang, launch, &rx);
 			},
 		);
+		if let Err(err) = started {
+			inner.servers.get_mut(&key).expect("new slot").state = State::Failed(err.to_string());
+			self.publish_group(inner, &key);
+		}
 	}
 
-	/// Handles server notifications and bounded crash restarts.
-	fn handle_server_event(self: &Arc<Self>, ev: ServerEvent) {
-		match ev {
-			ServerEvent::Diagnostics { params, .. } => {
-				let Ok(path) = uri_to_path(&params.uri) else {
-					return;
-				};
-				let enabled = {
-					let mut inner = self.inner.lock();
-					if !inner.config.enabled || !inner.config.diagnostics {
-						false
-					} else {
-						if params.diagnostics.is_empty() {
-							inner.diagnostics.remove(&path);
-						} else {
-							inner
-								.diagnostics
-								.insert(path.clone(), params.diagnostics.clone());
+	/// Each instance has its own channel: EOF during initialize is a startup
+	/// failure, not a second concurrent restart; a superseded instance cannot
+	/// publish diagnostics, mark its replacement ready or restart it.
+	fn serve(
+		owner: &Weak<Self>,
+		key: &ServerKey,
+		instance: u64,
+		lang: &'static str,
+		(name, launch): (String, Result<Arc<LspClient>, String>),
+		rx: &Receiver<ServerEvent>,
+	) {
+		{
+			let Some(mgr) = owner.upgrade() else { return };
+			let mut inner = mgr.inner.lock();
+			if !inner
+				.servers
+				.get(key)
+				.is_some_and(|slot| slot.instance == instance)
+			{
+				return;
+			}
+			inner.servers.get_mut(key).expect("current instance").name = name;
+			match launch {
+				Ok(client) => {
+					for (path, doc) in &inner.docs {
+						if doc.server.as_ref() == Some(key) {
+							let _ = client.did_open(path, doc.language, doc.version, &doc.text);
 						}
-						true
 					}
-				};
-				if enabled {
-					let _ = self
+					let slot = inner.servers.get_mut(key).expect("current instance");
+					slot.state = State::Running(client);
+				},
+				Err(msg) => {
+					tracing::warn!(server = %key.group, error = %msg, "LSP server failed to start");
+					inner.servers.get_mut(key).expect("current instance").state = State::Failed(msg);
+					mgr.publish_group(&inner, key);
+					return;
+				},
+			}
+			mgr.publish_group(&inner, key);
+		}
+		while let Ok(ev) = rx.recv() {
+			let Some(mgr) = owner.upgrade() else { return };
+			let mut inner = mgr.inner.lock();
+			if !inner
+				.servers
+				.get(key)
+				.is_some_and(|slot| slot.instance == instance)
+			{
+				return;
+			}
+			match ev {
+				ServerEvent::Diagnostics(params) => {
+					if !inner.config.diagnostics {
+						continue;
+					}
+					let Ok(path) = uri_to_path(&params.uri) else {
+						continue;
+					};
+					let Some(doc) = inner.docs.get(&path) else {
+						continue;
+					};
+					if doc.server.as_ref() != Some(key)
+						|| params.version.is_some_and(|v| v != doc.version)
+					{
+						continue;
+					}
+					if params.diagnostics.is_empty() {
+						inner.diagnostics.remove(&path);
+					} else {
+						inner
+							.diagnostics
+							.insert(path.clone(), params.diagnostics.clone());
+					}
+					let _ = mgr
 						.out_tx
 						.send(ManagerEvent::Diagnostics { path, diagnostics: params.diagnostics });
-				}
-			},
-			ServerEvent::Status { .. } => {
-				// Primary lifecycle status transitions are published by
-				// `spawn_server` / `set_config`.
-			},
-			ServerEvent::Exited { server, workspace, reason } => {
-				let key = ServerKey { name: server.clone(), workspace: workspace.clone() };
-				let restart_spec = {
-					let mut inner = self.inner.lock();
-					if !inner.config.enabled {
-						return;
-					}
-					let Some(ServerSlot::Running { spec, .. } | ServerSlot::Starting { spec }) =
-						inner.servers.remove(&key)
-					else {
-						return;
-					};
+				},
+				ServerEvent::Exited(reason) => {
+					let mut old = inner.servers.remove(key).expect("current instance");
 					let now = Instant::now();
-					let hist = inner.restarts.entry(key.clone()).or_default();
-					hist.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
-					if hist.len() < MAX_RESTARTS {
-						hist.push(now);
-						inner
-							.servers
-							.insert(key, ServerSlot::Starting { spec: spec.clone() });
-						Ok(spec)
-					} else {
-						let msg = format!("crashed repeatedly ({reason})");
-						inner
-							.servers
-							.insert(key, ServerSlot::Failed { error: msg.clone() });
-						Err((spec.language_id, msg))
+					old.restarts
+						.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
+					let Inner { docs, diagnostics, .. } = &mut *inner;
+					for (path, doc) in docs.iter() {
+						if doc.server.as_ref() == Some(key) {
+							mgr.clear_diagnostics(diagnostics, path);
+						}
 					}
-				};
-				match restart_spec {
-					Ok(spec) => {
-						tracing::warn!(server = %spec.name, reason = %reason, "restarting crashed LSP server");
-						self.spawn_server(spec);
-					},
-					Err((language, msg)) => {
-						let _ = self.out_tx.send(ManagerEvent::Status {
-							server,
-							language,
-							workspace,
-							status: ServerStatus::Error(msg),
-							capabilities: None,
-						});
-					},
-				}
-			},
+					let client = old.state;
+					if old.restarts.len() < MAX_RESTARTS
+						&& docs.values().any(|d| d.server.as_ref() == Some(key))
+					{
+						old.restarts.push(now);
+						mgr.start(&mut inner, key.clone(), lang, old.restarts);
+					} else {
+						old.state =
+							State::Failed(format!("Language server crashed repeatedly: {reason}"));
+						inner.servers.insert(key.clone(), old);
+						mgr.publish_group(&inner, key);
+					}
+					drop(inner);
+					if let State::Running(client) = client {
+						client.shutdown();
+					}
+					return;
+				},
+			}
 		}
 	}
 }

@@ -1671,7 +1671,13 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let settings = if headless {
 		// Shots follow the `appearance` command; goldens are written against
 		// the default layout (tiles) and pick others with `layout`.
-		Settings { theme: ThemePref::System, ..Settings::default() }
+		Settings {
+			theme: ThemePref::System,
+			// A scenario opts in explicitly when it needs a host's installed
+			// server.
+			lsp: crate::settings::lsp::LspSettings { enabled: false, ..Default::default() },
+			..Settings::default()
+		}
 	} else {
 		Settings::load()
 	};

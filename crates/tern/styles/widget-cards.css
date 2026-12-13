@@ -284,6 +284,20 @@
 	color: var(--t3);
 }
 
+/* Server names and workspace paths can be much wider than the card. */
+.wgc-lsp-facts .wgc-v {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 72%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.wgc-lsp-error {
+	max-height: 84px;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
 /* a part a card hides (`hidden`) stays hidden whatever display its own
    rule gives it */
 .wgc [hidden] {

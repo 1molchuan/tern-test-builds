@@ -687,8 +687,6 @@ pub enum FileAction {
 	/// Every merge conflict is resolved: save the file, stage it and go
 	/// back (a phone's `✓ Stage Resolved`).
 	StageResolved,
-	/// Clicked the LSP status chip in the toolbar (toggle / restart server).
-	LspMenu,
 }
 
 impl FileAction {
@@ -721,7 +719,6 @@ impl FileAction {
 			Self::Info => "info",
 			Self::Share => "share",
 			Self::StageResolved => "stage-resolved",
-			Self::LspMenu => "lsp-menu",
 			Self::Show(mode) => return format!("mode:{}", mode.name()),
 			Self::LineEndings(Eol::CrLf) => "eol:crlf",
 			Self::LineEndings(Eol::Cr) => "eol:cr",
@@ -764,7 +761,6 @@ impl FileAction {
 			"create-folders" => Self::CreateFolders,
 			"copy-markdown" => Self::CopyAsMarkdown,
 			"stage-resolved" => Self::StageResolved,
-			"lsp-menu" => Self::LspMenu,
 			"eol:lf" => Self::LineEndings(Eol::Lf),
 			"eol:crlf" => Self::LineEndings(Eol::CrLf),
 			"eol:cr" => Self::LineEndings(Eol::Cr),

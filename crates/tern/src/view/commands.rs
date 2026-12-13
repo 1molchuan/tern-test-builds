@@ -2543,10 +2543,9 @@ impl Command {
 			},
 			Self::ToggleLsp => true,
 			Self::RestartLsp => app.session.settings.lsp.enabled,
-			Self::LspNextDiagnostic | Self::LspPrevDiagnostic => {
-				file.is_some_and(|b| b.mode.is_code())
-			},
-			Self::LspGoToDefinition
+			Self::LspNextDiagnostic
+			| Self::LspPrevDiagnostic
+			| Self::LspGoToDefinition
 			| Self::LspGoToTypeDefinition
 			| Self::LspGoToImplementation
 			| Self::LspFindReferences
@@ -2554,7 +2553,7 @@ impl Command {
 			| Self::LspCodeActions
 			| Self::LspHover
 			| Self::LspTriggerCompletion => {
-				app.session.settings.lsp.enabled && file.is_some_and(|b| b.mode.is_code())
+				super::file::focused(app).is_some_and(|id| super::file::supports_lsp(app, id, self))
 			},
 			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
 			Self::SendSelectionToAgent => super::file::send::available(app),
