@@ -63,6 +63,32 @@
 	flex-direction: column;
 	gap: 1px;
 }
+/* a vertical nav's selection is one card under the rows (prefs.rs `place_plate`) that glides to each page chosen on the
+   snappy spring, its look unchanged as it travels; the open row clears its own card, and its hover and press tints, while
+   the plate is under it */
+.pf-plate {
+	display: none;
+}
+.pf-groups.plated {
+	position: relative;
+	isolation: isolate;
+	> .pf-plate {
+		display: block;
+		position: absolute;
+		z-index: -1;
+		/* the rows' radius */
+		border-radius: 8px;
+		background: var(--sel-bg);
+		box-shadow: var(--sel-shadow);
+		pointer-events: none;
+	}
+	.nav-row.on {
+		background: transparent;
+		&:not(:focus-visible) {
+			box-shadow: none;
+		}
+	}
+}
 .pf-nav {
 	.nav-row {
 		height: 30px;
@@ -1334,7 +1360,8 @@
 			box-shadow: 0 0 0 2px var(--panel);
 			pointer-events: none;
 		}
-		&:hover {
+		/* the open page's row takes no tint: a column of pages' plate lies under it */
+		&:hover:not(.on) {
 			background: var(--l1);
 			color: var(--t1);
 		}

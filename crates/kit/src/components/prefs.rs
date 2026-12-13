@@ -88,7 +88,7 @@ use std::{any::Any, borrow::Cow, cell::RefCell, fmt, rc::Rc};
 use stencil_hash::HashMap;
 use stencil_icons::{AnyIcon, Icon, IconHandle, IconSet};
 use stencil_ui::{
-	Document, Event, EventKind, Key, KeyPress, Modifiers, NodeId, RetainedComponent, ScrollBehavior,
+	Document, Event, EventKind, Flip, Key, KeyPress, Modifiers, NodeId, RetainedComponent, ScrollBehavior,
 	ScrollBlock, Sheet, Shortcut, Tag, sheet,
 	text::FamilyInfo,
 	top_layer::{InputTrap, LayerTier},
@@ -656,6 +656,8 @@ struct PrefsInner {
 	held:           bool,
 	/// The nav's groups.
 	groups:         NodeId,
+	/// The open page's card in a vertical nav ([`place_plate`]).
+	plate:          NodeId,
 	/// Generation counter for `nav` group reconciliation.
 	nav_gen:        u64,
 	/// The search field, when the page has one.
@@ -1075,8 +1077,11 @@ fn mount_dom(
 	let mut mark = NodeId::default();
 	let mut name = NodeId::default();
 	let mut groups = NodeId::default();
+	let mut plate = NodeId::default();
 	let mut scroll = NodeId::default();
 	let mut doc_node = NodeId::default();
+	// The plate is the groups' one unmanaged child: [`nav`]'s groups go
+	// before it, so it paints under their rows.
 	ui!(patch doc, root =>
 		<div class="pf" class:sheet={form == Form::Sheet}>
 			<nav ref={&mut nav} class="pf-nav" part="nav" aria-label={title.clone()}>
@@ -1084,7 +1089,9 @@ fn mount_dom(
 					<span ref={&mut mark} class="pf-mark"/>
 					<span ref={&mut name} class="pf-name"/>
 				</div>
-				<div ref={&mut groups} class="pf-groups"/>
+				<div ref={&mut groups} class="pf-groups">
+					<i ref={&mut plate} class="pf-plate" aria-hidden="true"/>
+				</div>
 			</nav>
 			<div ref={&mut scroll} class="pf-scroll" part="scroll">
 				<div ref={&mut doc_node} class="pf-doc" part="doc"/>
@@ -1195,6 +1202,7 @@ fn mount_dom(
 		hold_seq: 0,
 		held: false,
 		groups,
+		plate,
 		nav_gen: 0,
 		search: search.map(|s| s.input),
 		search_field: search,
@@ -1678,6 +1686,9 @@ pub fn sync(doc: &mut Document, prefs: Prefs) {
 		if let Some(p) = doc.state_mut::<PrefsInner>(root) {
 			p.shown = None;
 		}
+		// Reopened, the plate lands on the open page rather than gliding
+		// there from the last one.
+		place_plate(doc, root, None);
 		return;
 	};
 	doc.add_class(root, "on");
@@ -2459,7 +2470,25 @@ fn nav(doc: &mut Document, root: NodeId, page: Option<u64>) {
 		},
 		|_, _, _, _| {},
 	);
+	// The strip underlines its open tab and the stacked list marks none.
+	let on = (!sheet || wide).then(|| find(doc, into, "on")).flatten();
+	place_plate(doc, root, on);
 	focus::rove(doc, into);
+}
+
+/// Glides the nav's plate (`.pf-plate`, the open page's card) to `row` on
+/// the snappy spring, turning mid-flight from where it shows; a rebuilt row
+/// in the same place keeps it still. `None` releases it (hidden, the row
+/// wears its own card), so the next placement lands without travel.
+///
+/// macOS 27's own sidebars move their selection in one frame; this follows
+/// its segmented controls and tab bars, whose selection travels.
+fn place_plate(doc: &mut Document, root: NodeId, row: Option<NodeId>) {
+	let Some((groups, plate)) = doc.state::<PrefsInner>(root).map(|p| (p.groups, p.plate)) else {
+		return;
+	};
+	doc.toggle_class(groups, "plated", row.is_some());
+	doc.glide_to(plate, row, Flip::spring(500.0, 0.15));
 }
 
 /// Builds `page` ([`PrefsModel::build`]) into `into`, an element off the
