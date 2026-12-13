@@ -560,7 +560,9 @@
 		gap: 9px;
 		padding: 0 12px 0 16px;
 	}
-	.pk-title .t {
+	/* the `.sf-picker` step keeps this over the chat reader's own picker title
+	   (@scope (.sf-chat-reader)) */
+	.sf-picker .pk-title .t {
 		font-size: 14px;
 		letter-spacing: -0.006em;
 	}

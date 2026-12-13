@@ -104,7 +104,9 @@
 	}
 	/* The phone card owns the opaque panel fill. Desktop glass still needs
 	   its translucent fills to compose as before when previewing this shell. */
-	&:not(.glass) {
+	/* `&:is(html)` restores the type unit the conversion dropped, so this beats
+	   `.tn-pane.git .tn-body` (stage.css) as `html.tn-phone:not(.glass)` did. */
+	&:is(html):not(.glass) {
 		#panel,
 		.tn-body {
 			background: transparent;

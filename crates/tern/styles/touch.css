@@ -14,7 +14,7 @@
 @layer defaults;
 
 @scope (:root:is(.tn-phone, .tn-touch)) {
-	:scope {
+	:scope:is(html) {
 	/* a row, a two-line row, a control's least side (Apple's 44pt) */
 	--tp-row: 44px;
 	--tp-row-lg: 56px;
@@ -65,7 +65,7 @@
    phone and tablet): rows a finger takes at iOS sizes, no keycaps, no
    scrollbars. One layer here rather than per surface. */
 @scope (:root.tn-touch) {
-	:scope {
+	:scope:is(html) {
 	/* The keyboard and panel are sibling hosts on a tablet and card
 	   children on the phone. Both use the same keyboard clearance. */
 	--ek-bar: 48px;
@@ -157,7 +157,7 @@
 /* the tablet's tab bar (no phone shell): 44pt hit areas, drawn a little
    smaller; the key row a centered group of caps, not stretched */
 @scope (:root.tn-touch:not(.tn-phone)) {
-	:scope {
+	:scope:is(html) {
 	#tabbar .tb-in {
 		height: auto;
 		min-height: 48px;
@@ -206,12 +206,12 @@
 }
 /* the phone's floor: no text under 11 */
 @scope (:root.tn-phone) {
-	:scope :is(.sf-mt-lbl, .sf-mt-total, .pk-mark, .sf-text.sf-act) {
+	:scope:is(html) :is(.sf-mt-lbl, .sf-mt-total, .pk-mark, .sf-text.sf-act) {
 		font-size: 11px;
 	}
 	/* settings rows on the phone: iOS subtitle rows (a regular 17/22 title,
 	   a 13/18 subtitle under it) */
-	:scope .pf.sheet.stack .pf-nav .nav-row {
+	:scope:is(html) .pf.sheet.stack .pf-nav .nav-row {
 		.lbl {
 			font-size: var(--tp-text);
 			line-height: var(--tp-text-lh);
@@ -227,7 +227,7 @@
 /* names, paths and values in chrome are sans (code and terminal output
    keep mono) */
 @scope (:root.tn-touch) {
-	:scope :is(.pf-val, .pf-crumb, .pf-in, .nm, .tn-ct-last, .dlg-in, .toast > span).mono {
+	:scope:is(html) :is(.pf-val, .pf-crumb, .pf-in, .nm, .tn-ct-last, .dlg-in, .toast > span).mono {
 		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
 	}

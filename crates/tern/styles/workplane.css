@@ -16,7 +16,9 @@
 html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 	border-radius: var(--tn-card-r);
 }
-:scope .tn-body {
+/* `:scope.tn-pane` restores the class the `@scope (.tn-pane.workplane)` root
+   dropped, so this beats `html.lay-tiles .tn-body` (layouts.css). */
+:scope.tn-pane .tn-body {
 	background: color-mix(in srgb, var(--tv-bg), var(--ink) 3%);
 }
 .tn-wp {

@@ -80,7 +80,7 @@
 			light-dark(rgb(from var(--bad) r g b/22%), rgb(from var(--bad) r g b/26%));
 	}
 }
-.tn-signin-pill {
+.tn-signin-pill.kit-chip {
 	height: 20px;
 	padding: 0 9px;
 	border-radius: var(--ctl-r-sm);

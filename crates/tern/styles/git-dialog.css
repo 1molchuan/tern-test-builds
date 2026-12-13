@@ -90,7 +90,8 @@
 		color: var(--warn-ink);
 	}
 }
-.dlg-in {
+/* `:scope` beats the kit field's own ink (@scope (.fld) .fld { color: var(--t3) }) */
+:scope .dlg-in {
 	height: var(--ctl-h);
 	padding: 0 10px;
 	border: 0;
@@ -272,7 +273,8 @@
 		height: 13px;
 		flex: none;
 	}
-	> .fld {
+	/* `div` beats the kit field ring (@scope (.fld) .fld:focus-within) */
+	> div.fld {
 		flex: 1;
 		min-width: 0;
 		padding: 0;

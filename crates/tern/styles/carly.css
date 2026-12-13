@@ -942,6 +942,10 @@
 		}
 	}
 }
+}
+/* The work fold's look is shared by the card and the Carly blocks, which
+   sit outside `#carly`: this scope carries both roots. */
+@scope (#carly.tn-carly, .tn-cy-block) {
 
 /* Her work, in the card and in Carly blocks (carly-block.css places it):
    one row per tool call (`.cmd`: a command her Lua ran, mono). Two or more

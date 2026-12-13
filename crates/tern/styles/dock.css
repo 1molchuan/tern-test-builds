@@ -142,7 +142,7 @@
 	#pick:not(.anchored) > .cmdk,
 	#thm > .cmdk,
 	.tn-ib,
-	.tn-hp.docked,
+	.tn-hp-back > .tn-hp.docked,
 	body > .pop.docked,
 	.tn-stage > .pf.sheet,
 	.tn-pane.foot .sf-picker:not(.at-composer) > .pk-sheet,
@@ -541,7 +541,7 @@
 	#pick:not(.anchored),
 	#thm,
 	.tn-ib,
-	.tn-hp.docked,
+	.tn-hp-back > .tn-hp.docked,
 	body > .pop.docked,
 	.tn-stage > .pf.sheet {
 		--leave: 260ms;
@@ -550,7 +550,7 @@
 	#pick:not(.anchored) > .cmdk,
 	#thm > .cmdk,
 	.tn-ib,
-	.tn-hp.docked,
+	.tn-hp-back > .tn-hp.docked,
 	body > .pop.docked,
 	.tn-stage > .pf.sheet.on,
 	.tn-pane.on.foot .sf-picker:not(.at-composer) > .pk-sheet,
@@ -587,7 +587,7 @@
 	/* the inbox, host/account popover and menus the dock opened (dock.rs seat):
 	   on the dock, rounded as it is, growing out of it at their control */
 	.tn-ib,
-	.tn-hp.docked,
+	.tn-hp-back > .tn-hp.docked,
 	body > .pop.docked {
 		-stencil-bridge-name: --dock;
 		border-radius: 22px;

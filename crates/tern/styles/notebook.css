@@ -706,7 +706,7 @@ pre.nb-raw {
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
-.nb-tag {
+.nb-tag.kit-chip {
 	display: inline-flex;
 	align-items: center;
 	height: 18px;

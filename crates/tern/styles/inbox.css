@@ -46,8 +46,9 @@
 		transform-origin: 50% 12%;
 	}
 }
-/* the count pip: kept while the count changes, so its digits roll inside it */
-.tn-ib-pip {
+/* the count pip: kept while the count changes, so its digits roll inside it.
+   `:scope` keeps it ahead of the popover skin (`overlays.css` `@scope (.pop) :scope`) on a `.pop` pip */
+:scope .tn-ib-pip {
 	position: absolute;
 	top: 1px;
 	right: -1px;
