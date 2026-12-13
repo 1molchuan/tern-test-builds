@@ -63,8 +63,10 @@
 //! over the frame that shows the tab it glides to ([`hold_motion`]); a
 //! press on a tab lets it set off before then ([`select`]).
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{slice, sync::LazyLock};
 
+use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	Kbds,
 	motion::{
@@ -92,7 +94,12 @@ use super::{
 	tabrow,
 	touch::{self, Haptic},
 };
-use crate::{limits::Limits, session::TabColor, settings::Layout};
+use crate::{
+	layout::Node,
+	limits::Limits,
+	session::{Session, TabColor},
+	settings::Layout,
+};
 
 pub(in crate::view) const TABS: Sheet =
 	sheet!("tabs.css", "../../styles/tabs.css", tokens = "styles/sheets.tokens");
@@ -223,7 +230,7 @@ struct Spot {
 	/// The active tab ([`TabRow::id`]).
 	tab:   u64,
 	/// The active tab's box in the px of what the fill flows in: the strip's
-	/// content ([`placed_last`]) or its view ([`seen`]).
+	/// content ([`place`]) or its view (less [`scrolled`]).
 	rect:  Rect,
 	/// Its color label.
 	color: Option<TabColor>,
@@ -321,38 +328,58 @@ enum Reveal {
 /// space's, the phone's drawer every session's); a plugin's
 /// `tern.chrome.tab_title` titles them where it gives one.
 pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
+	rows_in(app, space, &picked(app))
+}
+
+fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 	let (s, plugins) = (&app.session, &app.plugins);
 	let layout = super::shell::layout(app);
-	let picked = picked(app);
-	s.space_tabs(space)
-		.into_iter()
-		.map(|i| {
-			let t = &s.tabs[i];
-			let panes = t.root.leaves().len();
+	let flat = layout.is_some_and(|layout| !layout.tab_icons());
+	s.tabs
+		.iter()
+		.enumerate()
+		.filter(|(_, t)| t.space == space)
+		.map(|(i, t)| {
 			let lead = t.focused_leaf();
-			let cwd = s.pane(lead).map_or_default(|p| s.place(p).label);
+			let pane = s.pane(lead);
+			let cwd = pane.map_or_default(|p| s.place(p).label);
 			let name = tab_name(s, plugins, t);
 			let named = name.is_some();
 			let title = name.unwrap_or_else(|| {
 				if layout == Some(Layout::Studio) {
-					s.tab_caption(t)
+					pane.map_or_default(|p| p.caption(&cwd))
 				} else {
 					s.tab_title(t)
 				}
 			});
 			let deck = Deck::of(s, t);
-			// The phone's drawer lists tabs by their Deck icons too.
-			let faces = if layout.is_none_or(Layout::tab_icons) {
-				Vec::new()
-			} else {
-				t.blocks()
-					.into_iter()
-					.filter(|&id| id != lead)
-					.chain([lead])
-					.filter_map(|id| s.pane(id))
-					.map(|p| Card::of(s, p))
-					.collect()
+			// Labels and flat faces share block order. The deck already
+			// computed every leaf's card; only floats and sheets need new ones.
+			let extra = !t.pips.is_empty() || !t.sheets.is_empty();
+			let blocks: &[u64] = match &t.root {
+				_ if extra => &t.blocks(),
+				Node::Leaf(id) => slice::from_ref(id),
+				Node::Split(_) => &t.root.leaves(),
 			};
+			let panes = if extra { t.root.leaves().len() } else { blocks.len() };
+			let mut labels = Vec::with_capacity(blocks.len());
+			let mut faces = Vec::with_capacity(if flat { blocks.len() } else { 0 });
+			let mut cards = deck.cards.iter().peekable();
+			let front = cards.next_if(|card| card.pane == lead);
+			for &id in blocks {
+				let Some(p) = s.pane(id) else { continue };
+				labels.push(p.label());
+				if flat && id != lead {
+					let card = cards
+						.next_if(|card| card.pane == id)
+						.copied()
+						.unwrap_or_else(|| Card::of(s, p));
+					faces.push(card);
+				}
+			}
+			if flat {
+				faces.extend(front.copied());
+			}
 			TabRow {
 				id: t.id,
 				index: i,
@@ -378,7 +405,7 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 				picked: picked.contains(&t.id),
 				deck,
 				named,
-				labels: s.tab_labels(t),
+				labels,
 				faces,
 				peer: s.peer_changes(t.id),
 			}
@@ -401,6 +428,8 @@ pub fn tab_name(
 		.flatten()
 		.or_else(|| t.name.clone())
 }
+
+type Buttons = SmallVec<[(u64, NodeId); 16]>;
 
 /// Only the live buttons. A flight layer and its closing tabs don't take
 /// part in the next selection, roving focus or drag.
@@ -731,16 +760,16 @@ fn pick(app: &mut Tern, index: usize, mods: Modifiers) -> bool {
 /// are still open, while the active tab and at least one more are among
 /// them; else none.
 pub fn picked(app: &Tern) -> Vec<u64> {
-	let s = &app.session;
-	let ids: Vec<u64> = app
-		.tabbar
-		.picked
-		.iter()
-		.copied()
-		.filter(|&id| s.tabs.iter().any(|t| t.id == id && t.space == s.space))
-		.collect();
-	let held = ids.len() > 1 && s.tab().is_some_and(|t| ids.contains(&t.id));
-	if held { ids } else { Vec::new() }
+	let mut ids = app.tabbar.picked.clone();
+	retain_picked(&app.session, &mut ids);
+	ids
+}
+
+fn retain_picked(s: &Session, ids: &mut Vec<u64>) {
+	ids.retain(|&id| s.tabs.iter().any(|t| t.id == id && t.space == s.space));
+	if ids.len() < 2 || !s.tab().is_some_and(|t| ids.contains(&t.id)) {
+		ids.clear();
+	}
 }
 
 /// Closes the picked tabs ([`picked`]) one by one, each as closing it alone
@@ -1082,28 +1111,29 @@ pub fn sync(app: &mut Tern) {
 	sync_prefs(app);
 	// Picked tabs that no longer hold (closed, another tab or session
 	// active) are dropped for good.
-	app.tabbar.picked = picked(app);
-	let rows = tab_rows(app, app.session.space);
-	let active = active_root(app).and_then(|root| tabrow::id(&app.ui, root));
-	let selected = active != rows.iter().find(|r| r.on).map(|r| r.id);
-	let count = buttons(app).count();
-	if count != rows.len() || selected {
+	retain_picked(&app.session, &mut app.tabbar.picked);
+	let rows = rows_in(app, app.session.space, &app.tabbar.picked);
+	let live: Buttons = buttons(app).collect();
+	let active = live
+		.iter()
+		.copied()
+		.find(|&(_, root)| app.ui.has_class(root, "on"));
+	let selected = active.map(|(id, _)| id) != rows.iter().find(|r| r.on).map(|r| r.id);
+	if live.len() != rows.len() || selected {
 		app.tabbar.reveal = Some(Reveal::Selection);
-	} else if app.tabbar.reveal.is_none() && active_shows(app) {
+	} else if app.tabbar.reveal.is_none() && active.is_some_and(|(_, root)| active_shows(app, root))
+	{
 		app.tabbar.reveal = Some(Reveal::Reflow(app.ui.layout_revision(app.tabbar.tabs)));
 	}
-	if buttons(app)
-		.map(|(id, _)| id)
-		.eq(rows.iter().map(|row| row.id))
-	{
-		update_tabs(app, &rows, selected);
+	if live.len() == rows.len() && live.iter().zip(&rows).all(|((id, _), row)| *id == row.id) {
+		update_tabs(app, &rows, &live, active, selected);
 	} else {
 		end_motion(app);
-		if count == 0 || rows.is_empty() {
+		if live.is_empty() || rows.is_empty() || !app.ui.layout_ready(app.tabbar.tabs) {
 			patch_tabs(app, &rows);
 			stencil_kit::focus::rove(&mut app.ui, app.tabbar.tabs);
 		} else {
-			animate_tabs(app, &rows);
+			animate_tabs(app, &rows, &live, active);
 		}
 	}
 	// After both tab lists refilled their tabs.
@@ -1111,12 +1141,8 @@ pub fn sync(app: &mut Tern) {
 	super::widgets::sync(app);
 }
 
-/// Whether some of the active tab among `rows` (the tabs the strip shows,
-/// as last laid out) shows in the strip, not scrolled out of it.
-fn active_shows(app: &Tern) -> bool {
-	let Some(root) = active_root(app) else {
-		return false;
-	};
+/// Whether any of the active tab was visible in the last layout.
+fn active_shows(app: &Tern, root: NodeId) -> bool {
 	let host = app.tabbar.tabs;
 	let at = app.ui.node(host).scroll;
 	let view = app.ui.client_size(host);
@@ -1195,34 +1221,47 @@ fn set_typing(app: &mut Tern, on: bool) {
 
 /// Motion in progress follows a title or status change on the layout
 /// pass. A selection starts a new ride from the previously active button.
-fn update_tabs(app: &mut Tern, rows: &[TabRow], selected: bool) {
-	let pill = pill(app);
+fn update_tabs(
+	app: &mut Tern,
+	rows: &[TabRow],
+	live: &[(u64, NodeId)],
+	active: Option<(u64, NodeId)>,
+	selected: bool,
+) {
 	let from = if selected {
 		end_motion(app);
-		pill.and_then(|_| spot_last(app))
+		active.zip(pill(app)).map(|((tab, root), pill)| {
+			let rect = place(app, root, strip_zoom(app));
+			(root, Spot { tab, rect, color: tint_of(&app.ui, root) }, pill)
+		})
 	} else {
 		None
 	};
-	patch_tabs(app, rows);
-	if let Some(from) = from
-		&& let Some(pill) = pill
+	// No key joined, left or moved. Keep the key table and any flight
+	// layer intact, even when the selection or its following neighbor changed.
+	let mut next = None;
+	for (i, &(_, node)) in live.iter().enumerate() {
+		patch_tab(&mut app.ui, node, rows, i);
+		if rows[i].on {
+			next = Some((&rows[i], node));
+		}
+	}
+	if !selected {
+		return;
+	}
+	let host = app.tabbar.tabs;
+	if let (Some((from_root, from, pill)), Some((row, to_root))) = (from, next)
+		&& from.rect.w > 0.0
 	{
-		let to = spot_last(app);
-		let root = |id: u64| button(app, id);
-		if let Some(to) = to
-			&& from.rect.w > 0.0
-			&& to.rect.w > 0.0
-			&& to.rect.h > 0.0
-			&& let (Some(from_root), Some(to_root)) = (root(from.tab), root(to.tab))
-		{
+		let zoom = strip_zoom(app);
+		let to = Spot { tab: row.id, rect: place(app, to_root, zoom), color: row.color };
+		if to.rect.w > 0.0 && to.rect.h > 0.0 {
 			let mut motion = Motion::default();
-			let tabs = buttons(app).map(|(id, root)| {
-				let place = placed_last(app, root);
-				(id, root, place, place)
+			let tabs = live.iter().map(|&(id, root)| {
+				let rect = place(app, root, zoom);
+				(id, root, rect, rect)
 			});
 			let labels = labels(&app.ui, (from.tab, to.tab), tabs);
-			let host = app.tabbar.tabs;
-			let zoom = Zoom::new(app.ui.node(host).style().computed.zoom().max(f32::EPSILON));
 			let origin = scrolled(app, zoom);
 			let ui = &mut app.ui;
 			view(ui, host, &mut motion, origin);
@@ -1245,57 +1284,49 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], selected: bool) {
 			}
 		}
 	}
-	if selected {
-		let tabs = app.tabbar.tabs;
-		stencil_kit::focus::rove(&mut app.ui, tabs);
-	}
+	stencil_kit::focus::rove(&mut app.ui, host);
 }
 
-/// Geometry and tint of the selected button in the last layout. Reading the
-/// live node keeps this independent of the next session projection.
-fn spot_last(app: &Tern) -> Option<Spot> {
-	let root = active_root(app)?;
-	let tab = tabrow::id(&app.ui, root)?;
-	let color = app
-		.ui
-		.attr(root, "data-tc")
+/// The departing button's tint, independent of the next session projection.
+fn tint_of(ui: &Document, root: NodeId) -> Option<TabColor> {
+	ui.attr(root, "data-tc")
 		.and_then(|v| v.text())
-		.and_then(|s| TabColor::ALL.into_iter().find(|c| c.key() == s.as_ref()));
-	Some(Spot { tab, rect: placed_last(app, root), color })
+		.and_then(|s| TabColor::ALL.into_iter().find(|c| c.key() == s.as_ref()))
+}
+
+fn patch_tab(doc: &mut Document, node: NodeId, rows: &[TabRow], i: usize) {
+	let row = &rows[i];
+	tabrow::patch(doc, node, tabrow::Row {
+		tab:     row.id,
+		title:   &row.title,
+		named:   row.named,
+		labels:  &row.labels,
+		color:   row.color,
+		limits:  &row.limits,
+		deck:    &row.deck,
+		on:      row.on,
+		picked:  row.picked,
+		nth:     Some(i),
+		content: tabrow::Content::Bar {
+			faces: &row.faces,
+			sub:   &row.sub,
+			post:  i > 0 && rows[i - 1].on,
+			peer:  row.peer,
+		},
+	});
 }
 
 fn patch_tabs(app: &mut Tern, rows: &[TabRow]) {
 	let host = app.tabbar.tabs;
-	let patch = |doc: &mut Document, node, i: usize| {
-		let row = &rows[i];
-		tabrow::patch(doc, node, tabrow::Row {
-			tab:     row.id,
-			title:   &row.title,
-			named:   row.named,
-			labels:  &row.labels,
-			color:   row.color,
-			limits:  &row.limits,
-			deck:    &row.deck,
-			on:      row.on,
-			picked:  row.picked,
-			nth:     Some(i),
-			content: tabrow::Content::Bar {
-				faces: &row.faces,
-				sub:   &row.sub,
-				post:  i > 0 && rows[i - 1].on,
-				peer:  row.peer,
-			},
-		});
-	};
 	app.ui.reconcile_children(
 		host,
 		rows.iter().enumerate().map(|(i, row)| (host, row.id, i)),
 		|doc, parent, &id, &i| {
 			let root = tabrow::mount(doc, parent, id, List::Bar);
-			patch(doc, root, i);
+			patch_tab(doc, root, rows, i);
 			root
 		},
-		|doc, node, _, &i| patch(doc, node, i),
+		|doc, node, _, &i| patch_tab(doc, node, rows, i),
 	);
 }
 
@@ -1323,18 +1354,10 @@ fn place(app: &Tern, root: NodeId, zoom: Zoom) -> Rect {
 	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)) + shift, size)
 }
 
-/// [`place`] at the window's zoom as last laid out, without flushing
-/// pending stage changes.
-fn placed_last(app: &Tern, root: NodeId) -> Rect {
+/// The strip's zoom as last laid out, without flushing pending stage changes.
+fn strip_zoom(app: &Tern) -> Zoom {
 	let zoom = app.ui.node(app.tabbar.tabs).style().computed.zoom();
-	place(app, root, Zoom::new(zoom.max(f32::EPSILON)))
-}
-
-/// Tab button `root`'s box where it shows: its [`place`] box less the
-/// strip's scroll offset, flushing pending layout.
-fn seen(app: &mut Tern, root: NodeId) -> Rect {
-	let zoom = app.ui.zoom_of(app.tabbar.tabs);
-	place(app, root, zoom) - scrolled(app, zoom)
+	Zoom::new(zoom.max(f32::EPSILON))
 }
 
 /// The strip's scroll offset in its px at zoom `zoom` (those of [`place`]).
@@ -1408,7 +1431,7 @@ fn carry(ui: &mut Document, motion: &mut Motion, node: NodeId, (from, to): (Rect
 	}
 }
 
-/// Moves the retained buttons to `rows`, FLIP from where they show ([`seen`]).
+/// Moves the retained buttons to `rows`, FLIP from where they showed.
 ///
 /// The strip scrolls to show the active tab at once; as every tab travels
 /// from where it showed, it seems to scroll there on their spring. Closed
@@ -1425,18 +1448,29 @@ fn carry(ui: &mut Document, motion: &mut Motion, node: NodeId, (from, to): (Rect
 /// tab and the fill leaving it off). With none staying (another session's
 /// tabs): the old contents fade out, the strip rests empty a beat, and the
 /// new contents fade in; the fill is there at once.
-fn animate_tabs(app: &mut Tern, rows: &[TabRow]) {
+fn animate_tabs(
+	app: &mut Tern,
+	rows: &[TabRow],
+	old: &[(u64, NodeId)],
+	previous: Option<(u64, NodeId)>,
+) {
 	let host = app.tabbar.tabs;
-	let old = buttons(app).collect::<Vec<_>>();
-	let mut active_was = spot_last(app);
+	// Start at the last displayed geometry, not an intermediate layout of
+	// the new stage with the old tabs. All buttons share one zoom and scroll.
+	let zoom = strip_zoom(app);
+	let origin = scrolled(app, zoom);
+	let old_size = zoom.local_size(app.ui.client_size(host));
 	let was: HashMap<u64, Rect> = old
 		.iter()
-		.map(|&(id, node)| (id, seen(app, node)))
+		.map(|&(id, node)| (id, place(app, node, zoom) - origin))
 		.collect();
-	if let Some(spot) = &mut active_was {
-		spot.rect = was[&spot.tab];
-	}
-	let swap = !rows.iter().any(|row| was.contains_key(&row.id));
+	let active_was = previous.map(|(tab, root)| Spot {
+		tab,
+		rect: was[&tab],
+		color: tint_of(&app.ui, root),
+	});
+	let next: HashSet<_> = rows.iter().map(|row| row.id).collect();
+	let swap = !old.iter().any(|(id, _)| next.contains(id));
 	let on = rows.iter().find(|row| row.on);
 	let mut motion = Motion::default();
 	let mut span = if swap {
@@ -1445,14 +1479,13 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow]) {
 		ARRIVE_MS.max(LEAVE_MS)
 	};
 	let mut active = None;
-	let mut shown = Vec::new();
-	let zoom = app.ui.zoom_of(host);
-	let old_size = zoom.local_size(app.ui.client_size(host));
+	let mut shown = Vec::with_capacity(rows.len());
 	// Mark departing rows as exits before keyed removal. Once reconciled
-	// the flight layer assumes their lifetime until its last spring lands.
+	// the flight layer owns them until its last spring lands. They leave the
+	// key table for good: reopening the same id mounts a fresh live button.
 	let mut leaving = Vec::new();
-	for (id, node) in old {
-		if !rows.iter().any(|r| r.id == id) {
+	for &(id, node) in old {
+		if !next.contains(&id) {
 			app.ui.add_class(node, "leaving");
 			app.ui
 				.exit_node(node, stencil_ui::ExitTransition::class("leaving"));
@@ -1460,6 +1493,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow]) {
 				app.ui.set_attr(node, "aria-hidden", "true");
 				app.ui.set_attr(node, "aria-selected", "false");
 				app.ui.set_attr(node, "disabled", true);
+				app.ui.set_attr(node, "tabindex", "-1");
 				leaving.push((node, was[&id]));
 			}
 		}
@@ -1470,14 +1504,25 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow]) {
 		app.ui.lift(node);
 	}
 	stencil_kit::focus::rove(&mut app.ui, host);
-	if let Some(root) = active_root(app) {
+	let live: Buttons = buttons(app).collect();
+	let stays = |id: u64| live.iter().find_map(|&(key, node)| (key == id).then_some(node));
+	let left_root = active_was.and_then(|was| stays(was.tab));
+	let to_root = on.and_then(|row| stays(row.id));
+	// Reveal lays out the new strip. Snapshot the destination before any
+	// animations dirty it again; never flush between individual buttons.
+	let zoom = if let Some(root) = to_root {
 		app.ui
 			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
-	}
+		strip_zoom(app)
+	} else {
+		app.ui.zoom_of(host)
+	};
+	let size = zoom.local_size(app.ui.client_size(host));
+	let origin = scrolled(app, zoom);
 	let flip_motion = FlipMotion::Spring(TAB_SPRING, Fill::Backwards);
-	for (key, node) in buttons(app).collect::<Vec<_>>() {
+	for (key, node) in live {
 		let from = was.get(&key).copied();
-		let to = seen(app, node);
+		let to = place(app, node, zoom) - origin;
 		let travel = from.and_then(|from| flip_motion.play(&mut app.ui, node, from, to));
 		if let Some(row) = on.filter(|row| row.id == key) {
 			active = Some(Spot { tab: row.id, rect: to, color: row.color });
@@ -1513,15 +1558,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow]) {
 			motion.anims.push(ui.animate(part, keys.clone(), t));
 		}
 	}
-	let zoom = app.ui.zoom_of(host);
-	let size = zoom.local_size(app.ui.client_size(host));
-	let origin = scrolled(app, zoom);
 	let pill = pill(app);
-	// The tab the fill leaves, where it shows: one that stays slides from
-	// there; a closed one's last frame stays there.
-	let stays = |id: u64| button(app, id);
-	let left_root = active_was.and_then(|was| stays(was.tab));
-	let to_root = active.and_then(|on| stays(on.tab));
 	let ui = &mut app.ui;
 	let layer = view(ui, host, &mut motion, origin);
 	let hand = match (active_was, active, pill) {
@@ -2254,7 +2291,7 @@ mod tests {
 	use stencil_ui::{InputEvent, Modifiers, Pointer};
 
 	use super::*;
-	use crate::{session::Session, settings::Settings};
+	use crate::settings::Settings;
 
 	/// Typing fades the float pill and moving the pointer brings it back,
 	/// but not a move to where the pointer already rests: Windows repeats
@@ -2361,6 +2398,37 @@ mod tests {
 			"the Tab stop moves with the selection"
 		);
 		assert_eq!(stop(&app, roots[left]).as_deref(), Some("-1"));
+	}
+
+	#[test]
+	fn selection_and_reorder_update_the_retained_neighbors() {
+		let settings = Settings { layout: Layout::Studio, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.session.new_tab();
+		app.session.new_tab();
+		app.session.select_tab(0);
+		app.render();
+		let live: Buttons = buttons(&app).collect();
+		let (first, middle, last) = (live[0].1, live[1].1, live[2].1);
+		assert!(app.ui.has_class(middle, "post"));
+
+		app.session.select_tab(2);
+		sync(&mut app);
+		assert!(!app.ui.has_class(middle, "post"), "only its predecessor changed");
+		assert!(app.ui.matches(first, r#"[aria-selected="false"][tabindex="-1"]"#));
+		assert!(app.ui.matches(last, r#"[aria-selected="true"][tabindex="0"]"#));
+
+		app.session.tabs[2].name = Some("notes".into());
+		sync(&mut app);
+		assert_eq!(active_title(&app).as_deref(), Some("notes"));
+		app.session.move_tab(1);
+		sync(&mut app);
+		assert_eq!(active_root(&app), Some(last));
+		assert!(app.ui.has_class(first, "post"));
+		for (i, root) in [last, first, middle].into_iter().enumerate() {
+			assert_eq!(tabrow::number(&app.ui, root), Some(i));
+			assert_eq!(app.ui.text_content(child(&app.ui, root, "tn-num")), (i + 1).to_string());
+		}
 	}
 
 	/// A travel that turns mid-flight (its tab resized on the way) plans

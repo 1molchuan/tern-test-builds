@@ -2,29 +2,65 @@
 //! Events carry a tab id: neither a reorder nor a move to another session
 //! invalidates the listeners on a retained button.
 
+use std::{borrow::Borrow, rc::Rc};
+
 use stencil_kit::Kbd;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, Tag, ui};
 
 use super::{
 	deck::{self, Card, Deck},
-	panedrag, tabbar, tabcard,
+	keymap, panedrag, tabbar, tabcard,
 	tabdrag::{self, List},
 };
 use crate::{limits::Limits, session::TabColor};
 
-#[derive(Clone, Copy)]
+/// Inputs small enough to compare and replace together. The keymap and
+/// locale can change shortcuts and accessible text without a session edit.
+#[derive(Default, PartialEq, Eq)]
+struct Props {
+	tab:    u64,
+	nth:    Option<usize>,
+	named:  bool,
+	color:  Option<TabColor>,
+	limits: Limits,
+	on:     bool,
+	picked: bool,
+	bar:    bool,
+	post:   bool,
+	peer:   u32,
+	locale: u64,
+}
+
+/// The last projection on this particular button, not its position in the
+/// list. Keep the buffers across patches, including moves between groups.
+#[derive(Default)]
 struct Target {
-	tab: u64,
-	nth: Option<usize>,
+	props:  Props,
+	keymap: Option<Rc<keymap::Keymap>>,
+	title:  String,
+	labels: Vec<String>,
+	deck:   Deck,
+	faces:  Vec<Card>,
+	sub:    String,
+	hits:   Vec<usize>,
+}
+
+fn remember<T: PartialEq + ToOwned + ?Sized>(stored: &mut T::Owned, value: &T) -> bool {
+	let old: &T = (*stored).borrow();
+	if old == value {
+		return false;
+	}
+	value.clone_into(stored);
+	true
 }
 
 pub(super) fn id(doc: &Document, root: NodeId) -> Option<u64> {
-	doc.state::<Target>(root).map(|target| target.tab)
+	doc.state::<Target>(root).map(|target| target.props.tab)
 }
 
 pub(super) fn number(doc: &Document, root: NodeId) -> Option<usize> {
-	doc.state::<Target>(root)?.nth
+	doc.state::<Target>(root)?.props.nth
 }
 
 pub(super) fn keys(doc: &Document, root: NodeId) -> String {
@@ -81,6 +117,10 @@ fn press(doc: &mut Document, ev: &mut Event, tab: u64, list: List) {
 pub(super) fn mount(doc: &mut Document, parent: NodeId, tab: u64, list: List) -> NodeId {
 	let root = doc.create(Tag::Button);
 	doc.append(parent, root);
+	doc.set_state(root, Target {
+		props: Props { tab, ..Props::default() },
+		..Target::default()
+	});
 	if list == List::Vertical {
 		doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
 			let m = ev.mods;
@@ -136,16 +176,44 @@ pub(super) struct Row<'a> {
 	pub content: Content<'a>,
 }
 
-pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) {
+/// Updates a mounted button, returning whether its projection changed.
+pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 	let (tab, nth) = (row.tab, row.nth);
-	doc.set_state(root, Target { tab, nth });
-	let keys = keys(doc, root);
-	let limited = tabbar::limits_text(row.limits);
-	let title = tabbar::tooltip(row.named.then_some(row.title), &keys, row.labels, row.deck.mark());
 	let (bar, faces, sub, post, peer, hits) = match row.content {
 		Content::Bar { faces, sub, post, peer } => (true, faces, sub, post, peer, &[][..]),
 		Content::Vertical { hits } => (false, &[][..], "", false, 0, hits),
 	};
+	let props = Props {
+		tab,
+		nth,
+		named: row.named,
+		color: row.color,
+		limits: *row.limits,
+		on: row.on,
+		picked: row.picked,
+		bar,
+		post,
+		peer,
+		locale: stencil_i18n::revision(),
+	};
+	let map = keymap::current();
+	let last = doc.state_mut::<Target>(root).expect("mounted tab");
+	let faces_changed = remember(&mut last.faces, faces);
+	let mut changed = faces_changed || last.props != props;
+	changed |= remember(&mut last.title, row.title);
+	changed |= remember(&mut last.labels, row.labels);
+	changed |= remember(&mut last.deck, row.deck);
+	changed |= remember(&mut last.sub, sub);
+	changed |= remember(&mut last.hits, hits);
+	if !changed && last.keymap.as_ref().is_some_and(|old| Rc::ptr_eq(old, &map)) {
+		return false;
+	}
+	last.props = props;
+	last.keymap = Some(map);
+
+	let keys = keys(doc, root);
+	let limited = tabbar::limits_text(row.limits);
+	let title = tabbar::tooltip(row.named.then_some(row.title), &keys, row.labels, row.deck.mark());
 	let cards = if faces.is_empty() {
 		&row.deck.cards[..]
 	} else {
@@ -196,7 +264,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) {
 	if let Some(cap) = cap {
 		doc.patch_attr(cap, "aria-hidden", "true");
 	}
-	if let Some(fc) = fc {
+	if faces_changed && let Some(fc) = fc {
 		doc.reconcile_children(
 			fc,
 			faces
@@ -214,6 +282,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) {
 			},
 		);
 	}
+	true
 }
 
 fn wave(doc: &mut Document, node: NodeId, ahead: usize) {
@@ -235,4 +304,55 @@ fn runs<'a>(title: &'a str, hits: &'a [usize]) -> impl Iterator<Item = (usize, &
 		let end = chars.peek().map_or(title.len(), |(_, (byte, _))| *byte);
 		Some((start, &title[start..end], hit))
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::program::Program;
+
+	#[test]
+	fn retained_icons_and_spoken_state_follow_independent_marks() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let root = mount(&mut doc, body, 1, List::Bar);
+		let card = Card { pane: 2, program: Program::Shell, icon: None, glyph: None, mark: None };
+		let mut deck = Deck { cards: vec![card], ..Deck::default() };
+		let mut faces = [card];
+		let paint = |doc: &mut Document, deck: &Deck, faces: &[Card]| {
+			patch(doc, root, Row {
+				tab: 1,
+				title: "build",
+				named: true,
+				labels: &[],
+				color: None,
+				limits: &Limits::NONE,
+				deck,
+				on: true,
+				picked: false,
+				nth: Some(0),
+				content: Content::Bar { faces, sub: "", post: false, peer: 0 },
+			})
+		};
+		assert!(paint(&mut doc, &deck, &faces));
+		let face = doc.query_all_in(root, ".tn-face").unwrap()[0];
+		let tile = doc.query_all_in(root, ".tn-dk-c").unwrap()[0];
+		assert!(!paint(&mut doc, &deck, &faces));
+
+		deck.cards[0].mark = Some(deck::Mark::Working);
+		paint(&mut doc, &deck, &faces);
+		assert!(doc.has_class(root, "working"));
+		assert!(doc.matches(tile, r#"[data-st="working"]"#));
+		assert!(doc.attr(face, "data-st").is_none());
+
+		faces[0].mark = Some(deck::Mark::Waiting);
+		paint(&mut doc, &deck, &faces);
+		assert!(doc.matches(face, r#"[data-st="waiting"]"#));
+		let spoken = format!("build{}", deck::spoken(&faces));
+		assert!(doc.attr(root, "aria-label").unwrap().text().unwrap() == spoken.as_str());
+		faces[0].mark = None;
+		paint(&mut doc, &deck, &faces);
+		assert!(doc.attr(face, "data-st").is_none());
+		assert!(doc.matches(root, r#"[aria-label="build"]"#));
+	}
 }
