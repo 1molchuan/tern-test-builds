@@ -190,25 +190,35 @@ tern dir=invocation_directory() *flags:
 # but to an ad-hoc signature's hash, which does not.
 # `MACOS_SIGN_IDENTITY=-` signs ad hoc (secrets then live in files, not the keychain). It carries no
 # build commit, so it never updates itself from build.stencil.so.
+# `just tern-install prebuilt` skips the build and installs the binaries already in the target dir.
 [group('tern')]
 [macos]
-tern-install: _tern-bundle-install
+tern-install prebuilt="": (_tern-bundle-install prebuilt)
     /Applications/Tern.app/Contents/MacOS/tern restart
 
 # `tern-install` without the restart: a running Tern keeps the build it has until you restart it
 # yourself (`tern restart`), or quit and reopen it.
 [group('tern')]
 [macos]
-tern-install-defer: _tern-bundle-install
+tern-install-defer prebuilt="": (_tern-bundle-install prebuilt)
 
 # Build, sign and install /Applications/Tern.app; shared by `tern-install` and `tern-install-defer`.
+# `prebuilt` set to `prebuilt` installs the binaries already in the target dir, with no `cargo build`.
 [private]
 [macos]
-_tern-bundle-install:
+_tern-bundle-install prebuilt="":
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build -p stencil-tern -p stencil-tern-tray {{ tern_release }}
     release=${CARGO_TARGET_DIR:-target}/release
+    if [ "{{ prebuilt }}" != prebuilt ]; then
+        cargo build -p stencil-tern -p stencil-tern-tray {{ tern_release }}
+    fi
+    for binary in tern tern-tray; do
+        if [ ! -x "$release/$binary" ]; then
+            echo "no $release/$binary: build it first or drop the 'prebuilt' argument" >&2
+            exit 1
+        fi
+    done
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
     "$release/tern" bundle --helper "$release/tern-tray" --out "$stage"
