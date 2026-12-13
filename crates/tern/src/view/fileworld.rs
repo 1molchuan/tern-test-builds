@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_code::{CodeHost, CodeMut, MenuContext, Mode};
+use stencil_code::{CodeHost, CodeMut, InlineAiStatus, MenuContext, Mode};
 use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
 use stencil_harness::{Awaiting, CommandError, Settle};
 use stencil_i18n::tr;
@@ -157,6 +157,25 @@ pub enum File {
 	/// and the diff landed.
 	#[op("file change {n} {act}")]
 	Change(usize, ChangeAct),
+	/// Opens Inline AI Edit on the focused code view's selection, as ⌘I does.
+	#[op("file ai open")]
+	AiOpen,
+	/// Submits a prompt to the open Inline AI prompt without asking a model:
+	/// `file ai chunk` streams the answer.
+	#[op("file ai submit {prompt}")]
+	AiSubmit(String),
+	/// Streams a chunk of the Inline AI answer (`\n` breaks lines).
+	#[op("file ai chunk {text}")]
+	AiChunk(String),
+	/// Ends the Inline AI answer.
+	#[op("file ai done")]
+	AiDone,
+	/// Stops the Inline AI answer where it is, as its Stop button does.
+	#[op("file ai stop")]
+	AiStop,
+	/// Fails the Inline AI answer with a message.
+	#[op("file ai fail {message}")]
+	AiFail(String),
 	/// Waits until every file block of the tab (its glimpse included)
 	/// loaded and highlighted, and its git changes are current.
 	#[op("file wait")]
@@ -790,6 +809,41 @@ impl File {
 				return Ok(Settle::Until { done: super::quicklook::settled, then: SETTLED_MS });
 			},
 			Self::Save => file::save(app, id),
+			Self::AiOpen => {
+				if file::focused(app) != Some(id) {
+					return Err(fail(String::from("file ai open: the file block is not focused")));
+				}
+				file::inline_ai::open(app);
+				if !app
+					.stage
+					.file(id)
+					.and_then(|v| v.code())
+					.is_some_and(|c| c.has_inline_ai())
+				{
+					return Err(fail(String::from("file ai open: Inline AI Edit did not open")));
+				}
+			},
+			Self::AiSubmit(_) | Self::AiChunk(_) | Self::AiDone | Self::AiStop | Self::AiFail(_) => {
+				let CodeMut { ui, view, doc } = app
+					.code(id, 0)
+					.ok_or_else(|| fail(String::from("no code view")))?;
+				let status = view.inline_ai().map(|s| s.status.clone());
+				match (self, status) {
+					(_, None) => return Err(fail(String::from("file ai: Inline AI Edit is not open"))),
+					(Self::AiSubmit(prompt), Some(_)) => {
+						view.submit_inline_ai(ui, &doc, prompt)
+							.ok_or_else(|| fail(String::from("file ai submit: an empty prompt")))?;
+					},
+					(_, Some(status)) if status != InlineAiStatus::Streaming => {
+						return Err(fail(format!("file ai: not streaming ({status:?})")));
+					},
+					(Self::AiChunk(text), _) => view.push_inline_ai_chunk(ui, &doc, text),
+					(Self::AiDone, _) => view.finish_inline_ai(ui, &doc),
+					(Self::AiStop, _) => view.stop_inline_ai(ui, &doc),
+					(Self::AiFail(message), _) => view.fail_inline_ai(ui, &doc, message),
+					_ => {},
+				}
+			},
 			Self::Disk(text) => {
 				let path = path_of(app, id)?;
 				std::fs::write(&path, text).map_err(|e| fail(format!("{}: {e}", path.display())))?;

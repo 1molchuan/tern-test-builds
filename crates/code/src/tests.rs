@@ -1870,6 +1870,81 @@ fn inline_ai_accept_all_followup_refinement_and_reject_all() {
 }
 
 #[test]
+fn inline_ai_streaming_leaves_the_lines_it_has_not_reached_pending() {
+	let original = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
+	let (mut app, _) = app(original, Layout::Block, 640.0, 320.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_selections(ui, doc, Selections::single(Selection::new(0, doc.text.len())));
+		view.open_inline_ai(ui, doc, "Carly (@smol)");
+		view.submit_inline_ai(ui, doc, "rename x").expect("submits");
+		// The `}` closes `fn a`, not the file's last function; the unfinished
+		// line is still retyping `fn b() {`.
+		view.push_inline_ai_chunk(ui, doc, "fn a() {\n    x2();\n}\nfn b");
+		let session = view.inline_ai().unwrap();
+		assert_eq!(session.reached, 3);
+		assert_eq!(session.hunks.len(), 1);
+		assert_eq!(session.hunks[0].old_lines, 1..2);
+	}
+	frame(&mut app, 16.0);
+	{
+		let view = app.view.as_ref().unwrap();
+		let painted = view.rows.frame.borrow();
+		let line = |l: usize| {
+			painted
+				.rows
+				.iter()
+				.find(|r| r.ghost.is_none() && r.line == l)
+				.expect("the line shows")
+		};
+		for l in 3..6 {
+			assert!(line(l).fade && line(l).tint == 0, "line {l} is pending, not deleted");
+		}
+		assert!(!line(0).fade && !line(2).fade);
+		assert_eq!(line(1).tint, crate::paint::TINT_DEL);
+		assert!(
+			painted.rows.iter().any(|r| {
+				r.ghost.is_some() && r.line == 0 && r.phantom_kind == crate::paint::PHANTOM_ROOM
+			}),
+			"the prompt block takes rows of room above the range"
+		);
+	}
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.push_inline_ai_chunk(ui, doc, "() {\n    y();\n}\n");
+		view.finish_inline_ai(ui, doc);
+		let session = view.inline_ai().unwrap();
+		assert_eq!(session.reached, 6);
+		assert_eq!(session.hunks.len(), 1, "only `x` changed");
+	}
+}
+
+#[test]
+fn inline_ai_stop_keeps_the_answer_so_far_and_the_lines_it_had_not_reached() {
+	let original = "a\nb\nc\nd\n";
+	let (mut app, _) = app(original, Layout::Block, 640.0, 240.0);
+	frame(&mut app, 0.0);
+	{
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted");
+		};
+		view.set_selections(ui, doc, Selections::single(Selection::new(0, doc.text.len())));
+		view.open_inline_ai(ui, doc, "OpenAI");
+		view.submit_inline_ai(ui, doc, "capitalize b").expect("submits");
+		view.push_inline_ai_chunk(ui, doc, "a\nB\nc\n");
+		view.stop_inline_ai(ui, doc);
+		assert_eq!(view.inline_ai().unwrap().status, crate::InlineAiStatus::Review);
+		view.accept_all_inline_ai(ui, doc).expect("accepts");
+	}
+	assert_eq!(app.doc.text.to_string(), "a\nB\nc\nd\n");
+}
+
+#[test]
 fn vim_mode_updates_caret_shape_facts_and_edits() {
 	use stencil_kit::caret::CaretShape;
 	use stencil_ui::{Key, KeyPress, Modifiers};

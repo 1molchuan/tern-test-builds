@@ -94,9 +94,10 @@ impl CodeView {
 	}
 
 	/// Puts the expanded hunks' base lines, multi-line ghost continuation rows,
-	/// and inline-AI inserted preview lines in the display map as phantom rows,
-	/// keeping the anchor's text row still; `refill`: the phantom rows shown
-	/// are refilled even when their places held.
+	/// the inline AI prompt block's room and its inserted preview lines in the
+	/// display map as phantom rows, keeping the anchor's text row still;
+	/// `refill`: the phantom rows shown are refilled even when their places
+	/// held.
 	pub(crate) fn sync_phantoms(&mut self, refill: bool) {
 		let before = self.text.map.phantoms_above(self.scroll.anchor.line);
 		let mut rows: Vec<(usize, u32)> = if self.inline_shown() {
@@ -115,8 +116,10 @@ impl CodeView {
 		if let Some(ghost_rows) = self.ghost_phantom_rows() {
 			rows.push(ghost_rows);
 		}
-		// Inline AI inserted preview rows.
+		// The inline AI prompt block's room above its range, and its inserted
+		// preview rows.
 		if let Some(ai) = &self.inline_ai {
+			rows.push((ai.anchor_lines.start, ai.room_above(ai.anchor_lines.start)));
 			rows.extend(ai.phantom_rows());
 		}
 		// A finger's hunk bar takes its room as blank phantom rows.

@@ -8,6 +8,7 @@ use crate::{
 	CodeView, Document, DragMode, Layout,
 	cells::{Clusters, advance, width},
 	git,
+	inline_ai::AiLine,
 	paint::{self, Caret, Frame, Row, RowInlay},
 };
 
@@ -91,6 +92,7 @@ impl CodeView {
 			row.marks.clear();
 			row.occur.clear();
 			row.diags.clear();
+			row.fade = false;
 			row.diag_gutter = 0;
 			row.atoms.clear();
 			row.snippets.clear();
@@ -111,24 +113,22 @@ impl CodeView {
 						continue;
 					},
 					paint::PHANTOM_AI_ADD => {
-						let ghost_n = self.ghost_phantoms_above(row.line);
-						let ai_k = k.saturating_sub(ghost_n);
-						row.git = paint::GIT_ADD;
+						let ai = self.inline_ai.as_ref();
+						let skip = self.ghost_phantoms_above(row.line)
+							+ ai.map_or(0, |ai| ai.room_above(row.line));
+						row.git = paint::GIT_AI;
 						row.tint = paint::TINT_ADD;
-						let marks = self
-							.inline_ai
-							.as_ref()
-							.and_then(|ai| ai.phantom_line(row.line, ai_k))
+						let marks = ai
+							.and_then(|ai| ai.phantom_line(row.line, k.saturating_sub(skip)))
 							.and_then(|(_, m)| m);
 						word_cols(row, 0, marks);
 						continue;
 					},
 					_ => {
 						let ghost_n = self.ghost_phantoms_above(row.line);
-						let ai_n = self
-							.inline_ai
-							.as_ref()
-							.map_or(0, |ai| ai.phantoms_above(row.line));
+						let ai_n = self.inline_ai.as_ref().map_or(0, |ai| {
+							ai.room_above(row.line) + ai.phantoms_above(row.line)
+						});
 						let room = self.room_rows(row.line);
 						let skip = ghost_n + ai_n + room;
 						if k < skip {
@@ -145,17 +145,31 @@ impl CodeView {
 					},
 				}
 			}
-			let ai_del = self
-				.inline_ai
-				.as_ref()
-				.and_then(|ai| ai.deleted_line_marks(row.line));
+			let ai = self.inline_ai.as_ref().and_then(|ai| ai.line(row.line));
 			let at = git::find(hunks, row.line);
 			let h = at.map(|i| &hunks[i]);
-			if let Some(ai_words) = ai_del {
-				row.git = paint::GIT_PHANTOM;
-				row.tint = paint::TINT_DEL;
-				let line_start = text.line_range(row.line).start;
-				word_cols(row, line_start, ai_words);
+			let range = text.line_range(row.line);
+			let line_start = range.start;
+			let line_end = range.end;
+			if let Some(ai) = ai {
+				// The assistant's band over its range, faint where the
+				// answer hasn't reached; the text faded there while it streams.
+				row.fade = matches!(ai, AiLine::Pending);
+				row.git = match ai {
+					AiLine::Waiting | AiLine::Pending => paint::GIT_AI_WAIT,
+					AiLine::Deleted(_) | AiLine::Kept => paint::GIT_AI,
+				};
+				let words = match ai {
+					AiLine::Deleted(words) => {
+						row.tint = paint::TINT_DEL;
+						words
+					},
+					_ => {
+						row.tint = 0;
+						None
+					},
+				};
+				word_cols(row, line_start, words);
 			} else {
 				row.git = match h.map(|h| h.kind) {
 					Some(git::Kind::Deleted)
@@ -172,11 +186,6 @@ impl CodeView {
 					Some(git::Kind::Modified) if inline => paint::TINT_MOD,
 					_ => 0,
 				};
-			}
-			let range = text.line_range(row.line);
-			let line_start = range.start;
-			let line_end = range.end;
-			if ai_del.is_none() {
 				let marks = match (at, h) {
 					(Some(i), Some(h)) if inline && h.kind == git::Kind::Modified => self
 						.git

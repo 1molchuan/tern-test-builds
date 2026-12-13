@@ -308,8 +308,8 @@ impl CodeView {
 	}
 
 	/// Fills `row` with phantom row `k` above `line`: ghost continuation lines,
-	/// inline-AI inserted preview lines, hunk bar room, or git base lines cut at
-	/// [`limits::GIT_PHANTOM_BYTES`].
+	/// the inline AI prompt block's room, its inserted preview lines, hunk bar
+	/// room, or git base lines cut at [`limits::GIT_PHANTOM_BYTES`].
 	fn fill_ghost(&self, row: &mut Row, line: usize, k: u32) {
 		row.clear();
 		row.line = line;
@@ -331,7 +331,18 @@ impl CodeView {
 			return;
 		}
 		let k = k - ghost_n;
-		// 2. Inline-AI inserted preview lines.
+		// 2. The inline AI prompt block's room: blank.
+		let ai_room = self
+			.inline_ai
+			.as_ref()
+			.map_or(0, |ai| ai.room_above(line));
+		if k < ai_room {
+			row.phantom_kind = crate::paint::PHANTOM_ROOM;
+			row.dirty = true;
+			return;
+		}
+		let k = k - ai_room;
+		// 3. Inline-AI inserted preview lines.
 		let ai_n = self
 			.inline_ai
 			.as_ref()
@@ -351,7 +362,7 @@ impl CodeView {
 			return;
 		}
 		let k = k - ai_n;
-		// 3. The hunk bar's room: blank.
+		// 4. The hunk bar's room: blank.
 		let room = self.room_rows(line);
 		if k < room {
 			row.phantom_kind = crate::paint::PHANTOM_ROOM;
@@ -359,7 +370,7 @@ impl CodeView {
 			return;
 		}
 		let k = k - room;
-		// 4. Git deleted base lines.
+		// 5. Git deleted base lines.
 		row.phantom_kind = crate::paint::PHANTOM_GIT;
 		let old = git::above(self.git.changes.hunks(), line)
 			.map(|i| self.git.changes.hunks()[i].old.start + k as usize);

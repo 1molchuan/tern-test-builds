@@ -230,8 +230,12 @@ mod fill {
 	pub const BLAME_OLD: usize = 40;
 	/// Blame gutter: uncommitted local line color (`--ed-blame-local`).
 	pub const BLAME_LOCAL: usize = 41;
+	/// The inline AI band over its range (`--ed-ai-lane`).
+	pub const AI_LANE: usize = 42;
+	/// The band where the answer hasn't reached (`--ed-ai-lane-wait`).
+	pub const AI_LANE_WAIT: usize = 43;
 	/// Number of fill slots.
-	pub const COUNT: usize = 42;
+	pub const COUNT: usize = 44;
 }
 
 /// Custom properties of the fills, by slot.
@@ -278,6 +282,8 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-blame-new",
 	"--ed-blame-old",
 	"--ed-blame-local",
+	"--ed-ai-lane",
+	"--ed-ai-lane-wait",
 ];
 
 /// Git marker: added lines.
@@ -288,6 +294,10 @@ pub const GIT_MOD: u8 = 2;
 pub const GIT_DEL: u8 = 3;
 /// Git marker: a deleted line shown inline (a phantom row).
 pub const GIT_PHANTOM: u8 = 4;
+/// Git lane: the inline AI band over a row of its range the answer reached.
+pub const GIT_AI: u8 = 5;
+/// Git lane: the inline AI band where no answer reached yet.
+pub const GIT_AI_WAIT: u8 = 6;
 /// Inline diff tint: an added line.
 pub const TINT_ADD: u8 = 1;
 /// Inline diff tint: a modified line.
@@ -320,6 +330,8 @@ pub const CHIP_COLS: f32 = 2.0;
 pub const CLOSER_COL: u32 = 3;
 /// Corner radius of find marks (px).
 const MARK_RADIUS: f32 = 2.0;
+/// The opacity of a [`Row::fade`] row's text.
+const FADE_ALPHA: f32 = 0.4;
 /// How long the goto flash lasts (ms).
 pub const FLASH_MS: f64 = 600.0;
 /// How long the copy flash lasts (ms).
@@ -443,7 +455,8 @@ pub struct Row {
 	/// (refilled when the scroll leaves it).
 	pub window:       bool,
 	/// Git marker: 0 none, [`GIT_ADD`], [`GIT_MOD`], [`GIT_DEL`] (lines
-	/// were deleted above this row) or [`GIT_PHANTOM`].
+	/// were deleted above this row), [`GIT_PHANTOM`], or the inline AI band
+	/// ([`GIT_AI`], [`GIT_AI_WAIT`]).
 	pub git:          u8,
 	/// A phantom row: phantom `k` shown above `line` (an inline diff,
 	/// inline-AI preview, or ghost continuation), not part of the text;
@@ -468,6 +481,9 @@ pub struct Row {
 	pub closer_spans: SmallVec<[(u8, u32, u32); 4]>,
 	/// Inline diff tint: 0 none, [`TINT_ADD`], [`TINT_MOD`], [`TINT_DEL`].
 	pub tint:         u8,
+	/// The text is drawn faded: an original line a streaming inline AI
+	/// answer has not reached.
+	pub fade:         bool,
 	/// Changed words (inline diff): display-column ranges.
 	pub words:        SmallVec<[(u32, u32); 2]>,
 	/// Selected display-column ranges; `true`: runs past the line's end.
@@ -545,6 +561,7 @@ impl Row {
 		self.closer.clear();
 		self.closer_spans.clear();
 		self.tint = 0;
+		self.fade = false;
 		self.words.clear();
 		self.dirty = true;
 		self.placed = None;
@@ -875,6 +892,8 @@ struct Cache {
 	para:     Paragraph,
 	/// Glyphs to emit, by ink slot.
 	buckets:  [Vec<gfx::GlyphInstance>; ink::COUNT],
+	/// Glyphs of [`Row::fade`] rows, by ink slot.
+	faded:    [Vec<gfx::GlyphInstance>; ink::COUNT],
 }
 
 /// Painted content drawing a shared `frame` (the view's text node, or a
@@ -1277,7 +1296,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		return;
 	};
 	let key = (scale.to_bits(), phase, *epoch, snapping, ligatures);
-	for bucket in &mut cache.buckets {
+	for bucket in cache.buckets.iter_mut().chain(&mut cache.faded) {
 		bucket.clear();
 	}
 	let baseline = cache.baseline;
@@ -1304,8 +1323,13 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			row.dirty = false;
 		}
 		let base = snap(y + baseline);
+		let buckets = if row.fade {
+			&mut cache.faded
+		} else {
+			&mut cache.buckets
+		};
 		for g in &row.glyphs {
-			cache.buckets[g.ink as usize].push(gfx::GlyphInstance {
+			buckets[g.ink as usize].push(gfx::GlyphInstance {
 				key: gfx::GlyphKey(g.key),
 				x:   (origin_floor + g.pen) / scale,
 				y:   snap(base + g.y),
@@ -1433,6 +1457,13 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	for (i, bucket) in cache.buckets.iter().enumerate() {
 		if !bucket.is_empty() {
 			cx.scene.glyphs(bucket, &gfx::Paint::Solid(inks.ink[i]));
+		}
+	}
+	for (i, bucket) in cache.faded.iter().enumerate() {
+		if !bucket.is_empty() {
+			let c = inks.ink[i];
+			cx.scene
+				.glyphs(bucket, &gfx::Paint::Solid(c.with_alpha(c.a() * FADE_ALPHA)));
 		}
 	}
 	// Underlines: invalid bytes and the IME composition.
@@ -1597,8 +1628,13 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				continue;
 			};
 			match row.git {
-				GIT_PHANTOM => {
-					let c = gfx::Paint::Solid(cache.inks.fill[fill::GIT_DEL]);
+				GIT_PHANTOM | GIT_AI | GIT_AI_WAIT => {
+					let slot = match row.git {
+						GIT_AI => fill::AI_LANE,
+						GIT_AI_WAIT => fill::AI_LANE_WAIT,
+						_ => fill::GIT_DEL,
+					};
+					let c = gfx::Paint::Solid(cache.inks.fill[slot]);
 					cx.scene
 						.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
 				},

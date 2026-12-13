@@ -1,0 +1,18 @@
+# Inline AI Edit (⌘I) on a code block: the prompt block opens in
+# the code's flow above the selected lines, the gutter band marking them; the answer streams in
+# as an inline diff, the lines it hasn't reached faded; its two changes wait for review, each
+# with its own Reject/Accept; a failed follow-up shows under the prompt.
+ready
+file open sample.rs split
+file select 619 985
+file ai open
+shot file-inline-ai
+file ai submit "make WORKERS and the retry budget pub(crate), the budget a Duration"
+file ai chunk "```rust\n/// How many jobs run at once.\npub(crate) const WORKERS: usize = 4;\n/// The retry budget, in milliseconds.\npub(crate) const RE"
+shot file-inline-ai-streaming
+file ai chunk "TRY: Duration = Duration::from_millis(1_500);\n/// Flags packed into a byte.\nconst FLAGS: u8 = 0b1010_0101;\n/// A mask in hex.\nconst MASK: u32 = 0xDEAD_BEEF;\n/// A ratio.\nstatic RATIO: f64 = 1.618_033_988_75e0;\n/// Jobs created so far.\nstatic NEXT: AtomicU64 = AtomicU64::new(1);\n```"
+file ai done
+shot file-inline-ai-review
+file ai submit "keep RETRY_MS in milliseconds"
+file ai fail "The model is overloaded (529): try again in a moment."
+shot file-inline-ai-error

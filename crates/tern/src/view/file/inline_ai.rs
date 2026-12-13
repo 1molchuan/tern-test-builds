@@ -17,7 +17,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_code::InlineAiRequest;
+use stencil_code::{CodeHost as _, InlineAiRequest};
 
 use super::predict::is_sensitive_path;
 use crate::{session::Pane, settings::Settings, view::Tern};
@@ -153,6 +153,10 @@ pub fn open(app: &mut Tern) {
 	}
 	app.files.predict.cancel();
 	code.open_inline_ai(&mut app.ui, &doc, &label);
+	// Rendering re-syncs the block, which borrows the buffer mutably.
+	drop(doc);
+	// The selection gave way to a caret at the range's start.
+	app.selection_changed(id);
 	app.render();
 }
 
