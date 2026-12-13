@@ -29,8 +29,10 @@ pub struct ChangedFile {
 	pub added:   u64,
 	pub removed: u64,
 	pub hunks:   Vec<Hunk>,
-	/// Operation evidenced by the recorded patches, never the live Git status.
-	pub change:  Option<FileChange>,
+	/// Net operation the recorded patches show, never the live Git status:
+	/// `Modified` unless a patch header or the tool shows the file created,
+	/// deleted or renamed.
+	pub change:  FileChange,
 }
 
 /// A file operation the inspector can label without consulting the checkout.
@@ -49,6 +51,19 @@ impl FileChange {
 			Self::Deleted => ("deleted", "D"),
 			Self::Modified => ("modified", "M"),
 			Self::Renamed => ("renamed", "R"),
+		}
+	}
+
+	/// The run's net operation when `next` follows `self` on one path: a file
+	/// the run created stays added, one it deleted and wrote again was
+	/// modified.
+	const fn then(self, next: Self) -> Self {
+		match (self, next) {
+			(_, Self::Deleted) => Self::Deleted,
+			(Self::Deleted, _) => Self::Modified,
+			(Self::Added, _) => Self::Added,
+			(Self::Renamed, _) | (_, Self::Renamed) => Self::Renamed,
+			_ => Self::Modified,
 		}
 	}
 }
@@ -253,22 +268,21 @@ fn marked_stats<'a>(lines: impl Iterator<Item = &'a str>) -> Stat {
 struct Capture<'a> {
 	doc:   &'a Document,
 	full:  bool,
-	files: BTreeMap<String, (Stat, Vec<Hunk>, Option<FileChange>)>,
+	files: BTreeMap<String, (Stat, Vec<Hunk>, FileChange)>,
 }
 
 impl Capture<'_> {
+	/// Adds one patch of `path`, folding its operation into the file's
+	/// ([`FileChange::then`]).
 	fn record(
 		&mut self,
 		path: &str,
 		stats: Stat,
-		header: Option<FileChange>,
+		change: FileChange,
 		hunks: impl FnOnce() -> Vec<Hunk>,
 	) {
-		// Inserting or removing lines alone doesn't imply creating or deleting a
-		// file.
-		let change =
-			header.or((stats.added > 0 && stats.removed > 0).then_some(FileChange::Modified));
 		let entry = if let Some(entry) = self.files.get_mut(path) {
+			entry.2 = entry.2.then(change);
 			entry
 		} else {
 			self
@@ -276,9 +290,6 @@ impl Capture<'_> {
 				.entry(path.to_owned())
 				.or_insert((Stat::default(), Vec::new(), change))
 		};
-		if entry.2 != change {
-			entry.2 = None;
-		}
 		entry.0 = entry.0 + stats;
 		if self.full {
 			let owned = hunks();
@@ -301,17 +312,33 @@ impl Capture<'_> {
 			matches!(name, "apply_patch" | "patch" | "ast_edit") || p.str("access") == Some("write");
 		let changed = !matches!(p.str("status"), Some("error" | "cancelled"))
 			&& (matches!(name, "edit" | "write") || (patch_tool && meta != Stat::default()));
-		let path = changed.then(|| target(p)).flatten();
+		// What the call's patches do without a header saying otherwise. omp's
+		// edit titles a call that creates its file `Create`.
+		let edit = changed.then(|| {
+			if p.str("title") == Some("Create") {
+				FileChange::Added
+			} else {
+				FileChange::Modified
+			}
+		});
+		let path = edit.and_then(|_| target(p));
 		let mut found = false;
 		for kid in self.doc.children(node) {
-			found |= self.body(kid, changed, path);
+			found |= self.body(kid, edit, path);
 		}
 		if !found
 			&& meta != Stat::default()
 			&& let Some(path) = path
+			&& let Some(edit) = edit
 		{
 			let doc = self.doc;
-			self.record(path, meta, None, || {
+			// A write that removed nothing put down a file that wasn't there.
+			let change = if name == "write" && meta.removed == 0 {
+				FileChange::Added
+			} else {
+				edit
+			};
+			self.record(path, meta, change, || {
 				if name == "write" {
 					written_source(doc, node, meta)
 				} else {
@@ -324,8 +351,9 @@ impl Capture<'_> {
 	}
 
 	/// A tool's own body ends at a nested tool. Shell output, thoughts and
-	/// arbitrary text/code never get interpreted as patch syntax.
-	fn body(&mut self, node: &Node, changed: bool, path: Option<&str>) -> bool {
+	/// arbitrary text/code never get interpreted as patch syntax. `edit` is the
+	/// enclosing call's operation; `None` records nothing.
+	fn body(&mut self, node: &Node, edit: Option<FileChange>, path: Option<&str>) -> bool {
 		if let Some(name) = tool(node) {
 			return self.call(node, name);
 		}
@@ -334,16 +362,19 @@ impl Capture<'_> {
 		}
 		let p = Props(node.props());
 		if node.kind() == Kind::Diff {
-			return changed && self.diff(p, path);
+			return edit.is_some_and(|edit| self.diff(p, edit, path));
 		}
-		let section = (changed && node.kind() == Kind::Section)
+		let section = (edit.is_some() && node.kind() == Kind::Section)
 			.then(|| path_span(p.get("head")))
 			.flatten();
 		let mut found = false;
 		for kid in self.doc.children(node) {
-			found |= self.body(kid, changed, section.or(path));
+			found |= self.body(kid, edit, section.or(path));
 		}
-		if !found && let Some(path) = section {
+		if !found
+			&& let Some(path) = section
+			&& let Some(edit) = edit
+		{
 			let meta = p
 				.arr("head")
 				.iter()
@@ -351,14 +382,14 @@ impl Capture<'_> {
 				.filter(|s| *s != path)
 				.fold(Stat::default(), |acc, s| acc + Stat::words(s));
 			if meta != Stat::default() {
-				self.record(path, meta, None, Vec::new);
+				self.record(path, meta, edit, Vec::new);
 				return true;
 			}
 		}
 		found
 	}
 
-	fn diff(&mut self, p: Props<'_>, inherited: Option<&str>) -> bool {
+	fn diff(&mut self, p: Props<'_>, edit: FileChange, inherited: Option<&str>) -> bool {
 		let explicit = p.str("path").filter(|p| !p.is_empty());
 		if let Some(hunks) = p.get("hunks").and_then(Value::as_array) {
 			let Some(path) = explicit.or(inherited) else {
@@ -372,7 +403,7 @@ impl Capture<'_> {
 			if stats == Stat::default() {
 				return false;
 			}
-			self.record(path, stats, None, || diff::from_hunks(hunks));
+			self.record(path, stats, edit, || diff::from_hunks(hunks));
 			return true;
 		}
 		let Some(text) = p.str("text") else {
@@ -390,7 +421,7 @@ impl Capture<'_> {
 			let Some(path) = path else {
 				continue;
 			};
-			let change = if file.creates() {
+			let header = if file.creates() {
 				Some(FileChange::Added)
 			} else if file.deletes() {
 				Some(FileChange::Deleted)
@@ -399,6 +430,7 @@ impl Capture<'_> {
 			} else {
 				None
 			};
+			let change = header.unwrap_or(edit);
 			let s = file.stats();
 			if s.added != 0 || s.removed != 0 {
 				self.record(
@@ -408,7 +440,7 @@ impl Capture<'_> {
 					|| file.hunks.iter().map(diff::recorded_hunk).collect(),
 				);
 				found = true;
-			} else if file.binary || change.is_some() {
+			} else if file.binary || header.is_some() {
 				// The patch records the file but carries no changed text.
 				self.record(path, Stat::default(), change, Vec::new);
 				found = true;
@@ -421,7 +453,7 @@ impl Capture<'_> {
 				};
 				let s = marked_stats(lines());
 				if s != Stat::default() && lines().all(|l| diff::classify(l).is_some()) {
-					self.record(path, s, None, || {
+					self.record(path, s, edit, || {
 						vec![Hunk {
 							old_start: 1,
 							new_start: 1,
@@ -494,7 +526,7 @@ mod tests {
 				.iter()
 				.map(|file| file.change)
 				.collect::<Vec<_>>(),
-			[None, Some(super::FileChange::Modified), Some(super::FileChange::Deleted)]
+			[FileChange::Modified, FileChange::Modified, FileChange::Deleted]
 		);
 		let hunks = &changes.files[1].hunks;
 		assert_eq!(hunks.len(), 2);
@@ -524,6 +556,45 @@ mod tests {
 		let old = &changes.files[1];
 		assert_eq!((old.path.as_str(), old.added, old.removed), ("old.rs", 1, 2));
 		assert!(old.hunks.is_empty());
+		assert_eq!((changes.files[0].change, old.change), (FileChange::Added, FileChange::Modified));
+	}
+
+	#[test]
+	fn each_file_shows_the_net_operation_of_its_patches() {
+		let hunk = |lines: Value| json!({"hunks":[{"oldStart":1,"newStart":1,"lines":lines}]});
+		let edit = |id: &str, title: &str, target: &str, lines: Value| {
+			json!({"id":id,"k":"tool","p":{"name":"edit","title":title,"target":target},"c":[
+				{"id":format!("{id}.d"),"k":"diff","p":hunk(lines)}]})
+		};
+		let patch = |id: &str, meta: &str, text: &str| {
+			json!({"id":id,"k":"tool","p":{"name":"apply_patch","meta":[meta]},"c":[
+				{"id":format!("{id}.d"),"k":"diff","p":{"text":text}}]})
+		};
+		let screen = screen(json!([
+			edit("grow", "Edit", "grown.rs", json!(["+a"])),
+			edit("change", "Edit", "kept.rs", json!(["-a", "+b"])),
+			edit("append", "Edit", "kept.rs", json!(["+c"])),
+			edit("create", "Create", "new.rs", json!(["+a"])),
+			edit("revise", "Edit", "new.rs", json!(["-a", "+b"])),
+			patch("delete", "−1", "--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"),
+			patch("restore", "+1", "--- /dev/null\n+++ b/gone.rs\n@@ -0,0 +1 @@\n+y\n"),
+		]));
+		let doc = screen.surfaces().iter().next().unwrap().doc();
+		let ids = ["grow", "change", "append", "create", "revise", "delete", "restore"];
+		let changes = Changes::capture(doc, ids.into_iter());
+		assert_eq!(
+			changes
+				.files
+				.iter()
+				.map(|f| (f.path.as_str(), f.change))
+				.collect::<Vec<_>>(),
+			[
+				("gone.rs", FileChange::Modified),
+				("grown.rs", FileChange::Modified),
+				("kept.rs", FileChange::Modified),
+				("new.rs", FileChange::Added),
+			]
+		);
 	}
 
 	#[test]
@@ -535,7 +606,7 @@ mod tests {
 					added:   1,
 					removed: 0,
 					hunks:   vec![],
-					change:  None,
+					change:  FileChange::Modified,
 				})
 				.into(),
 		};

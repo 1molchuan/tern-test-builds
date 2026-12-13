@@ -266,12 +266,11 @@ impl Inspector {
 			).root
 		} else {
 			let read = self.reviewed[branch.files.start];
+			let (class, mark) = f.change.badge();
 			ui!(ui, self.items =>
 				<div class="ki-row ki-file sf-wr-file" class:read={read} title={f.path.clone()}
 					aria-label={tr!("work_review.file_stat", path = &f.path, added = f.added, removed = f.removed)}>
-					if let Some((class, mark)) = f.change.map(|c| c.badge()) {
-						<span class="ki-st" class={class}>{mark}</span>
-					} else { <i:file class="sf-wr-file-icon"/> }
+					<span class="ki-st" class={class}>{mark}</span>
 					<span class="ki-path">
 						if !self.tree && at.offset > 0 { <span class="ki-dir">{&f.path[..at.offset]}</span> }
 						<span class="ki-name">{&f.path[at.offset..]}</span>

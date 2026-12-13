@@ -234,12 +234,6 @@
 			background: rgb(from var(--accent) r g b/11%);
 		}
 	}
-	.sf-wr-file-icon {
-		flex: none;
-		width: 13px;
-		height: 13px;
-		color: var(--t3);
-	}
 	.ki-folder {
 		font-weight: 500;
 		.ki-name {
