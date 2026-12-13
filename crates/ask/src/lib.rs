@@ -17,11 +17,9 @@
 //!
 //! ```text
 //! ❯ ? find the biggest files here              the prompt line, as typed
-//!   ✻ Thinking …du sorts it  ▤ ⌕  3s  esc      while omp works; then gone
-//!   ┌ ⌘ Lists the five largest files  [Use ⏎] ┐
-//!   │ du -ah . | sort -rh | head -n 5          │
-//!   └──────────────────────────────────────────┘
-//!   [ Say what to change, or press Enter… ]    the field, while it waits
+//!  ( ⁂ …so du sorts them by size )             a glass card while omp works,
+//!  ( ⁂ du -ah . | sort -rh | head -n 5  ⌫ ⏎ ) turning into the proposal:
+//!      Lists the five largest files            what it does, while it waits
 //! ❯ du -ah . | sort -rh | head -n 5            the next prompt, once taken
 //! ```
 
@@ -255,8 +253,9 @@ fn exchange(
 				hear(ask, omp, said);
 			}
 		}
-		let target = view::field_id(ask);
-		let typing = target.is_some();
+		let target = view::field_id(ask, &field);
+		// A proposal's field shows once something is typed into it.
+		let typing = target.is_some() || matches!(ask.phase, Phase::Deciding { .. });
 		if session.is_open(sf) {
 			session.render(sf, view::view(ask, &field))?;
 			if target != focused {

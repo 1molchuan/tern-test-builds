@@ -55,6 +55,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **`?` answers in a glass card**: while omp works, the Stencil mark glows beside its thoughts as they stream in; a proposed command takes the card's place with a red backspace and a green return at its end, what it does under it
 - A message you send while Claude Code, Codex or another ACP agent works interrupts it and goes next, as in omp; Ctrl+Enter (or Ctrl+Q) sends it after the turn instead
 - Agent questions group Other with its choices, mark recommendations separately and keep Submit in reach while you scroll
 - The welcome animation in new omp chats moves more smoothly, especially as the Shockwave logo shrinks into place

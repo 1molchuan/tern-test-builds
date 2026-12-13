@@ -1,27 +1,29 @@
 //! The exchange as a TSP flow surface: output among the shell's rows, in the
 //! UI face, that stays in the scrollback once the exchange is over.
 //!
-//! While omp works, one line says what it does and updates itself: omp's
-//! starburst, a shimmering verb, the tail of its reasoning in dim italics
-//! (eaten from the start as it grows), the trail of tools it ran (the
-//! running one with its target, each one's target on hover) and the time.
-//! The line goes once the model hands the turn back; what stays is the
-//! exchange alone.
+//! While omp works, a glass card pops up under the question: the Stencil
+//! mark turning in a glow of its colors, then the last [`TAIL`] characters
+//! of what omp thinks (in dim italics), says or means to look up, cut at
+//! the start, the card growing as they stream in (its verb shimmers there
+//! until something streams). Once omp hands the turn back, the card makes
+//! way for what it said, gliding into a proposal's.
 //!
-//! Everything is set on one grid, at most a readable measure wide and
-//! without boxes: a glyph column (omp's starburst, at rest, on what it says
-//! once its spinner stops; `?` on its questions; an arrow on the user's
-//! answers) and a text column, so alignment and indentation do the grouping
-//! a border would. A proposal is its sentence, the command under it in mono
-//! (the only mono there is, unboxed and in plain ink: it reads like the
-//! prompt line it will become) and, while it is open, the composer: a
-//! prompt line (`›` and the field, in the interface face, no well) with
-//! Esc's and Enter's buttons at its end, the one filled button doing what
-//! Enter does (Use, Revise, Answer, Ask). A taken, revised or dismissed
-//! proposal keeps its sentence and command, its glyph saying the verdict. omp's
-//! question carries the composer the same way; a bare `?` gets it alone.
-//! The model's name is the starburst's tooltip. All of it sits right under
-//! the transcript, not at the pane's foot: the exchange is the prompt
+//! Everything is set on one grid, at most a readable measure wide: a glyph
+//! column (omp's starburst on what it says; `?` on its questions; an arrow
+//! on the user's answers) and a text column, so alignment and indentation
+//! do the grouping a border would. A proposal is the one other card: the
+//! mark at rest, the command in mono (the only mono there is, in plain ink:
+//! it reads like the prompt line it will become) and, at its end, Esc's and
+//! Enter's icon buttons (a backspace in red, a return arrow in green); what
+//! it does is said dim under the card and, once the user types, the change
+//! typed (`›` and the field, in the interface face, no well), which the two
+//! buttons then clear and send. A verdict takes the glass, the buttons and
+//! the sentence away, leaving the command where it was, a glyph saying
+//! which in the mark's place (a revised or dismissed one faded). omp's
+//! question carries a composer: its field with Esc's quiet button and the
+//! filled one doing what Enter does (Answer); a bare `?` gets one alone
+//! (Ask). The model's name is the mark's tooltip. All of it sits right
+//! under the transcript, not at the pane's foot: the exchange is the prompt
 //! line's output.
 
 use std::borrow::Cow;
@@ -30,40 +32,72 @@ use tern_sdk::ui::{self, Node, Span, View};
 
 use crate::{
 	field::Field,
-	transcript::{Ask, Doing, Entry, Live, Phase, Proposal, Step, StepState, Verdict},
+	transcript::{Ask, Doing, Entry, Live, Phase, Proposal, Step, Verdict},
 };
 
-/// The bytes of reasoning the live line is sent: more than the widest pane
-/// shows, so the line cuts it, not this.
-const TAIL: usize = 480;
-
-/// The tools the live line's trail shows, the latest last.
-const TRAIL: usize = 8;
+/// The characters of what omp says that the live card shows, the latest
+/// last.
+const TAIL: usize = 140;
 
 /// The widest the exchange gets, in cells: a readable measure, keeping the
 /// composer's buttons near what they answer.
 const MEASURE: f64 = 96.0;
 
-/// omp's mark: the starburst its spinner rests on.
+/// omp's mark on its replies: the starburst.
 const MARK: &str = "✻";
 
-/// The surface's sheet: the live line's reasoning in dim italics (text it
-/// writes dim); the command and the field without their wells, the field
-/// in the interface face; a past command faded; questions in bold; no gap
-/// above a said line's first paragraph or below its last.
+/// The `motionKey` of the card that pops up for the turn: the live one,
+/// then the open proposal it turns into.
+const CARD: &str = "card";
+
+/// The surface's sheet: the live card's reasoning in dim italics (text it
+/// writes dim); the cards in glass (a decided one without it), the live one
+/// lit from its mark by the mark's colors, drifting; the mark in the glyph
+/// column's width; the
+/// command and the field without their wells, the field in the interface
+/// face; a past command faded; what a proposal does under its command;
+/// the icon buttons inside the card's line, bare glyphs, Esc's red and
+/// Enter's green; questions in bold; no gap above a said line's first
+/// paragraph or below its last.
 pub const CSS: &str = "\
 [data-role='ask.thought'] { font-style: italic; color: var(--sf-c-muted); }
 [data-role='ask.text'] { color: var(--sf-c-muted); }
+.sf-row[data-role^='ask.card'] { align-self: flex-start; max-width: 100%; min-height: 32px; \
+                       padding: 4px 12px 4px 8px; gap: 8px; border-radius: 16px; transition: \
+                       background-color 0.3s, backdrop-filter 0.3s, box-shadow 0.3s; }
+.sf-row[data-role='ask.card'], .sf-row[data-role='ask.card.open'] { background: var(--pop-fill); \
+                       backdrop-filter: var(--pop-filter); box-shadow: var(--pop-shadow); }
+.sf-row[data-role='ask.card.open'] { padding-right: 5px; }
+.sf-row[data-role='ask.card'] { position: relative; overflow: hidden; }
+.sf-row[data-role='ask.card']::before { content: ''; position: absolute; inset: 0; z-index: -1; \
+                       pointer-events: none; background: radial-gradient(64px 40px at 14px 78%, \
+                       light-dark(rgb(192 132 252 / 40%), rgb(192 132 252 / 55%)), transparent \
+                       70%), radial-gradient(52px 34px at 30px 8%, light-dark(rgb(56 189 248 / \
+                       35%), rgb(56 189 248 / 50%)), transparent 70%), radial-gradient(60px 38px \
+                       at 0 45%, light-dark(rgb(244 114 182 / 30%), rgb(244 114 182 / 45%)), \
+                       transparent 70%); animation: ask-glow 2.6s ease-in-out infinite alternate; }
+@keyframes ask-glow { from { opacity: 0.6; transform: translateX(-5px); } to { opacity: 1; \
+                       transform: translateX(5px); } }
+[data-role^='ask.logo'], [data-role='ask.mark'] { flex: none; width: 16px; display: flex; \
+                       justify-content: center; }
+.sf-spinner[data-role^='ask.logo'] { height: 24px; color: var(--sf-c-accent); }
+.sf-spinner[data-role^='ask.logo'] .sf-spindle { width: 15px; height: 23px; }
+.sf-spinner[data-role='ask.logo.still'] { --sf-spindle: still; }
+.sf-text[data-role='ask.mark'] { color: var(--sf-c-accent); }
 .sf-code[data-role^='ask.command'] { background: none; box-shadow: none; border-radius: 0; }
 .sf-code[data-role^='ask.command'] > .sf-code-body { padding: 0; }
 .sf-code[data-role^='ask.command'] .sf-lt { padding: 0; }
-[data-role='ask.mark'] { flex: none; width: 16px; display: flex; justify-content: center; }
-.sf-text[data-role='ask.mark'] { color: var(--sf-c-accent); }
 .sf-code[data-role='ask.command.past'] { opacity: 0.5; }
-.sf-input[data-role='ask.field'], .sf-input[data-role='ask.field'].focused { --sf-lh: 18px; \
+[data-role='ask.why'] { padding-left: 32px; color: var(--sf-c-muted); }
+.sf-input[data-role^='ask.field'], .sf-input[data-role^='ask.field'].focused { --sf-lh: 18px; \
                        height: 24px; padding: 0; background: none; box-shadow: none; font: 400 \
                        13px/18px var(--sans); letter-spacing: -0.003em; }
-[data-role='ask.why'] { color: var(--sf-c-muted); }
+.sf-input[data-role='ask.field.change'] { margin-left: 32px; }
+.sf-button[data-role^='ask.act'] { margin: -2px 0; }
+.sf-button[data-role='ask.act.drop'], .sf-button[data-role='ask.act.drop']:hover { color: \
+                       var(--bad-ink); }
+.sf-button[data-role='ask.act.take'], .sf-button[data-role='ask.act.take']:hover { margin-left: \
+                       -4px; color: var(--ok-ink); }
 .sf-md[data-role='ask.asked'] { font-weight: 600; }
 .sf-md[data-role='ask.asked'] .md > :first-child, .sf-md[data-role='ask.reply'] .md > :first-child \
                        { margin-top: 0; }
@@ -74,26 +108,27 @@ pub const CSS: &str = "\
 /// What the view's handlers report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
-	/// The filled button: what Enter in the field does.
+	/// Enter's button: what Enter does.
 	Submit,
-	/// The quiet button: what Esc does (stop, clear, dismiss, cancel).
+	/// Esc's button: what Esc does (clear, dismiss, cancel).
 	Escape,
 	/// A click asked for the keys.
 	Focus,
 }
 
-/// The view of `ask`, ending in the live line while omp works and in the
+/// The view of `ask`, ending in the live card while omp works and in the
 /// composer (around `field`) while the exchange waits for the user.
 pub fn view(ask: &Ask, field: &Field) -> View<Msg> {
 	View::new().main(vec![column(ask, field).into()])
 }
 
-/// `main`'s one column, `ask`.
+/// `main`'s one column, `ask`: the cards glide in it as they change.
 fn column(ask: &Ask, field: &Field) -> ui::Col<Msg> {
 	let column = ui::col()
 		.key("ask")
 		.gap("sm")
 		.max(ui::Bound::w(ui::Extent::Ch(MEASURE)))
+		.transition("layout")
 		.children(
 			ask.entries
 				.iter()
@@ -101,23 +136,28 @@ fn column(ask: &Ask, field: &Field) -> ui::Col<Msg> {
 				.map(|(at, entry)| self::entry(ask, at, entry, field)),
 		);
 	match &ask.phase {
-		Phase::Prompting => column.child(composer(ask, field)),
+		Phase::Prompting => column.child(composer(
+			field,
+			"? ",
+			stencil_i18n::tr!("view.prompt"),
+			stencil_i18n::tr!("view.send_ask"),
+		)),
 		Phase::Working => column.child(live(ask)),
 		Phase::Answering { .. } | Phase::Deciding { .. } | Phase::Over(_) => column,
 	}
 }
 
-/// The field's id while the exchange waits for the user, as [`view`] nests
-/// it: in the composer of the open question or proposal (the last entry,
-/// the one at `at`), or in the column for the question itself.
-pub fn field_id(ask: &Ask) -> Option<String> {
+/// The field's id while it shows, as [`view`] nests it: in the composer of
+/// the open question (the last entry) or of the question itself, or under
+/// the open proposal at `at` once a change is typed there.
+pub fn field_id(ask: &Ask, field: &Field) -> Option<String> {
 	match ask.phase {
 		Phase::Prompting => Some(String::from("main.ask.composer.field")),
 		Phase::Answering { .. } => {
 			Some(format!("main.ask.{}.body.composer.field", ask.entries.len().checked_sub(1)?))
 		},
-		Phase::Deciding { at, .. } => Some(format!("main.ask.{at}.body.composer.field")),
-		Phase::Working | Phase::Over(_) => None,
+		Phase::Deciding { at, .. } if !field.text.is_empty() => Some(format!("main.ask.{at}.change")),
+		Phase::Deciding { .. } | Phase::Working | Phase::Over(_) => None,
 	}
 }
 
@@ -132,10 +172,13 @@ fn entry(ask: &Ask, at: usize, entry: &Entry, field: &Field) -> Node<Msg> {
 		Entry::Asked(question) => {
 			let question = ui::md(question).key("text").role("ask.asked");
 			if matches!(ask.phase, Phase::Answering { .. }) && at + 1 == ask.entries.len() {
-				let body = ui::col()
-					.gap("xs")
-					.child(question)
-					.child(composer(ask, field));
+				let composer = composer(
+					field,
+					"› ",
+					stencil_i18n::tr!("view.answer"),
+					stencil_i18n::tr!("view.send_answer"),
+				);
+				let body = ui::col().gap("xs").child(question).child(composer);
 				said(glyph("help", "accent"), body.into()).key(at).into()
 			} else {
 				said(glyph("help", "muted"), question.into()).key(at).into()
@@ -151,8 +194,9 @@ fn entry(ask: &Ask, at: usize, entry: &Entry, field: &Field) -> Node<Msg> {
 			.into(),
 		Entry::Proposal(proposal) => {
 			let open = matches!(ask.phase, Phase::Deciding { at: deciding, .. } if deciding == at);
-			let composer = open.then(|| composer(ask, field));
-			self::proposal(ask, proposal, composer).key(at).into()
+			self::proposal(ask, proposal, open.then_some(field))
+				.key(at)
+				.into()
 		},
 		Entry::Reply(reply) => said(mark(ask), ui::md(reply).role("ask.reply").into())
 			.key(at)
@@ -171,62 +215,47 @@ fn entry(ask: &Ask, at: usize, entry: &Entry, field: &Field) -> Node<Msg> {
 	}
 }
 
-/// While omp works: the one line that says what it does.
+/// While omp works: the card saying what it does, the mark turning.
 fn live(ask: &Ask) -> ui::Row<Msg> {
 	let status = status(&ask.live);
-	let tail = ui::text(self::tail(status.said))
-		.key("tail")
-		.role(if status.thought {
-			"ask.thought"
-		} else {
-			"ask.text"
-		})
-		.wrap("none")
-		.truncate("start")
-		.grow(1.0)
-		.shrink(1.0);
+	let said = tail(status.said);
+	let said: Node<Msg> = if said.is_empty() {
+		ui::shimmer(status.verb.into_owned()).into()
+	} else {
+		ui::text(said)
+			.role(if status.thought {
+				"ask.thought"
+			} else {
+				"ask.text"
+			})
+			.wrap("none")
+			.truncate("start")
+			.into()
+	};
 	ui::row()
 		.key("live")
-		.gap("sm")
+		.motion_key(CARD)
+		.role("ask.card")
 		.align("center")
-		.child(
-			ui::spinner()
-				.key("spin")
-				.role("ask.mark")
-				.style("starburst"),
-		)
-		.child(
-			ui::shimmer(status.verb.into_owned())
-				.key("verb")
-				.shrink(0.0),
-		)
-		.child(tail)
-		.child(trail(&ask.live.steps).key("trail").shrink(0.0))
-		.child(
-			ui::elapsed()
-				.key("age")
-				.format("short")
-				.since(ask.since)
-				.shrink(0.0),
-		)
-		.child(escape(stencil_i18n::tr!("view.stop")).shrink(0.0))
+		.child(logo(ask, "ask.logo"))
+		.child(said.key("said").shrink(1.0))
 }
 
-/// What the live line says omp does.
+/// What the live card says omp does.
 #[derive(Debug)]
 pub struct Status<'a> {
 	/// What it does: "Thinking", "Reading" …
 	pub verb:    Cow<'static, str>,
 	/// What the tool running reads or searches.
 	pub target:  Option<&'a str>,
-	/// What follows the verb: its reasoning, the running tool's reason or
+	/// What it says meanwhile: its reasoning, the running tool's reason or
 	/// the text it writes.
 	pub said:    &'a str,
 	/// `said` is reasoning (or a tool's reason), not text it writes.
 	pub thought: bool,
 }
 
-/// What the live line says of `live`.
+/// What the live card says of `live`.
 pub fn status(live: &Live) -> Status<'_> {
 	let thought = |verb| Status { verb, target: None, said: live.thought.as_str(), thought: true };
 	match live.doing() {
@@ -250,7 +279,7 @@ pub fn status(live: &Live) -> Status<'_> {
 	}
 }
 
-/// What the live line says omp does while `step` runs.
+/// What the live card says omp does while `step` runs.
 fn verb(step: &Step) -> Cow<'static, str> {
 	match step.name.as_str() {
 		"read" => stencil_i18n::tr!("view.reading"),
@@ -261,10 +290,15 @@ fn verb(step: &Step) -> Cow<'static, str> {
 	}
 }
 
-/// `text`'s end as one line: at most [`TAIL`] bytes, whitespace runs as one
-/// space, Markdown's `*` and `` ` `` gone, "…" before it when it was cut.
+/// `text`'s end as one line: at most its last [`TAIL`] characters,
+/// whitespace runs as one space, Markdown's `*` and `` ` `` gone, "…"
+/// before it when it was cut.
 pub fn tail(text: &str) -> String {
-	let start = text.ceil_char_boundary(text.len().saturating_sub(TAIL));
+	let start = text
+		.char_indices()
+		.rev()
+		.nth(TAIL - 1)
+		.map_or(0, |(at, _)| at);
 	let mut line = String::with_capacity(text.len() - start + '…'.len_utf8());
 	if start > 0 {
 		line.push('…');
@@ -285,69 +319,12 @@ pub fn tail(text: &str) -> String {
 	line
 }
 
-/// The tools omp ran, as icons (the latest [`TRAIL`], after how many came
-/// before): the running one in the accent with its target, a failed one in
-/// red, each one's target on hover.
-fn trail(steps: &[Step]) -> ui::Row<Msg> {
-	let shown = steps.len().saturating_sub(TRAIL);
-	let mut row = ui::row().gap("xs").align("center").transition("layout");
-	if shown > 0 {
-		row = row.child(ui::text(Span::new(format!("+{shown}")).style("dim")).key("more"));
-	}
-	for (at, step) in steps.iter().enumerate().skip(shown) {
-		let tone = match step.state {
-			StepState::Running => "accent",
-			StepState::Done => "muted",
-			StepState::Failed => "error",
-		};
-		let icon = ui::icon(icon(step))
-			.key("icon")
-			.tone(tone)
-			.title(step.target.as_str());
-		let mut chip = ui::row()
-			.key(at)
-			.motion_key(at.to_string())
-			.gap("xs")
-			.align("center")
-			.child(icon);
-		if step.state == StepState::Running && !step.target.is_empty() {
-			chip = chip.child(
-				ui::text(Span::new(step.target.as_str()).style("path"))
-					.key("target")
-					.wrap("none")
-					.truncate("middle"),
-			);
-		}
-		row = row.child(chip);
-	}
-	row
-}
-
-/// `step`'s icon.
-fn icon(step: &Step) -> &'static str {
-	match step.name.as_str() {
-		"read" => "file",
-		"grep" => "search",
-		"glob" => "folder",
-		crate::docs::NAME => "doc",
-		_ => "bolt",
-	}
-}
-
-/// A proposal: its sentence for a head and the command for a body, then the
-/// composer while it is open, the verdict at the head's end once given.
-fn proposal(ask: &Ask, proposal: &Proposal, composer: Option<ui::Row<Msg>>) -> ui::Row<Msg> {
-	let (sign, verdict) = match proposal.state {
-		Verdict::Open => (mark(ask), None),
-		Verdict::Used => (glyph("check", "success"), Some(stencil_i18n::tr!("view.used"))),
-		Verdict::Revised => (glyph("pen", "muted"), Some(stencil_i18n::tr!("view.revised"))),
-		Verdict::Dismissed => (glyph("x", "muted"), Some(stencil_i18n::tr!("view.dismissed"))),
-	};
-	let mut why = vec![Span::new(proposal.why.as_str())];
-	if let Some(verdict) = verdict {
-		why.push(Span::new(format!("  ·  {verdict}")).style("dim"));
-	}
-	let past = !matches!(proposal.state, Verdict::Open | Verdict::Used);
+/// A proposal: its card, holding the command and, while it is open
+/// (`field` given), Esc's and Enter's buttons, then what it does under it
+/// and the change typed into `field`, if any. Decided, the card loses its
+/// glass and buttons, a glyph saying the verdict in the mark's place.
+fn proposal(ask: &Ask, proposal: &Proposal, field: Option<&Field>) -> ui::Col<Msg> {
+	let past = matches!(proposal.state, Verdict::Revised | Verdict::Dismissed);
 	let command = ui::code(proposal.command.as_str())
 		.key("command")
 		.role(if past {
@@ -355,15 +332,42 @@ fn proposal(ask: &Ask, proposal: &Proposal, composer: Option<ui::Row<Msg>>) -> u
 		} else {
 			"ask.command"
 		})
-		.wrap(true);
+		.wrap(true)
+		.grow(1.0)
+		.shrink(1.0);
+	let card = ui::row().key("card").align("center");
+	let Some(field) = field else {
+		let sign = match proposal.state {
+			Verdict::Open | Verdict::Used => {
+				verdict("check", "success", stencil_i18n::tr!("view.used"))
+			},
+			Verdict::Revised => verdict("pen", "muted", stencil_i18n::tr!("view.revised")),
+			Verdict::Dismissed => verdict("x", "muted", stencil_i18n::tr!("view.dismissed")),
+		};
+		let card = card.role("ask.card.past").child(sign).child(command);
+		return ui::col().child(card);
+	};
+	let typed = !field.text.is_empty();
+	let (drop, take) = if typed {
+		(stencil_i18n::tr!("view.clear"), stencil_i18n::tr!("view.revise"))
+	} else {
+		(stencil_i18n::tr!("view.dismiss"), stencil_i18n::tr!("view.use"))
+	};
+	let card = card
+		.motion_key(CARD)
+		.role("ask.card.open")
+		.child(logo(ask, "ask.logo.still"))
+		.child(command)
+		.child(act("drop", "backspace", drop, Msg::Escape))
+		.child(act("take", "corner-down-left", take, Msg::Submit));
 	let mut body = ui::col()
 		.gap("xs")
-		.child(ui::text(why).key("why").role("ask.why"))
-		.child(command);
-	if let Some(composer) = composer {
-		body = body.child(composer);
+		.child(card)
+		.child(ui::text(proposal.why.as_str()).key("why").role("ask.why"));
+	if typed {
+		body = body.child(input(field, "› ").key("change").role("ask.field.change"));
 	}
-	said(sign, body.into())
+	body
 }
 
 /// A line someone said: its `sign` in the glyph column, `body` in the text
@@ -381,12 +385,38 @@ fn glyph(icon: &str, tone: &str) -> Node<Msg> {
 	ui::icon(icon).role("ask.mark").tone(tone).into()
 }
 
+/// A decided proposal's glyph: `icon` in `tone`, the verdict on hover.
+fn verdict(icon: &str, tone: &str, verdict: Cow<'static, str>) -> Node<Msg> {
+	ui::icon(icon)
+		.key("icon")
+		.role("ask.mark")
+		.tone(tone)
+		.title(verdict.into_owned())
+		.into()
+}
+
+/// The model's name, once omp named it.
+fn model(ask: &Ask) -> Option<&str> {
+	let model = ask.model.as_deref()?;
+	Some(model.rsplit('/').next().unwrap_or(model))
+}
+
 /// omp's mark on what it says ([`MARK`]), the model's name on hover.
 fn mark(ask: &Ask) -> Node<Msg> {
 	let mark = ui::text(MARK).role("ask.mark");
-	match &ask.model {
-		Some(model) => mark.title(model.rsplit('/').next().unwrap_or(model)).into(),
+	match model(ask) {
+		Some(model) => mark.title(model).into(),
 		None => mark.into(),
+	}
+}
+
+/// The Stencil mark on a card, in `role` (`ask.logo` turns and glows,
+/// `ask.logo.still` rests), the model's name on hover.
+fn logo(ask: &Ask, role: &str) -> Node<Msg> {
+	let logo = ui::spinner().key("logo").role(role).style("mark");
+	match model(ask) {
+		Some(model) => logo.title(model).into(),
+		None => logo.into(),
 	}
 }
 
@@ -400,42 +430,55 @@ fn escape(what: Cow<'static, str>) -> ui::Button<Msg> {
 		.on_click(Msg::Escape)
 }
 
-/// The composer for `phase`: `field` and the button doing what Enter in it
-/// does.
-fn composer(ask: &Ask, field: &Field) -> ui::Row<Msg> {
-	let typed = !field.text.is_empty();
-	let (sign, placeholder, action) = match ask.phase {
-		Phase::Prompting => {
-			("? ", stencil_i18n::tr!("view.prompt"), stencil_i18n::tr!("view.send_ask"))
-		},
-		Phase::Answering { .. } => {
-			("› ", stencil_i18n::tr!("view.answer"), stencil_i18n::tr!("view.send_answer"))
-		},
-		_ if typed => ("› ", stencil_i18n::tr!("view.change"), stencil_i18n::tr!("view.revise")),
-		_ => ("› ", stencil_i18n::tr!("view.change"), stencil_i18n::tr!("view.use")),
-	};
-	let esc = match ask.phase {
-		_ if typed => stencil_i18n::tr!("view.clear"),
-		Phase::Deciding { .. } => stencil_i18n::tr!("view.dismiss"),
-		_ => stencil_i18n::tr!("view.cancel"),
-	};
-	let input = ui::input()
-		.key("field")
+/// An icon-only quiet button at a card's end, `key` (the sheet colors it as
+/// `ask.act.<key>`): `icon`, `title` on hover, sending `msg`.
+fn act(key: &str, icon: &str, title: Cow<'static, str>, msg: Msg) -> ui::Button<Msg> {
+	ui::button("")
+		.key(key)
+		.role(format!("ask.act.{key}"))
+		.icon(icon)
+		.variant("quiet")
+		.size("sm")
+		.title(title.into_owned())
+		.on_click(msg)
+}
+
+/// `field` as a prompt line: `sign` in the accent, then its text and caret.
+fn input(field: &Field, sign: &'static str) -> ui::Input<Msg> {
+	ui::input()
 		.role("ask.field")
 		.prompt(Span::new(sign).style("accent strong"))
 		.text(field.text.as_str())
 		.cursor(field.cursor())
-		.placeholder(placeholder.into_owned())
 		.on_focus(Msg::Focus)
 		.grow(1.0)
-		.shrink(1.0);
-	// Enter on an empty field takes the proposal; it asks or answers nothing.
-	let idle = !typed && !matches!(ask.phase, Phase::Deciding { .. });
+		.shrink(1.0)
+}
+
+/// A composer: `field` after `sign` (`placeholder` while empty), Esc's
+/// quiet button, and the filled one, named `action`, doing what Enter does
+/// once something is typed.
+fn composer(
+	field: &Field,
+	sign: &'static str,
+	placeholder: Cow<'static, str>,
+	action: Cow<'static, str>,
+) -> ui::Row<Msg> {
+	let typed = !field.text.is_empty();
+	let esc = if typed {
+		stencil_i18n::tr!("view.clear")
+	} else {
+		stencil_i18n::tr!("view.cancel")
+	};
 	ui::row()
 		.key("composer")
 		.gap("sm")
 		.align("center")
-		.child(input)
+		.child(
+			input(field, sign)
+				.key("field")
+				.placeholder(placeholder.into_owned()),
+		)
 		.child(escape(esc))
 		.child(
 			ui::button(action)
@@ -443,7 +486,7 @@ fn composer(ask: &Ask, field: &Field) -> ui::Row<Msg> {
 				.variant("primary")
 				.size("sm")
 				.keys(["enter"])
-				.disabled(idle)
+				.disabled(!typed)
 				.on_click(Msg::Submit),
 		)
 }
@@ -454,9 +497,10 @@ mod tests {
 
 	use super::*;
 
-	/// The node `id` names in `ask`'s view (`main.` and then keys), if any.
-	fn node(ask: &Ask, id: &str) -> Option<Value> {
-		let root = Node::from(column(ask, &Field::default())).to_json();
+	/// The node `id` names in `ask`'s view with `field` (`main.` and then
+	/// keys), if any.
+	fn node(ask: &Ask, field: &Field, id: &str) -> Option<Value> {
+		let root = Node::from(column(ask, field)).to_json();
 		let mut path = id.strip_prefix("main.")?.split('.');
 		let key = |node: &Value| match &node["p"]["key"] {
 			Value::String(key) => key.clone(),
@@ -473,24 +517,28 @@ mod tests {
 	}
 
 	#[test]
-	fn the_field_id_names_the_input_wherever_the_composer_sits() {
+	fn the_field_id_names_the_input_wherever_the_field_shows() {
 		let drive = |args: Value| json!({"type": "host_tool_call", "id": "c", "toolName": "drive", "arguments": args});
 		let mut ask = Ask::new();
+		let empty = Field::default();
+		let mut typed = Field::default();
+		typed.text = String::from("only hidden");
 		let mut seen = Vec::new();
-		let mut check = |ask: &Ask| {
-			let id = field_id(ask).expect("the exchange waits for the user");
-			let input = node(ask, &id).unwrap_or_else(|| panic!("no node {id}"));
+		let mut check = |ask: &Ask, field: &Field| {
+			let id = field_id(ask, field).expect("the field shows");
+			let input = node(ask, field, &id).unwrap_or_else(|| panic!("no node {id}"));
 			assert_eq!(input["k"], "input", "{id}");
 			seen.push(id);
 		};
-		check(&ask);
+		check(&ask, &empty);
 		ask.submit("why?");
-		assert_eq!(field_id(&ask), None, "omp works");
+		assert_eq!(field_id(&ask, &typed), None, "omp works");
 		ask.frame(&drive(json!({"action": "ask", "text": "Which one?"})));
-		check(&ask);
+		check(&ask, &empty);
 		ask.submit("the first");
 		ask.frame(&drive(json!({"action": "propose", "text": "Lists it", "command": "ls"})));
-		check(&ask);
+		assert_eq!(field_id(&ask, &empty), None, "a proposal shows no field until typed into");
+		check(&ask, &typed);
 		assert_eq!(seen.len(), 3);
 	}
 
@@ -503,6 +551,6 @@ mod tests {
 		let long = format!("{}ü end", "é".repeat(TAIL));
 		let cut = tail(&long);
 		assert!(cut.starts_with('…') && cut.ends_with("ü end"), "{cut}");
-		assert!(cut.len() <= TAIL + '…'.len_utf8());
+		assert_eq!(cut.chars().count(), TAIL + 1);
 	}
 }

@@ -63,7 +63,7 @@ has spans. If you don't set `aria`, the spinner gets `role="img"` and `aria-labe
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `style` | `"braille"` \| `"dots"` \| `"starburst"` \| `"orbit"` | `"braille"` | The indicator. An unknown value draws `braille` |
+| `style` | `"braille"` \| `"dots"` \| `"starburst"` \| `"orbit"` \| `"mark"` | `"braille"` | The indicator. An unknown value draws `braille` |
 | `label` | Spans (a string or a span list) | none | Text after the indicator. Span tokens and `fx` work as in [`text`](text.md) |
 | `tone` | Tone | accent | Color of the indicator (`[data-tone]`) |
 | `aria` | string | label text or `"Working"` | Accessible name. Setting it also drops the automatic `role="img"` |
@@ -76,10 +76,11 @@ The styles:
 | `starburst` | `·✢✳✶✻✽✻✶✳✢`, omp's thinking glyph | `sf-strip`, 1.2 s, 10 steps |
 | `dots` | Three dots pulsing one after another | `sf-dot`, 1.25 s, delays 0 / 0.15 / 0.3 s |
 | `orbit` | A dot circling a faint ring | `sf-turn`, 0.9 s, 18 steps |
+| `mark` | The Stencil Spindle mark, its three layers turning in turn and tinting as they move | painted, 1.2 s |
 
-A `starburst` spinner whose parent is a chat's working row (`chatPart = "working"`, see
-[Chat capabilities](../protocol/documents.md#chat-capabilities)) draws the Stencil Spindle mark instead
-(`span.sf-spindle`). Tern paints that one natively, not with CSS keyframes. omp's working row
+Tern paints the `mark` (`span.sf-spindle`) natively, not with CSS keyframes. A `starburst` spinner
+whose parent is a chat's working row (`chatPart = "working"`, see
+[Chat capabilities](../protocol/documents.md#chat-capabilities)) draws it too; omp's working row
 (`role = "omp.working"`) gets it the same way.
 
 **Children:** none (ignored).

@@ -1087,7 +1087,7 @@ export interface PickerProps {
 
 /** Props of `spinner`. */
 export interface SpinnerProps {
-   readonly style?: 'braille' | 'dots' | 'starburst' | 'orbit' | (string & {});
+   readonly style?: 'braille' | 'dots' | 'starburst' | 'orbit' | 'mark' | (string & {});
    readonly label?: Spans;
 }
 

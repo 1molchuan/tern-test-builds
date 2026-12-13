@@ -52,14 +52,16 @@ starts with `?` is a question for omp rather than a command:
 leaves the line on screen as you typed it and runs nothing; the answer
 comes as that line's output, in the pane:
 
-- omp's thoughts stream in italics, then fold to *Thought for 1.2s*;
+- while omp works, a glass card under the line shows the Stencil mark and
+  the end of omp's thoughts as they stream in;
 - a question omp needs answered shows in bold, with a field for your
   answer under it;
 - an answer shows in bold, and that's the end of it;
-- a command omp proposes shows in a card with what it does. Enter (or
-  **Use**) puts it on your next prompt in place of the `?` line, to run or
-  edit; type what to change instead and Enter, and omp proposes again.
-  Escape leaves without it.
+- a command omp proposes takes the card's place, with what it does under
+  it. Enter (or the green return button) puts it on your next prompt in
+  place of the `?` line, to run or edit; Escape (or the red backspace)
+  leaves without it. Start typing to say what to change instead, then
+  Enter, and omp proposes again.
 
 `?` alone asks for the question in the pane. In nushell, `?` at an empty
 prompt does that; elsewhere in a line it types a `?`. cmd has no line
