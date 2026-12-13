@@ -439,11 +439,14 @@ esac
 # the lowest priority and in its own target directory (so neither build waits
 # on the other's lock), it fills the cores the shipped build leaves idle
 # while it compiles and links stencil-tern, instead of a second release build
-# after it.
+# after it. Both compiling stencil-tern at once can exhaust the host's memory:
+# the kernel then kills the bundler's compilers first (`choom`, which they
+# inherit), and the bundler builds again alone once the shipped build is done.
 if [[ $target == macos-* ]]; then
 	bundler_dir=$target_dir/bundler
-	CARGO_TARGET_DIR=$bundler_dir nice -n 19 cargo build -p stencil-tern --bin tern --no-default-features \
-		--locked --config profile.dev.opt-level=0 --config 'profile.dev.package."*".opt-level=0' \
+	bundler_build=(cargo build -p stencil-tern --bin tern --no-default-features --locked
+		--config profile.dev.opt-level=0 --config 'profile.dev.package."*".opt-level=0')
+	CARGO_TARGET_DIR=$bundler_dir choom -n 1000 -- nice -n 19 "${bundler_build[@]}" \
 		>"$stage/bundler.log" 2>&1 &
 	bundler=$!
 	trap 'kill "$bundler" 2>/dev/null || true; rm -rf "$stage"' EXIT
@@ -536,7 +539,8 @@ macos-*)
 		https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-ARCH-unknown-linux-musl.tar.gz \
 		dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 \
 		4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f 1)/rcodesign
-	if ! wait "$bundler"; then
+	if ! wait "$bundler" && ! { grep -q SIGKILL "$stage/bundler.log" &&
+		CARGO_TARGET_DIR=$bundler_dir "${bundler_build[@]}" >"$stage/bundler.log" 2>&1; }; then
 		cat "$stage/bundler.log" >&2
 		echo "$0: building the host Tern that writes the bundle failed" >&2
 		exit 1
