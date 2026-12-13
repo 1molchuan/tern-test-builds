@@ -39,3 +39,15 @@ shot fx-liquid-tabs-far-170
 thaw
 wait 900
 shot fx-liquid-tabs-landed
+# Closing the open tab at the strip's end: the first frame is the strip as it was (no room
+# given up yet), then the fill flows to the tab taking over, the closed tab's label going
+# after it as it fades, and + follows the fill's tail in.
+freeze-anims
+tab close
+motion-at 0
+shot fx-liquid-tabs-close-start
+motion-at 67
+shot fx-liquid-tabs-close-carry
+thaw
+wait 600
+shot fx-liquid-tabs-closed

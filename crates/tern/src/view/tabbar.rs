@@ -49,8 +49,10 @@
 //! as its leading end covers it, frame for frame, the close button of the
 //! tab it leaves and reaches with it ([`ink`]). A new tab's contents drift
 //! in from the right as they fade in ([`ARRIVE_MS`]); a closed tab's last
-//! frame fades out in place
-//! ([`LEAVE_MS`]) while its neighbors close the gap. Another session's
+//! frame fades out ([`LEAVE_MS`]) while its neighbors close the gap, and
+//! the open tab's, closed with no tab after it, goes after its fill as that
+//! flows to the tab taking over ([`carry`]). The strip gives a closed tab's
+//! room up on the tabs' spring, never ahead of the fill. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
 //! ([`SWAP_OUT_MS`]). Selecting another tab glides the fill the same way
 //! (`update_tabs`); a title or a status change snaps, and a fill on its way
@@ -58,7 +60,7 @@
 //! over the frame that shows the tab it glides to ([`hold_motion`]); a
 //! press on a tab lets it set off before then ([`select`]).
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 use stencil_kit::{
 	Kbd, Kbds,
@@ -115,9 +117,15 @@ const ARRIVE_MS: f64 = 250.0;
 /// How far right of its place a new tab's contents start (px).
 const ARRIVE_DX: f64 = 12.0;
 /// How long a closed tab's last frame takes to fade out (ms): gone before
-/// the fill gliding to its neighbor reaches it, so no ghost of its label
-/// shows inside the fill.
+/// the tabs after it slide over where it showed.
 const LEAVE_MS: f64 = 80.0;
+/// How long the open tab's label takes to fade out when it closes with no
+/// tab after it (ms): nothing slides over it, so it goes with its fill
+/// ([`carry`]).
+const CARRY_MS: f64 = 200.0;
+/// How far a carried label drifts: this much of the way its fill's
+/// trailing end goes, which keeps it in the fill's tail.
+const CARRY: f32 = 0.5;
 /// Another session's tabs: the old contents fade out (ms), the strip rests
 /// empty (ms), the new contents fade in (ms).
 const SWAP_OUT_MS: f64 = 80.0;
@@ -184,8 +192,8 @@ struct Item {
 	dk:   Option<NodeId>,
 }
 
-/// The strip's motion under way: its animations, the gliding fill, closed
-/// tabs fading out, and the timer that clears them.
+/// The strip's motion under way: its animations, the gliding fill, closing
+/// tabs and the timer that clears them.
 #[derive(Debug, Default)]
 struct Motion {
 	/// Every animation it started.
@@ -1306,8 +1314,10 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 
 /// Swaps the tab buttons for `rows`' (`before`: the rows they showed, whose
 /// decks the new ones animate from). The buttons of closed tabs that `was`
-/// places (by tab id) stay to fade out there: lifted out of the strip,
-/// returned with their places. The rest go (the strip holds nothing else:
+/// places (by tab id) stay for their exit: lifted out of the strip,
+/// returned with their places, the open one still in the open tab's ink
+/// (`.on`; `.leaving` hides its own fill). The rest go (the strip holds
+/// nothing else:
 /// `end_motion` took the last motion's nodes).
 fn remount(
 	app: &mut Tern,
@@ -1323,7 +1333,6 @@ fn remount(
 			.filter(|_| !rows.iter().any(|new| new.id == id))
 		{
 			Some(&r) => {
-				app.ui.remove_class(node, "on");
 				app.ui.add_class(node, "leaving");
 				app.ui.set_attr(node, "aria-hidden", "true");
 				app.ui.set_attr(node, "aria-selected", "false");
@@ -1534,6 +1543,46 @@ fn pill(app: &Tern) -> Option<Pill> {
 	}
 }
 
+/// Sends the open tab's label after its fill as the tab closes: `node`, the
+/// tab's last frame, drifts [`CARRY`] of the way the fill's trailing end
+/// goes from tab box `from` to `to`, no further than the fill reaches past
+/// the tab, as it fades and blurs ([`CARRY_MS`]). Its close button goes at
+/// once: the fill's tail narrows off it first.
+fn carry(
+	ui: &mut stencil_ui::Ui<Tern>,
+	motion: &mut Motion,
+	node: NodeId,
+	(from, to): (Rect, Rect),
+) {
+	let d = (to.center() - from.center()) * CARRY;
+	let drift = Vec2::new(
+		d.x.clamp((to.x - from.x).min(0.0), (to.right() - from.right()).max(0.0)),
+		d.y.clamp((to.y - from.y).min(0.0), (to.bottom() - from.bottom()).max(0.0)),
+	);
+	if drift != Vec2::ZERO {
+		let (dx, dy) = (f64::from(drift.x), f64::from(drift.y));
+		let keys = frames(WAYS.0.iter().map(|&(_, trail)| {
+			Frame::new().set(Property::Transform, translate(dx * trail, dy * trail))
+		}));
+		let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
+		motion.anims.push(ui.animate(node, keys, t));
+	}
+	let out = frames([
+		Frame::new()
+			.set(Property::Opacity, "1")
+			.set(Property::Filter, "blur(0)"),
+		Frame::new()
+			.set(Property::Opacity, "0")
+			.set(Property::Filter, "blur(3px)"),
+	]);
+	let t = timing(CARRY_MS, TimingFunction::EASE_IN_OUT, Fill::Forwards);
+	motion.anims.push(ui.animate(node, out, t));
+	if let Some(close) = tab_close_button(ui, node) {
+		let t = timing(LEAVE_MS, OUT, Fill::Forwards);
+		motion.anims.push(ui.animate(close, fade(1.0, 0.0), t));
+	}
+}
+
 /// Rebuilds the tab buttons from `before` (the rows shown until now) to
 /// `rows`, FLIP from where they show ([`seen`]).
 ///
@@ -1545,7 +1594,11 @@ fn pill(app: &Tern) -> Option<Pill> {
 /// moved): the ones that stay slide to their new places on [`TAB_SPRING`],
 /// new ones' contents fade in drifting [`ARRIVE_DX`] px leftward, closed
 /// ones fade out where they showed ([`remount`]), and the active fill flows
-/// to the active tab ([`glide`]). With none staying (another session's
+/// to the active tab ([`glide`]), from a closed tab too: its label goes
+/// after the fill ([`carry`]) unless a tab slides over where it showed. The
+/// strip keeps the room it showed on the first frame and gives it up on the
+/// tabs' spring, never ahead of the fill (shrunk at once, it cut a closed
+/// tab and the fill leaving it off). With none staying (another session's
 /// tabs): the old contents fade out, the strip rests empty a beat, and the
 /// new contents fade in; the fill is there at once.
 fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
@@ -1562,7 +1615,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	};
 	let mut active = None;
 	let mut shown = Vec::new();
-	let (leaving, active_was) = flip_keyed(
+	let (leaving, active_was, old_size) = flip_keyed(
 		app,
 		FlipSpace::Measured(&mut seen),
 		|app: &Tern| -> Vec<(u64, NodeId)> {
@@ -1573,6 +1626,8 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 				.collect()
 		},
 		|app, was| {
+			let zoom = app.ui.zoom_of(host);
+			let old_size = zoom.local_size(app.ui.client_size(host));
 			let leaving = remount(app, rows, Some(before), was);
 			if let Some(root) = active_root(app, rows) {
 				app.ui
@@ -1582,7 +1637,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 				let &rect = was.get(&r.id)?;
 				Some(Spot { tab: r.id, rect, color: r.color })
 			});
-			(leaving, active_was)
+			(leaving, active_was, old_size)
 		},
 		FlipMotion::Spring(TAB_SPRING, Fill::Backwards),
 		|app, tab| {
@@ -1623,28 +1678,76 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	);
 	let zoom = app.ui.zoom_of(host);
 	let size = zoom.local_size(app.ui.client_size(host));
-	let view = Rect::from_origin_size(scrolled(app, zoom), size);
+	let origin = scrolled(app, zoom);
+	let pill = pill(app);
 	let ui = &mut app.ui;
 	// After the tabs, so the first tab stays the strip's first child.
 	let layer = ui!(ui, host => <span class="tb-view" aria-hidden="true"/>).root;
-	pin(ui, layer, view);
-	motion.view = Some((layer, view.origin()));
+	ui.set_style(
+		layer,
+		InlineStyle::new()
+			.with(Property::Left, origin.x)
+			.with(Property::Top, origin.y),
+	);
+	motion.view = Some((layer, origin));
 	motion.nodes.push(layer);
+	let hand = match (active_was, active, pill) {
+		(Some(from), Some(to), Some(pill))
+			if !swap && (from.tab != to.tab || from.rect != to.rect) =>
+		{
+			Some((from, to, pill))
+		},
+		_ => None,
+	};
+	// The strip keeps the room it showed on the first frame and gives it
+	// up as its tabs close in, never ahead of the fill.
+	if !swap && !leaving.is_empty() {
+		let sides: [(Property, f32, f32, fn(&DRect) -> f64); 2] = [
+			(Property::MinWidth, old_size.w, size.w, DRect::right),
+			(Property::MinHeight, old_size.h, size.h, DRect::bottom),
+		];
+		for (side, start, end, far) in sides {
+			if start <= end {
+				continue;
+			}
+			let (start, end) = (f64::from(start), f64::from(end));
+			let room = |x: f64| end + (start - end) * (1.0 - x);
+			let (keys, ms) = match hand {
+				Some((from, to, _)) => {
+					let keys = frames(WAYS.0.iter().map(|&way| {
+						// Where its bodies end together, their smooth
+						// union swells a quarter of its smoothness past them.
+						let (lead, tail, smooth) = drops((from.rect, to.rect), way);
+						let fill = far(&lead).max(far(&tail)) + smooth / 4.0;
+						Frame::new().set(side, px(room(way.0).max(fill.min(start))))
+					}));
+					(keys, WAYS.1)
+				},
+				None => spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
+					Frame::new().set(side, px(room(x)))
+				}),
+			};
+			let t = timing(ms, TimingFunction::Linear, Fill::Backwards);
+			motion.anims.push(ui.animate(host, keys, t));
+			span = span.max(ms);
+		}
+	}
 	for (node, place) in leaving {
 		pin(ui, node, place);
 		ui.append(layer, node);
+		let after = shown
+			.iter()
+			.any(|&(_, _, was, _)| was.x > place.x || was.y > place.y);
+		if let Some((from, to, _)) = hand.filter(|_| ui.has_class(node, "on") && !after) {
+			carry(ui, &mut motion, node, (from.rect, to.rect));
+			continue;
+		}
 		let ms = if swap { SWAP_OUT_MS } else { LEAVE_MS };
 		motion
 			.anims
 			.push(ui.animate(node, fade(1.0, 0.0), timing(ms, OUT, Fill::Forwards)));
 	}
-	let pill = pill(app);
-	let ui = &mut app.ui;
-	let switched = if let (Some(from), Some(to)) = (active_was, active)
-		&& !swap
-		&& let Some(pill) = pill
-		&& (from.tab != to.tab || from.rect != to.rect)
-	{
+	let switched = if let Some((from, to, pill)) = hand {
 		let labels = labels(ui, (from.tab, to.tab), shown);
 		span = span.max(glide(ui, host, pill, &mut motion, from, to, &labels));
 		from.tab != to.tab
@@ -1681,13 +1784,14 @@ fn glide(
 	let pill = ui!(ui, into => <span class="tb-pill" aria-hidden="true"/>).root;
 	pin(ui, pill, over);
 	ui.add_class(host, "flying");
-	let (keys, leads, ms) = liquid_frames(over, (a, b), shape.radius(b));
+	let ms = WAYS.1;
+	let keys = liquid_frames(over, (a, b), shape.radius(b));
 	let t = timing(ms, TimingFunction::Linear, Fill::Forwards);
 	let body = ui.animate(pill, keys, t);
 	motion.anims.push(body);
 	motion.nodes.push(pill);
 	motion.flow = Some(Flow { pill, body, shape, from: a, to });
-	ink(ui, motion, (a, b), &leads, labels, t);
+	ink(ui, motion, (a, b), labels, t);
 	// The new tab's fill comes in over the old one's as that goes (one
 	// layer, still, when their colors match).
 	let fades = from.color != to.color;
@@ -1740,7 +1844,7 @@ fn refit(app: &mut Tern) {
 		return;
 	}
 	let over = flow.from.union(&to);
-	let (keys, ..) = liquid_frames(over, (flow.from, to), flow.shape.radius(to));
+	let keys = liquid_frames(over, (flow.from, to), flow.shape.radius(to));
 	pin(&mut app.ui, flow.pill, over);
 	app.ui.anim_set_keyframes(flow.body, keys);
 	if let Some(motion) = &mut app.tabbar.motion {
@@ -1766,6 +1870,14 @@ struct Label {
 	end:   bool,
 }
 
+/// The close glyph follows the active fill on a switch or a close.
+fn tab_close_button(ui: &stencil_ui::Ui<Tern>, root: NodeId) -> Option<NodeId> {
+	ui.children(root)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "tn-tx"))
+}
+
 /// The labels of `tabs` (id, button, the box it travels from and to) the
 /// fill from tab `ends.0` to tab `ends.1` may pass over.
 fn labels(
@@ -1777,11 +1889,7 @@ fn labels(
 		.into_iter()
 		.map(|(id, root, from, to)| Label {
 			root,
-			close: ui
-				.children(root)
-				.iter()
-				.copied()
-				.find(|&c| ui.has_class(c, "tn-tx")),
+			close: tab_close_button(ui, root),
 			from,
 			to,
 			end: id == ends.0 || id == ends.1,
@@ -1790,9 +1898,9 @@ fn labels(
 }
 
 /// Turns each of `labels` to the open tab's ink as the fill's leading end
-/// (`leads`: how far along from tab box `from` to `to`, per keyframe of
-/// timing `t`) covers it where its own travel, on the same spring, has it
-/// then, and back as it leaves, frame for frame with the
+/// (on its way from tab box `from` to `to`, a keyframe of timing `t` per
+/// sample of [`WAYS`]) covers it where its own travel, on the same spring, has
+/// it then, and back as it leaves, frame for frame with the
 /// fill; the close buttons of the tabs it leaves and reaches show as much
 /// as they are covered. Tabs it never covers are left alone. The class
 /// switch underneath lands with the motion's end (`.flying` holds the
@@ -1801,7 +1909,6 @@ fn ink(
 	ui: &mut stencil_ui::Ui<Tern>,
 	motion: &mut Motion,
 	(from, to): (Rect, Rect),
-	leads: &[f64],
 	labels: &[Label],
 	t: stencil_ui::anim::Timing,
 ) {
@@ -1827,7 +1934,7 @@ fn ink(
 	};
 	for label in labels {
 		let tab = travel(label.from, label.to);
-		let covers: Vec<f64> = leads.iter().map(|&x| cover(x, tab)).collect();
+		let covers: Vec<f64> = WAYS.0.iter().map(|&(x, _)| cover(x, tab)).collect();
 		if !label.end && covers.iter().all(|&c| c <= 0.0) {
 			continue;
 		}
@@ -1852,52 +1959,49 @@ fn ink(
 	}
 }
 
-/// The liquid fill's keyframes (one per 120 Hz frame) from tab box `from`
-/// to `to` in a `.tb-pill` laid out at `over` with corners `radius` (px),
-/// where its leading end is along the way at each, and their duration
-/// (ms): its leading end on [`TAB_SPRING`], its trailing end on
-/// [`TRAIL_SPRING`] after [`TRAIL_DELAY_MS`], sampled until both settle
-/// (at most 2.4 s); the last frame is exactly `to`.
-fn liquid_frames(
-	over: Rect,
-	(from, to): (Rect, Rect),
-	radius: f64,
-) -> (Vec<KeyframeSpec>, Vec<f64>, f64) {
+/// The fill's way, a sample per 120 Hz frame: how far along its leading
+/// end ([`TAB_SPRING`]) and its trailing end ([`TRAIL_SPRING`] after
+/// [`TRAIL_DELAY_MS`]) are, until both settle (at most 2.4 s; the last is
+/// exactly there), and how long that takes (ms). What moves with the fill
+/// (its shape, the labels' ink, a carried label, the strip's edge) keys a
+/// frame to each sample.
+static WAYS: LazyLock<(Vec<(f64, f64)>, f64)> = LazyLock::new(|| {
 	const DT: f64 = 1.0 / SAMPLE_HZ;
 	let settled = |s: Spring| (s.x - 1.0).abs() < 0.0015 && s.v.abs() < 0.02;
 	let (mut lead, mut trail) = (Spring::default(), Spring::default());
-	let mut keys = Vec::new();
-	let mut leads = Vec::new();
+	let mut ways = Vec::new();
 	let mut t = 0.0_f64;
-	loop {
-		if t > 2.4 || (t > 0.12 && settled(lead) && settled(trail)) {
-			keys.push(liquid(over, (from, to), (1.0, 1.0), radius).into());
-			leads.push(1.0);
-			break;
-		}
-		keys.push(liquid(over, (from, to), (lead.x, trail.x), radius).into());
-		leads.push(lead.x);
+	while t <= 2.4 && !(t > 0.12 && settled(lead) && settled(trail)) {
+		ways.push((lead.x, trail.x));
 		lead.step(1.0, TAB_SPRING.0, TAB_SPRING.1, DT);
 		let held = (t + DT - TRAIL_DELAY_MS / 1000.0).clamp(0.0, DT);
 		trail.step(1.0, TRAIL_SPRING.0, TRAIL_SPRING.1, held);
 		t += DT;
 	}
-	(keys, leads, (t * 1000.0).max(16.0))
+	ways.push((1.0, 1.0));
+	(ways, t * 1000.0)
+});
+
+/// The liquid fill's keyframes (one per sample of [`WAYS`]) from tab box
+/// `from` to `to` in a `.tb-pill` laid out at `over` with corners `radius`
+/// (px); the last frame is exactly `to`.
+fn liquid_frames(over: Rect, ends: (Rect, Rect), radius: f64) -> Vec<KeyframeSpec> {
+	WAYS
+		.0
+		.iter()
+		.map(|&way| liquid(over, ends, way, radius).into())
+		.collect()
 }
 
-/// The liquid fill's frame with its leading end `lead` and its trailing
-/// end `trail` of the way from tab box `from` to `to`, as a
-/// `-stencil-shape` in the px of a pill laid out at `over`: two rounded
-/// rectangles (corners `radius`) in a smooth union whose smoothness (up
-/// to half the tab's height half a tab's width apart) and the trailing
-/// end's [`TAIL`] (in full a tab's width apart) grow with how far apart
-/// the ends are, the trailing end held within [`REACH`] of the leading
-/// one, so the fill is exactly the tab at rest, one stretched body on a
-/// short way and a body that necks (never parting) on a long one.
-fn liquid(over: Rect, (from, to): (Rect, Rect), (lead, trail): (f64, f64), radius: f64) -> Frame {
+/// The liquid fill's two bodies with its leading end `lead` and its
+/// trailing end `trail` of the way from tab box `from` to `to` (in their
+/// px), and the smoothness of their union (px): the leading box and the
+/// tail, whose smoothness (up to half the tab's height half a tab's width
+/// apart) and [`TAIL`] (in full a tab's width apart) grow with how far
+/// apart the ends are, the tail held within [`REACH`] of the leading box.
+fn drops((from, to): (Rect, Rect), (lead, trail): (f64, f64)) -> (DRect, DRect, f64) {
 	let (a, b) = (DVec4::from(from.as_drect().to_array()), DVec4::from(to.as_drect().to_array()));
-	let origin = over.as_drect().origin();
-	let at = |x: f64| DRect::from((a + (b - a) * x).to_array()) - origin;
+	let at = |x: f64| DRect::from((a + (b - a) * x).to_array());
 	let lead_box = at(lead);
 	let trail_box = at(trail);
 	let d = lead_box.center() - trail_box.center();
@@ -1916,17 +2020,25 @@ fn liquid(over: Rect, (from, to): (Rect, Rect), (lead, trail): (f64, f64), radiu
 		0.0
 	};
 	let c = trail_box.center() + d * pull;
+	(lead_box, DRect::new(c.x - nw / 2.0, c.y - nh / 2.0, nw, nh), smooth)
+}
+
+/// The liquid fill's frame with its leading end and its trailing end `way`
+/// of the way from tab box `ends.0` to `ends.1`, as a `-stencil-shape` in
+/// the px of a pill laid out at `over`: its two bodies ([`drops`]) as
+/// rounded rectangles (corners `radius`) in a smooth union, so the fill is
+/// exactly the tab at rest, one stretched body on a short way and a body
+/// that necks (never parting) on a long one.
+fn liquid(over: Rect, ends: (Rect, Rect), way: (f64, f64), radius: f64) -> Frame {
+	let origin = over.as_drect().origin();
+	let (lead, tail, smooth) = drops(ends, way);
 	let round = |r: DRect| {
+		let r = r - origin;
 		format!("round-rect({} {} {} {} / {})", px(r.x), px(r.y), px(r.w), px(r.h), px(radius))
 	};
 	Frame::new().set(
 		stencil_effects::shape::property(),
-		format!(
-			"shape-union({}, {}, {})",
-			px(smooth),
-			round(lead_box),
-			round(DRect::new(c.x - nw / 2.0, c.y - nh / 2.0, nw, nh)),
-		),
+		format!("shape-union({}, {}, {})", px(smooth), round(lead), round(tail)),
 	)
 }
 

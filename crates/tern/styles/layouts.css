@@ -629,9 +629,9 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
    fade: the pill casts the open tab's hairline and contact shadow off its
    liquid shape (drop-shadow traces it), so the edge holds through the
    flight and the ring lands as it was. As tabs open or close, the pill and
-   the closed tabs' buttons fading out where they showed lie in a .tb-view
-   over the strip's view (under the tabs), so they add no room to scroll
-   into */
+   the closed tabs' last frames lie in a .tb-view under the tabs, as large
+   as the strip's view (which gives a closed tab's room up as the tabs close
+   in: tabbar.rs), so they add no room to scroll into */
 .tb-tabs {
 	position: relative;
 	z-index: 0;
@@ -668,11 +668,14 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 }
 .tb-view {
 	position: absolute;
+	width: 100%;
+	height: 100%;
 	z-index: -1;
 	overflow: hidden;
 	pointer-events: none;
 }
-#tabbar .tb-tabs.flying .tt {
+#tabbar .tb-tabs.flying .tt,
+#tabbar .tb-tabs .tt.leaving {
 	transition: none;
 	&.on {
 		background: transparent;
