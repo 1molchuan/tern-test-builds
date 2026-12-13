@@ -118,6 +118,10 @@ pub enum Scope {
 	Files,
 	/// Lines of the focused pane's project holding the query.
 	Search,
+	/// Symbols (functions, structs, headings, keys) of the focused file.
+	Symbols,
+	/// Symbols across the focused pane's workspace.
+	WorkspaceSymbols,
 	/// The focused repository's branches to check out.
 	Branches,
 	/// The focused repository's loaded commits.
@@ -131,6 +135,8 @@ impl Scope {
 		Self::Commands,
 		Self::Files,
 		Self::Search,
+		Self::Symbols,
+		Self::WorkspaceSymbols,
 		Self::Branches,
 		Self::Commits,
 		Self::Sessions,
@@ -148,6 +154,8 @@ impl Scope {
 			Self::Hosts => "Hosts",
 			Self::Files => "Files",
 			Self::Search => "Search",
+			Self::Symbols => "Symbols",
+			Self::WorkspaceSymbols => "Workspace Symbols",
 			Self::Branches => "Branches",
 			Self::Commits => "Commits",
 		}
@@ -163,6 +171,8 @@ impl Scope {
 			Self::Hosts => stencil_i18n::tr!("core.palette.hosts"),
 			Self::Files => stencil_i18n::tr!("core.palette.files"),
 			Self::Search => stencil_i18n::tr!("core.palette.search"),
+			Self::Symbols => Cow::Borrowed("Symbols"),
+			Self::WorkspaceSymbols => Cow::Borrowed("Workspace"),
 			Self::Branches => stencil_i18n::tr!("core.palette.branches"),
 			Self::Commits => stencil_i18n::tr!("core.palette.commits"),
 		}
@@ -178,6 +188,8 @@ impl Scope {
 			Self::Hosts => Icon::Server,
 			Self::Files => Icon::File,
 			Self::Search => Icon::Search,
+			Self::Symbols => Icon::Hash,
+			Self::WorkspaceSymbols => Icon::FileCode,
 			Self::Branches => Icon::Branch,
 			Self::Commits => Icon::Commit,
 		}
@@ -193,6 +205,8 @@ impl Scope {
 			Self::Hosts => stencil_i18n::tr!("core.palette.find_a_host"),
 			Self::Files => stencil_i18n::tr!("core.palette.open_a_file_path_line_for_commands"),
 			Self::Search => stencil_i18n::tr!("core.palette.search_in_project_for_commands"),
+			Self::Symbols => Cow::Borrowed("Go to symbol in file… (> for commands)"),
+			Self::WorkspaceSymbols => Cow::Borrowed("Go to symbol in workspace… (> for commands)"),
 			Self::Branches => stencil_i18n::tr!("core.palette.switch_to_a_branch"),
 			Self::Commits => stencil_i18n::tr!("core.palette.find_a_commit_by_message_author_or_sha"),
 		}
@@ -263,6 +277,14 @@ enum Action {
 	/// Open file target `n` of [`Palette::targets`] at the line a search
 	/// found (where ↵'s modifiers say).
 	Hit(usize),
+	/// Open the persistent Project Search & Replace pane seeded with the
+	/// current palette query.
+	OpenSearchPane,
+	/// Jump to a document symbol (0-based line, 0-based column) in the
+	/// focused file block.
+	DocSymbol(u32, u32),
+	/// Open workspace symbol target `n` of [`Palette::targets`].
+	WorkspaceSym(usize),
 	/// Run a command.
 	Run(Command),
 	/// Run git row `n` of [`Palette::git`].
@@ -342,6 +364,8 @@ pub struct Palette {
 	entries:           Vec<crate::browse::Entry>,
 	/// The Search scope's search.
 	search:            Search,
+	/// The Workspace Symbols scope's background query.
+	ws_symbols:        WorkspaceSymbolsState,
 	/// The marked characters of each listed search row's label (set while
 	/// the rows are listed).
 	hit_marks:         RefCell<Vec<Vec<usize>>>,
@@ -388,6 +412,16 @@ struct Search {
 	capped: bool,
 	/// Why it failed.
 	error:  Option<String>,
+}
+
+/// The Workspace Symbols scope's live query state.
+#[derive(Debug, Default)]
+struct WorkspaceSymbolsState {
+	ticket:  Option<u64>,
+	asked:   Option<(crate::session::hosts::HostId, PathBuf, String)>,
+	root:    Option<String>,
+	symbols: Vec<stencil_files::symbols::WorkspaceSymbol>,
+	error:   Option<String>,
 }
 
 /// Shared group labels, row counts, and their optional scopes.
@@ -604,6 +638,7 @@ pub fn mount(app: &mut Tern) {
 		.on_close(|app| {
 			app.palette.open = false;
 			stop_search(app);
+			stop_workspace_symbols(app);
 		})
 		.on_dismiss(|app| {
 			let opener = app.palette.handle.and_then(|handle| handle.opener(&app.ui));
@@ -737,6 +772,10 @@ fn take_scope(app: &mut Tern, scope: Scope) {
 	app.palette.back = None;
 	if scope == Scope::Search {
 		start_search(app);
+	} else if scope == Scope::WorkspaceSymbols {
+		start_workspace_symbols(app);
+	} else if scope == Scope::Symbols {
+		symbols_status(app);
 	} else {
 		app.palette.empty_note.replace(None);
 	}
@@ -761,6 +800,14 @@ fn take_scope(app: &mut Tern, scope: Scope) {
 fn set_hint(app: &mut Tern, scope: Scope) {
 	if scope == Scope::Search {
 		search_status(app);
+		return;
+	}
+	if scope == Scope::WorkspaceSymbols {
+		workspace_symbols_status(app);
+		return;
+	}
+	if scope == Scope::Symbols {
+		symbols_status(app);
 		return;
 	}
 	let hint = app.palette.hint;
@@ -866,6 +913,8 @@ fn typed(app: &mut Tern) {
 	}
 	if app.palette.scope == Scope::Search {
 		start_search(app);
+	} else if app.palette.scope == Scope::WorkspaceSymbols {
+		start_workspace_symbols(app);
 	}
 	sync_plugin_rows(app);
 	app.palette.shown = versions(app);
@@ -1063,6 +1112,8 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
 		Scope::Search => return search_items(app),
+		Scope::Symbols => return document_symbol_items(app),
+		Scope::WorkspaceSymbols => return workspace_symbol_items(app),
 		Scope::Commands => return command_items(app, query),
 		Scope::Branches | Scope::Commits => return git_items(app, query),
 		Scope::All => {},
@@ -1589,6 +1640,13 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 					.unwrap_or_default();
 				return Some((item, marks, 0.0, i));
 			}
+			if item.action == Action::OpenSearchPane {
+				return Some((item, Vec::new(), 1000.0, i));
+			}
+			if let Action::WorkspaceSym(_) = item.action {
+				let marks = fuzzy(query, &item.label).map_or_default(|m| m.hits);
+				return Some((item, marks, (1000usize.saturating_sub(i)) as f64, i));
+			}
 			// Git rows were ranked by their own source (keywords, sub
 			// lines, commit subjects).
 			if let Action::Git(n) = item.action {
@@ -1991,7 +2049,7 @@ fn presses(ev: &Event, spelled: &str) -> bool {
 
 /// Runs an app-specific source action with the requested file placement.
 fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
-	if let Action::OpenFile(n, _) | Action::Hit(n) = action {
+	if let Action::OpenFile(n, _) | Action::Hit(n) | Action::WorkspaceSym(n) = action {
 		let split = matches!(action, Action::OpenFile(_, true));
 		let Some((file, line, col)) = app.palette.targets.borrow().get(n).cloned() else {
 			return;
@@ -2001,6 +2059,18 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 		super::file::open_from(app, open, crate::plugins::Origin::Palette);
 		app.files.note_recent(&file);
 		super::stage::focus_grid(app);
+		return;
+	}
+	if let Action::DocSymbol(line, col) = action {
+		if let Some(id) = app.session.focus_id() {
+			super::file::goto(app, id, line, col);
+		}
+		super::stage::focus_grid(app);
+		return;
+	}
+	if action == Action::OpenSearchPane {
+		let q = query(app);
+		super::search::open(app, false, (!q.is_empty()).then_some(q));
 		return;
 	}
 	// A git row: a scope row lists that scope, the rest run on the
@@ -2095,7 +2165,11 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				app.render();
 			}
 		},
-		Action::OpenFile(..) | Action::Hit(_) => {},
+		Action::OpenFile(..)
+		| Action::Hit(_)
+		| Action::DocSymbol(..)
+		| Action::WorkspaceSym(_)
+		| Action::OpenSearchPane => {},
 		Action::Git(_) => {},
 	}
 	// Rows that opened another overlay already focused it.
@@ -2474,6 +2548,195 @@ pub(super) fn search_failed(
 	s.error = Some(error.to_string());
 	search_status(app);
 	if app.palette.open && app.palette.scope == Scope::Search {
+		refresh(app);
+	}
+	true
+}
+
+/// Lists the focused file block's document symbols (`⇧⌘O`).
+fn document_symbol_items(app: &Tern) -> Vec<Item> {
+	let Some(id) = app.session.focus_id() else {
+		return Vec::new();
+	};
+	let symbols = super::file::document_symbols(app, id);
+	symbols
+		.into_iter()
+		.map(|sym| {
+			let kind_label = sym.kind.label();
+			let sub = match &sym.container {
+				Some(container) => format!("{kind_label} · {container} · :{}", sym.line + 1),
+				None => format!("{kind_label} · :{}", sym.line + 1),
+			};
+			Item {
+				action: Action::DocSymbol(sym.line, sym.column),
+				group: "Symbols".into(),
+				icon: Icon::Hash,
+				label: sym.name,
+				sub,
+				keys: Vec::new(),
+				danger: false,
+			}
+		})
+		.collect()
+}
+
+fn symbols_status(app: &mut Tern) {
+	if app.palette.scope != Scope::Symbols {
+		return;
+	}
+	let has_file = app
+		.session
+		.focused()
+		.and_then(|p| p.file())
+		.is_some_and(|f| f.mode.is_text());
+	if !has_file {
+		app.palette.empty_note.replace(Some((
+			String::from("No open text file"),
+			String::from("Focus a text file block to jump to its document symbols."),
+		)));
+	} else {
+		app.palette.empty_note.replace(None);
+	}
+	let hint = app.palette.hint;
+	app.ui.clear_children(hint);
+	app.ui.set_attr(hint, "hidden", true);
+}
+
+/// Starts or updates the Workspace Symbols background query (`⌘T`).
+fn start_workspace_symbols(app: &mut Tern) {
+	let query = query(app);
+	let asked = app.session.focused().map(|pane| {
+		let dir = match pane.file() {
+			Some(b) if !b.is_note() => b.file.dir(),
+			_ => pane.dir.path.clone(),
+		};
+		(crate::session::hosts::host_of(pane.id), dir, query)
+	});
+	if asked.is_some() && app.palette.ws_symbols.asked == asked {
+		return;
+	}
+	stop_workspace_symbols(app);
+	if let Some((host, dir, query)) = asked {
+		let ticket = super::file::workspace_symbols(app, host, &dir, &query, 200);
+		app.palette.ws_symbols = WorkspaceSymbolsState {
+			ticket: Some(ticket),
+			asked: Some((host, dir, query)),
+			..WorkspaceSymbolsState::default()
+		};
+	}
+	workspace_symbols_status(app);
+}
+
+fn stop_workspace_symbols(app: &mut Tern) {
+	if let Some(ticket) = app.palette.ws_symbols.ticket {
+		super::file::end_workspace_symbols(app, ticket);
+	}
+	app.palette.ws_symbols = WorkspaceSymbolsState::default();
+}
+
+fn workspace_symbols_status(app: &mut Tern) {
+	if app.palette.scope != Scope::WorkspaceSymbols {
+		return;
+	}
+	let ws = &app.palette.ws_symbols;
+	let running = ws.ticket.is_some();
+	let note = if let Some(err) = &ws.error {
+		Some((String::from("Cannot index symbols"), err.clone()))
+	} else if running && ws.symbols.is_empty() {
+		Some((String::from("Indexing workspace symbols…"), String::new()))
+	} else {
+		None
+	};
+	app.palette.empty_note.replace(note);
+	let hint = app.palette.hint;
+	app.ui.clear_children(hint);
+	let status = if running {
+		String::from("Indexing…")
+	} else if !ws.symbols.is_empty() {
+		format!("{} symbols", ws.symbols.len())
+	} else {
+		String::new()
+	};
+	app.ui.set_attr(hint, "hidden", status.is_empty());
+	if !status.is_empty() {
+		app.ui.append_text(hint, &status);
+	}
+}
+
+fn workspace_symbol_items(app: &Tern) -> Vec<Item> {
+	let ws = &app.palette.ws_symbols;
+	let mut targets = Vec::new();
+	let mut out = Vec::new();
+	if let (Some((host, ..)), Some(root)) = (&ws.asked, &ws.root) {
+		let root = Path::new(root);
+		for sym in &ws.symbols {
+			let path = stencil_files::proto::join(root, sym.path.as_bytes());
+			let icon: Icon = stencil_code::Kind::guess(&path).icon().into();
+			let kind_label = sym.symbol.kind.label();
+			let sub = match &sym.symbol.container {
+				Some(container) => {
+					format!("{kind_label} · {container} · {}:{}", sym.path, sym.symbol.line + 1)
+				},
+				None => format!("{kind_label} · {}:{}", sym.path, sym.symbol.line + 1),
+			};
+			out.push(Item {
+				action: Action::WorkspaceSym(targets.len()),
+				group: "Workspace Symbols".into(),
+				icon,
+				label: sym.symbol.name.clone(),
+				sub,
+				keys: Vec::new(),
+				danger: false,
+			});
+			targets.push((
+				FileRef { host: *host, path },
+				Some(sym.symbol.line + 1),
+				Some(sym.symbol.column + 1),
+			));
+		}
+	}
+	set_targets(app, targets);
+	out
+}
+
+/// Receives workspace symbols from the file hub for the palette's Workspace
+/// Symbols scope.
+pub(super) fn workspace_symbols_found(
+	app: &mut Tern,
+	ticket: u64,
+	root: &str,
+	symbols: Vec<stencil_files::symbols::WorkspaceSymbol>,
+	done: bool,
+) {
+	let ws = &mut app.palette.ws_symbols;
+	if ws.ticket != Some(ticket) {
+		return;
+	}
+	ws.root = Some(root.to_owned());
+	ws.symbols = symbols;
+	if done {
+		ws.ticket = None;
+	}
+	workspace_symbols_status(app);
+	if app.palette.open && app.palette.scope == Scope::WorkspaceSymbols {
+		refresh(app);
+	}
+}
+
+/// Handles a failed workspace symbol query.
+pub(super) fn workspace_symbols_failed(
+	app: &mut Tern,
+	ticket: u64,
+	error: &crate::files::wire::Error,
+) -> bool {
+	let ws = &mut app.palette.ws_symbols;
+	if ws.ticket != Some(ticket) {
+		return false;
+	}
+	ws.ticket = None;
+	ws.error = Some(error.to_string());
+	workspace_symbols_status(app);
+	if app.palette.open && app.palette.scope == Scope::WorkspaceSymbols {
 		refresh(app);
 	}
 	true

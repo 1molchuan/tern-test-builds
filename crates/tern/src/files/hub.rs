@@ -130,8 +130,8 @@ use super::{
 	disk::{self, Blocks},
 	journal,
 	wire::{
-		CHUNK, DISK, Disk, DiskChange, EntryKind, Error, GitBases, Meta, NOTE_PREFIX, Reply, Request,
-		SaveFailure, note_id,
+		CHUNK, DISK, Disk, DiskChange, EntryKind, Error, GitBases, Meta, NOTE_PREFIX, REPLACE,
+		ReplaceError, ReplaceTarget, Reply, Request, SaveFailure, note_id,
 	},
 };
 use crate::{daemon::outbox::Outbox, pb};
@@ -262,14 +262,22 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
 
 /// Runs [`Request::Search`] `id` (on its own thread): `query` in the
 /// project holding `dir`, its finds to `sink` as they come, until `stop`.
-fn search(sink: &Sink, id: u64, dir: &str, query: &str, stop: &AtomicBool) {
-	use stencil_files::search::{self, End};
+fn search(
+	sink: &Sink,
+	id: u64,
+	dir: &str,
+	query: &str,
+	options: &stencil_files::search::SearchOptions,
+	stop: &AtomicBool,
+) {
+	use stencil_files::search::{self, End, SearchError};
 
 	let root = search::project_root(&expand_home(dir));
 	let public = stencil_files::proto::path_string(&root);
-	let result = search::run(&root, query, stop, &mut |files: Vec<search::File>| {
-		sink.send(Reply::Found { id, root: public.clone(), files, done: false, capped: false });
-	});
+	let result =
+		search::run_with_options(&root, query, options, stop, &mut |files: Vec<search::File>| {
+			sink.send(Reply::Found { id, root: public.clone(), files, done: false, capped: false });
+		});
 	match result {
 		Ok(End::Canceled) => {},
 		Ok(end) => sink.send(Reply::Found {
@@ -279,11 +287,160 @@ fn search(sink: &Sink, id: u64, dir: &str, query: &str, stop: &AtomicBool) {
 			done: true,
 			capped: end == End::Capped,
 		}),
-		Err(error) => {
+		Err(SearchError::Io(error)) => {
 			tracing::debug!(root = %root.display(), error = %error, "cannot search project");
 			sink.send(Reply::Failed { id, error: error.into() });
 		},
+		Err(SearchError::InvalidRegex(error)) => {
+			sink.send(Reply::Failed { id, error: Error::Io(format!("invalid regex: {error}")) });
+		},
 	}
+}
+
+/// Runs [`Request::WorkspaceSymbols`] `id` on its own thread.
+fn workspace_symbols(sink: &Sink, id: u64, dir: &str, query: &str, limit: u32, stop: &AtomicBool) {
+	let root = stencil_files::search::project_root(&expand_home(dir));
+	let public = stencil_files::proto::path_string(&root);
+	match stencil_files::symbols::index_workspace(&root, query, limit as usize, stop) {
+		Ok(symbols) => {
+			if !stop.load(Ordering::Relaxed) {
+				sink.send(Reply::WorkspaceSymbols { id, root: public, symbols, done: true });
+			}
+		},
+		Err(error) => {
+			if !stop.load(Ordering::Relaxed) {
+				sink.send(Reply::Failed { id, error: error.into() });
+			}
+		},
+	}
+}
+
+/// Replaces unopened files on disk safely (decoding with encoding/EOL
+/// preservation, checking stat before atomic write).
+#[allow(clippy::too_many_arguments, reason = "worker job for project replace")]
+fn replace_on_disk(
+	sink: &Sink,
+	id: u64,
+	root: PathBuf,
+	query: String,
+	replacement: String,
+	options: stencil_files::search::SearchOptions,
+	targets: Vec<ReplaceTarget>,
+	skip_open: stencil_hash::HashSet<PathBuf>,
+	mut files_changed: u32,
+	mut replacements: u32,
+	open_buffers_updated: u32,
+	mut errors: Vec<ReplaceError>,
+) {
+	use stencil_files::search::{self, ReplaceFilter};
+
+	let work: Vec<(String, ReplaceFilter)> = if targets.is_empty() {
+		let mut discovered = Vec::new();
+		let cancel = AtomicBool::new(false);
+		let res = search::run_with_options(&root, &query, &options, &cancel, &mut |batch| {
+			for f in batch {
+				discovered.push((f.path, ReplaceFilter::All));
+			}
+		});
+		if let Err(err) = res {
+			errors.push(ReplaceError { path: String::new(), message: err.to_string() });
+			sink.send(Reply::Replaced {
+				id,
+				files_changed,
+				replacements,
+				open_buffers_updated,
+				errors,
+			});
+			return;
+		}
+		discovered
+	} else {
+		targets.into_iter().map(|t| (t.path, t.filter)).collect()
+	};
+
+	for (rel, filter) in work {
+		let full = stencil_files::proto::join(&root, rel.as_bytes());
+		let canonical = dunce::canonicalize(&full).unwrap_or_else(|_| full.clone());
+		if skip_open.contains(&canonical) {
+			continue;
+		}
+		match replace_one_disk_file(&canonical, &query, &replacement, &options, &filter) {
+			Ok(0) => {},
+			Ok(count) => {
+				files_changed += 1;
+				replacements += count as u32;
+			},
+			Err(message) => {
+				errors.push(ReplaceError { path: rel, message });
+			},
+		}
+	}
+
+	sink.send(Reply::Replaced { id, files_changed, replacements, open_buffers_updated, errors });
+}
+
+/// Reads, replaces and atomically writes one unopened file on disk with a
+/// stat/hash safety check against concurrent external changes.
+fn replace_one_disk_file(
+	path: &Path,
+	query: &str,
+	replacement: &str,
+	options: &stencil_files::search::SearchOptions,
+	filter: &stencil_files::search::ReplaceFilter,
+) -> Result<usize, String> {
+	let (mut blocks, stat) = Blocks::open(path).map_err(|e| e.to_string())?;
+	if stat.kind != EntryKind::File {
+		return Ok(0);
+	}
+	if stat.read_only {
+		return Err(String::from("file is read-only"));
+	}
+	if stat.size > MAX_EDITABLE {
+		return Err(String::from("file is too large to replace"));
+	}
+	let mut decoder = Decoder::new();
+	let mut text = String::new();
+	let mut first = true;
+	loop {
+		let (block, last) = blocks.next().map_err(|e| e.to_string())?;
+		if first && encoding::sniff_binary(&block[..block.len().min(encoding::SNIFF_BYTES)]) {
+			return Ok(0);
+		}
+		first = false;
+		let Ok(chunk) = decoder.feed(block, last) else {
+			decoder = Decoder::with_encoding(encoding::WINDOWS_1252);
+			text.clear();
+			blocks.rewind().map_err(|e| e.to_string())?;
+			continue;
+		};
+		text.push_str(&chunk);
+		if last {
+			break;
+		}
+	}
+	let text_meta = decoder.finish();
+	let base_disk = stat.disk(blocks.finish());
+
+	let Some(computed) =
+		stencil_files::search::compute_replacements(&text, query, replacement, options, filter)
+			.map_err(|e| e.to_string())?
+	else {
+		return Ok(0);
+	};
+
+	// Disk safety check: verify the file did not change between read and write.
+	let now_stat = disk::stat(path).map_err(|e| e.to_string())?;
+	if !now_stat.same(&base_disk) {
+		let (_, now_hash) = disk::hash(path).map_err(|e| e.to_string())?;
+		if now_hash != base_disk.hash {
+			return Err(String::from("file changed on disk during replace"));
+		}
+	}
+
+	let new_rope = Rope::from(computed.new_text.as_str());
+	let target = disk::target(path).map_err(|e| e.to_string())?;
+	disk::save(&target, encoding::encode(&new_rope, &text_meta)).map_err(|e| e.to_string())?;
+	Ok(computed.count)
 }
 
 /// Where a hub journaling into `journals` keeps its notes.
@@ -1060,38 +1217,40 @@ struct Conn {
 /// The hub thread's state.
 struct State {
 	/// Its own inbox, for workers to report to.
-	tx:           Sender<Msg>,
+	tx:             Sender<Msg>,
 	/// The workers.
-	pool:         Pool,
+	pool:           Pool,
 	/// The file watch.
-	watch:        Option<Watch>,
+	watch:          Option<Watch>,
 	/// Where journals go.
-	journals:     Option<PathBuf>,
+	journals:       Option<PathBuf>,
 	/// Where notes live.
-	notes:        Notes,
+	notes:          Notes,
 	/// Connections by id.
-	conns:        HashMap<u64, Conn>,
+	conns:          HashMap<u64, Conn>,
 	/// Buffers by handle.
-	files:        HashMap<u64, Entry>,
+	files:          HashMap<u64, Entry>,
 	/// Handles by canonical path.
-	paths:        HashMap<PathBuf, u64>,
+	paths:          HashMap<PathBuf, u64>,
 	/// The next handle.
-	next_handle:  u64,
+	next_handle:    u64,
 	/// The next replica id.
-	next_replica: u64,
+	next_replica:   u64,
 	/// Orphaned notes were looked for.
-	reconciled:   bool,
+	reconciled:     bool,
 	/// Repository files watched for buffers' stored versions, and how many
 	/// buffers watch each.
-	git_watch:    HashMap<PathBuf, usize>,
+	git_watch:      HashMap<PathBuf, usize>,
 	/// Files followed without a buffer ([`Request::Watch`]) by connection
 	/// and watch id.
-	watched:      HashMap<(u64, u64), PathBuf>,
+	watched:        HashMap<(u64, u64), PathBuf>,
 	/// Each connection's running search ([`Request::Search`]): its id and
 	/// the flag that stops it.
-	searches:     HashMap<u64, (u64, Arc<AtomicBool>)>,
+	searches:       HashMap<u64, (u64, Arc<AtomicBool>)>,
+	/// Each connection's running workspace symbol query.
+	symbol_queries: HashMap<u64, (u64, Arc<AtomicBool>)>,
 	/// Daemon-side language server manager (default disabled).
-	lsp:          super::lsp::HubLsp,
+	lsp:            super::lsp::HubLsp,
 }
 
 impl State {
@@ -1118,6 +1277,7 @@ impl State {
 			git_watch: HashMap::new(),
 			watched: HashMap::new(),
 			searches: HashMap::new(),
+			symbol_queries: HashMap::new(),
 			lsp: super::lsp::HubLsp::new(),
 		}
 	}
@@ -1370,6 +1530,9 @@ impl State {
 		if let Some((_, stop)) = self.searches.remove(&conn) {
 			stop.store(true, Ordering::Relaxed);
 		}
+		if let Some((_, stop)) = self.symbol_queries.remove(&conn) {
+			stop.store(true, Ordering::Relaxed);
+		}
 		let gone: Vec<PathBuf> = self
 			.watched
 			.extract_if(|&(c, _), _| c == conn)
@@ -1589,14 +1752,14 @@ impl State {
 					self.unwatch(&path);
 				}
 			},
-			Request::Search { id, dir, query } => {
+			Request::Search { id, dir, query, options } => {
 				let stop = Arc::new(AtomicBool::new(false));
 				if let Some((_, before)) = self.searches.insert(conn, (id, Arc::clone(&stop))) {
 					before.store(true, Ordering::Relaxed);
 				}
 				let to = sink.clone();
 				let worker = stencil_thread::Builder::new("files-search", stencil_thread::Qos::User)
-					.spawn(move || search(&to, id, &dir, &query, &stop));
+					.spawn(move || search(&to, id, &dir, &query, &options, &stop));
 				if let Err(error) = worker {
 					tracing::error!(error = %error, "cannot start a project search");
 					sink.send(Reply::Failed { id, error: error.into() });
@@ -1608,6 +1771,210 @@ impl State {
 					.get(&conn)
 					.is_some_and(|(running, _)| *running == id)
 					&& let Some((_, stop)) = self.searches.remove(&conn)
+				{
+					stop.store(true, Ordering::Relaxed);
+				}
+			},
+			Request::Replace { id, dir, query, replacement, options, targets } => {
+				if !self
+					.conns
+					.get(&conn)
+					.is_some_and(|c| c.access == Access::Edit)
+				{
+					sink.send(Reply::Failed { id, error: Error::Denied });
+					return;
+				}
+				let root = stencil_files::search::project_root(&expand_home(&dir));
+				let canonical_root = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
+				let globs = match stencil_files::search::GlobFilter::compile(
+					&options.include_globs,
+					&options.exclude_globs,
+				) {
+					Ok(g) => g,
+					Err(err) => {
+						sink.send(Reply::Failed { id, error: Error::Io(err.to_string()) });
+						return;
+					},
+				};
+
+				let mut skip_open = stencil_hash::HashSet::default();
+				let mut files_changed = 0u32;
+				let mut replacements = 0u32;
+				let mut open_buffers_updated = 0u32;
+				let mut errors = Vec::new();
+
+				// Step 1: update any matching open buffers directly through OT.
+				let open_targets: Vec<(u64, PathBuf, String, stencil_files::search::ReplaceFilter)> =
+					if targets.is_empty() {
+						self
+							.files
+							.iter()
+							.filter_map(|(&handle, entry)| {
+								if entry.note.is_some() || entry.loading.is_some() {
+									return None;
+								}
+								let rel = entry
+									.path
+									.strip_prefix(&canonical_root)
+									.or_else(|_| entry.path.strip_prefix(&root))
+									.ok()?;
+								let rel_str = stencil_files::proto::path_string(rel);
+								if !globs.is_empty() && !globs.matches(&rel_str) {
+									return None;
+								}
+								Some((
+									handle,
+									entry.path.clone(),
+									rel_str,
+									stencil_files::search::ReplaceFilter::All,
+								))
+							})
+							.collect()
+					} else {
+						targets
+							.iter()
+							.filter_map(|t| {
+								let full = stencil_files::proto::join(&root, t.path.as_bytes());
+								let canon = dunce::canonicalize(&full).unwrap_or(full);
+								let &handle = self.paths.get(&canon)?;
+								let entry = self.files.get(&handle)?;
+								if entry.loading.is_some() {
+									return None;
+								}
+								Some((handle, canon, t.path.clone(), t.filter.clone()))
+							})
+							.collect()
+					};
+
+				for (handle, canon, rel, filter) in open_targets {
+					skip_open.insert(canon);
+					let Some(entry) = self.files.get(&handle) else {
+						continue;
+					};
+					if entry.read_only {
+						errors.push(ReplaceError {
+							path:    rel,
+							message: String::from("file is read-only"),
+						});
+						continue;
+					}
+					let content = entry.rope.to_string();
+					match stencil_files::search::compute_replacements(
+						&content,
+						&query,
+						&replacement,
+						&options,
+						&filter,
+					) {
+						Ok(Some(computed)) => {
+							let edits: Vec<(std::ops::Range<usize>, Arc<str>)> = computed
+								.edits
+								.into_iter()
+								.map(|e| (e.start..e.end, Arc::from(e.text)))
+								.collect();
+							let base_len = content.len();
+							match ChangeSet::from_edits(base_len, edits) {
+								Ok(changes) if !changes.is_empty() => {
+									let Some(entry) = self.files.get_mut(&handle) else {
+										continue;
+									};
+									let version = entry.server.commit(changes.clone());
+									entry.apply(version, REPLACE, 0, changes.clone());
+									self.after_edit(handle);
+									self.broadcast(handle, &Reply::Edited {
+										handle,
+										version,
+										origin: REPLACE,
+										seq: 0,
+										changes,
+									});
+									files_changed += 1;
+									replacements += computed.count as u32;
+									open_buffers_updated += 1;
+								},
+								Ok(_) => {},
+								Err(err) => {
+									errors.push(ReplaceError { path: rel, message: err.to_string() });
+								},
+							}
+						},
+						Ok(None) => {},
+						Err(err) => {
+							errors.push(ReplaceError { path: rel, message: err.to_string() });
+						},
+					}
+				}
+
+				// Step 2: update remaining unopened files on disk in a worker
+				// thread.
+				let to = sink.clone();
+				let worker = stencil_thread::Builder::new("files-replace", stencil_thread::Qos::User)
+					.spawn(move || {
+						replace_on_disk(
+							&to,
+							id,
+							root,
+							query,
+							replacement,
+							options,
+							targets,
+							skip_open,
+							files_changed,
+							replacements,
+							open_buffers_updated,
+							errors,
+						);
+					});
+				if let Err(error) = worker {
+					tracing::error!(error = %error, "cannot start project replace");
+					sink.send(Reply::Failed { id, error: error.into() });
+				}
+			},
+			Request::Format { id, path, text, selection, command } => {
+				let to = sink.clone();
+				self.pool.run(move || {
+					let full = expand_home(&path);
+					match super::format::format_text(
+						&full,
+						&text,
+						selection,
+						command.as_deref(),
+						super::format::DEFAULT_TIMEOUT,
+					) {
+						Ok(res) => to.send(Reply::Formatted {
+							id,
+							text: Some(res.text),
+							formatter: res.formatter,
+							error: None,
+						}),
+						Err(err) => to.send(Reply::Formatted {
+							id,
+							text: None,
+							formatter: String::new(),
+							error: Some(err.to_string()),
+						}),
+					}
+				});
+			},
+			Request::WorkspaceSymbols { id, dir, query, limit } => {
+				let stop = Arc::new(AtomicBool::new(false));
+				if let Some((_, before)) = self.symbol_queries.insert(conn, (id, Arc::clone(&stop))) {
+					before.store(true, Ordering::Relaxed);
+				}
+				let to = sink.clone();
+				let worker = stencil_thread::Builder::new("files-symbols", stencil_thread::Qos::User)
+					.spawn(move || workspace_symbols(&to, id, &dir, &query, limit, &stop));
+				if let Err(error) = worker {
+					tracing::error!(error = %error, "cannot start workspace symbol query");
+					sink.send(Reply::Failed { id, error: error.into() });
+				}
+			},
+			Request::EndWorkspaceSymbols { id } => {
+				if self
+					.symbol_queries
+					.get(&conn)
+					.is_some_and(|(running, _)| *running == id)
+					&& let Some((_, stop)) = self.symbol_queries.remove(&conn)
 				{
 					stop.store(true, Ordering::Relaxed);
 				}

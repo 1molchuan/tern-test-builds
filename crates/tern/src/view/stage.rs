@@ -583,6 +583,8 @@ enum BodyView {
 	Carly(Box<super::carly::block::CarlyView>),
 	/// A chooser block's filter and block types.
 	Chooser(Box<super::chooser::ChooserView>),
+	/// A persistent Project Search & Replace block.
+	Search(Box<super::search::SearchView>),
 	/// A Workplane's plane ([`super::workplane`]).
 	Workplane(Box<super::workplane::WorkplaneView>),
 }
@@ -728,6 +730,22 @@ impl BodyView {
 	fn chooser_mut(&mut self) -> Option<&mut super::chooser::ChooserView> {
 		match self {
 			Self::Chooser(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The search view.
+	fn search(&self) -> Option<&super::search::SearchView> {
+		match self {
+			Self::Search(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The search view, mutably.
+	fn search_mut(&mut self) -> Option<&mut super::search::SearchView> {
+		match self {
+			Self::Search(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -1196,6 +1214,21 @@ impl Stage {
 		self.pane_mut(id).and_then(|v| v.body.chooser_mut())
 	}
 
+	/// Project Search block `id`'s view.
+	pub fn search(&self, id: u64) -> Option<&super::search::SearchView> {
+		self.pane(id).and_then(|v| v.body.search())
+	}
+
+	/// Project Search block `id`'s view, mutably.
+	pub fn search_mut(&mut self, id: u64) -> Option<&mut super::search::SearchView> {
+		self.pane_mut(id).and_then(|v| v.body.search_mut())
+	}
+
+	/// All mounted Project Search views.
+	pub fn search_views_ref(&self) -> impl Iterator<Item = &super::search::SearchView> {
+		self.panes.iter().filter_map(|v| v.body.search())
+	}
+
 	/// Carly block `id`'s view.
 	pub fn carly(&self, id: u64) -> Option<&super::carly::block::CarlyView> {
 		self.pane(id).and_then(|v| v.body.carly())
@@ -1599,6 +1632,10 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		.pane(id)
 		.is_some_and(Pane::is_chooser)
 		.then(|| super::chooser::entries(app));
+	let search = app.session.pane(id).and_then(|p| {
+		let block = p.search()?.clone();
+		Some((crate::session::hosts::host_of(p.id), p.dir.path.clone(), block))
+	});
 	let canvas_seed = super::canvas::seed(app, id);
 	let file = app
 		.session
@@ -1731,6 +1768,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Plus, ui, r.glyph);
 		ui.add_class(r.root, "chooser");
 		BodyView::Chooser(Box::new(super::chooser::mount(ui, r.body, id, entries)))
+	} else if let Some((host, dir, block)) = search {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Search, ui, r.glyph);
+		ui.add_class(r.root, "search");
+		BodyView::Search(Box::new(super::search::mount(ui, r.body, id, host, dir, &block)))
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -3950,6 +3992,7 @@ fn sync_head(
 		None if pane.is_carly() => tr!("stage.stage.carly_block").into_owned(),
 		None if pane.is_workplane() => tr!("stage.stage.workplane").into_owned(),
 		None if pane.is_chooser() => tr!("stage.stage.block_chooser").into_owned(),
+		None if pane.is_search() => String::from("Project Search"),
 		None if head.agent => tr!("stage.stage.agent_block").into_owned(),
 		None => tr!("stage.stage.shell_block").into_owned(),
 	};
@@ -4474,6 +4517,12 @@ pub fn focus_grid(app: &mut Tern) {
 	if let Some(view) = stage.chooser(id) {
 		// A chooser block: its filter takes the keys unless something in
 		// the block (the Settings link) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
+	if let Some(view) = stage.search(id) {
 		if !view.holds_focus(ui) {
 			view.focus(ui);
 		}

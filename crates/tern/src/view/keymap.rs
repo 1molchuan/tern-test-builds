@@ -640,6 +640,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// the block, the previous tab).
 	("apple:cmd+t", Action::Browser(BrowserKey::NewTab)),
 	("pc:ctrl+t", Action::Browser(BrowserKey::NewTab)),
+	("apple:cmd+t", Action::Run(Command::WorkspaceSymbols)),
+	("pc:ctrl+alt+t", Action::Run(Command::WorkspaceSymbols)),
 	("apple:cmd+w", Action::Browser(BrowserKey::CloseTab)),
 	("pc:ctrl+w", Action::Browser(BrowserKey::CloseTab)),
 	("ctrl+tab", Action::Browser(BrowserKey::NextTab)),
@@ -919,6 +921,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:alt+f4", Action::Run(Command::Quit)),
 	("apple:cmd+o", Action::Run(Command::OpenFile)),
 	("apple:cmd+p", Action::Run(Command::OpenFile)),
+	("apple:shift+cmd+o", Action::Run(Command::DocumentSymbols)),
+	("pc:ctrl+alt+shift+o", Action::Run(Command::DocumentSymbols)),
 	("apple:shift+cmd+o", Action::Run(Command::OpenDatabaseReadOnly)),
 	// DB4S's Ctrl+Shift+O splits down on PCs (Windows Terminal's).
 	("pc:ctrl+alt+shift+o", Action::Run(Command::OpenDatabaseReadOnly)),
@@ -927,6 +931,9 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// chord there): Ctrl+Alt+Shift+F searches the project.
 	("apple:shift+cmd+f", Action::Run(Command::SearchProject)),
 	("pc:ctrl+alt+shift+f", Action::Run(Command::SearchProject)),
+	("apple:shift+cmd+h", Action::Run(Command::ReplaceInProject)),
+	("pc:ctrl+alt+shift+h", Action::Run(Command::ReplaceInProject)),
+	("alt+shift+f", Action::Run(Command::FormatDocument)),
 	("alt+cmd+n", Action::Run(Command::NewNote)),
 	("cmd+z", Action::Run(Command::ReopenNote)),
 	// Save keeps ⌘ on Ctrl as the editors' chords do: Ctrl+S, as in every
@@ -2562,6 +2569,9 @@ mod tests {
 				| Command::SaveAs
 				| Command::Revert
 				| Command::GoToLine
+				| Command::FormatDocument
+				| Command::DocumentSymbols
+				| Command::WorkspaceSymbols
 				| Command::NextChange
 				| Command::PrevChange,
 			) => TEXT,

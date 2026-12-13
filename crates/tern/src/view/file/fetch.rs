@@ -244,10 +244,24 @@ pub fn stat(
 }
 
 /// Finds `query` in the project holding `dir` on `host` through its hub
-/// ([`client::Files::search`]), ending the search before; the finds go to
-/// [`crate::view::palette::found`].
+/// ([`client::Files::search`]), ending the search before.
 pub(in crate::view) fn search(app: &mut Tern, host: HostId, dir: &Path, query: &str) -> u64 {
-	let ticket = app.files.client.search(host, dir, query);
+	search_with_options(app, host, dir, query, stencil_files::search::SearchOptions::default())
+}
+
+/// Finds `query` in the project holding `dir` on `host` with explicit
+/// [`stencil_files::search::SearchOptions`].
+pub(in crate::view) fn search_with_options(
+	app: &mut Tern,
+	host: HostId,
+	dir: &Path,
+	query: &str,
+	options: stencil_files::search::SearchOptions,
+) -> u64 {
+	let ticket = app
+		.files
+		.client
+		.search_with_options(host, dir, query, options);
 	// A search that fails at once (no link, an old daemon) is heard on the
 	// next poll.
 	app.files.waker.wake();
@@ -257,6 +271,42 @@ pub(in crate::view) fn search(app: &mut Tern, host: HostId, dir: &Path, query: &
 /// Stops search `ticket` ([`search`]).
 pub(in crate::view) fn end_search(app: &mut Tern, ticket: u64) {
 	app.files.client.end_search(ticket);
+}
+
+/// Replaces matches across `dir`'s project on `host` through its hub.
+pub(in crate::view) fn replace(
+	app: &mut Tern,
+	host: HostId,
+	dir: &Path,
+	query: &str,
+	replacement: &str,
+	options: stencil_files::search::SearchOptions,
+	targets: Vec<wire::ReplaceTarget>,
+) -> u64 {
+	let ticket = app
+		.files
+		.client
+		.replace(host, dir, query, replacement, options, targets);
+	app.files.waker.wake();
+	ticket
+}
+
+/// Queries workspace symbols across `dir`'s project on `host`.
+pub(in crate::view) fn workspace_symbols(
+	app: &mut Tern,
+	host: HostId,
+	dir: &Path,
+	query: &str,
+	limit: u32,
+) -> u64 {
+	let ticket = app.files.client.workspace_symbols(host, dir, query, limit);
+	app.files.waker.wake();
+	ticket
+}
+
+/// Stops workspace symbol query `ticket`.
+pub(in crate::view) fn end_workspace_symbols(app: &mut Tern, ticket: u64) {
+	app.files.client.end_workspace_symbols(ticket);
 }
 
 /// Reads `file` whole through its host's hub for block `block`: the bytes,

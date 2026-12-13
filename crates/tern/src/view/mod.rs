@@ -175,6 +175,7 @@ pub mod scan;
 pub mod screen;
 #[cfg(native)]
 pub mod screenshot;
+pub mod search;
 pub mod secure;
 #[cfg(desktop)]
 pub mod session_link;
@@ -388,6 +389,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("carly.css", "../../styles/carly.css"),
 	sheet!("carly-block.css", "../../styles/carly-block.css"),
 	sheet!("chooser.css", "../../styles/chooser.css"),
+	sheet!("search.css", "../../styles/search.css"),
 	sheet!("workplane.css", "../../styles/workplane.css"),
 	sheet!("workplane-ring.css", "../../styles/workplane-ring.css"),
 	sheet!("workplane-xp.css", "../../styles/workplane-xp.css"),

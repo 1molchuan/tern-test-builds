@@ -74,6 +74,7 @@ mod disk;
 mod editor_host;
 mod events;
 mod fetch;
+mod format;
 mod gitfiles;
 mod grammars;
 mod handles;
@@ -119,8 +120,12 @@ pub use events::{hold_loads, poll};
 pub(crate) use fetch::fetch_download;
 use fetch::*;
 pub(crate) use fetch::{cancel_fetches, fetch_asset, fetch_media, stream_copy};
-pub(super) use fetch::{end_search, fetch_peek, read_profile, search};
+pub(super) use fetch::{
+	end_search, end_workspace_symbols, fetch_peek, read_profile, replace, search,
+	search_with_options, workspace_symbols,
+};
 pub use fetch::{fetch_bytes, fetch_range, fetched_bytes, fetched_bytes_under, stat};
+pub use format::{format_document, format_selection};
 pub(super) use gitfiles::{parse_runs, set_synthetic_runs};
 use handles::*;
 pub use handles::{
@@ -237,6 +242,9 @@ pub struct Files {
 	probes:       gitfiles::GitFiles,
 	/// Window-side LSP state (overlays, diagnostics cache, server status).
 	lsp:          lsp::LspState,
+	/// In-flight format requests (`Format Document`, `Format Selection`,
+	/// `Format on Save`).
+	formats:      Vec<format::PendingFormat>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file
@@ -1110,6 +1118,17 @@ impl Files {
 	pub fn any_dirty(&self) -> bool {
 		self.docs.iter().any(|d| self.client.dirty(d.id))
 	}
+}
+
+/// Document symbols of file block `id`, when it holds a loaded text document.
+pub(super) fn document_symbols(app: &Tern, id: u64) -> Vec<outline::DocumentSymbol> {
+	let Some(d) = app.files.doc_of_block(id) else {
+		return Vec::new();
+	};
+	let Some(text) = &d.text else {
+		return Vec::new();
+	};
+	outline::document_symbols(&d.file.path, &text.borrow().text)
 }
 
 #[cfg(all(test, unix))]

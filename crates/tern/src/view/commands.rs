@@ -1780,7 +1780,8 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.open_file"),
 		icon: Icon::File,
 	}],
-	/// Find text in the focused pane's project (the palette's Search scope).
+	/// Find text in the focused pane's project (opens the persistent Search
+	/// & Replace pane).
 	SearchProject => [{
 		id: "search_project",
 		label: "Search in project…",
@@ -1788,6 +1789,49 @@ define_commands! {
 		icon: Icon::Search,
 		keywords: &["find in files", "grep", "text"],
 		localized_keywords: "core.command_keywords.search_project",
+	}],
+	/// Search and replace across the focused pane's project.
+	ReplaceInProject => [{
+		id: "replace_in_project",
+		label: "Replace in project…",
+		localized: Cow::Borrowed("Replace in project…"),
+		icon: Icon::Diff,
+	}],
+	/// Format the focused text document using the configured or detected
+	/// external formatter.
+	FormatDocument => [{
+		id: "format_document",
+		label: "Format document",
+		localized: Cow::Borrowed("Format document"),
+		icon: Icon::Code,
+	}],
+	/// Format the primary selection in the focused text document.
+	FormatSelection => [{
+		id: "format_selection",
+		label: "Format selection",
+		localized: Cow::Borrowed("Format selection"),
+		icon: Icon::Code,
+	}],
+	/// Toggle automatic formatting on save (`files.format_on_save`).
+	ToggleFormatOnSave => [{
+		id: "toggle_format_on_save",
+		label: "Toggle format on save",
+		localized: Cow::Borrowed("Toggle format on save"),
+		icon: Icon::Check,
+	}],
+	/// Jump to a symbol in the focused file (`⇧⌘O`).
+	DocumentSymbols => [{
+		id: "document_symbols",
+		label: "Go to symbol in file…",
+		localized: Cow::Borrowed("Go to symbol in file…"),
+		icon: Icon::Hash,
+	}],
+	/// Jump to a symbol across the project workspace (`⌘T`).
+	WorkspaceSymbols => [{
+		id: "workspace_symbols",
+		label: "Go to symbol in workspace…",
+		localized: Cow::Borrowed("Go to symbol in workspace…"),
+		icon: Icon::FileCode,
 	}],
 	/// Open a new note (Markdown kept with the session) beside the
 	/// focused block.
@@ -2376,7 +2420,11 @@ impl Command {
 								| stencil_code::Mode::Rules
 						))
 			}),
-			Self::GoToLine | Self::ReopenWithEncoding => file.is_some_and(|b| b.mode.is_text()),
+			Self::GoToLine
+			| Self::ReopenWithEncoding
+			| Self::FormatDocument
+			| Self::FormatSelection
+			| Self::DocumentSymbols => file.is_some_and(|b| b.mode.is_text()),
 			Self::LineEndings
 			| Self::ToggleWrap
 			| Self::ToggleStickyScroll
@@ -3408,7 +3456,51 @@ impl Command {
 				return;
 			},
 			Self::SearchProject => {
-				palette::open_scope(app, palette::Scope::Search);
+				palette::close(app);
+				super::search::open(app, false, None);
+				return;
+			},
+			Self::ReplaceInProject => {
+				palette::close(app);
+				super::search::open(app, true, None);
+				return;
+			},
+			Self::FormatDocument => {
+				palette::close(app);
+				if let Some(id) = super::file::focused(app) {
+					super::file::format_document(app, id);
+				}
+				return;
+			},
+			Self::FormatSelection => {
+				palette::close(app);
+				if let Some(id) = super::file::focused(app) {
+					super::file::format_selection(app, id);
+				}
+				return;
+			},
+			Self::ToggleFormatOnSave => {
+				palette::close(app);
+				let next = !app.session.settings.files.format_on_save;
+				app.session.settings.files.format_on_save = next;
+				app.session.save_settings();
+				stencil_kit::toast(
+					&mut app.ui,
+					if next {
+						"Format on save enabled"
+					} else {
+						"Format on save disabled"
+					},
+					"",
+				);
+				return;
+			},
+			Self::DocumentSymbols => {
+				palette::open_scope(app, palette::Scope::Symbols);
+				return;
+			},
+			Self::WorkspaceSymbols => {
+				palette::open_scope(app, palette::Scope::WorkspaceSymbols);
 				return;
 			},
 			Self::NewNote => {

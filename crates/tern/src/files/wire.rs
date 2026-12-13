@@ -63,7 +63,7 @@ use std::{ops::Range, sync::Arc};
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
-use stencil_files::search;
+use stencil_files::{search, symbols};
 use stencil_lsp::{
 	LspConfig, ServerStatus,
 	types::{Diagnostic as LspRawDiagnostic, ServerCapabilities},
@@ -78,6 +78,10 @@ use crate::{daemon::wire::DecodeError, pb::files as pb};
 
 /// The origin of changes that came from the disk (reloads, reverts).
 pub const DISK: u64 = 0;
+
+/// The origin of changes applied by a project-wide replace on an open buffer
+/// (applied as an undoable edit in open editors while staying OT-synced).
+pub const REPLACE: u64 = u64::MAX;
 
 /// Bytes of text per [`Reply::Chunk`] and of file per [`Reply::Bytes`].
 pub const CHUNK: usize = 1 << 20;
@@ -251,6 +255,24 @@ pub struct LspDiagnostic {
 	pub diagnostic: LspRawDiagnostic,
 }
 
+/// Target selection for replacing inside one file under a project root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplaceTarget {
+	/// Relative `/`-separated path below the project root.
+	pub path:   String,
+	/// Which matches in the file to replace.
+	pub filter: search::ReplaceFilter,
+}
+
+/// One file that failed during a project-wide replace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplaceError {
+	/// Relative `/`-separated path (or file path).
+	pub path:    String,
+	/// Error description.
+	pub message: String,
+}
+
 /// What a window asks a file hub.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -382,11 +404,13 @@ pub enum Request {
 	/// before.
 	Search {
 		/// The window's id for the answers.
-		id:    u64,
+		id:      u64,
 		/// The folder, absolute or `~`/`~/…` for the hub user's home.
-		dir:   String,
-		/// The text to find.
-		query: String,
+		dir:     String,
+		/// The text or regex to find.
+		query:   String,
+		/// Search mode, case sensitivity, globs, caps and context options.
+		options: search::SearchOptions,
 	},
 	/// Stop search `id`: nothing more is heard of it.
 	EndSearch {
@@ -412,6 +436,52 @@ pub enum Request {
 	/// Cancel an in-flight [`Request::LspRequest`].
 	LspCancel {
 		/// The request id to cancel.
+		id: u64,
+	},
+	/// Replace matches of `query` with `replacement` across `dir`'s project.
+	Replace {
+		/// The window's id for the answer.
+		id:          u64,
+		/// The folder, absolute or `~`/`~/…` for the hub user's home.
+		dir:         String,
+		/// The pattern to match.
+		query:       String,
+		/// The replacement text (expands `$1` capture groups in regex mode).
+		replacement: String,
+		/// Search options used for matching.
+		options:     search::SearchOptions,
+		/// Optional specific files / lines / match targets (empty = all matching
+		/// files).
+		targets:     Vec<ReplaceTarget>,
+	},
+	/// Format `text` (or its selected byte range) using the formatter on the
+	/// host holding `path`.
+	Format {
+		/// The window's id for the answer.
+		id:        u64,
+		/// The file's path on the host.
+		path:      String,
+		/// Current buffer contents.
+		text:      String,
+		/// Optional selected byte range within `text`.
+		selection: Option<Range<usize>>,
+		/// Optional custom formatter command override from settings.
+		command:   Option<String>,
+	},
+	/// Index and fuzzy-search symbols across `dir`'s project.
+	WorkspaceSymbols {
+		/// The window's id for the answer.
+		id:    u64,
+		/// The folder, absolute or `~`/`~/…` for the hub user's home.
+		dir:   String,
+		/// Fuzzy query (empty lists top symbols).
+		query: String,
+		/// Maximum number of symbols to return.
+		limit: u32,
+	},
+	/// Stop workspace symbol query `id`.
+	EndWorkspaceSymbols {
+		/// The query id.
 		id: u64,
 	},
 }
@@ -600,6 +670,41 @@ pub enum Reply {
 		/// Negotiated capabilities once ready.
 		capabilities: Option<ServerCapabilities>,
 	},
+	/// Summary of [`Request::Replace`] `id`.
+	Replaced {
+		/// The request id.
+		id:                   u64,
+		/// Number of files modified.
+		files_changed:        u32,
+		/// Total matches replaced.
+		replacements:         u32,
+		/// Number of open hub buffers updated via OT edits.
+		open_buffers_updated: u32,
+		/// Any per-file errors encountered.
+		errors:               Vec<ReplaceError>,
+	},
+	/// Answer to [`Request::Format`] `id`.
+	Formatted {
+		/// The request id.
+		id:        u64,
+		/// Formatted text (`None` on error).
+		text:      Option<String>,
+		/// Name of the formatter that ran.
+		formatter: String,
+		/// Error message if formatting failed.
+		error:     Option<String>,
+	},
+	/// Answer to [`Request::WorkspaceSymbols`] `id`.
+	WorkspaceSymbols {
+		/// The request id.
+		id:      u64,
+		/// Project root directory.
+		root:    String,
+		/// Ranked workspace symbols.
+		symbols: Vec<symbols::WorkspaceSymbol>,
+		/// Whether indexing finished.
+		done:    bool,
+	},
 }
 
 impl From<&Request> for pb::Request {
@@ -648,9 +753,12 @@ impl From<&Request> for pb::Request {
 			},
 			Request::Watch { id, path } => Kind::Watch(w::Watch { id: *id, path: path.clone() }),
 			Request::Unwatch { id } => Kind::Unwatch(w::Unwatch { id: *id }),
-			Request::Search { id, dir, query } => {
-				Kind::Search(w::Search { id: *id, dir: dir.clone(), query: query.clone() })
-			},
+			Request::Search { id, dir, query, options } => Kind::Search(w::Search {
+				id:      *id,
+				dir:     dir.clone(),
+				query:   query.clone(),
+				options: Some(pb::SearchOptions::from(options)),
+			}),
 			Request::EndSearch { id } => Kind::EndSearch(w::EndSearch { id: *id }),
 			Request::LspConfig { config } => Kind::LspConfig(w::LspConfig {
 				config_json: serde_json::to_string(config).unwrap_or_default(),
@@ -664,6 +772,35 @@ impl From<&Request> for pb::Request {
 				})
 			},
 			Request::LspCancel { id } => Kind::LspCancel(w::LspCancel { id: *id }),
+			Request::Replace { id, dir, query, replacement, options, targets } => {
+				Kind::Replace(w::Replace {
+					id:          *id,
+					dir:         dir.clone(),
+					query:       query.clone(),
+					replacement: replacement.clone(),
+					options:     Some(pb::SearchOptions::from(options)),
+					targets:     targets.iter().map(pb::ReplaceTarget::from).collect(),
+				})
+			},
+			Request::Format { id, path, text, selection, command } => Kind::Format(w::Format {
+				id:        *id,
+				path:      path.clone(),
+				text:      text.clone(),
+				sel_start: selection.as_ref().map(|r| r.start as u64),
+				sel_end:   selection.as_ref().map(|r| r.end as u64),
+				command:   command.clone(),
+			}),
+			Request::WorkspaceSymbols { id, dir, query, limit } => {
+				Kind::WorkspaceSymbols(w::WorkspaceSymbols {
+					id:    *id,
+					dir:   dir.clone(),
+					query: query.clone(),
+					limit: *limit,
+				})
+			},
+			Request::EndWorkspaceSymbols { id } => {
+				Kind::EndWorkspaceSymbols(w::EndWorkspaceSymbols { id: *id })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -708,7 +845,14 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Stage(m) => Self::Stage { handle: m.handle, hunk: m.hunk },
 			Kind::Watch(m) => Self::Watch { id: m.id, path: m.path },
 			Kind::Unwatch(m) => Self::Unwatch { id: m.id },
-			Kind::Search(m) => Self::Search { id: m.id, dir: m.dir, query: m.query },
+			Kind::Search(m) => Self::Search {
+				id:      m.id,
+				dir:     m.dir,
+				query:   m.query,
+				options: m
+					.options
+					.map_or_else(search::SearchOptions::default, Into::into),
+			},
 			Kind::EndSearch(m) => Self::EndSearch { id: m.id },
 			Kind::LspConfig(m) => Self::LspConfig {
 				config: serde_json::from_str(&m.config_json).map_err(|_| DecodeError::Malformed)?,
@@ -720,6 +864,27 @@ impl TryFrom<pb::Request> for Request {
 				params_json: m.params_json,
 			},
 			Kind::LspCancel(m) => Self::LspCancel { id: m.id },
+			Kind::Replace(m) => Self::Replace {
+				id:          m.id,
+				dir:         m.dir,
+				query:       m.query,
+				replacement: m.replacement,
+				options:     m
+					.options
+					.map_or_else(search::SearchOptions::default, Into::into),
+				targets:     m.targets.into_iter().map(ReplaceTarget::from).collect(),
+			},
+			Kind::Format(m) => {
+				let selection = match (m.sel_start, m.sel_end) {
+					(Some(s), Some(e)) => Some(offset(s)?..offset(e)?),
+					_ => None,
+				};
+				Self::Format { id: m.id, path: m.path, text: m.text, selection, command: m.command }
+			},
+			Kind::WorkspaceSymbols(m) => {
+				Self::WorkspaceSymbols { id: m.id, dir: m.dir, query: m.query, limit: m.limit }
+			},
+			Kind::EndWorkspaceSymbols(m) => Self::EndWorkspaceSymbols { id: m.id },
 		})
 	}
 }
@@ -841,6 +1006,32 @@ impl From<&Reply> for pb::Reply {
 						.unwrap_or_default(),
 				})
 			},
+			Reply::Replaced { id, files_changed, replacements, open_buffers_updated, errors } => {
+				Kind::Replaced(w::Replaced {
+					id:                   *id,
+					files_changed:        *files_changed,
+					replacements:         *replacements,
+					open_buffers_updated: *open_buffers_updated,
+					errors:               errors
+						.iter()
+						.map(|e| pb::ReplaceError { path: e.path.clone(), message: e.message.clone() })
+						.collect(),
+				})
+			},
+			Reply::Formatted { id, text, formatter, error } => Kind::Formatted(w::Formatted {
+				id:        *id,
+				text:      text.clone(),
+				formatter: formatter.clone(),
+				error:     error.clone(),
+			}),
+			Reply::WorkspaceSymbols { id, root, symbols, done } => {
+				Kind::WorkspaceSymbols(w::WorkspaceSymbols {
+					id:      *id,
+					root:    root.clone(),
+					symbols: symbols.iter().map(pb::WorkspaceSymbol::from).collect(),
+					done:    *done,
+				})
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -958,6 +1149,33 @@ impl TryFrom<pb::Reply> for Reply {
 				} else {
 					serde_json::from_str(&m.capabilities_json).map_err(|_| DecodeError::Malformed)?
 				},
+			},
+			Kind::Replaced(m) => Self::Replaced {
+				id:                   m.id,
+				files_changed:        m.files_changed,
+				replacements:         m.replacements,
+				open_buffers_updated: m.open_buffers_updated,
+				errors:               m
+					.errors
+					.into_iter()
+					.map(|e| ReplaceError { path: e.path, message: e.message })
+					.collect(),
+			},
+			Kind::Formatted(m) => Self::Formatted {
+				id:        m.id,
+				text:      m.text,
+				formatter: m.formatter,
+				error:     m.error,
+			},
+			Kind::WorkspaceSymbols(m) => Self::WorkspaceSymbols {
+				id:      m.id,
+				root:    m.root,
+				symbols: m
+					.symbols
+					.into_iter()
+					.map(symbols::WorkspaceSymbol::from)
+					.collect(),
+				done:    m.done,
 			},
 		})
 	}
@@ -1185,6 +1403,16 @@ impl From<&search::File> for pb::FoundFile {
 				column: line.column,
 				text:   line.text.clone(),
 				ranges: line.ranges.iter().flat_map(|r| [r.start, r.end]).collect(),
+				before: line
+					.before
+					.iter()
+					.map(|c| pb::ContextLine { number: c.number, text: c.text.clone() })
+					.collect(),
+				after:  line
+					.after
+					.iter()
+					.map(|c| pb::ContextLine { number: c.number, text: c.text.clone() })
+					.collect(),
 			})
 			.collect();
 		Self { path: file.path.clone(), lines }
@@ -1207,10 +1435,152 @@ impl TryFrom<pb::FoundFile> for search::File {
 					return Err(DecodeError::Malformed);
 				}
 				let ranges = pairs.iter().map(|&[start, end]| start..end).collect();
-				Ok(search::Line { number: line.number, column: line.column, text: line.text, ranges })
+				let before = line
+					.before
+					.into_iter()
+					.map(|c| search::ContextLine { number: c.number, text: c.text })
+					.collect();
+				let after = line
+					.after
+					.into_iter()
+					.map(|c| search::ContextLine { number: c.number, text: c.text })
+					.collect();
+				Ok(search::Line {
+					number: line.number,
+					column: line.column,
+					text: line.text,
+					ranges,
+					before,
+					after,
+				})
 			})
 			.collect::<Result<_, _>>()?;
 		Ok(Self { path: file.path, lines })
+	}
+}
+
+impl From<&search::SearchOptions> for pb::SearchOptions {
+	fn from(opts: &search::SearchOptions) -> Self {
+		let case_mode = match opts.case_mode {
+			search::CaseMode::Smart => 0,
+			search::CaseMode::Sensitive => 1,
+			search::CaseMode::Insensitive => 2,
+		};
+		Self {
+			regex: opts.regex,
+			case_mode,
+			whole_word: opts.whole_word,
+			include_globs: opts.include_globs.clone(),
+			exclude_globs: opts.exclude_globs.clone(),
+			include_hidden: opts.include_hidden,
+			include_ignored: opts.include_ignored,
+			max_lines: opts.max_lines as u32,
+			max_file_lines: opts.max_file_lines as u32,
+			context_before: opts.context_before,
+			context_after: opts.context_after,
+		}
+	}
+}
+
+impl From<pb::SearchOptions> for search::SearchOptions {
+	fn from(opts: pb::SearchOptions) -> Self {
+		let case_mode = match opts.case_mode {
+			1 => search::CaseMode::Sensitive,
+			2 => search::CaseMode::Insensitive,
+			_ => search::CaseMode::Smart,
+		};
+		Self {
+			regex: opts.regex,
+			case_mode,
+			whole_word: opts.whole_word,
+			include_globs: opts.include_globs,
+			exclude_globs: opts.exclude_globs,
+			include_hidden: opts.include_hidden,
+			include_ignored: opts.include_ignored,
+			max_lines: if opts.max_lines == 0 {
+				search::MAX_LINES
+			} else {
+				opts.max_lines as usize
+			},
+			max_file_lines: if opts.max_file_lines == 0 {
+				search::MAX_FILE_LINES
+			} else {
+				opts.max_file_lines as usize
+			},
+			context_before: opts.context_before,
+			context_after: opts.context_after,
+		}
+	}
+}
+
+impl From<&ReplaceTarget> for pb::ReplaceTarget {
+	fn from(target: &ReplaceTarget) -> Self {
+		match &target.filter {
+			search::ReplaceFilter::All => Self {
+				path:         target.path.clone(),
+				lines:        Vec::new(),
+				single_match: false,
+				line:         0,
+				match_index:  0,
+			},
+			search::ReplaceFilter::Lines(lines) => Self {
+				path:         target.path.clone(),
+				lines:        lines.clone(),
+				single_match: false,
+				line:         0,
+				match_index:  0,
+			},
+			search::ReplaceFilter::Match { line, index } => Self {
+				path:         target.path.clone(),
+				lines:        Vec::new(),
+				single_match: true,
+				line:         *line,
+				match_index:  *index as u32,
+			},
+		}
+	}
+}
+
+impl From<pb::ReplaceTarget> for ReplaceTarget {
+	fn from(target: pb::ReplaceTarget) -> Self {
+		let filter = if target.single_match {
+			search::ReplaceFilter::Match { line: target.line, index: target.match_index as usize }
+		} else if !target.lines.is_empty() {
+			search::ReplaceFilter::Lines(target.lines)
+		} else {
+			search::ReplaceFilter::All
+		};
+		Self { path: target.path, filter }
+	}
+}
+
+impl From<&symbols::WorkspaceSymbol> for pb::WorkspaceSymbol {
+	fn from(ws: &symbols::WorkspaceSymbol) -> Self {
+		Self {
+			path:      ws.path.clone(),
+			kind:      ws.symbol.kind.code(),
+			name:      ws.symbol.name.clone(),
+			container: ws.symbol.container.clone(),
+			line:      ws.symbol.line,
+			column:    ws.symbol.column,
+			score:     ws.score,
+		}
+	}
+}
+
+impl From<pb::WorkspaceSymbol> for symbols::WorkspaceSymbol {
+	fn from(ws: pb::WorkspaceSymbol) -> Self {
+		Self {
+			path:   ws.path,
+			symbol: symbols::DocumentSymbol {
+				kind:      symbols::SymbolKind::from_code(ws.kind),
+				name:      ws.name,
+				container: ws.container,
+				line:      ws.line,
+				column:    ws.column,
+			},
+			score:  ws.score,
+		}
 	}
 }
 
@@ -1297,9 +1667,22 @@ mod tests {
 			Request::Watch { id: 20, path: String::from("/f.pdf") },
 			Request::Unwatch { id: 20 },
 			Request::Search {
-				id:    21,
-				dir:   String::from("~/proj"),
-				query: String::from("fn ünï"),
+				id:      21,
+				dir:     String::from("~/proj"),
+				query:   String::from("fn ünï"),
+				options: search::SearchOptions {
+					regex:           true,
+					case_mode:       search::CaseMode::Sensitive,
+					whole_word:      true,
+					include_globs:   vec![String::from("*.rs")],
+					exclude_globs:   vec![String::from("target/**")],
+					include_hidden:  true,
+					include_ignored: false,
+					max_lines:       5000,
+					max_file_lines:  200,
+					context_before:  1,
+					context_after:   2,
+				},
 			},
 			Request::EndSearch { id: 21 },
 			Request::LspConfig { config: LspConfig { enabled: true, ..LspConfig::default() } },
@@ -1310,6 +1693,31 @@ mod tests {
 				params_json: String::from(r#"{"byte":10}"#),
 			},
 			Request::LspCancel { id: 22 },
+			Request::Replace {
+				id:          22,
+				dir:         String::from("~/proj"),
+				query:       String::from("foo_(\\w+)"),
+				replacement: String::from("bar_$1"),
+				options:     search::SearchOptions { regex: true, ..search::SearchOptions::default() },
+				targets:     vec![ReplaceTarget {
+					path:   String::from("src/lib.rs"),
+					filter: search::ReplaceFilter::Match { line: 3, index: 1 },
+				}],
+			},
+			Request::Format {
+				id:        23,
+				path:      String::from("/w/proj/src/lib.rs"),
+				text:      String::from("fn main(){}\n"),
+				selection: Some(0..11),
+				command:   Some(String::from("rustfmt")),
+			},
+			Request::WorkspaceSymbols {
+				id:    24,
+				dir:   String::from("~/proj"),
+				query: String::from("Engine"),
+				limit: 100,
+			},
+			Request::EndWorkspaceSymbols { id: 24 },
 		];
 		for request in requests {
 			let framed = DaemonRequest::File(request);
@@ -1412,6 +1820,8 @@ mod tests {
 						column: 5,
 						text:   String::from("let needle = needle;"),
 						ranges: vec![4..10, 13..19],
+						before: vec![search::ContextLine { number: 32, text: String::from("prev") }],
+						after:  vec![search::ContextLine { number: 34, text: String::from("next") }],
 					}],
 				}],
 				done:   false,
@@ -1453,6 +1863,38 @@ mod tests {
 				workspace:    String::from("/w/proj"),
 				status:       ServerStatus::Ready,
 				capabilities: Some(ServerCapabilities { hover: true, ..ServerCapabilities::default() }),
+			},
+			Reply::Replaced {
+				id:                   33,
+				files_changed:        2,
+				replacements:         5,
+				open_buffers_updated: 1,
+				errors:               vec![ReplaceError {
+					path:    String::from("bad.rs"),
+					message: String::from("permission denied"),
+				}],
+			},
+			Reply::Formatted {
+				id:        34,
+				text:      Some(String::from("fn main() {}\n")),
+				formatter: String::from("rustfmt"),
+				error:     None,
+			},
+			Reply::WorkspaceSymbols {
+				id:      35,
+				root:    String::from("/w/proj"),
+				symbols: vec![symbols::WorkspaceSymbol {
+					path:   String::from("src/lib.rs"),
+					symbol: symbols::DocumentSymbol {
+						kind:      symbols::SymbolKind::Struct,
+						name:      String::from("Engine"),
+						container: None,
+						line:      10,
+						column:    11,
+					},
+					score:  142,
+				}],
+				done:    true,
 			},
 		];
 		for reply in replies {
@@ -1515,7 +1957,14 @@ mod tests {
 	#[test]
 	fn a_found_line_whose_ranges_are_unpaired_or_outside_it_is_malformed() {
 		let found = |ranges: Vec<u32>| {
-			let line = pb::FoundLine { number: 1, column: 1, text: String::from("abc"), ranges };
+			let line = pb::FoundLine {
+				number: 1,
+				column: 1,
+				text: String::from("abc"),
+				ranges,
+				before: Vec::new(),
+				after: Vec::new(),
+			};
 			let files = vec![pb::FoundFile { path: String::from("a"), lines: vec![line] }];
 			let found = pb::reply::Found { id: 1, files, ..Default::default() };
 			Reply::try_from(pb::Reply { kind: Some(pb::reply::Kind::Found(found)) })

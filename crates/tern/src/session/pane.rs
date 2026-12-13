@@ -113,6 +113,9 @@ pub enum Body {
 	/// A chooser block ([`chooser`]): what a new tab or split opens while
 	/// [`Settings::new_blocks`] asks; such a pane runs no program.
 	Chooser,
+	/// A persistent Project Search & Replace block ([`search`]); runs no
+	/// program.
+	Search(Box<search::SearchBlock>),
 }
 
 impl Body {
@@ -140,6 +143,7 @@ impl Body {
 			Self::Carly => stencil_tern_icons::Icon::Message,
 			Self::Workplane(_) => stencil_tern_icons::Icon::Diagram,
 			Self::Chooser => stencil_tern_icons::Icon::Plus,
+			Self::Search(_) => stencil_tern_icons::Icon::Search,
 		}
 	}
 }
@@ -686,6 +690,7 @@ impl Pane {
 			Body::Carly => return Some(carly::TITLE),
 			Body::Workplane(_) => return Some(workplane::TITLE),
 			Body::Chooser => return Some(chooser::TITLE),
+			Body::Search(_) => return Some(search::TITLE),
 			Body::Program => {},
 		}
 		self
@@ -851,6 +856,7 @@ impl Pane {
 			Body::Carly => stencil_i18n::tr!("cli.session_pane.carly"),
 			Body::Workplane(_) => stencil_i18n::tr!("cli.session_pane.workplane"),
 			Body::Chooser => stencil_i18n::tr!("cli.session_pane.new_block"),
+			Body::Search(_) => std::borrow::Cow::Borrowed(search::TITLE),
 			Body::File(file) if file.is_note() && file.title.is_none() => {
 				stencil_i18n::tr!("cli.session_pane.untitled_note")
 			},

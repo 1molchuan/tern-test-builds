@@ -19,6 +19,7 @@ pub mod client;
 pub mod diff;
 #[cfg(native)]
 pub(crate) mod disk;
+pub mod format;
 #[cfg(native)]
 mod git;
 #[cfg(native)]

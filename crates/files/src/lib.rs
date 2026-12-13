@@ -35,6 +35,7 @@ pub mod proto;
 pub mod search;
 pub mod sort;
 pub mod status;
+pub mod symbols;
 #[cfg(native)]
 mod watch;
 #[cfg(native)]

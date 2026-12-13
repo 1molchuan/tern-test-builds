@@ -110,6 +110,12 @@ message GitBases {
   bool stage = 3;
 }
 
+// A non-matching context line adjacent to a search match.
+message ContextLine {
+  uint32 number = 1;
+  string text = 2;
+}
+
 // A line a project search found.
 message FoundLine {
   // Its number (1-based).
@@ -121,6 +127,10 @@ message FoundLine {
   string text = 3;
   // The matches in `text`: start and end byte offsets, in pairs.
   repeated uint32 ranges = 4;
+  // Optional context lines before this line.
+  repeated ContextLine before = 5;
+  // Optional context lines after this line.
+  repeated ContextLine after = 6;
 }
 
 // A file with lines a project search found.
@@ -128,6 +138,51 @@ message FoundFile {
   // Its path below the searched folder, `/`-separated.
   string path = 1;
   repeated FoundLine lines = 2;
+}
+
+// Options controlling project search and replace.
+message SearchOptions {
+  bool regex = 1;
+  // 0 = smart-case, 1 = case-sensitive, 2 = case-insensitive.
+  uint32 case_mode = 2;
+  bool whole_word = 3;
+  repeated string include_globs = 4;
+  repeated string exclude_globs = 5;
+  bool include_hidden = 6;
+  bool include_ignored = 7;
+  uint32 max_lines = 8;
+  uint32 max_file_lines = 9;
+  uint32 context_before = 10;
+  uint32 context_after = 11;
+}
+
+// Target selection for project replace within one file.
+message ReplaceTarget {
+  // Relative `/`-separated path under the project root.
+  string path = 1;
+  // When empty and `single_match` is false, replace all matches in the file.
+  repeated uint32 lines = 2;
+  // Replace only one match (`line` + `match_index`).
+  bool single_match = 3;
+  uint32 line = 4;
+  uint32 match_index = 5;
+}
+
+// One file that failed during a project replace.
+message ReplaceError {
+  string path = 1;
+  string message = 2;
+}
+
+// A workspace symbol returned by `Request.WorkspaceSymbols`.
+message WorkspaceSymbol {
+  string path = 1;
+  uint32 kind = 2;
+  string name = 3;
+  optional string container = 4;
+  uint32 line = 5;
+  uint32 column = 6;
+  sint32 score = 7;
 }
 
 // What a window asks a file hub.
@@ -233,6 +288,7 @@ message Request {
     // Absolute, or `~`/`~/…` for the hub user's home.
     string dir = 2;
     string query = 3;
+    SearchOptions options = 4;
   }
   // Stop search `id`; nothing more is heard of it.
   message EndSearch {
@@ -251,6 +307,37 @@ message Request {
   }
   // Cancel an in-flight `LspRequest` (`$/cancelRequest`).
   message LspCancel {
+    uint64 id = 1;
+  }
+  // Replace matches of `query` with `replacement` in `dir`'s project.
+  // Updates open hub buffers via OT edits and writes unopened files
+  // atomically with disk safety checks.
+  message Replace {
+    uint64 id = 1;
+    string dir = 2;
+    string query = 3;
+    string replacement = 4;
+    SearchOptions options = 5;
+    repeated ReplaceTarget targets = 6;
+  }
+  // Format `text` (or its selected byte range) on the host holding `path`.
+  message Format {
+    uint64 id = 1;
+    string path = 2;
+    string text = 3;
+    optional uint64 sel_start = 4;
+    optional uint64 sel_end = 5;
+    optional string command = 6;
+  }
+  // Index and fuzzy-search workspace symbols under `dir`'s project.
+  message WorkspaceSymbols {
+    uint64 id = 1;
+    string dir = 2;
+    string query = 3;
+    uint32 limit = 4;
+  }
+  // Stop workspace symbol query `id`.
+  message EndWorkspaceSymbols {
     uint64 id = 1;
   }
 
@@ -274,6 +361,10 @@ message Request {
     LspConfig lsp_config = 16;
     LspRequest lsp_request = 17;
     LspCancel lsp_cancel = 18;
+    Replace replace = 19;
+    Format format = 20;
+    WorkspaceSymbols workspace_symbols = 21;
+    EndWorkspaceSymbols end_workspace_symbols = 22;
   }
 }
 
@@ -461,6 +552,28 @@ message Reply {
     string status_json = 5;
     string capabilities_json = 6;
   }
+  // Summary of `Request.Replace`.
+  message Replaced {
+    uint64 id = 1;
+    uint32 files_changed = 2;
+    uint32 replacements = 3;
+    uint32 open_buffers_updated = 4;
+    repeated ReplaceError errors = 5;
+  }
+  // Answer to `Request.Format`.
+  message Formatted {
+    uint64 id = 1;
+    optional string text = 2;
+    string formatter = 3;
+    optional string error = 4;
+  }
+  // Answer to `Request.WorkspaceSymbols`.
+  message WorkspaceSymbols {
+    uint64 id = 1;
+    string root = 2;
+    repeated WorkspaceSymbol symbols = 3;
+    bool done = 4;
+  }
 
   oneof kind {
     Meta meta = 1;
@@ -479,5 +592,8 @@ message Reply {
     LspResponse lsp_response = 14;
     LspDiagnostics lsp_diagnostics = 15;
     LspStatus lsp_status = 16;
+    Replaced replaced = 17;
+    Formatted formatted = 18;
+    WorkspaceSymbols workspace_symbols = 19;
   }
 }

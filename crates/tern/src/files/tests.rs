@@ -781,6 +781,8 @@ fn a_search_brings_the_projects_matching_lines_and_a_newer_one_silences_it() {
 			column: 10,
 			text:   String::from("needle two"),
 			ranges: vec![std::ops::Range { start: 7, end: 10 }],
+			before: Vec::new(),
+			after:  Vec::new(),
 		}],
 	}]);
 	assert_ne!(first, ticket);
@@ -875,4 +877,77 @@ fn lsp_is_off_by_default_and_workspace_edits_apply_to_open_and_closed_files() {
 		&mut cleared,
 		|e| matches!(e, FileEvent::LspDiagnostics { doc, diagnostics } if *doc == w.doc && diagnostics.is_empty()),
 	);
+}
+
+#[test]
+fn project_replace_updates_open_buffer_via_ot_and_writes_unopened_atomically() {
+	let dir = tempfile::tempdir().unwrap();
+	let open_path = dir.path().join("open.rs");
+	let closed_path = dir.path().join("closed.rs");
+	std::fs::write(&open_path, "fn get_alpha() {}\nfn get_beta() {}\n").unwrap();
+	std::fs::write(&closed_path, "fn get_gamma() {}\n").unwrap();
+
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+
+	// Open `open.rs` in the hub so it lives as an active OT buffer.
+	let doc = files.open(&FileRef::local(open_path.clone()), false);
+	let mut rope = Rope::new();
+	let mut events = Vec::new();
+	wait(&mut files, &mut events, |e| matches!(e, FileEvent::Loaded { doc: d } if *d == doc));
+	for e in events.drain(..) {
+		if let FileEvent::Chunk { doc: d, text, .. } = e
+			&& d == doc
+		{
+			rope.append(text);
+		}
+	}
+	assert_eq!(rope, "fn get_alpha() {}\nfn get_beta() {}\n");
+
+	// Run regex project-wide replace with capture group `$1`.
+	let opts = stencil_files::search::SearchOptions {
+		regex: true,
+		..stencil_files::search::SearchOptions::default()
+	};
+	let ticket = files.replace(LOCAL, dir.path(), r"get_(\w+)", "fetch_$1", opts, Vec::new());
+	wait(
+		&mut files,
+		&mut events,
+		|e| matches!(e, FileEvent::Replaced { ticket: t, .. } if *t == ticket),
+	);
+
+	let mut saw_replaced = false;
+	let mut saw_ot_edit = false;
+	for e in &events {
+		match e {
+			FileEvent::Edited { doc: d, changes, origin: Origin::Replace, ack: false }
+				if *d == doc =>
+			{
+				changes.apply(&mut rope);
+				saw_ot_edit = true;
+			},
+			FileEvent::Replaced {
+				ticket: t,
+				files_changed,
+				replacements,
+				open_buffers_updated,
+				errors,
+			} if *t == ticket => {
+				assert!(errors.is_empty(), "{errors:?}");
+				assert_eq!(*files_changed, 2);
+				assert_eq!(*replacements, 3);
+				assert_eq!(*open_buffers_updated, 1);
+				saw_replaced = true;
+			},
+			_ => {},
+		}
+	}
+	assert!(saw_ot_edit, "open buffer must receive OT edit");
+	assert!(saw_replaced, "replace reply must arrive");
+	assert_eq!(rope, "fn fetch_alpha() {}\nfn fetch_beta() {}\n");
+	// Open buffer stays dirty until saved (not clobbered silently on disk).
+	assert!(files.dirty(doc));
+	// Unopened file was updated atomically on disk.
+	assert_eq!(std::fs::read_to_string(&closed_path).unwrap(), "fn fetch_gamma() {}\n");
 }

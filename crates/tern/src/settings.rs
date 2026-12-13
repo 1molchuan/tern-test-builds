@@ -1082,6 +1082,11 @@ pub struct FileSettings {
 	/// Data files look up package versions (npm, crates.io) and JSON
 	/// Schemas (declared ones, the `SchemaStore` catalog) online.
 	pub online:            bool,
+	/// Run the language formatter before saving a file block (`⌘S`).
+	pub format_on_save:    bool,
+	/// Per-language formatter command overrides (language id or file extension
+	/// mapped to a command line; `{path}` expands to the file path).
+	pub formatters:        std::collections::BTreeMap<String, String>,
 }
 
 /// Whether this build is the phone client (iOS, Android): its file
@@ -1107,6 +1112,8 @@ impl Default for FileSettings {
 			attachments:       String::new(),
 			structured:        true,
 			online:            true,
+			format_on_save:    false,
+			formatters:        std::collections::BTreeMap::new(),
 		}
 	}
 }

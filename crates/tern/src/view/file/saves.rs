@@ -3,9 +3,19 @@
 
 use super::*;
 
-/// Saves file block `id` (⌘S): writes its text, or asks where for a new
-/// file on this machine that has no name yet.
+/// Saves file block `id` (⌘S): runs Format on Save first when enabled, then
+/// writes its text, or asks where for a new file on this machine that has no
+/// name yet.
 pub fn save(app: &mut Tern, id: u64) {
+	if format::format_before_save(app, id) {
+		return;
+	}
+	save_now(app, id);
+}
+
+/// Immediately dispatches the save for file block `id` without re-triggering
+/// Format on Save.
+pub(super) fn save_now(app: &mut Tern, id: u64) {
 	let _span = tracing::debug_span!("file_save", id).entered();
 	let version = app
 		.files

@@ -563,6 +563,68 @@ fn project_search_lists_matching_lines_and_opens_the_file_at_one() {
 	assert_eq!(opened.goto, Some((1, 5)));
 }
 
+#[test]
+fn persistent_search_pane_streams_results_and_workspace_symbols_jump() {
+	use super::super::{
+		palette::{self, Scope},
+		search as search_view,
+	};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	file_in(
+		dir.path(),
+		"engine.rs",
+		"pub struct QuantumCore {}\nimpl QuantumCore {\n\tpub fn ignite_core(&self) {}\n}\n",
+	);
+
+	// 1. Persistent Project Search pane opens, streams matches, and reports
+	//    state.
+	search_view::open(&mut app, true, Some(String::from("QuantumCore")));
+	let search_id = app
+		.session
+		.panes
+		.iter()
+		.find(|p| p.is_search())
+		.expect("search pane")
+		.id;
+	until(&mut app, "search pane results", |app| {
+		search_view::read(app, search_id)["matches"]
+			.as_u64()
+			.unwrap_or(0)
+			>= 2
+	});
+	let state = search_view::read(&app, search_id);
+	assert_eq!(state["query"], "QuantumCore");
+	assert_eq!(state["matches"], 2);
+
+	// 2. Workspace Symbols scope indexes symbols and opens the file at the
+	//    symbol.
+	palette::open_scope(&mut app, Scope::WorkspaceSymbols);
+	palette::set_query(&mut app, "ignite");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let rows = loop {
+		poll(&mut app);
+		let rows = palette::find(&mut app, Scope::WorkspaceSymbols, "ignite");
+		if !rows.is_empty() {
+			break rows;
+		}
+		assert!(Instant::now() < deadline, "gave up waiting for workspace symbols");
+		thread::sleep(Duration::from_millis(5));
+	};
+	assert_eq!(rows[0].label, "ignite_core");
+	palette::run_found(&mut app, &rows[0], "ignite");
+	let opened = app
+		.session
+		.panes
+		.iter()
+		.filter_map(Pane::file)
+		.find(|b| b.file.name() == "engine.rs")
+		.expect("engine.rs opened");
+	assert_eq!(opened.goto.map(|(line, _)| line), Some(2));
+}
+
 /// One block holds a document on each of two files, each saving its
 /// own file.
 #[test]

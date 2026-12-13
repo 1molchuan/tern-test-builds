@@ -275,6 +275,14 @@ fn saving(app: &mut Tern) {
 			Steps::new(250, 10_000, 250).unit(stencil_i18n::tr!("prefs.units.ms")),
 		);
 	}
+	switch(
+		app,
+		sec,
+		"Format on save",
+		"Run the language's external formatter before saving a file.",
+		|s| s.files.format_on_save,
+		|s, v| s.files.format_on_save = v,
+	);
 }
 
 /// Open in editor: the program "Open in <editor>" starts (also what Git

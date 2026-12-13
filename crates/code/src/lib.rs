@@ -1009,9 +1009,15 @@ fn language_name(grammar: &Grammar) -> Option<String> {
 }
 
 /// Applies `changes` to the document of code view `slot` of block `id` as
-/// one undo group (the hunk hover bar's Revert): the view's selections map
+/// one undo group (e.g. hunk revert, formatting): the view's selections map
 /// through it, the view follows, and the host is told.
-fn apply_changes<A: CodeHost>(app: &mut A, id: u64, slot: u32, changes: ChangeSet, kind: EditKind) {
+pub fn apply_changes<A: CodeHost>(
+	app: &mut A,
+	id: u64,
+	slot: u32,
+	changes: ChangeSet,
+	kind: EditKind,
+) {
 	let tx = {
 		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
 			return;

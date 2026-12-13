@@ -7464,6 +7464,7 @@ dependencies = [
  "prost",
  "prost-build",
  "protox",
+ "regex",
  "stencil-cfg",
  "stencil-hash",
  "stencil-i18n",
@@ -7473,6 +7474,7 @@ dependencies = [
  "stencil-thread",
  "stencil-vcs",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
  "xutf",
 ]

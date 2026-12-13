@@ -2741,7 +2741,10 @@ impl Daemon {
 		| files::wire::Request::Resume { id, .. }
 		| files::wire::Request::Bytes { id, .. }
 		| files::wire::Request::Stat { id, .. }
-		| files::wire::Request::Search { id, .. }) = request
+		| files::wire::Request::Search { id, .. }
+		| files::wire::Request::Replace { id, .. }
+		| files::wire::Request::Format { id, .. }
+		| files::wire::Request::WorkspaceSymbols { id, .. }) = request
 		else {
 			return;
 		};

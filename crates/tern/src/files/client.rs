@@ -45,8 +45,8 @@ use stencil_thread::Wake;
 #[cfg(native)]
 use super::hub::{Access, Hub, Sink};
 use super::wire::{
-	DISK, Disk, DiskChange, Error, GitBases, LspDiagnostic, Meta, Reply, Request, SaveFailure,
-	Stat as WireStat,
+	DISK, Disk, DiskChange, Error, GitBases, LspDiagnostic, Meta, REPLACE, ReplaceError,
+	ReplaceTarget, Reply, Request, SaveFailure, Stat as WireStat,
 };
 use crate::{
 	daemon::client::Client,
@@ -79,6 +79,9 @@ pub enum Origin {
 	Remote,
 	/// The file on disk (a reload, a revert, a reopen).
 	Disk,
+	/// A project-wide replace applied to an open buffer (undoable in open
+	/// editors).
+	Replace,
 }
 
 /// What the hubs said, for the app to apply.
@@ -242,6 +245,41 @@ pub enum FileEvent {
 		/// It ended at a bound: the files are the first ones found.
 		capped: bool,
 	},
+	/// Summary of a project-wide replace (`Files::replace`).
+	Replaced {
+		/// The replace request ticket.
+		ticket:               u64,
+		/// Number of files modified.
+		files_changed:        u32,
+		/// Total matches replaced.
+		replacements:         u32,
+		/// Open buffers updated via OT edits.
+		open_buffers_updated: u32,
+		/// Any per-file errors.
+		errors:               Vec<ReplaceError>,
+	},
+	/// Answer to a format request (`Files::format`).
+	Formatted {
+		/// The format request ticket.
+		ticket:    u64,
+		/// Formatted text (`None` on failure).
+		text:      Option<String>,
+		/// Formatter name.
+		formatter: String,
+		/// Error message on failure.
+		error:     Option<String>,
+	},
+	/// Ranked workspace symbols (`Files::workspace_symbols`).
+	WorkspaceSymbols {
+		/// The workspace symbols request ticket.
+		ticket:  u64,
+		/// Project root directory.
+		root:    String,
+		/// Matching symbols, best first.
+		symbols: Vec<stencil_files::symbols::WorkspaceSymbol>,
+		/// Indexing finished.
+		done:    bool,
+	},
 	/// Request `ticket` failed (an open: the document is gone).
 	Failed {
 		/// The request.
@@ -364,6 +402,12 @@ enum Ticket {
 	Search(HostId),
 	/// An LSP code-intelligence request on a host ([`Files::lsp_request`]).
 	Lsp(HostId),
+	/// A project replace on a host ([`Files::replace`]).
+	Replace(HostId),
+	/// A format request on a host ([`Files::format`]).
+	Format(HostId),
+	/// A workspace symbol query on a host ([`Files::workspace_symbols`]).
+	WorkspaceSymbols(HostId),
 }
 
 impl Ticket {
@@ -371,7 +415,13 @@ impl Ticket {
 	/// link comes back, so failed when it drops.
 	const fn read_on(&self) -> Option<HostId> {
 		match self {
-			Self::Bytes(host) | Self::Stat(host) | Self::Search(host) | Self::Lsp(host) => Some(*host),
+			Self::Bytes(host)
+			| Self::Stat(host)
+			| Self::Search(host)
+			| Self::Lsp(host)
+			| Self::Replace(host)
+			| Self::Format(host)
+			| Self::WorkspaceSymbols(host) => Some(*host),
 			Self::Open | Self::Resume(_) | Self::Watch(..) => None,
 		}
 	}
@@ -643,11 +693,20 @@ impl Files {
 	}
 
 	/// Finds `query` in the files of the project holding `dir` on `host`
-	/// (its repository's root, else `dir`): [`FileEvent::Found`] pieces, the
-	/// last one `done`, or [`FileEvent::Failed`] (a host whose daemon is too
-	/// old to search fails at once). The window's search before ends: its
-	/// pieces are no longer heard.
+	/// using default [`stencil_files::search::SearchOptions`].
 	pub fn search(&mut self, host: HostId, dir: &Path, query: &str) -> u64 {
+		self.search_with_options(host, dir, query, stencil_files::search::SearchOptions::default())
+	}
+
+	/// Finds `query` in the files of the project holding `dir` on `host`
+	/// with explicit `options`.
+	pub fn search_with_options(
+		&mut self,
+		host: HostId,
+		dir: &Path,
+		query: &str,
+		options: stencil_files::search::SearchOptions,
+	) -> u64 {
 		let before: Vec<u64> = self
 			.tickets
 			.iter()
@@ -667,7 +726,7 @@ impl Files {
 			return ticket;
 		}
 		let request =
-			Request::Search { id: ticket, dir: path_string(dir), query: query.to_owned() };
+			Request::Search { id: ticket, dir: path_string(dir), query: query.to_owned(), options };
 		self.ask(host, ticket, request);
 		ticket
 	}
@@ -744,6 +803,84 @@ impl Files {
 		{
 			link.send(Request::LspCancel { id: ticket });
 		}
+	}
+
+	/// Replaces matches of `query` with `replacement` in `dir`'s project on
+	/// `host` (open buffers updated via OT edits; unopened files written
+	/// atomically).
+	pub fn replace(
+		&mut self,
+		host: HostId,
+		dir: &Path,
+		query: &str,
+		replacement: &str,
+		options: stencil_files::search::SearchOptions,
+		targets: Vec<ReplaceTarget>,
+	) -> u64 {
+		let ticket = self.ticket();
+		self.tickets.insert(ticket, Ticket::Replace(host));
+		let request = Request::Replace {
+			id: ticket,
+			dir: path_string(dir),
+			query: query.to_owned(),
+			replacement: replacement.to_owned(),
+			options,
+			targets,
+		};
+		self.ask(host, ticket, request);
+		ticket
+	}
+
+	/// Formats `text` (or its selected byte range) on `host` using the
+	/// formatter configured or detected for `path`.
+	pub fn format(
+		&mut self,
+		host: HostId,
+		path: &Path,
+		text: String,
+		selection: Option<Range<usize>>,
+		command: Option<String>,
+	) -> u64 {
+		let ticket = self.ticket();
+		self.tickets.insert(ticket, Ticket::Format(host));
+		let request =
+			Request::Format { id: ticket, path: path_string(path), text, selection, command };
+		self.ask(host, ticket, request);
+		ticket
+	}
+
+	/// Searches workspace symbols in `dir`'s project on `host`.
+	pub fn workspace_symbols(&mut self, host: HostId, dir: &Path, query: &str, limit: u32) -> u64 {
+		let before: Vec<u64> = self
+			.tickets
+			.iter()
+			.filter(|(_, t)| matches!(t, Ticket::WorkspaceSymbols(_)))
+			.map(|(&id, _)| id)
+			.collect();
+		for ticket in before {
+			self.end_workspace_symbols(ticket);
+		}
+		let ticket = self.ticket();
+		self.tickets.insert(ticket, Ticket::WorkspaceSymbols(host));
+		let request = Request::WorkspaceSymbols {
+			id: ticket,
+			dir: path_string(dir),
+			query: query.to_owned(),
+			limit,
+		};
+		self.ask(host, ticket, request);
+		ticket
+	}
+
+	/// Cancels workspace symbol query `ticket`.
+	pub fn end_workspace_symbols(&mut self, ticket: u64) {
+		let Some(Ticket::WorkspaceSymbols(host)) = self.tickets.get(&ticket) else {
+			return;
+		};
+		if let Some(link) = self.links.get(host) {
+			link.send(Request::EndWorkspaceSymbols { id: ticket });
+		}
+		self.tickets.remove(&ticket);
 	}
 
 	/// Sends `request` (answered by `ticket`) to `host`'s hub, or fails
@@ -1073,6 +1210,9 @@ impl Files {
 				Reply::LspResponse { .. } => "lsp_response",
 				Reply::LspDiagnostics { .. } => "lsp_diagnostics",
 				Reply::LspStatus { .. } => "lsp_status",
+				Reply::Replaced { .. } => "replaced",
+				Reply::Formatted { .. } => "formatted",
+				Reply::WorkspaceSymbols { .. } => "workspace_symbols",
 			},
 			"file message received"
 		);
@@ -1172,7 +1312,7 @@ impl Files {
 					return;
 				};
 				let d = self.docs.get_mut(&doc).expect("handles name documents");
-				if origin == d.replica && origin != DISK {
+				if origin == d.replica && origin != DISK && origin != REPLACE {
 					if d.sync.inflight_seq() == Some(seq) {
 						d.sync.ack(version);
 						self.events.push(FileEvent::Edited {
@@ -1191,6 +1331,8 @@ impl Files {
 				};
 				let origin = if origin == DISK {
 					Origin::Disk
+				} else if origin == REPLACE {
+					Origin::Replace
 				} else {
 					Origin::Remote
 				};
@@ -1269,6 +1411,39 @@ impl Files {
 				self
 					.events
 					.push(FileEvent::Found { ticket: id, root, files, done, capped });
+			},
+			Reply::Replaced { id, files_changed, replacements, open_buffers_updated, errors } => {
+				if !matches!(self.tickets.get(&id), Some(Ticket::Replace(_))) {
+					return;
+				}
+				self.tickets.remove(&id);
+				self.events.push(FileEvent::Replaced {
+					ticket: id,
+					files_changed,
+					replacements,
+					open_buffers_updated,
+					errors,
+				});
+			},
+			Reply::Formatted { id, text, formatter, error } => {
+				if !matches!(self.tickets.get(&id), Some(Ticket::Format(_))) {
+					return;
+				}
+				self.tickets.remove(&id);
+				self
+					.events
+					.push(FileEvent::Formatted { ticket: id, text, formatter, error });
+			},
+			Reply::WorkspaceSymbols { id, root, symbols, done } => {
+				if !matches!(self.tickets.get(&id), Some(Ticket::WorkspaceSymbols(_))) {
+					return;
+				}
+				if done {
+					self.tickets.remove(&id);
+				}
+				self
+					.events
+					.push(FileEvent::WorkspaceSymbols { ticket: id, root, symbols, done });
 			},
 			Reply::Resumed { id, handle, version: _ } => {
 				let Some(Ticket::Resume(doc)) = self.tickets.remove(&id) else {

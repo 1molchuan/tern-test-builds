@@ -1,66 +1,41 @@
-//! A file's outline for the phone's Jump sheet ([`outline`]): its
-//! declarations and headings with their lines, read from the text by
-//! their leading words (no grammar), so it costs one pass over the lines.
+//! A file's outline and document symbols: declarations, methods, headings and
+//! structural keys with their lines, columns and enclosing containers.
+//!
+//! Delegates extraction to [`stencil_files::symbols`] so the phone's Jump sheet
+//! ([`outline`]), desktop Document Symbols (`⇧⌘O`, [`document_symbols`]), and
+//! Workspace Symbols (`⌘T`) share the same extensible symbol model.
 
+use std::path::Path;
+
+pub use stencil_files::symbols::{DocumentSymbol, DocumentSymbolProvider, HeuristicSymbolProvider};
 use stencil_textbuf::Rope;
 
-/// The most lines an outline reads: past them a file lists what came
-/// before.
-const MAX_LINES: usize = 50_000;
-/// The most symbols an outline lists.
-const MAX_SYMBOLS: usize = 400;
-/// How deep a declaration may be indented to count (columns): top-level
-/// items and their members (`impl` methods), not locals.
-const MAX_INDENT: usize = 4;
-
-/// A symbol of a file's outline.
+/// A symbol of a file's outline (kept for the phone's Jump sheet).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Symbol {
 	/// What it is (`fn`, `struct`, `class`, `#`…), as the language says it.
-	pub kind: &'static str,
+	pub kind:      &'static str,
 	/// Its name.
-	pub name: String,
+	pub name:      String,
+	/// Enclosing container (e.g. `impl Foo`, `class Bar`).
+	pub container: Option<String>,
 	/// Its line (0-based).
-	pub line: usize,
+	pub line:      usize,
+	/// Its column (0-based, in characters).
+	pub column:    usize,
 }
 
-/// The declaration words an outline knows, each with the kind it shows.
-const WORDS: &[(&str, &str)] = &[
-	("fn", "fn"),
-	("struct", "struct"),
-	("enum", "enum"),
-	("trait", "trait"),
-	("impl", "impl"),
-	("mod", "mod"),
-	("type", "type"),
-	("union", "union"),
-	("macro_rules!", "macro"),
-	("function", "fn"),
-	("class", "class"),
-	("interface", "interface"),
-	("def", "def"),
-	("func", "func"),
-];
-
-/// The words that may lead a declaration without naming it.
-const LEADS: &[&str] = &[
-	"pub",
-	"pub(crate)",
-	"pub(super)",
-	"export",
-	"default",
-	"async",
-	"unsafe",
-	"const",
-	"extern",
-	"static",
-	"abstract",
-	"public",
-	"private",
-	"protected",
-	"final",
-	"declare",
-];
+impl From<DocumentSymbol> for Symbol {
+	fn from(sym: DocumentSymbol) -> Self {
+		Self {
+			kind:      sym.kind.label(),
+			name:      sym.name,
+			container: sym.container,
+			line:      sym.line as usize,
+			column:    sym.column as usize,
+		}
+	}
+}
 
 /// The outline of `doc`: prefers the Tree-sitter AST outline when a fresh
 /// syntax tree is available, falling back to the heuristic line scanner for
@@ -71,83 +46,50 @@ pub fn outline_doc(doc: &stencil_code::Document, markdown: bool) -> Vec<Symbol> 
 	{
 		return stencil_ast::flatten(&roots)
 			.into_iter()
-			.take(MAX_SYMBOLS)
+			.take(400)
 			.map(|(_, sym)| Symbol {
-				kind: sym.kind.short_label(),
-				name: sym.name.clone(),
-				line: sym.start_line,
+				kind:      sym.kind.short_label(),
+				name:      sym.name.clone(),
+				container: sym.detail.clone(),
+				line:      sym.start_line,
+				column:    0,
 			})
 			.collect();
 	}
 	outline(&doc.text, markdown)
 }
 
-/// The outline of `text` (Markdown: its headings).
+/// Extracts rich [`DocumentSymbol`]s for `text` at `path` using the built-in
+/// [`HeuristicSymbolProvider`].
+pub fn document_symbols(path: &Path, text: &Rope) -> Vec<DocumentSymbol> {
+	document_symbols_with(path, text, &HeuristicSymbolProvider)
+}
+
+/// Extracts [`DocumentSymbol`]s using an explicit [`DocumentSymbolProvider`]
+/// (allowing Tree-sitter or LSP providers to plug in seamlessly).
+pub fn document_symbols_with(
+	path: &Path,
+	text: &Rope,
+	provider: &dyn DocumentSymbolProvider,
+) -> Vec<DocumentSymbol> {
+	let path_str = path.to_string_lossy();
+	let content = text.to_string();
+	provider.extract(&path_str, &content)
+}
+
+/// The outline of `text` (Markdown: its headings; otherwise language-aware
+/// declarations).
 pub fn outline(text: &Rope, markdown: bool) -> Vec<Symbol> {
-	let mut out = Vec::new();
-	let mut fenced = false;
-	for line in 0..text.len_lines().min(MAX_LINES) {
-		if out.len() >= MAX_SYMBOLS {
-			break;
-		}
-		let s = text.line(line);
-		let s = s.trim_end_matches(['\n', '\r']);
-		let symbol = if markdown {
-			if s.trim_start().starts_with("```") {
-				fenced = !fenced;
-				continue;
-			}
-			if fenced { None } else { heading(s, line) }
-		} else {
-			declaration(s, line)
-		};
-		out.extend(symbol);
-	}
-	out
-}
-
-/// A Markdown heading on `s` (line `line`).
-fn heading(s: &str, line: usize) -> Option<Symbol> {
-	let hashes = s.bytes().take_while(|&b| b == b'#').count();
-	if hashes == 0 || hashes > 6 || !s[hashes..].starts_with(' ') {
-		return None;
-	}
-	let name = s[hashes..].trim().trim_end_matches('#').trim();
-	(!name.is_empty()).then(|| Symbol { kind: "#", name: name.to_owned(), line })
-}
-
-/// A declaration on `s` (line `line`): leading words, a declaration word,
-/// then its name.
-fn declaration(s: &str, line: usize) -> Option<Symbol> {
-	let indent = s.len() - s.trim_start().len();
-	if indent > MAX_INDENT || s.trim_start().starts_with(['/', '#', '*', '-']) {
-		return None;
-	}
-	let mut words = s.split_whitespace().peekable();
-	while words.peek().is_some_and(|w| LEADS.contains(w)) {
-		words.next();
-	}
-	let word = words.next()?;
-	// `impl<'a>`: the word before its generics.
-	let word = word.split_once('<').map_or(word, |(w, _)| w);
-	let &(_, kind) = WORDS.iter().find(|(w, _)| *w == word)?;
-	let rest: String = words.collect::<Vec<_>>().join(" ");
-	let name = if kind == "impl" {
-		// `impl<'a> Display for Job<'a> {`: what it implements, for what.
-		rest
-			.split(['{', ';'])
-			.next()
-			.unwrap_or_default()
-			.trim()
-			.to_owned()
+	let content = text.to_string();
+	let lang = if markdown {
+		stencil_files::symbols::Language::Markdown
 	} else {
-		rest
-			.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-			.next()
-			.unwrap_or_default()
-			.to_owned()
+		stencil_files::symbols::Language::Generic
 	};
-	(!name.is_empty()).then_some(Symbol { kind, name, line })
+	stencil_files::symbols::extract_for_language(lang, &content)
+		.into_iter()
+		.map(Symbol::from)
+		.collect()
 }
 
 /// The symbol line `line` is in: the last one at or above it.
@@ -184,8 +126,8 @@ mod tests {
 		let text = "export default class Queue {\n}\ndef run(x):\n  pass\nfunc main() {\n}\n";
 		assert_eq!(names(text, false), vec![
 			("class", String::from("Queue"), 0),
-			("def", String::from("run"), 2),
-			("func", String::from("main"), 4),
+			("fn", String::from("run"), 2),
+			("fn", String::from("main"), 4),
 		]);
 	}
 

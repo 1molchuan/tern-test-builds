@@ -585,6 +585,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::GoToLine) => {
 			file.is_some_and(Mode::is_text) || super::draft::value_focused(app)
 		},
+		Action::Run(
+			Command::FormatDocument | Command::DocumentSymbols | Command::WorkspaceSymbols,
+		) => file.is_some_and(Mode::is_text),
 		Action::Run(Command::ToggleSource) => {
 			matches!(
 				file,

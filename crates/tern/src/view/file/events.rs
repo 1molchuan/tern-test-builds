@@ -333,7 +333,27 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			false
 		},
 		FileEvent::Found { ticket, root, files, done, capped } => {
-			crate::view::palette::found(app, ticket, &root, files, done, capped);
+			if !crate::view::search::found(app, ticket, &root, &files, done, capped) {
+				crate::view::palette::found(app, ticket, &root, files, done, capped);
+			}
+			false
+		},
+		FileEvent::Replaced { ticket, files_changed, replacements, open_buffers_updated, errors } => {
+			crate::view::search::replaced(
+				app,
+				ticket,
+				files_changed,
+				replacements,
+				open_buffers_updated,
+				errors,
+			);
+			false
+		},
+		FileEvent::Formatted { ticket, text, formatter, error } => {
+			format::formatted(app, ticket, text, formatter, error)
+		},
+		FileEvent::WorkspaceSymbols { ticket, root, symbols, done } => {
+			crate::view::palette::workspace_symbols_found(app, ticket, &root, symbols, done);
 			false
 		},
 		FileEvent::Stat { ticket, stat, .. } => {
@@ -357,7 +377,20 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					app.files.client.resync(doc);
 					return false;
 				}
-				text.apply_remote(&changes);
+				if origin == Origin::Replace {
+					let before = stencil_textbuf::Selections::caret(0);
+					let after = before.mapped(&changes);
+					let tx = Transaction {
+						changes: changes.clone(),
+						before,
+						after,
+						kind: stencil_textbuf::EditKind::Replace,
+						at_ms: now,
+					};
+					text.apply(&tx);
+				} else {
+					text.apply_remote(&changes);
+				}
 			}
 			if origin == Origin::Disk {
 				d.updated = Some(now);
@@ -585,6 +618,15 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			true
 		},
 		FileEvent::Failed { ticket, error } => {
+			if crate::view::search::failed(app, ticket, &error) {
+				return false;
+			}
+			if format::format_failed(app, ticket, &error) {
+				return true;
+			}
+			if crate::view::palette::workspace_symbols_failed(app, ticket, &error) {
+				return false;
+			}
 			if crate::view::palette::search_failed(app, ticket, &error) {
 				return false;
 			}

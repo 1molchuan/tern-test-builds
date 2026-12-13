@@ -13,6 +13,8 @@ stencil-i18n.workspace = true
 stencil-image.workspace = true
 flume.workspace = true
 memchr.workspace = true
+regex.workspace = true
+thiserror.workspace = true
 # The engine protocol's messages (`src/pb.rs`, generated from
 # `proto/files.proto`).
 prost.workspace = true
