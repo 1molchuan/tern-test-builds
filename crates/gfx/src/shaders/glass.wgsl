@@ -42,10 +42,11 @@ fn glass_depth(u: f32) -> f32 {
 }
 
 // The rim's bead of light at depth `d` (local px) inside the edge: peaking
-// a third of a px in, a soft tail to about 4 px.
+// 0.9 px in, clear of the edge's antialiasing, with a soft tail to about
+// 5 px.
 fn glass_bead(d: f32) -> f32 {
-	let x = (d - 0.33) / 0.533;
-	return 0.193 * exp(-x * x) + 0.037 * exp(-max(d - 1.6, 0.0) / 0.908);
+	let x = (d - 0.9) / 0.85;
+	return 0.14 * exp(-x * x) + 0.03 * exp(-max(d - 2.0, 0.0) / 1.2);
 }
 
 fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
@@ -85,10 +86,11 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 	if luma > cap {
 		out = vec4f(out.rgb * (cap / luma), out.a);
 	}
-	// Strongest where the edge faces straight up or down, gone by 60°.
+	// Lit from above: strongest where the edge faces straight up, about half
+	// where it faces down, fading around the curves (a quarter at 45°).
 	let up = normal.y * normal.y;
-	let facing = up * up;
-	let light = fp.v[2].z * glass_bead(depth) * facing * facing;
+	let facing = up * up * select(0.55, 1.0, normal.y < 0.0);
+	let light = fp.v[2].z * glass_bead(depth) * facing;
 	out = min(out + vec4f(light), vec4f(1.0));
 	return vec4f(clamp(out.rgb, vec3f(0.0), vec3f(out.a)), out.a);
 }

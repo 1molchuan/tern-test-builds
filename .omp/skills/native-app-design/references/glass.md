@@ -6,7 +6,7 @@ Every floating surface in Stencil's native apps uses the built-in `glass()` back
 
 - **Face:** wide blur plus a share of sharp detail (one-sided so dark detail fades under light glass and light detail under dark), chroma raised, blended toward the tint. No translucent `background` paint is needed.
 - **Lens:** inward refraction over a band `0.6 × border-radius` along curved edges (square corners produce no lens).
-- **Edge light:** a specular bead just inside the top and bottom edges. Never add `-stencil-rim`, `inset 0 1px 0 …` highlights, or `--glass-hi` to glass.
+- **Edge light:** a soft bead about a px inside the edge, strongest along the top, half along the bottom, a third as strong on dark glass (white on a dark face next to the dark hairline reads as a drawn stroke). Never add `-stencil-rim`, `inset 0 1px 0 …` highlights, or `--glass-hi` to glass.
 - **Appearance:** follows the element's `color-scheme`. Small glass with `-stencil-backdrop-sense: auto` flips `color-scheme` under `:-stencil-backdrop-dark` / `:-stencil-backdrop-light`.
 - **Size-dependent frost:** as the short side grows from `64px` to `160px`, the frost doubles automatically — pills and bars stay clear while menus, sheets, and palettes frost without a separate recipe.
 - **Syntax:** `backdrop-filter: glass([clear | regular | frosted | <0..1>] [<formed%>] [, <tint>])`. `formed%` animates formation/dissolution (`none` interpolates from `0%`). `glass()` does nothing as `filter:`.

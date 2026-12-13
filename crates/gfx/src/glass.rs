@@ -14,18 +14,20 @@
 //!   ring smeared toward the rim (stripes turn into arcs around a capsule's
 //!   end), easing back to the backdrop in place by three quarters of the band.
 //!   Nothing outside the edge is sampled.
-//! - **Light.** A bead of light just inside the top and bottom edges, fading
-//!   around the curves and absent along the sides.
+//! - **Light.** A soft bead of light about a px inside the edge, strongest
+//!   along the top, about half along the bottom, fading around the curves and
+//!   absent along the sides. Dark glass gets a third of it: the same white on a
+//!   dark face reads as a drawn line.
 //!
 //! Frost 0 is Apple's clear style (macOS runtime: backdrop black → .20,
 //! white → .95 under a 10% white veil, .05 / .80 under 5% in the dark, no
 //! saturation boost), for controls over media; its detail share is that of
-//! iOS's Tint Amount 0. Frosts ½ and 1, the lens of chrome at rest and the
-//! rim's bead are fitted to device captures of iOS 27 in-app glass at Tint
-//! Amount 50 and 100
+//! iOS's Tint Amount 0. Frosts ½ and 1 and the lens of chrome at rest are
+//! fitted to device captures of iOS 27 in-app glass at Tint Amount 50 and 100
 //! (<https://github.com/shayann07/liquidglass>, `docs/research/measured-model.md`),
-//! linear between. They are a reconstruction from measurements, not
-//! Apple's shader.
+//! linear between; the rim's bead starts from those captures, moved in and
+//! widened so it doesn't sit on the antialiased edge. They are a
+//! reconstruction from measurements, not Apple's shader.
 //!
 //! The shader is `shaders/glass.wgsl`; the planner (`plan/glass.rs`) runs it.
 //! CSS writes it as `backdrop-filter: glass()`, a filter function built into
@@ -71,6 +73,8 @@ impl Glass {
 	/// over a bright backdrop.
 	const DARK_CAP: [f32; 2] = [0.6, 0.35];
 	const DARK_CHROMA: [f32; 2] = [2.161, -0.665];
+	/// Dark: the rim bead's strength (light glass: 1).
+	const DARK_LIGHT: f32 = 0.35;
 	const DARK_TINT: [f32; 3] = [0.34, 0.311, 0.186];
 	/// Share of the backdrop's detail the face keeps at frosts 0, ½, 1.
 	const DETAIL: [f32; 3] = [0.78, 0.275, 0.0];
@@ -161,15 +165,15 @@ impl Glass {
 		let k = lerp(1.0, piece(Self::DETAIL), formed);
 		let c = sided * lab * formed;
 		let g0 = lerp(1.0, lerp(1.0, g0, lab), formed);
-		let cap = if self.dark {
-			lerp(1.0, lerp(Self::DARK_CAP[0], Self::DARK_CAP[1], thick), formed)
+		let (cap, bead) = if self.dark {
+			(lerp(1.0, lerp(Self::DARK_CAP[0], Self::DARK_CAP[1], thick), formed), Self::DARK_LIGHT)
 		} else {
-			1.0
+			(1.0, 1.0)
 		};
 		Face {
 			tone: [k, c, alpha * formed, bow * lab * formed],
 			tint: [tint[0], tint[1], tint[2], g0],
-			light: [g1 * lab * formed, 0.0, formed, formed],
+			light: [g1 * lab * formed, 0.0, formed * bead, formed],
 			cap,
 		}
 	}
