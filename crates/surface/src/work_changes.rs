@@ -223,34 +223,13 @@ fn target(p: Props<'_>) -> Option<&str> {
 		.or_else(|| p.str("href")?.strip_prefix("file://")?.split('#').next())
 }
 
-/// A write's code is an after-image, not an edit. Only pure additions
-/// accounting for every source line can reproduce a patch. Producers may
-/// omit the source's final newline when putting it into a `code` node.
-fn written_source(doc: &Document, node: &Node, meta: Stat) -> Vec<Hunk> {
+/// The source a write put down: the text of its one `code` node, an
+/// after-image of the whole file (omp's says `N lines`, not `+N`). Several
+/// code nodes don't say which is the file.
+fn written<'d>(doc: &'d Document, node: &'d Node) -> Option<&'d str> {
 	let mut codes = doc.children(node).filter(|k| k.kind() == Kind::Code);
-	let Some(source) = codes.next().and_then(|k| Props(k.props()).str("text")) else {
-		return Vec::new();
-	};
-	let Ok(added) = usize::try_from(meta.added) else {
-		return Vec::new();
-	};
-	if codes.next().is_some() || meta.removed != 0 {
-		return Vec::new();
-	}
-	let count = source.split('\n').count();
-	if count != added && !(source.ends_with('\n') && count - 1 == added) {
-		return Vec::new();
-	}
-	vec![Hunk {
-		old_start: 0,
-		new_start: 1,
-		head:      String::new(),
-		lines:     source
-			.split('\n')
-			.take(added)
-			.map(|s| (Op::Add, s.to_owned()))
-			.collect(),
-	}]
+	let source = Props(codes.next()?.props()).str("text")?;
+	codes.next().is_none().then_some(source)
 }
 
 fn marked_stats<'a>(lines: impl Iterator<Item = &'a str>) -> Stat {
@@ -328,25 +307,30 @@ impl Capture<'_> {
 			found |= self.body(kid, edit, path);
 		}
 		if !found
-			&& meta != Stat::default()
 			&& let Some(path) = path
 			&& let Some(edit) = edit
 		{
-			let doc = self.doc;
-			// A write that removed nothing put down a file that wasn't there.
-			let change = if name == "write" && meta.removed == 0 {
-				FileChange::Added
-			} else {
-				edit
-			};
-			self.record(path, meta, change, || {
-				if name == "write" {
-					written_source(doc, node, meta)
-				} else {
-					Vec::new()
-				}
-			});
-			return true;
+			// A write that removed nothing put down a file that wasn't there;
+			// its code is then the whole file. One that removed lines shows the
+			// after-image, not the patch: only its stats count.
+			let creates = name == "write" && meta.removed == 0;
+			if creates && let Some(source) = written(self.doc, node) {
+				let added = source.lines().count() as u64;
+				self.record(path, Stat { added, removed: 0 }, FileChange::Added, || {
+					vec![Hunk {
+						old_start: 0,
+						new_start: 1,
+						head:      String::new(),
+						lines:     source.lines().map(|s| (Op::Add, s.to_owned())).collect(),
+					}]
+				});
+				return true;
+			}
+			if meta != Stat::default() {
+				let change = if creates { FileChange::Added } else { edit };
+				self.record(path, meta, change, Vec::new);
+				return true;
+			}
 		}
 		found
 	}
@@ -541,23 +525,37 @@ mod tests {
 	}
 
 	#[test]
-	fn an_after_image_is_not_an_overwrite_patch() {
+	fn a_write_adds_its_code_as_the_file_unless_it_removed_lines() {
 		let screen = screen(json!([
 			{"id":"created","k":"tool","p":{"name":"write","target":"new.rs","meta":["+2"]},"c":[
 				{"id":"s","k":"code","p":{"text":"a\nb"}}]},
 			{"id":"overwrite","k":"tool","p":{"name":"write","target":"old.rs:32-33","meta":["+1 -2"]},"c":[
 				{"id":"o","k":"code","p":{"text":"after"}}]},
-			{"id":"unknown","k":"tool","p":{"name":"write","target":"not-a-diff","meta":["2 lines"]},"c":[
-				{"id":"u","k":"code","p":{"text":"new\nor overwritten?"}}]}
+			{"id":"omp","k":"tool","p":{"name":"write","target":"omp.rs","targetKind":"path","meta":["3 lines"]},"c":[
+				{"id":"u","k":"code","p":{"text":"x\n\ny\n"}}]}
 		]));
 		let doc = screen.surfaces().iter().next().unwrap().doc();
-		let changes = Changes::capture(doc, ["created", "overwrite", "unknown"].into_iter());
-		assert_eq!(changes.files.len(), 2);
-		assert_eq!(changes.files[0].hunks[0].lines, [(Op::Add, "a".into()), (Op::Add, "b".into())]);
-		let old = &changes.files[1];
-		assert_eq!((old.path.as_str(), old.added, old.removed), ("old.rs", 1, 2));
-		assert!(old.hunks.is_empty());
-		assert_eq!((changes.files[0].change, old.change), (FileChange::Added, FileChange::Modified));
+		let changes = Changes::capture(doc, ["created", "overwrite", "omp"].into_iter());
+		let add = |lines: &[&str]| -> Vec<(Op, String)> {
+			lines.iter().map(|l| (Op::Add, (*l).to_owned())).collect()
+		};
+		let files = changes
+			.files
+			.iter()
+			.map(|f| {
+				let lines = f
+					.hunks
+					.iter()
+					.flat_map(|h| h.lines.clone())
+					.collect::<Vec<_>>();
+				(f.path.as_str(), f.added, f.removed, f.change, lines)
+			})
+			.collect::<Vec<_>>();
+		assert_eq!(files, [
+			("new.rs", 2, 0, FileChange::Added, add(&["a", "b"])),
+			("old.rs", 1, 2, FileChange::Modified, vec![]),
+			("omp.rs", 3, 0, FileChange::Added, add(&["x", "", "y"])),
+		]);
 	}
 
 	#[test]
