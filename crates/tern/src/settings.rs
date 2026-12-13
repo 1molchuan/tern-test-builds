@@ -1142,7 +1142,7 @@ impl Default for FileSettings {
 			minimap:                  false,
 			rulers:                   Vec::new(),
 			render_whitespace:        WhitespaceSetting::Selection,
-			git_blame_inline:         true,
+			git_blame_inline:         false,
 			git_blame_gutter:         false,
 			languages:                BTreeMap::new(),
 			auto_save:                if PHONE {
