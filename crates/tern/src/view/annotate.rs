@@ -67,8 +67,9 @@
 //! ([`super::keys`]); Edit › Copy, Cut and Paste reach the canvas as they
 //! reach a canvas block ([`super::canvas`]).
 //!
-//! DOM: `.tn-an[role=dialog][data-op]` (the scrim) > `.tn-an-stage`
-//! (`.tn-an-edge`, the picture's ring and shadow under the canvas's `.cv`,
+//! DOM: `.tn-an[role=dialog][data-op]` (the scrim) > `.tn-an-stage` (the
+//! canvas sheet's host, [`STAGE`]; `.tn-an-edge`, the picture's ring and
+//! shadow under the canvas's `.cv`,
 //! which holds `.tn-an-pick > .tn-an-band` over its painter) +
 //! `.tn-an-top > .tn-an-bar[role=toolbar]` (`.tn-an-tool[data-mode]`,
 //! `.tn-an-dots > .tn-an-dot`, undo, redo, `.tn-an-end` > Cancel, Done).
@@ -107,6 +108,11 @@ use super::Tern;
 /// The key the annotator's canvas is hosted under
 /// ([`stencil_canvas::view::CanvasHost`]); no canvas block has it.
 pub const KEY: u64 = u64::MAX - 4;
+
+/// The stage's component name: the host of the canvas's own sheet
+/// ([`canvas_view::SHEET`]), apart from the canvas block's `tn-canvas`,
+/// whose skins are the block's.
+const STAGE: &str = "tn-annotate";
 
 /// The picture's shape: the editor mints random ids, so a fixed small one
 /// never meets theirs.
@@ -307,6 +313,7 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 			</div>
 		</div>
 	);
+	ui.attach_component_sheets(stage, STAGE, [&canvas_view::SHEET]);
 	ui.provide(root, target);
 	ui.watch_context::<Placement>(stage, |doc, stage| {
 		let Some(&Placement { rect: [x, y, w, h], .. }) = doc.context::<Placement>(stage) else {
