@@ -166,7 +166,8 @@
 	transition:
 		width 0.2s var(--out),
 		box-shadow 0.15s var(--ease);
-	.ico {
+	/* `&.fld` keeps this over the kit field's own icon default (`@scope (.fld) .fld > .ico`) */
+	&.fld .ico {
 		width: 12px;
 		height: 12px;
 		flex: none;
@@ -1141,8 +1142,9 @@
 
 /* ---------- the renderer's own pieces (view/board/board.luau) */
 .tn-board {
-	/* glyphs: an `.ico` box with the kit's stroked SVG filling it */
-	.bd-i {
+	/* glyphs: an `.ico` box with the kit's stroked SVG filling it. `:where`
+	   keeps this default below the per-slot `.bd-… .ico` sizes it must not beat. */
+	:where(.bd-i) {
 		display: inline-flex;
 		flex: none;
 		width: 14px;
