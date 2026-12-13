@@ -137,8 +137,9 @@ fn load(plugins: &[PathBuf], folder: Option<&Path>) {
 	}
 }
 
-/// The worker: loads the plugins' grammars as windows send them, and the
-/// folder's once a change has settled for [`SETTLE`].
+/// The worker: loads the grammars as they are once it watches the folder,
+/// then the plugins' as windows send them, and the folder's once a change
+/// has settled for [`SETTLE`].
 fn run(folder: Option<PathBuf>, mut plugins: Vec<PathBuf>, inbox: &flume::Receiver<Vec<PathBuf>>) {
 	/// What woke the worker.
 	enum Woke {
@@ -155,6 +156,9 @@ fn run(folder: Option<PathBuf>, mut plugins: Vec<PathBuf>, inbox: &flume::Receiv
 	let mut watch = Watch::default();
 	let mut live = watch.sync(folder.as_deref(), &signal);
 	let mut last = stamp(folder.as_deref());
+	// A change since the caller loaded and before this stamp shows in neither
+	// the watch nor the next listing: load it now. Later ones reach both.
+	load(&plugins, folder.as_deref());
 	let mut settle: Option<Instant> = None;
 	let mut poll = Instant::now() + if live { POLL.0 } else { POLL.1 };
 	loop {
@@ -348,13 +352,15 @@ mod tests {
 		std::fs::write(&plugin, ZED.replace("Zed", "Gadget").replace("zed", "gdg")).expect("write");
 		// Highlighting is under way before the folder even exists.
 		assert!(stencil_highlight::language("a.zed").is_none());
+		// Saved after the caller loaded, before the worker looks: as when the
+		// worker's thread starts late.
+		std::fs::create_dir_all(&folder).expect("folder");
+		std::fs::write(folder.join("zed.sublime-syntax"), ZED).expect("write");
 		let (send, inbox) = flume::unbounded();
 		let watched = folder.clone();
 		stencil_thread::Builder::new("syntaxes-test", stencil_thread::Qos::Utility)
 			.spawn(move || run(Some(watched), Vec::new(), &inbox))
 			.expect("worker");
-		std::fs::create_dir_all(&folder).expect("folder");
-		std::fs::write(folder.join("zed.sublime-syntax"), ZED).expect("write");
 		assert!(swaps_past(0), "the folder's grammar never loaded");
 		assert!(stencil_highlight::language("a.zed").is_some());
 		let folder_only = stencil_highlight::generation();
@@ -362,5 +368,13 @@ mod tests {
 		assert!(swaps_past(folder_only), "the plugin's grammar never loaded");
 		assert!(stencil_highlight::language("a.gdg").is_some());
 		assert!(stencil_highlight::language("a.zed").is_some(), "the folder's grammar stays");
+		let both = stencil_highlight::generation();
+		std::fs::write(
+			folder.join("yak.sublime-syntax"),
+			ZED.replace("Zed", "Yak").replace("zed", "yak"),
+		)
+		.expect("write");
+		assert!(swaps_past(both), "a grammar saved into the watched folder never loaded");
+		assert!(stencil_highlight::language("a.yak").is_some());
 	}
 }
