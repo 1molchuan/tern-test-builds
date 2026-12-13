@@ -702,7 +702,7 @@ fn floating(ui: &Document, regions: [NodeId; 3]) -> impl Iterator<Item = NodeId>
 }
 
 /// Node `id`'s `web` state among `nodes`.
-fn web_of<'a>(nodes: &'a mut HashMap<String, Mounted>, id: &str) -> Option<&'a mut Web> {
+fn web_of<'a>(nodes: &'a mut view::Nodes, id: &str) -> Option<&'a mut Web> {
 	nodes.get_mut(id)?.state.as_mut()?.downcast_mut()
 }
 

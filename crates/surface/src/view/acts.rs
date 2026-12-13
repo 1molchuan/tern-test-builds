@@ -405,8 +405,8 @@ pub(super) fn pressed_outside(
 	// The innermost modal overlay the press is in.
 	let modal = layer.then(|| {
 		st.nodes
-			.values()
-			.filter(|m| m.kind == Kind::Overlay && ui.has_class(m.el, "modal"))
+			.of_kind(Kind::Overlay)
+			.filter(|m| ui.has_class(m.el, "modal"))
 			.filter_map(|m| path.iter().position(|el| *el == m.el).map(|at| (at, m.el)))
 			.min_by_key(|(at, _)| *at)
 			.map(|(_, el)| el)

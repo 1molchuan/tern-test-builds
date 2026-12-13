@@ -3,6 +3,32 @@
 
 use super::*;
 
+impl State {
+	/// A sheet or panel takes navigation before the composer; toasts do not.
+	fn layered(&self, doc: &Document) -> bool {
+		let Some(layer) = doc.get("layer") else {
+			return false;
+		};
+		*self.editing.layered.borrow_mut().update(doc.subtree_epoch(layer), |_| {
+			doc.children(layer).any(|n| n.kind() != Kind::Toast)
+		})
+	}
+
+	fn popover_open(&self, ui: &stencil_ui::Document) -> bool {
+		self.chrome.work_review.is_some() || kinds::work::popover_open(self, ui)
+	}
+
+	fn blank_composer(&self, ui: &stencil_ui::Document) -> bool {
+		let dock = self.regions[1];
+		focused_editor(self).is_some_and(|m| {
+			m.kind == Kind::Editor
+				&& ui.contains(m.el)
+				&& ui.ancestors(m.el).any(|a| a == dock)
+				&& kinds::editor::is_blank(ui, m)
+		})
+	}
+}
+
 /// Ordered prompt indices for the reconciled list and the inputs last
 /// used to project its marks. A restamped prompt may have a new label.
 #[derive(Default)]
@@ -212,25 +238,14 @@ impl View {
 	/// the key goes there with [`View::pop`] (to the root).
 	pub fn leaves_agent(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
 		let doc = surface.doc();
-		let layered = doc
-			.get("layer")
-			.is_some_and(|layer| doc.children(layer).any(|n| n.kind() != Kind::Toast));
-		if layered || ancestors(doc).is_empty() {
-			return false;
-		}
 		let st = self.st.borrow();
-		// A tray's closer look takes the Escape first ([`View::close_look`]).
-		if list_at_caret(ui, &st) || kinds::work::popover_open(&st, ui) || crate::tray::look_open(&st)
-		{
-			return false;
-		}
-		let dock = st.regions[1];
-		focused_editor(&st).is_some_and(|m| {
-			m.kind == Kind::Editor
-				&& ui.contains(m.el)
-				&& ui.ancestors(m.el).any(|a| a == dock)
-				&& kinds::editor::is_blank(ui, m)
-		})
+		!st.layered(doc)
+			&& st.composer.has_ancestors(doc)
+			&& !list_at_caret(ui, &st)
+			&& !st.popover_open(ui)
+			// A tray's closer look takes the Escape first ([`View::close_look`]).
+			&& !crate::tray::look_open(&st)
+			&& st.blank_composer(ui)
 	}
 
 	/// The levels above the subagent the dock shows, root first: the main
@@ -358,25 +373,12 @@ impl View {
 	/// has the keyboard with nothing typed (blanks count as nothing) and
 	/// nothing is open over it.
 	pub fn enters_tray(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
-		let doc = surface.doc();
-		let layered = doc
-			.get("layer")
-			.is_some_and(|layer| doc.children(layer).any(|n| n.kind() != Kind::Toast));
 		let st = self.st.borrow();
-		if layered
-			|| !crate::tray::enterable(&st, ui)
-			|| crate::tray::focused(&st, ui)
-			|| list_at_caret(ui, &st)
-		{
-			return false;
-		}
-		let dock = st.regions[1];
-		focused_editor(&st).is_some_and(|m| {
-			m.kind == Kind::Editor
-				&& ui.contains(m.el)
-				&& ui.ancestors(m.el).any(|a| a == dock)
-				&& kinds::editor::is_blank(ui, m)
-		})
+		crate::tray::enterable(&st, ui)
+			&& !crate::tray::focused(&st, ui)
+			&& !st.layered(surface.doc())
+			&& !list_at_caret(ui, &st)
+			&& st.blank_composer(ui)
 	}
 
 	/// Whether the view has a glance (its tray, with cards) the host's glance
@@ -436,8 +438,7 @@ impl View {
 	/// Whether a popover the view draws over the pane is open (a HUD todo
 	/// list's), which Escape ([`View::dismiss`]) or input outside it closes.
 	pub fn popover_open(&self, ui: &stencil_ui::Document) -> bool {
-		let st = self.st.borrow();
-		st.chrome.work_review.is_some() || kinds::work::popover_open(&st, ui)
+		self.st.borrow().popover_open(ui)
 	}
 
 	/// Minimum height (window px) for the controls floating over this chat,

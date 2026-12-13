@@ -1,7 +1,161 @@
-use stencil_term::surface::{EpochId, InstanceUid};
-use stencil_ui::{Document as UiDocument, Tag, css::Property};
+use serde_json::{Value, json};
+use stencil_math::Size;
+use stencil_term::{
+	Config, Kind, Screen, Surface,
+	surface::{EpochId, InstanceUid},
+};
+use stencil_ui::{Document as UiDocument, EditCommand, Tag, css::Property};
 
-use super::{FIT_SIGHT_READS, Hosts, Settled, View, isolating, spacing};
+use super::{
+	Chat, ChatWidth, DESIGN_FONT, EditOp, Env, FIT_SIGHT_READS, Hosts, Intro, Place, Settled,
+	TAB_WIDTH, Tags, View, isolating, list_at_caret, spacing,
+};
+
+struct Keyboard {
+	ui:     UiDocument,
+	view:   View,
+	screen: Screen,
+	seq:    u64,
+}
+
+impl Keyboard {
+	fn new() -> Self {
+		let mut ui = UiDocument::new();
+		let host = ui.body();
+		let view = View::mount(&mut ui, Hosts { main: host, dock: host, layer: host });
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+		Self { ui, view, screen, seq: 0 }
+	}
+
+	fn surface(&self) -> &Surface {
+		self.screen.surfaces().live().unwrap()
+	}
+
+	fn frame(&mut self, ops: Value) {
+		self.seq += 1;
+		let frame = json!({"sf":"s1", "s":self.seq, "ops":ops});
+		self.screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		let env = Env {
+			surfaces:          self.screen.surfaces(),
+			dark:              false,
+			font:              DESIGN_FONT,
+			ui_font:           DESIGN_FONT,
+			cell:              Size::new(8.0, 17.0),
+			advance:           8.0,
+			now:               self.ui.now,
+			visible:           true,
+			sized_headings:    false,
+			theme_markdown:    false,
+			split_diffs:       false,
+			tab_width:         TAB_WIDTH,
+			fold_work:         false,
+			expand_thoughts:   false,
+			thought_lines:     1,
+			wrap_code:         false,
+			chat:              Chat::default(),
+			focused:           true,
+			fold_unfocused:    false,
+			window_focused:    true,
+			phone:             false,
+			compact:           false,
+			caption:           "",
+			place:             Place::default(),
+			dir:               "",
+			tags:              Tags::default(),
+			chat_width:        ChatWidth::default(),
+			intro:             Intro::default(),
+			settings_window:   false,
+			native_editing:    true,
+			markdown_composer: false,
+			plain_links:       false,
+			run_code:          false,
+			native_output:     true,
+			images:            None,
+			images_version:    0,
+			attach:            false,
+			draft_editor:      false,
+			web:               None,
+		};
+		self.view.sync(&mut self.ui, env.surfaces.live().unwrap(), &env);
+		assert!(self.view.crash_why().is_none(), "{:?}", self.view.crash_why());
+	}
+}
+
+#[test]
+fn keyboard_lists_follow_kind_replacement_removal_and_remount() {
+	let mut pane = Keyboard::new();
+	let all = EditOp::Command(EditCommand::SelectAll);
+	let list = |p: &Keyboard| list_at_caret(&p.ui, &p.view.st.borrow());
+	pane.frame(json!([["add", "layer", "s1", null, {"id":"layer", "k":"col", "c":[
+		{"id":"menu", "k":"picker", "p":{"query":"abc", "cursor":3, "items":[]}}
+	]}]]));
+	assert!(pane.view.accepts(&pane.ui, all));
+	assert!(!list(&pane));
+
+	pane.frame(json!([["set", "menu", {"modal":false}]]));
+	assert!(!pane.view.accepts(&pane.ui, all));
+	assert!(list(&pane));
+
+	pane.frame(json!([
+		["del", "menu"],
+		["add", "menu", "layer", null, {"id":"menu", "k":"overlay", "p":{"anchor":{"caret":"ed"}}}]
+	]));
+	assert!(list(&pane));
+	assert!(pane.view.st.borrow().nodes.of_kind(Kind::Picker).next().is_none());
+	pane.frame(json!([["del", "menu"]]));
+	assert!(!list(&pane));
+
+	pane.frame(json!([
+		["add", "menu", "layer", null, {"id":"menu", "k":"picker", "p":{"modal":false}}],
+		["add", "hint", "layer", null, {"id":"hint", "k":"overlay", "p":{"anchor":{"caret":"ed"}}}]
+	]));
+	// A replacement can also arrive under an occupied id without a separate unmount.
+	{
+		let mut st = pane.view.st.borrow_mut();
+		let hint = st.nodes.remove("hint").unwrap();
+		st.nodes.insert("menu".to_owned(), hint);
+		assert!(st.nodes.of_kind(Kind::Picker).next().is_none());
+		assert!(list_at_caret(&pane.ui, &st));
+	}
+	pane.view.reload.set(true);
+	pane.view.isolated(&mut pane.ui, |_, _| ()).unwrap();
+	assert!(!list(&pane), "remount must forget the old surface's lists");
+}
+
+#[test]
+fn leaving_an_agent_tracks_actionable_exits_and_layer_changes() {
+	let mut pane = Keyboard::new();
+	let leaves = |p: &Keyboard| p.view.leaves_agent(&p.ui, p.surface());
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id":"dock", "k":"col", "c":[
+			{"id":"col", "k":"col", "p":{"composerPart":"composer"}, "c":[
+				{"id":"crumb", "k":"text", "p":{"composerPart":"crumb", "actions":{"click":"up"}}},
+				{"id":"exit", "k":"row", "p":{"composerPart":"exit"}},
+				{"id":"ed", "k":"editor", "p":{"text":""}}
+			]}
+		]}],
+		["focus", "ed"]
+	]));
+	assert!(!leaves(&pane), "a crumb without a clickable exit is not a way back");
+	pane.frame(json!([["set", "exit", {"actions":{"click":"root"}}]]));
+	assert!(pane.view.st.borrow().composer.has_ancestors(pane.surface().doc()));
+	assert!(leaves(&pane));
+	pane.frame(json!([["add", "layer", "s1", null, {"id":"layer", "k":"col", "c":[
+		{"id":"notice", "k":"toast", "p":{"text":"Saved"}}
+	]}]]));
+	assert!(leaves(&pane), "a toast does not take Escape");
+	pane.frame(json!([["add", "sheet", "layer", null, {"id":"sheet", "k":"col"}]]));
+	assert!(!leaves(&pane));
+	pane.frame(json!([["del", "sheet"]]));
+	assert!(leaves(&pane));
+	pane.frame(json!([["set", "exit", {"actions":null}]]));
+	assert!(!leaves(&pane), "removing the click invalidates the cached exit");
+	pane.frame(json!([["set", "exit", {"actions":{"click":"root"}}]]));
+	assert!(leaves(&pane));
+	pane.frame(json!([["del", "exit"]]));
+	assert!(!leaves(&pane), "removing the exit invalidates its ancestors' stamp");
+}
 
 #[test]
 fn a_settled_fit_holds_while_only_another_part_of_the_window_lays_out() {

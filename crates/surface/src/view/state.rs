@@ -1,7 +1,115 @@
 //! [`State`]'s queries and the local changes kinds and handlers record
 //! between syncs.
 
+use std::{collections::hash_map::Entry, ops::Deref};
+
 use super::*;
+
+/// Mounted nodes by id, with sparse indexes for the kinds consulted by
+/// keyboard routing. Only shared access dereferences to the underlying map:
+/// structural changes must update the indexes too.
+#[derive(Default)]
+pub struct Nodes {
+	all:     HashMap<String, Mounted>,
+	by_kind: HashMap<Kind, HashSet<String>>,
+}
+
+impl Deref for Nodes {
+	type Target = HashMap<String, Mounted>;
+
+	fn deref(&self) -> &Self::Target {
+		&self.all
+	}
+}
+
+/// A detached node keeps both keys so drawing or fitting it in place
+/// doesn't copy its id on every pass.
+pub(crate) struct MountKey {
+	id:      String,
+	indexed: Option<String>,
+}
+
+impl From<String> for MountKey {
+	fn from(id: String) -> Self {
+		Self { id, indexed: None }
+	}
+}
+
+impl Nodes {
+	fn indexed(kind: Kind) -> bool {
+		matches!(
+			kind,
+			Kind::Picker
+				| Kind::Overlay
+				| Kind::Prefs
+				| Kind::Doc
+				| Kind::Checklist
+				| Kind::Editor
+				| Kind::Input
+		)
+	}
+
+	/// Drawn ids and mounts for a keyboard or layer query.
+	pub(crate) fn entries_of_kind(&self, kind: Kind) -> impl Iterator<Item = (&String, &Mounted)> {
+		debug_assert!(Self::indexed(kind));
+		self
+			.by_kind
+			.get(&kind)
+			.into_iter()
+			.flatten()
+			.map(|id| (id, &self.all[id]))
+	}
+
+	/// Drawn mounts for a keyboard or layer query.
+	pub(crate) fn of_kind(&self, kind: Kind) -> impl Iterator<Item = &Mounted> {
+		self.entries_of_kind(kind).map(|(_, m)| m)
+	}
+
+	/// Updates a mounted node in place. A kind change detaches it first.
+	pub(crate) fn get_mut(&mut self, id: &str) -> Option<&mut Mounted> {
+		self.all.get_mut(id)
+	}
+
+	/// Visits mounted state without changing the nodes' identities.
+	pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut Mounted> {
+		self.all.values_mut()
+	}
+
+	/// Mounts or replaces a node, including a detached node changing kind.
+	pub(crate) fn insert(&mut self, key: impl Into<MountKey>, m: Mounted) {
+		let MountKey { id, mut indexed } = key.into();
+		let entry = self.all.entry(id);
+		if let Entry::Occupied(old) = &entry
+			&& Self::indexed(old.get().kind)
+		{
+			indexed = self.by_kind.get_mut(&old.get().kind).unwrap().take(old.key());
+		}
+		if Self::indexed(m.kind) {
+			self
+				.by_kind
+				.entry(m.kind)
+				.or_default()
+				.insert(indexed.unwrap_or_else(|| entry.key().clone()));
+		}
+		entry.insert_entry(m);
+	}
+
+	/// Detaches a node for drawing, fitting or removal.
+	pub(crate) fn remove_entry(&mut self, id: &str) -> Option<(MountKey, Mounted)> {
+		let (id, m) = self.all.remove_entry(id)?;
+		let indexed = if Self::indexed(m.kind) {
+			self.by_kind.get_mut(&m.kind).unwrap().take(&id)
+		} else {
+			None
+		};
+		Some((MountKey { id, indexed }, m))
+	}
+
+	/// Unmounts a node from both the id and kind lookups.
+	pub(crate) fn remove(&mut self, id: &str) -> Option<Mounted> {
+		self.remove_entry(id).map(|(_, m)| m)
+	}
+}
 
 impl Drop for State {
 	/// Leaves the finished highlights of the code and diff blocks still

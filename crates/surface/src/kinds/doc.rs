@@ -76,7 +76,7 @@ use stencil_markdown::edit::{
 };
 use stencil_markdown_view::{Builder, Hooks};
 use stencil_math::{Rect, Vec2};
-use stencil_term::Node;
+use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	BeforeInput, Document, EditCommand, Event, EventKind, Key, NodeId, PointerButton,
@@ -419,11 +419,13 @@ pub fn unmount(ui: &mut Document, st: &mut State, m: &mut Mounted) {
 /// Whether a `doc` of `st` is being edited with focus inside it: its keys
 /// are its own, never the program's.
 pub fn editing(st: &State, ui: &Document) -> bool {
-	let focus = ui.focused();
-	st.nodes.values().any(|m| {
+	let Some(focus) = ui.focused() else {
+		return false;
+	};
+	st.nodes.of_kind(Kind::Doc).any(|m| {
 		m.get::<Doc>()
 			.and_then(|d| d.live.as_ref())
-			.is_some_and(|live| live.editing && focus.is_some_and(|f| within(ui, f, m.el)))
+			.is_some_and(|live| live.editing && within(ui, focus, m.el))
 	})
 }
 

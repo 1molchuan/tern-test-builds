@@ -49,7 +49,7 @@ pub(super) fn refocus(cx: &mut Cx<'_>) -> bool {
 		let Some(node) = cx.doc().get(&id) else {
 			continue;
 		};
-		let Some(mut m) = cx.st.nodes.remove(&id) else {
+		let Some((key, mut m)) = cx.st.nodes.remove_entry(&id) else {
 			continue;
 		};
 		if matches!(cx.ui.node(m.el).tag(), Some(stencil_ui::Tag::Input | stencil_ui::Tag::Textarea))
@@ -61,7 +61,7 @@ pub(super) fn refocus(cx: &mut Cx<'_>) -> bool {
 			}
 		}
 		kinds::render(cx, node, &mut m, Pass::REDRAW);
-		cx.st.nodes.insert(id, m);
+		cx.st.nodes.insert(key, m);
 	}
 	true
 }
@@ -95,10 +95,10 @@ pub(super) fn reveal(cx: &mut Cx<'_>) -> bool {
 		let Some(node) = doc.get(parent) else { break };
 		if !listed
 			&& node.kind() == Kind::List
-			&& let Some(mut m) = cx.st.nodes.remove(parent)
+			&& let Some((key, mut m)) = cx.st.nodes.remove_entry(parent)
 		{
 			kinds::list::reveal(cx, node, &mut m, &r.id, r.at);
-			cx.st.nodes.insert(parent.to_owned(), m);
+			cx.st.nodes.insert(key, m);
 			listed = true;
 		}
 		in_main |= parent == "main";

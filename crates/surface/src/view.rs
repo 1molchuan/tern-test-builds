@@ -170,6 +170,7 @@ pub use self::{
 	acts::{click_selected, run_action, run_item_action},
 	editing::{Attachment, AttachmentKind, Draft, commit_composition},
 	isolate::isolating,
+	state::Nodes,
 };
 
 /// The font size (px) the surface sheets are drawn for.
@@ -1555,7 +1556,7 @@ pub struct State {
 	/// stylesheets are confined below.
 	pub(crate) scope:      String,
 	/// Drawn nodes by id.
-	pub nodes:             HashMap<String, Mounted>,
+	pub nodes:             Nodes,
 	/// Queued output.
 	pub out:               Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
@@ -1930,6 +1931,8 @@ impl Scrolling {
 /// Keyboard focus and the editors the host's text input draws into.
 #[derive(Default)]
 pub struct Editing {
+	/// Whether a non-toast layer takes the composer's navigation keys.
+	layered:     RefCell<Derived<bool>>,
 	/// Focused node drawn.
 	pub focus:   Option<String>,
 	/// The focus moved to a node since the last fit, which brings it into
@@ -2080,17 +2083,18 @@ enum Fault {
 	Shown { told: bool },
 }
 
-/// The ids of the dock's composer column and its bar, found at a dock
-/// `subtree` stamp: nothing at or below the dock (a role, a child list)
-/// changes without moving it, so they stand until it moves.
+/// Dock lookups valid until the dock's subtree stamp moves. The keyboard
+/// can ask about an exit without needing to find or copy the column ids.
 #[derive(Default)]
 struct ComposerIds {
-	/// The dock's subtree stamp they were found at; `None`: never found.
-	at:  Option<EpochId>,
+	/// The dock's subtree stamp the column and bar were found at.
+	at:        Option<EpochId>,
 	/// The composer column ([`composer_node`]).
-	col: Option<Box<str>>,
+	col:       Option<Box<str>>,
 	/// Its bar ([`composer_bar`]).
-	bar: Option<Box<str>>,
+	bar:       Option<Box<str>>,
+	/// Whether a click can leave the subagent ([`Composer::has_ancestors`]).
+	ancestors: Derived<bool>,
 }
 
 /// What a full [`View::sync`] drew from besides the inputs [`State`] diffs

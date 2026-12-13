@@ -26,23 +26,13 @@ impl View {
 		if open_picker(ui, &st).is_some_and(|(_, m)| picker_takes(m, op)) {
 			return true;
 		}
-		if let Some(m) = focused_editor(&st) {
-			if kinds::editor::keeps(m, op) {
-				return true;
-			}
-			if kinds::editor::holds(m) {
-				return false;
-			}
-		}
-		edits_natively(ui, &st, op)
-			&& st
-				.editing
-				.focus
-				.as_ref()
-				.and_then(|id| st.nodes.get(id))
-				.is_some_and(|m| {
-					matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::accepts(ui, m, op)
-				})
+		let Some(m) = focused_editor(&st) else {
+			return false;
+		};
+		kinds::editor::keeps(m, op)
+			|| (!kinds::editor::holds(m)
+				&& edits_natively(ui, &st, op)
+				&& kinds::editor::accepts(ui, m, op))
 	}
 
 	/// Whether plain `PageUp` and `PageDown` page the pane instead of reaching
@@ -352,8 +342,9 @@ impl View {
 			return None;
 		}
 		st.nodes
-			.iter()
-			.filter(|(_, m)| matches!(m.kind, Kind::Editor | Kind::Input) && ui.contains(m.el))
+			.entries_of_kind(Kind::Editor)
+			.chain(st.nodes.entries_of_kind(Kind::Input))
+			.filter(|(_, m)| ui.contains(m.el))
 			.find_map(|(id, m)| kinds::editor::misspelling_at(ui, m, id, at))
 	}
 
@@ -667,7 +658,7 @@ pub(super) fn composer_editor<'s>(
 		.and_then(|id| st.nodes.get_key_value(id))
 		.filter(|(_, m)| inside(m));
 	focused
-		.or_else(|| st.nodes.iter().find(|(_, m)| inside(m)))
+		.or_else(|| st.nodes.entries_of_kind(Kind::Editor).find(|(_, m)| inside(m)))
 		.map(|(id, m)| (id.as_str(), m))
 }
 
@@ -681,11 +672,8 @@ pub(super) fn focused_editor(st: &State) -> Option<&Mounted> {
 /// one: its query is the field select all works on ([`picker_takes`]).
 fn open_picker<'s>(ui: &stencil_ui::Document, st: &'s State) -> Option<(&'s String, &'s Mounted)> {
 	let layer = st.regions[2];
-	st.nodes.iter().find(|(_, m)| {
-		m.kind == Kind::Picker
-			&& kinds::picker::is_modal(m)
-			&& ui.contains(m.el)
-			&& ui.ancestors(m.el).any(|a| a == layer)
+	st.nodes.entries_of_kind(Kind::Picker).find(|(_, m)| {
+		kinds::picker::is_modal(m) && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
 	})
 }
 
@@ -768,37 +756,29 @@ fn lists_at_caret(ui: &stencil_ui::Document, st: &State, op: EditOp<'_>) -> bool
 	let EditOp::Command(cmd) = op else {
 		return false;
 	};
-	if Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend) && list_at_caret(ui, st)
-	{
-		return true;
-	}
-	let picker = inline_picker(ui, st);
 	match cmd {
-		EditCommand::MoveLeft { extend: true } | EditCommand::MoveRight { extend: true } => {
-			picker.is_some()
+		EditCommand::MoveLeft { extend } | EditCommand::MoveRight { extend } => {
+			inline_picker(ui, st).is_some_and(|el| extend || ui.has_class(el, "lay-tiles"))
 		},
-		EditCommand::MoveLeft { extend: false } | EditCommand::MoveRight { extend: false } => {
-			picker.is_some_and(|el| ui.has_class(el, "lay-tiles"))
-		},
-		_ => false,
+		_ => Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
+			&& list_at_caret(ui, st),
 	}
 }
 
 /// Whether an `overlay` anchored at an editor's caret (omp's autocomplete
 /// list) or an inline picker (`.pk-inline`) is drawn.
 pub(super) fn list_at_caret(ui: &stencil_ui::Document, st: &State) -> bool {
-	st.nodes.values().any(|m| {
-		ui.contains(m.el)
-			&& ((m.kind == Kind::Overlay && ui.has_class(m.el, "at-caret"))
-				|| (m.kind == Kind::Picker && ui.has_class(m.el, "pk-inline")))
-	})
+	st.nodes
+		.of_kind(Kind::Overlay)
+		.any(|m| ui.contains(m.el) && ui.has_class(m.el, "at-caret"))
+		|| inline_picker(ui, st).is_some()
 }
 
 /// The drawn inline picker's element (`.pk-inline`), if one is.
 fn inline_picker(ui: &stencil_ui::Document, st: &State) -> Option<NodeId> {
 	st.nodes
-		.values()
-		.find(|m| m.kind == Kind::Picker && ui.contains(m.el) && ui.has_class(m.el, "pk-inline"))
+		.of_kind(Kind::Picker)
+		.find(|m| ui.contains(m.el) && ui.has_class(m.el, "pk-inline"))
 		.map(|m| m.el)
 }
 

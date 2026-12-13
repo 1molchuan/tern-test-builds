@@ -442,12 +442,7 @@ fn flip_open(st: &mut State, ui: &mut Document, id: &str) {
 	let root = m.el;
 	// Cheap flip without a full redraw: the classes carry it.
 	ui.toggle_class(root, "open", open);
-	if let Some(&pop) = ui.children(root).iter().find(|&&c| {
-		ui.node(c)
-			.classes
-			.iter()
-			.any(|k| k.text().as_ref() == "sf-ck-pop")
-	}) {
+	if let Some(pop) = pop_el(ui, root) {
 		ui.toggle_class(pop, "sf-hidden", !open);
 		if let Some(pill) = pill {
 			if open {
@@ -473,12 +468,11 @@ fn open_pop(ui: &Document, m: &Mounted) -> Option<NodeId> {
 	if !s.open || s.pill.is_none() {
 		return None;
 	}
-	ui.children(m.el).iter().copied().find(|&c| {
-		ui.node(c)
-			.classes
-			.iter()
-			.any(|k| k.text().as_ref() == "sf-ck-pop")
-	})
+	pop_el(ui, m.el)
+}
+
+fn pop_el(ui: &Document, root: NodeId) -> Option<NodeId> {
+	ui.children(root).iter().copied().find(|&c| ui.has_class(c, "sf-ck-pop"))
 }
 
 /// Presents HUD checklist popover `pop` in the top layer with light-dismiss
@@ -490,7 +484,7 @@ fn present_pop(ui: &mut Document, pop: NodeId, pill: NodeId) {
 
 /// Whether a HUD checklist's popover is open.
 pub fn popover_open(st: &State, ui: &Document) -> bool {
-	st.nodes.values().any(|m| open_pop(ui, m).is_some())
+	st.nodes.of_kind(Kind::Checklist).any(|m| open_pop(ui, m).is_some())
 }
 
 /// Closes every open HUD popover (Escape), as a click on its pill does;
@@ -498,7 +492,7 @@ pub fn popover_open(st: &State, ui: &Document) -> bool {
 pub fn dismiss(st: &mut State, ui: &mut Document) -> bool {
 	let open: Vec<String> = st
 		.nodes
-		.iter()
+		.entries_of_kind(Kind::Checklist)
 		.filter(|(_, m)| open_pop(ui, m).is_some())
 		.map(|(id, _)| id.clone())
 		.collect();

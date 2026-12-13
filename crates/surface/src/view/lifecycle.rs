@@ -26,7 +26,7 @@ impl View {
 			regions: [main, dock, layer],
 			popup_rows: None,
 			scope,
-			nodes: HashMap::default(),
+			nodes: Nodes::default(),
 			out: Vec::new(),
 			dirty: false,
 			refit: Vec::new(),
@@ -438,25 +438,22 @@ impl View {
 					// window floats over the pane: docked nowhere.
 					cx.st.transcript.aside = !cx.env.phone
 						&& !cx.env.settings_window
-						&& cx
-							.st
-							.nodes
-							.values()
-							.any(|m| m.kind == Kind::Prefs && in_layer(m));
+						&& cx.st.nodes.of_kind(Kind::Prefs).any(in_layer);
 					// A sheet over the pane (a picker, a modal or full
 					// overlay) dims and blurs `main` and `dock`: their
 					// motion holds (`.sf-covered`) so the backdrop under it
 					// stays as rendered instead of being blurred again on
 					// every frame.
-					let covered = cx.st.nodes.values().any(|m| {
-						let sheet = match m.kind {
-							Kind::Picker => kinds::picker::is_modal(m),
-							Kind::Prefs => cx.env.settings_window && !cx.env.phone,
-							Kind::Overlay => ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full"),
-							_ => false,
-						};
-						sheet && in_layer(m)
-					});
+					let nodes = &cx.st.nodes;
+					let covered = nodes
+						.of_kind(Kind::Picker)
+						.any(|m| kinds::picker::is_modal(m) && in_layer(m))
+						|| (cx.env.settings_window
+							&& !cx.env.phone
+							&& nodes.of_kind(Kind::Prefs).any(in_layer))
+						|| nodes.of_kind(Kind::Overlay).any(|m| {
+							in_layer(m) && (ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full"))
+						});
 					let [main, dock, _] = cx.st.regions;
 					cx.ui.toggle_class(main, "sf-covered", covered);
 					cx.ui.toggle_class(dock, "sf-covered", covered);

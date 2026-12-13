@@ -47,12 +47,14 @@ pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -
 		.st
 		.nodes
 		.remove_entry(id)
-		.unwrap_or_else(|| (id.to_owned(), Mounted::new(node, el)));
+		.unwrap_or_else(|| (id.to_owned().into(), Mounted::new(node, el)));
 	let force = cx.st.look.force;
 	let epoch = doc.node_epoch(node);
 	let subtree = doc.subtree_epoch(node);
 	let stale = force || m.subtree != Some(subtree);
 	if m.version != Some(epoch) || force {
+		// The region keeps its element even if the program replaced its root.
+		m.kind = node.kind();
 		let p = Props(node.props());
 		set_attr_opt(cx.ui, el, "data-role", p.str("role"));
 	}

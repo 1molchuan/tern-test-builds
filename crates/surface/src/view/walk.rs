@@ -240,7 +240,10 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 		m.drawn = drawn;
 		return Some(m.el);
 	}
-	let existing = cx.st.nodes.remove(id);
+	let (key, existing) = match cx.st.nodes.remove_entry(id) {
+		Some((key, m)) => (key, Some(m)),
+		None => (id.to_owned().into(), None),
+	};
 	let (tag, children) = (kinds::tag(node), kinds::children(node));
 	let (mut m, first) = match existing {
 		Some(mut m) if m.folded_stub => {
@@ -259,8 +262,7 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 			if let Some(old) = old {
 				// The kind or the element (an `el`'s `tag`) changed under the
 				// same id: start over.
-				cx.st.nodes.insert(id.to_owned(), old);
-				drop_node(cx.ui, cx.st, cx.surface.doc(), id);
+				drop_mounted(cx.ui, cx.st, cx.surface.doc(), id, old);
 			}
 			let el = cx.ui.create(tag);
 			cx.ui.add_class(el, "sf");
@@ -345,7 +347,7 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 	m.subtree = Some(subtree);
 	m.drawn = drawn;
 	let el = m.el;
-	cx.st.nodes.insert(id.to_owned(), m);
+	cx.st.nodes.insert(key, m);
 	Some(el)
 }
 
@@ -471,8 +473,7 @@ pub(super) fn sweep_orphans(cx: &mut Cx<'_>) {
 	// Dropping an orphan can orphan the descendants moved out of it.
 	while !cx.st.walk.orphans.is_empty() {
 		for (id, m) in std::mem::take(&mut cx.st.walk.orphans) {
-			cx.st.nodes.insert(id.clone(), m);
-			drop_node(cx.ui, cx.st, cx.surface.doc(), &id);
+			drop_mounted(cx.ui, cx.st, cx.surface.doc(), &id, m);
 		}
 	}
 }
@@ -483,9 +484,18 @@ pub(super) fn sweep_orphans(cx: &mut Cx<'_>) {
 /// ghost until it is over, its descendants' elements with it. Descendants'
 /// elements inside a removed element go with its one removal.
 pub(super) fn drop_node(ui: &mut stencil_ui::Document, st: &mut State, doc: &Document, id: &str) {
-	let Some(mut m) = st.nodes.remove(id) else {
-		return;
-	};
+	if let Some(m) = st.nodes.remove(id) {
+		drop_mounted(ui, st, doc, id, m);
+	}
+}
+
+fn drop_mounted(
+	ui: &mut stencil_ui::Document,
+	st: &mut State,
+	doc: &Document,
+	id: &str,
+	mut m: Mounted,
+) {
 	let outer = st.walk.ghosting;
 	let inside = outer.is_some_and(|g| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == g));
 	let exit = outer.is_none() && exits(ui, st, m.el);

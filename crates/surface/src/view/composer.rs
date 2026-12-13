@@ -17,6 +17,23 @@ pub struct Level {
 	pub(crate) act:   String,
 }
 
+/// Only an actionable exit provides a way back; crumbs alone do not.
+fn click(node: &Node) -> Option<&str> {
+	Props(node.props()).obj("actions")?.str("click")
+}
+
+impl Composer {
+	/// Whether [`ancestors`] would offer a way back, without building any labels.
+	pub(super) fn has_ancestors(&self, doc: &Document) -> bool {
+		let Some(dock) = doc.get("dock") else {
+			return false;
+		};
+		*self.ids.borrow_mut().ancestors.update(doc.subtree_epoch(dock), |_| {
+			find(doc, dock, |n| part::composer(n) == Some("exit") && click(n).is_some()).is_some()
+		})
+	}
+}
+
 /// The levels above the subagent the dock shows, root first: the main
 /// session (the composer's `exit` part), then each `crumb` part in order,
 /// each with a click action. Empty without a way back.
@@ -31,7 +48,7 @@ pub fn ancestors(doc: &Document) -> Vec<Level> {
 		let p = Props(node.props());
 		let level = part::composer(node);
 		if matches!(level, Some("exit" | "crumb"))
-			&& let Some(act) = p.obj("actions").and_then(|a| a.str("click"))
+			&& let Some(act) = click(node)
 		{
 			let exit = level == Some("exit");
 			let level = Level {
@@ -67,18 +84,13 @@ pub fn ancestors(doc: &Document) -> Vec<Level> {
 pub(super) fn find<'d>(
 	doc: &'d Document,
 	root: &'d Node,
-	want: impl Fn(&Node) -> bool,
+	want: impl Fn(&Node) -> bool + Copy,
 ) -> Option<&'d Node> {
-	let mut stack = vec![root];
-	while let Some(node) = stack.pop() {
-		if want(node) {
-			return Some(node);
-		}
-		let at = stack.len();
-		stack.extend(doc.children(node));
-		stack[at..].reverse();
+	// TSP bounds the tree depth, so the call stack suffices even for a wide dock.
+	if want(root) {
+		return Some(root);
 	}
-	None
+	doc.children(root).find_map(|child| find(doc, child, want))
 }
 
 /// The chat's welcome card while `doc`'s transcript has nothing said yet:
@@ -124,11 +136,9 @@ fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
 	if ids.at != Some(epoch) {
 		let col = find(doc, dock, |n| part::composer(n) == Some("composer"));
 		let bar = col.and_then(|col| find(doc, col, |n| part::composer(n) == Some("bar")));
-		*ids = ComposerIds {
-			at:  Some(epoch),
-			col: col.map(|n| n.id().into()),
-			bar: bar.map(|n| n.id().into()),
-		};
+		ids.at = Some(epoch);
+		ids.col = col.map(|n| n.id().into());
+		ids.bar = bar.map(|n| n.id().into());
 	}
 	[ids.col.as_deref(), ids.bar.as_deref()].map(|id| id.and_then(|id| doc.get(id)))
 }
