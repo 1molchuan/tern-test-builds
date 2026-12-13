@@ -36,7 +36,7 @@ versions (`src/changelog.rs`).
 - Agent questions group Other with its choices, mark recommendations separately and keep Submit in reach while you scroll
 - The welcome animation in new omp chats moves more smoothly, especially as the Shockwave logo shrinks into place
 - A run's review lists the files the agent wrote, and every file shows an A, M, D or R badge instead of some showing a plain file icon
-- A run's review fits small windows: its file list waits at the right edge and slides in when you point there (Files in the review's header keeps it open), and paths read relative to the chat's folder
+- A run's review fits small windows: its file list waits at the right edge and slides in when you point there (Files in the review's header keeps it open), paths read relative to the chat's folder, and the list's scrollbar no longer covers its counts
 
 ### Fixed
 
