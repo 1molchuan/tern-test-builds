@@ -1,7 +1,8 @@
 /* omp's tray (tray.rs, host feature `tray`): a row of live cards, one per running subagent and
-   background job, tucked 16px behind the composer on the same glass (the transcript scrolls under
-   both), a hairline ring, rounded on top. What floats over its cards (chevrons, the scrubber's
-   name) is solid, never a second glass. The status row
+   background job, tucked 16px behind the composer: the popover glass with its own edge light and
+   shadow (the transcript scrolls under it), rounded on top, where the open composer in front is
+   painted. What floats over its cards (chevrons, the scrubber's name) is solid, never a second
+   glass. The status row
    before it floats above it, as with no tray. What omp
    docks between the tray and the composer (its queue) shows above the tray instead, under the
    status row (`.sf-tray-low` below), so the tray always joins the composer; without a composer
@@ -88,12 +89,13 @@
 	overflow: hidden;
 	background-color: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
-	box-shadow: inset 0 0 0 1px var(--sf-tray-ring);
+	/* no ring: glass lights its own edge, and a hairline over it read as a painted card */
+	box-shadow: var(--pop-shadow);
 	font: 13px/16px var(--sans);
 	color: var(--t1);
 	user-select: none;
 	/* cards coming in (dots → cards) open upward from the composer as the cards row grows from 0
-	   (.sf-tray-cards); the glass forms and the ring fades on the same 180ms */
+	   (.sf-tray-cards); the glass forms and the shadow builds on the same 180ms */
 	transition:
 		padding-bottom 0.18s var(--out),
 		margin-bottom 0.18s var(--out),
