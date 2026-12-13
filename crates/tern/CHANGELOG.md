@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - A message you send while Claude Code, Codex or another ACP agent works interrupts it and goes next, as in omp; Ctrl+Enter (or Ctrl+Q) sends it after the turn instead
+- The welcome animation in new omp chats moves more smoothly, especially as the Shockwave logo shrinks into place
 - A run's review lists the files the agent wrote, and every file shows an A, M, D or R badge instead of some showing a plain file icon
 
 ### Fixed

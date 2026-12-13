@@ -1,9 +1,9 @@
 //! Pixel regressions for the registered GPU effects: ripple, variable blur,
-//! snapshot warp and dissolve.
+//! snapshot warp, dissolve and the welcome intro.
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_effects::gpu;
-use stencil_math::{Mat4, Vec2, Vec3};
+use stencil_effects::{gpu, intro};
+use stencil_math::{Mat4, Size, Vec2, Vec3};
 use stencil_ui::gfx::*;
 
 struct NoGlyphs;
@@ -30,6 +30,42 @@ fn filtered(filter: Filter, color: Rgba) -> Scene {
 }
 fn near(actual: u8, expected: u8) {
 	assert!(actual.abs_diff(expected) <= 3, "{actual} != {expected}");
+}
+
+#[test]
+fn glyph_burst_blends_the_mark_across_a_partial_cell() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	// Halfway through landing, the right end of the bar traverses the
+	// same 9×18 cell. A center-point test would show only two states.
+	let light = |x| {
+		let mut scene = Scene::new();
+		let bounds = Rect::new(0.0, 0.0, 96.0, 180.0);
+		let paint = gpu::omp_intro(&gpu::IntroPaint {
+			size:    Size::new(bounds.w, bounds.h),
+			pattern: intro::Pattern::Glyphs,
+			layer:   intro::Layer::Burst,
+			time:    1.075,
+			mark:    Vec2::new(x, 32.0),
+			logo:    44.0,
+			clear:   0.0,
+			sky:     180.0,
+			ink:     Rgba::BLACK,
+			colors:  [Rgba::WHITE; 4],
+		});
+		scene.fill(bounds, Radii::ZERO, &paint);
+		let image = draw(&gpu, &mut renderer, &scene);
+		let mut sum = 0;
+		for y in 0..18 {
+			for x in 84..93 {
+				let [r, _, _, a] = image.pixel(x, y).0;
+				sum += u32::from(r) * u32::from(a);
+			}
+		}
+		sum
+	};
+	let [left, middle, right] = [2.0, 7.0, 12.0].map(light);
+	assert!(left < middle && middle < right, "{left} {middle} {right}");
 }
 
 #[test]

@@ -51,18 +51,20 @@ pub enum Kind {
 	/// A CSS `@keyframes` animation.
 	Css {
 		/// `animation-name`.
-		name:       String,
+		name:         String,
 		/// Which occurrence of `name` in the `animation-name` list this is.
-		occurrence: usize,
+		occurrence:   usize,
 		/// Position in the `animation-name` list (composite order).
-		position:   usize,
+		position:     usize,
 		/// The default keyframe easing (`animation-timing-function`).
-		easing:     TimingFunction,
+		easing:       TimingFunction,
+		/// Keep finite runs at display rate even without recent input.
+		display_rate: bool,
 		/// The custom properties the keyframes were resolved against, when they
 		/// contain `var()`.
-		vars:       Option<Rc<Vars>>,
+		vars:         Option<Rc<Vars>>,
 		/// The axes used to map flow-relative declarations onto physical tracks.
-		axes:       Option<(Keyword, Keyword)>,
+		axes:         Option<(Keyword, Keyword)>,
 	},
 	/// A WAAPI `animate()` animation.
 	Waapi,
@@ -247,12 +249,15 @@ impl Effect {
 
 	/// The rate (Hz) `policy` samples the effect at: its class's
 	/// [`FramePolicy::pace`] for an endless effect, and for a finite one while
-	/// the user gives no input ([`FramePolicy::interacting`]): a value easing
+	/// the user gives no input ([`FramePolicy::interacting`]) unless opted
+	/// into [`crate::Document::set_display_rate_animations`]: a value easing
 	/// to what the app's data set (a meter's color as a sample comes in) is
 	/// ambient, and sampled every frame a few of them keep a fast display at
 	/// its full rate. `None`: every frame.
 	fn pace_hz(&self, policy: FramePolicy) -> Option<f64> {
-		if !self.timing.iterations.is_infinite() && policy.interacting {
+		if !self.timing.iterations.is_infinite()
+			&& (policy.interacting || matches!(self.kind, Kind::Css { display_rate: true, .. }))
+		{
 			return None;
 		}
 		policy.hz(self.class())

@@ -855,6 +855,29 @@ fn ambient_pace_samples_endless_repaints_at_30_hz() {
 }
 
 #[test]
+fn display_rate_intro_leaves_other_effects_paced_and_stops_at_rest() {
+	let sheet = "@keyframes intro{from{opacity:0}to{opacity:1}}
+		@keyframes fade{from{opacity:1}to{opacity:0}}
+		.open{animation:intro 1s linear both}
+		.other{animation:fade 2s linear}
+		.loop{animation:intro 1s steps(10) infinite}";
+	let (mut doc, nodes) = doc_with(sheet, &["open", "other", "loop"]);
+	doc.set_display_rate_animations(&["intro"]);
+	doc.set_frame_policy(paced(Pace::Ambient));
+	doc.update(0.0);
+	doc.update(110.0);
+	let intro = computed_opacity(&doc, nodes[0]);
+	let other = computed_opacity(&doc, nodes[1]);
+	assert!(doc.update(118.0), "the intro wants every refresh without input");
+	assert_ne!(computed_opacity(&doc, nodes[0]), intro);
+	assert_eq!(computed_opacity(&doc, nodes[1]), other);
+	assert!(!doc.update(1050.0), "only paced effects remain");
+	doc.update(2050.0);
+	assert_eq!(computed_opacity(&doc, nodes[2]), Some(0.0));
+	assert_eq!(doc.wake, Some(2100.0), "the idle loop wakes on its next step");
+}
+
+#[test]
 fn ambient_pace_samples_endless_motion_at_60_hz() {
 	let (mut doc, nodes) = doc_with(
 		"@keyframes spin{to{transform:rotate(1turn)}}.s{animation:spin 1s linear infinite}",

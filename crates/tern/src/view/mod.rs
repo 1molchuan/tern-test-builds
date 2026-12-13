@@ -1004,6 +1004,7 @@ impl Tern {
 		let mut ui = <Self as stencil_window::App>::new_ui();
 		ui.sync_locale();
 		ui.set_reversible_animations(&["dockFace"]);
+		ui.set_display_rate_animations(&["rd-burst"]);
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 		stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
 		stencil_termview::add_symbols(&mut ui.fonts);

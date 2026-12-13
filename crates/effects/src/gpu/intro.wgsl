@@ -101,8 +101,14 @@ fn oi_pal(f: OiFrame, x: f32) -> vec3f {
 	return mix(f.c3, f.c0, y - 3.0);
 }
 
-fn oi_box(p: vec2f, c: vec2f, h: vec2f) -> f32 {
-	let d = abs(p - c) - h;
+// Disjoint rectangles of the mark in viewBox units: center and half-size.
+const OI_BAR: vec4f = vec4f(32.0, 19.0, 18.0, 3.0);
+const OI_LONG: vec4f = vec4f(38.0, 34.0, 3.0, 12.0);
+const OI_SHORT: vec4f = vec4f(26.0, 28.0, 3.0, 6.0);
+const OI_DIM: vec4f = vec4f(26.0, 37.0, 3.0, 3.0);
+
+fn oi_box(p: vec2f, b: vec4f) -> f32 {
+	let d = abs(p - b.xy) - b.zw;
 	return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
 }
 
@@ -113,15 +119,28 @@ fn oi_unit(f: OiFrame, q: vec2f) -> vec2f {
 
 // The mark's bar and stems, in units.
 fn oi_stem(u: vec2f) -> f32 {
-	return min(
-		oi_box(u, vec2f(32.0, 19.0), vec2f(18.0, 3.0)),
-		min(oi_box(u, vec2f(38.0, 34.0), vec2f(3.0, 12.0)), oi_box(u, vec2f(26.0, 28.0), vec2f(3.0, 6.0))),
-	);
+	return min(oi_box(u, OI_BAR), min(oi_box(u, OI_LONG), oi_box(u, OI_SHORT)));
 }
 
 // The mark's half-lit square under its short stem, in units.
 fn oi_dim(u: vec2f) -> f32 {
-	return oi_box(u, vec2f(26.0, 37.0), vec2f(3.0, 3.0));
+	return oi_box(u, OI_DIM);
+}
+
+// Area of the intersection of a glyph cell (center u, half-size h) with b.
+fn oi_overlap(u: vec2f, h: vec2f, b: vec4f) -> f32 {
+	let span = clamp(h + b.zw - abs(u - b.xy), vec2f(0.0), 2.0 * min(h, b.zw));
+	return span.x * span.y;
+}
+
+// Fractions of the cell occupied and lit by the mark. Integrate over the
+// whole cell so even a stem narrower than a glyph moves continuously.
+fn oi_mark_cell(f: OiFrame, q: vec2f) -> vec2f {
+	let u = oi_unit(f, q);
+	let h = OI_GLYPH * (0.5 / f.ms);
+	let solid = oi_overlap(u, h, OI_BAR) + oi_overlap(u, h, OI_LONG) + oi_overlap(u, h, OI_SHORT);
+	let dim = oi_overlap(u, h, OI_DIM);
+	return min(vec2f(1.0), vec2f(solid + dim, solid + 0.5 * dim) / (4.0 * h.x * h.y));
 }
 
 // Signed distance (px) from q to the mark.
@@ -248,22 +267,22 @@ fn oi_burst_glyphs(f: OiFrame, q: vec2f) -> vec4f {
 	let front = exp(-z * z) * (1.0 - oi_step(0.5, 0.85, t));
 	var dens = inside * oi_cloud(cq, t) * (0.3 + 0.7 * exp(-abs(cq.y) / 240.0)) + front;
 	let sd = oi_mark_sd(f, cq);
-	if sd >= 0.0 {
-		dens = max(dens, inside * exp(-sd / 16.0) * 0.75);
-	}
+	dens = max(dens, inside * exp(-max(sd, 0.0) / 16.0) * 0.75);
 	let life = oi_sat((1.5 - 0.62 * oi_sat(d / 620.0) + 0.12 * h - t) / 0.22);
 	dens *= life;
-	var id = u32(clamp(floor(dens * 8.0 + (h - 0.5) * 0.8), 0.0, 7.0));
+	let id = u32(clamp(floor(dens * 8.0 + (h - 0.5) * 0.8), 0.0, 7.0));
 	let lit = oi_sat(front * 1.4 + exp(-abs(cq.y) / 70.0) * 0.8 * inside * life);
-	var col = mix(f.ink, oi_pal(f, cq.x / 1500.0 + 0.08 * t + 0.55), lit);
-	var a = mix(0.3, 0.62, oi_sat(dens));
-	let li = oi_mark_in(f, cq) * (1.0 - f.fade) * step(length(cq - f.mc) * 0.6, r);
-	if li > 0.0 {
-		id = select(7u, 1u + u32(oi_hash(ci + floor(t * 26.0)) * 6.99), t < 0.3 + 0.3 * h);
-		col = oi_mark_color(f, cq);
-		a = li;
+	let col = mix(f.ink, oi_pal(f, cq.x / 1500.0 + 0.08 * t + 0.55), lit);
+	let a = mix(0.3, 0.62, oi_sat(dens));
+	let cloud = vec4f(col, 1.0) * a * oi_cover(oi_glyph(id, g, s), f.px);
+	if sd >= 0.5 * length(s) || f.fade >= 1.0 {
+		return cloud;
 	}
-	return vec4f(col, 1.0) * a * oi_cover(oi_glyph(id, g, s), f.px);
+	let reveal = oi_cover(length(cq - f.mc) * 0.6 - r, 0.6 * length(s));
+	let cell = oi_mark_cell(f, cq) * (1.0 - f.fade) * reveal;
+	let code = select(7u, 1u + u32(oi_hash(ci + floor(t * 26.0)) * 6.99), t < 0.3 + 0.3 * h);
+	let mark = vec4f(oi_mark_color(f, cq), 1.0) * oi_cover(oi_glyph(code, g, s), f.px);
+	return cloud * (1.0 - cell.x) + mark * cell.y;
 }
 
 // The crest (px over the horizon) of hill range `k` at `x`: 0 the farthest,

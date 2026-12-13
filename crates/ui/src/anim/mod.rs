@@ -105,11 +105,13 @@ pub struct FramePolicy {
 	/// each at the rate its [`Pace`] gives its [`AnimClass`], on that rate's
 	/// grid of document time, holding still (no frame) in between. Finite
 	/// animations and transitions do too while the user gives no input
-	/// ([`Self::interacting`]), else sample every frame. Painters that wake on
-	/// their own clock ([`crate::PaintCx::request_frame_at`]) wake on the
-	/// motion grid. Changing it re-paces running animations at their next
-	/// sample without restarting them. Drivers set it every frame
-	/// ([`Pace::of`]); the default is [`Pace::Full`].
+	/// ([`Self::interacting`]), except for
+	/// [`Document::set_display_rate_animations`]. Otherwise they sample every
+	/// frame. Painters that wake on their own clock
+	/// ([`crate::PaintCx::request_frame_at`]) wake on the motion grid. Changing
+	/// it re-paces running animations at their next sample without restarting
+	/// them. Drivers set it every frame ([`Pace::of`]); the default is
+	/// [`Pace::Full`].
 	pub pace:        Pace,
 	/// The user gave input moments ago (drivers hold it for a second): finite
 	/// animations and transitions, and the motion of element extensions
@@ -480,6 +482,8 @@ pub struct AnimState {
 	retired:                Option<std::collections::VecDeque<(NodeId, Effect)>>,
 	/// One-shot CSS animations that turn around at their current progress.
 	reversible:             &'static [&'static str],
+	/// Finite CSS animations sampled every refresh even away from input.
+	display_rate:           &'static [&'static str],
 	/// The document's frame policy ([`Document::set_frame_policy`]).
 	policy:                 FramePolicy,
 	/// The `animation-delay` (ms) each node's descendants' CSS animations run
@@ -591,6 +595,13 @@ impl Document {
 	/// keep CSS's ordinary behavior of retiming from the original start.
 	pub const fn set_reversible_animations(&mut self, names: &'static [&'static str]) {
 		self.anim.reversible = names;
+	}
+
+	/// Samples newly started finite CSS animations with these names on every
+	/// refresh, even without recent input. Use for brief foreground motion;
+	/// endless loops still follow [`FramePolicy::pace`].
+	pub const fn set_display_rate_animations(&mut self, names: &'static [&'static str]) {
+		self.anim.display_rate = names;
 	}
 
 	/// Runs the CSS animations of every element below `node` (not
@@ -1085,19 +1096,7 @@ fn update<'k>(
 			let ids = &mut state.next_id;
 			transition::update(anim, ids, &mut state.motion, node, now, old, new, &settings, reduced);
 		}
-		keyframes::update(
-			anim,
-			&mut state.next_id,
-			&mut state.motion,
-			node,
-			now,
-			new,
-			delay,
-			state.policy,
-			state.reversible,
-			reduced,
-			lookup,
-		);
+		keyframes::update(anim, state, node, now, new, delay, reduced, lookup);
 		anim.effects.sort_by_key(Effect::order);
 		if !anim.linked && anim.effects.iter().any(|e| e.scroll.is_some()) {
 			anim.linked = true;

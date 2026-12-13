@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use super::{
-	FramePolicy, Motion, NodeAnim,
+	AnimState, FramePolicy, NodeAnim,
 	effect::{
 		Effect, Frame, Kind, ScrollLink, Track, close_track, keyframe_property, push_frame,
 		reduce_timing, resolve,
@@ -110,23 +110,20 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 /// Synchronizes the element's CSS animations with `new`'s `animation-*`
 /// lists: animations are matched by name (and occurrence among equal names);
 /// matched ones keep running with updated timing and play state, new names
-/// start at `now` (endless ones on `policy`'s beat before it, as resumed
+/// start at `now` (endless ones on the policy's beat before it, as resumed
 /// ones continue: [`FramePolicy::beat`]), and dropped names are canceled.
 /// `delay` (ms), an ancestor's [`crate::Document::retime_subtree`] delay,
 /// replaces every entry of `animation-delay`. Dropped running animations
-/// are recorded in `motion` as canceled on `node`. `reduced`: the document
-/// prefers reduced motion (see the [module](self) docs).
-#[allow(clippy::too_many_arguments, reason = "split borrows of the animation state")]
+/// are recorded as canceled on `node`. `reduced`: the document prefers
+/// reduced motion (see the [module](self) docs).
+#[allow(clippy::too_many_arguments, reason = "split borrows of the document")]
 pub fn update<'k>(
 	anim: &mut NodeAnim,
-	counter: &mut u64,
-	motion: &mut Motion,
+	state: &mut AnimState,
 	node: NodeId,
 	now: f64,
 	new: &ComputedStyle,
 	delay: Option<f64>,
-	policy: FramePolicy,
-	reversible: &[&str],
 	reduced: bool,
 	keyframes: impl Fn(&str) -> Option<&'k Keyframes>,
 ) {
@@ -230,7 +227,7 @@ pub fn update<'k>(
 						(old.direction, timing.direction),
 						(Direction::Normal, Direction::Reverse) | (Direction::Reverse, Direction::Normal)
 					)
-					&& reversible.contains(&name.as_str())
+					&& state.reversible.contains(&name.as_str())
 				{
 					let elapsed = (effect.local(now) / old.duration).clamp(0.0, 1.0);
 					effect.seek(now, (1.0 - elapsed) * timing.duration);
@@ -250,7 +247,7 @@ pub fn update<'k>(
 					effect.pause(now);
 				} else if effect.paused {
 					effect.resume(now);
-					effect.start = on_beat(effect.start, &effect.timing, policy);
+					effect.start = on_beat(effect.start, &effect.timing, state.policy);
 				}
 			}
 			relink(&mut effect, link, now);
@@ -262,11 +259,12 @@ pub fn update<'k>(
 				occurrence,
 				position,
 				easing,
+				display_rate: state.display_rate.contains(&name.as_str()),
 				vars: uses_vars.then(|| Rc::clone(&new.vars)),
 				axes: logical.then(|| new.writing_axes()),
 			};
-			let start = on_beat(now, &timing, policy);
-			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, start);
+			let start = on_beat(now, &timing, state.policy);
+			let mut effect = Effect::new(next_id(&mut state.next_id), kind, timing, tracks, start);
 			if reduce {
 				effect.reduce();
 			}
@@ -275,7 +273,7 @@ pub fn update<'k>(
 			if !scrolls
 				&& timing.direction == Direction::Reverse
 				&& one_pass(timing)
-				&& reversible.contains(&name.as_str())
+				&& state.reversible.contains(&name.as_str())
 			{
 				// Open and closed before the first paint: there was no arrival
 				// to reverse. Don't flash the fully-open surface on dismissal.
@@ -288,7 +286,7 @@ pub fn update<'k>(
 		}
 	}
 	for gone in &previous {
-		motion.canceled(node, gone);
+		state.motion.canceled(node, gone);
 	}
 }
 
