@@ -10,7 +10,7 @@ use super::{App, SURFACE, Ui};
 use crate::{
 	model::Tone,
 	overlays::auth::{self, Auth, Method},
-	view::Main,
+	view::{Main, dock::Delivery},
 };
 
 /// What Goose answers `session/new` with (`-32603`) before a provider is
@@ -83,7 +83,7 @@ impl App {
 			self.send(request);
 		}
 		if let Some(text) = self.sign_in.resend.take() {
-			self.submit(ui, &text);
+			self.submit(ui, &text, Delivery::Interrupt);
 		}
 	}
 

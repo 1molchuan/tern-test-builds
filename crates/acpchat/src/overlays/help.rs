@@ -20,6 +20,7 @@ type Group = (&'static str, &'static str, &'static [(&'static [&'static str], &'
 const HOTKEYS: &[Group] = &[
 	("Editing", "overlays_help.editing", &[
 		(&["enter"], "overlays_help.send_message"),
+		(&["ctrl+enter", "ctrl+q"], "overlays_help.send_after_the_turn"),
 		(&["shift+enter", "alt+enter", "ctrl+j"], "overlays_help.new_line"),
 		(&["up", "down"], "overlays_help.move_between_lines_browse_history"),
 		(&["tab"], "overlays_help.accept_the_completion"),

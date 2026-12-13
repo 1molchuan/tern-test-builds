@@ -334,7 +334,8 @@ struct Prompts {
 	/// The running turn.
 	turn:     Option<Turn>,
 	/// Prompts waiting for the turn to end, the session to exist or the
-	/// steer to be answered, each with its own images.
+	/// steer to be answered, each with its own images; the follow-ups last
+	/// ([`prompts::enqueue`]).
 	queue:    Vec<Queued>,
 	/// The steer sent into the running turn, not answered yet. One at a
 	/// time: while it is out everything else queues behind it.
@@ -396,10 +397,10 @@ struct Turn {
 	started:   Instant,
 	/// The age the working row's timer was first sent with.
 	age:       Option<i64>,
-	/// Esc or Enter+Enter cancelled the turn.
+	/// Esc or a prompt that interrupts cancelled the turn.
 	stopping:  bool,
-	/// Enter+Enter interrupted the turn to send a queued prompt without an
-	/// abort error.
+	/// A prompt interrupted the turn to go next: it ends without an abort
+	/// error.
 	preempted: bool,
 	/// The agent started it on its own (`_qwencode/start_turn`): no prompt
 	/// answer ends it.

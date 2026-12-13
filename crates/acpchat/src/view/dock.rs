@@ -23,6 +23,20 @@ pub struct Queued {
 	pub text:        String,
 	/// The images it carries.
 	pub attachments: Vec<Attachment>,
+	/// When it reaches the agent.
+	pub delivery:    Delivery,
+}
+
+/// When a prompt submitted while a turn runs reaches the agent, as omp's
+/// defaults have it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+	/// Enter: now. The agent takes it into the turn as a steer when it can,
+	/// else the turn stops and the prompt goes next.
+	Interrupt,
+	/// Ctrl+Enter or Ctrl+Q: once the turn ends, behind every prompt that
+	/// interrupts it.
+	FollowUp,
 }
 
 /// What a dock node asks of the app.
@@ -524,7 +538,11 @@ mod tests {
 	fn queue_counts(steering: Option<&str>, queued: &[&str]) -> Vec<Option<String>> {
 		let queued: Vec<Queued> = queued
 			.iter()
-			.map(|text| Queued { text: (*text).to_owned(), attachments: Vec::new() })
+			.map(|text| Queued {
+				text:        (*text).to_owned(),
+				attachments: Vec::new(),
+				delivery:    Delivery::Interrupt,
+			})
 			.collect();
 		queue(steering, &queued)
 			.child_nodes()

@@ -14,14 +14,16 @@ use super::{
 	commands::{log_name, log_text, next_mode, next_value},
 	events::{owner, turn_is_ours},
 	input::{Escape, Shortcut, escape, plan_outcome, shortcut},
-	prompts::{Gate, Lane, decoded_len, limit_images, preempted_end, run_status, settled_of, taken},
+	prompts::{
+		Gate, Lane, decoded_len, enqueue, limit_images, preempted_end, run_status, settled_of, taken,
+	},
 	render::{legacy_current, placeholder},
 	requests::{Cancel, Scope, Sheet, withdrawn_error},
 	session::{config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, usable_dirs},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
 };
-use crate::transcript::End;
+use crate::{transcript::End, view::dock::Delivery};
 
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
 fn chord(chord: &str) -> tern_sdk::Key {
@@ -50,6 +52,8 @@ fn claude_code_keys_reach_their_shortcuts() {
 		("shift+tab", Shortcut::CycleThinking),
 		("alt+m", Shortcut::CycleMode),
 		("alt+up", Shortcut::Unqueue),
+		("ctrl+enter", Shortcut::FollowUp),
+		("ctrl+q", Shortcut::FollowUp),
 		("ctrl+r", Shortcut::SearchHistory),
 		("alt+p", Shortcut::PickModel),
 		("alt+t", Shortcut::CycleThinking),
@@ -145,29 +149,59 @@ const IDLE: Gate =
 #[test]
 fn an_unanswered_steer_holds_every_submission_and_the_queue() {
 	let running = Gate { turn: true, ..IDLE };
-	assert_eq!(running.lane(), Lane::Steer);
+	assert_eq!(running.lane(Delivery::Interrupt), Lane::Steer);
 	// A second steer, or a prompt after the turn ended, would overtake
 	// the first if it were refused.
-	assert_eq!(Gate { steering: true, ..running }.lane(), Lane::Queue);
-	assert_eq!(Gate { steering: true, ..IDLE }.lane(), Lane::Queue);
+	assert_eq!(Gate { steering: true, ..running }.lane(Delivery::Interrupt), Lane::Queue);
+	assert_eq!(Gate { steering: true, ..IDLE }.lane(Delivery::Interrupt), Lane::Queue);
 	assert!(!Gate { steering: true, ..IDLE }.drains());
 	assert!(IDLE.drains());
-	assert_eq!(IDLE.lane(), Lane::Prompt);
+	assert_eq!(IDLE.lane(Delivery::Interrupt), Lane::Prompt);
 }
 
 #[test]
-fn a_stopping_turn_or_an_agent_without_steering_queues() {
+fn enter_interrupts_a_running_turn_and_a_follow_up_waits_for_it() {
 	let running = Gate { turn: true, ..IDLE };
-	assert_eq!(Gate { stopping: true, ..running }.lane(), Lane::Queue);
-	assert_eq!(Gate { steers: false, ..running }.lane(), Lane::Queue);
+	let plain = Gate { steers: false, ..running };
+	// Without steering the turn stops so the prompt goes next.
+	assert_eq!(plain.lane(Delivery::Interrupt), Lane::Interrupt);
+	// A turn already stopping isn't stopped again.
+	assert_eq!(Gate { stopping: true, ..plain }.lane(Delivery::Interrupt), Lane::Queue);
+	assert_eq!(Gate { stopping: true, ..running }.lane(Delivery::Interrupt), Lane::Queue);
+	// A follow-up neither steers nor stops the turn, and starts one when idle.
+	assert_eq!(running.lane(Delivery::FollowUp), Lane::Queue);
+	assert_eq!(plain.lane(Delivery::FollowUp), Lane::Queue);
+	assert_eq!(IDLE.lane(Delivery::FollowUp), Lane::Prompt);
 	assert!(!running.drains());
-	assert_eq!(Gate { session: false, ..IDLE }.lane(), Lane::Queue);
+	assert_eq!(Gate { session: false, ..IDLE }.lane(Delivery::Interrupt), Lane::Queue);
 	assert!(!Gate { session: false, ..IDLE }.drains());
 }
 
-/// A queued prompt `text` without images.
+/// A queued prompt `text` without images, sent with Enter.
 fn queued(text: &str) -> Queued {
-	Queued { text: text.to_owned(), attachments: Vec::new() }
+	Queued {
+		text:        text.to_owned(),
+		attachments: Vec::new(),
+		delivery:    Delivery::Interrupt,
+	}
+}
+
+/// A queued follow-up `text` without images, sent with Ctrl+Enter.
+fn follow_up(text: &str) -> Queued {
+	Queued { delivery: Delivery::FollowUp, ..queued(text) }
+}
+
+#[test]
+fn prompts_that_interrupt_queue_ahead_of_follow_ups() {
+	let mut queue = Vec::new();
+	enqueue(&mut queue, follow_up("X"));
+	enqueue(&mut queue, queued("A"));
+	enqueue(&mut queue, follow_up("Y"));
+	enqueue(&mut queue, queued("B"));
+	assert_eq!(texts(&queue), ["A", "B", "X", "Y"]);
+	// A refused steer goes back among them, never behind a follow-up.
+	Steer { prompt: queued("S"), images: 0, before: 4 }.requeue(&mut queue);
+	assert_eq!(texts(&queue), ["A", "B", "S", "X", "Y"]);
 }
 
 /// The queue's texts, in order.
@@ -424,7 +458,7 @@ fn a_custom_agent_without_a_name_takes_the_advertised_one() {
 #[test]
 fn a_refused_steer_keeps_its_own_images() {
 	let image = crate::composer::Attachment { data: vec![1, 2], mime: "image/png".to_owned() };
-	let prompt = Queued { text: "look".to_owned(), attachments: vec![image.clone()] };
+	let prompt = Queued { attachments: vec![image.clone()], ..queued("look") };
 	let mut queue = vec![queued("later")];
 	Steer { prompt, images: 1, before: 0 }.requeue(&mut queue);
 	assert_eq!(queue[0].attachments, [image]);

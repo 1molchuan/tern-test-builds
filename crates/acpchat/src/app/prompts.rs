@@ -1,6 +1,6 @@
-//! The user's prompts: where a submission goes (a prompt, a steer or the
-//! queue), the turn it starts, cancelling it, and the program status the
-//! turns report.
+//! The user's prompts: where a submission goes (a prompt, a steer, the
+//! queue, or the queue after interrupting the turn), the turn it starts,
+//! cancelling it, and the program status the turns report.
 
 use std::time::Instant;
 
@@ -19,7 +19,7 @@ use crate::{
 	model::{Entry, Tone},
 	osc, prompt,
 	transcript::{End, now_ms},
-	view::dock::Queued,
+	view::dock::{Delivery, Queued},
 };
 
 /// A steer the agent hasn't answered yet.
@@ -28,17 +28,33 @@ pub(super) struct Steer {
 	pub(super) prompt: Queued,
 	/// The images the agent got, for its user card.
 	pub(super) images: usize,
-	/// How many queued prompts were submitted before it.
+	/// How many prompts ahead of the follow-ups were queued before it.
 	pub(super) before: usize,
 }
 
 impl Steer {
 	/// The refused steer back in `queue`, behind the prompts submitted
-	/// before it and ahead of those submitted while it was out.
+	/// before it and ahead of those submitted while it was out and of the
+	/// follow-ups.
 	pub(super) fn requeue(self, queue: &mut Vec<Queued>) {
-		let at = self.before.min(queue.len());
+		let at = self.before.min(ahead(queue));
 		queue.insert(at, self.prompt);
 	}
+}
+
+/// How many queued prompts go before the follow-ups.
+fn ahead(queue: &[Queued]) -> usize {
+	queue.partition_point(|q| q.delivery == Delivery::Interrupt)
+}
+
+/// Queues `prompt`: a follow-up last, any other behind the prompts already
+/// waiting and ahead of the follow-ups.
+pub(super) fn enqueue(queue: &mut Vec<Queued>, prompt: Queued) {
+	let at = match prompt.delivery {
+		Delivery::Interrupt => ahead(queue),
+		Delivery::FollowUp => queue.len(),
+	};
+	queue.insert(at, prompt);
 }
 
 /// Where a submission goes.
@@ -46,6 +62,9 @@ impl Steer {
 pub(super) enum Lane {
 	/// `_session/steering` into the running turn.
 	Steer,
+	/// The queue, ahead of the follow-ups, once the running turn is told to
+	/// stop (`session/cancel`) so the prompt goes next.
+	Interrupt,
 	/// The queue, for later.
 	Queue,
 	/// `session/prompt`, starting a turn.
@@ -68,21 +87,24 @@ pub(super) struct Gate {
 }
 
 impl Gate {
-	/// Nothing overtakes an unanswered steer: while one is out, and while
-	/// there is no session, submissions queue. A running turn takes steers
-	/// when the agent supports them and the turn isn't stopping; otherwise
-	/// they wait for it to end.
-	pub(super) const fn lane(self) -> Lane {
+	/// Where a submission `delivery` asks for goes. Nothing overtakes an
+	/// unanswered steer: while one is out, and while there is no session,
+	/// submissions queue. A running turn takes one that interrupts as a
+	/// steer when the agent supports them, else stops for it; a follow-up,
+	/// and anything while the turn is already stopping, waits for it to end.
+	pub(super) const fn lane(self, delivery: Delivery) -> Lane {
 		if !self.session || self.steering {
 			return Lane::Queue;
 		}
 		if !self.turn {
 			return Lane::Prompt;
 		}
-		if self.steers && !self.stopping {
+		if self.stopping || matches!(delivery, Delivery::FollowUp) {
+			Lane::Queue
+		} else if self.steers {
 			Lane::Steer
 		} else {
-			Lane::Queue
+			Lane::Interrupt
 		}
 	}
 
@@ -234,13 +256,16 @@ impl App {
 	}
 
 	/// Sends what the user wrote with the composer's images: a local command
-	/// runs here; else it goes where [`Gate::lane`] says. An empty submit while
-	/// a turn runs and prompts are queued interrupts the turn quietly so the
-	/// queued prompt sends next (Enter+Enter).
-	pub(super) fn submit(&mut self, ui: &mut Ui, raw: &str) {
+	/// runs here; else it goes where [`Gate::lane`] says for `delivery`. An
+	/// empty submit that interrupts while a turn runs and prompts are queued
+	/// stops the turn quietly so the queued prompts send next.
+	pub(super) fn submit(&mut self, ui: &mut Ui, raw: &str, delivery: Delivery) {
 		let text = raw.trim();
 		if text.is_empty() && self.draft.composer.attachments().is_empty() {
-			if self.prompts.turn.is_some() && !self.prompts.queue.is_empty() {
+			if delivery == Delivery::Interrupt
+				&& self.prompts.turn.is_some()
+				&& !self.prompts.queue.is_empty()
+			{
 				self.preempt_turn(ui);
 			}
 			return;
@@ -249,12 +274,17 @@ impl App {
 			return;
 		}
 		let prompt = Queued {
-			text:        text.to_owned(),
+			text: text.to_owned(),
 			attachments: self.draft.composer.take_attachments(),
+			delivery,
 		};
-		match self.gate().lane() {
+		match self.gate().lane(delivery) {
 			Lane::Steer => self.steer(prompt),
-			Lane::Queue => self.prompts.queue.push(prompt),
+			Lane::Interrupt => {
+				enqueue(&mut self.prompts.queue, prompt);
+				self.preempt_turn(ui);
+			},
+			Lane::Queue => enqueue(&mut self.prompts.queue, prompt),
 			Lane::Prompt => self.prompt(ui, prompt),
 		}
 	}
@@ -321,8 +351,8 @@ impl App {
 			return;
 		}
 		let request = ext::SteerRequest::new(session, built.blocks);
-		self.prompts.steering =
-			Some(Steer { prompt, images: built.images, before: self.prompts.queue.len() });
+		let before = ahead(&self.prompts.queue);
+		self.prompts.steering = Some(Steer { prompt, images: built.images, before });
 		self.request(ext::STEERING, &request, Pending::Steer);
 	}
 
@@ -424,8 +454,8 @@ impl App {
 		self.stop_turn(ui, false);
 	}
 
-	/// Enter while busy with a queued prompt: interrupts the running turn
-	/// quietly so the queued prompt sends next.
+	/// A prompt that interrupts while a turn runs: stops the turn quietly so
+	/// the queued prompts send next.
 	fn preempt_turn(&mut self, ui: &mut Ui) {
 		self.stop_turn(ui, true);
 	}

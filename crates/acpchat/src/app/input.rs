@@ -30,7 +30,10 @@ use crate::{
 	},
 	paste::PasteStep,
 	transcript::now_ms,
-	view::{self, dock},
+	view::{
+		self,
+		dock::{self, Delivery},
+	},
 };
 
 /// How long a first Ctrl+C on an empty draft arms the exit, and a first Esc
@@ -49,6 +52,9 @@ pub(super) enum Shortcut {
 	CycleMode,
 	/// Alt+↑: the last queued prompt back into the composer.
 	Unqueue,
+	/// Ctrl+Enter or Ctrl+Q: sends the draft once the running turn ends
+	/// instead of interrupting it, as omp's follow-up.
+	FollowUp,
 	/// Ctrl+D on an empty draft: quits.
 	Quit,
 	/// Ctrl+R: searches the prompts sent before.
@@ -72,6 +78,8 @@ pub(super) fn shortcut(key: &Key, empty: bool) -> Option<Shortcut> {
 		("escape", Shortcut::Escape),
 		("alt+m", Shortcut::CycleMode),
 		("alt+up", Shortcut::Unqueue),
+		("ctrl+enter", Shortcut::FollowUp),
+		("ctrl+q", Shortcut::FollowUp),
 		("ctrl+r", Shortcut::SearchHistory),
 		("alt+p", Shortcut::PickModel),
 		("shift+tab", Shortcut::CycleThinking),
@@ -195,7 +203,7 @@ impl App {
 		}
 		if self.draft.composer.key(key) == KeyResult::Submit {
 			let text = self.draft.composer.take();
-			self.submit(ui, &text);
+			self.submit(ui, &text, Delivery::Interrupt);
 		}
 	}
 
@@ -232,6 +240,10 @@ impl App {
 			},
 			Shortcut::CycleMode => self.cycle_mode(),
 			Shortcut::Unqueue => self.unqueue(),
+			Shortcut::FollowUp => {
+				let text = self.draft.composer.take();
+				self.submit(ui, &text, Delivery::FollowUp);
+			},
 			Shortcut::Quit => self.leave.exit = Some(Exit::Quit(0)),
 			Shortcut::SearchHistory => {
 				let picker = picker::Picker::prompts(self.draft.composer.history());
@@ -349,11 +361,11 @@ impl App {
 				if text == self.draft.composer.text {
 					self.draft.composer.take();
 				}
-				self.submit(ui, &text);
+				self.submit(ui, &text, Delivery::Interrupt);
 			},
 			dock::Action::Submit => {
 				let text = self.draft.composer.take();
-				self.submit(ui, &text);
+				self.submit(ui, &text, Delivery::Interrupt);
 			},
 			dock::Action::Stop => self.cancel_turn(ui),
 			dock::Action::Model => self.open_model(),

@@ -22,7 +22,7 @@ use crate::{
 	overlay::{self, Feed},
 	overlays::picker::{self, Picker},
 	transcript::ForkPoint,
-	view::dock::Queued,
+	view::dock::{Delivery, Queued},
 };
 
 /// The MCP servers whose transport the agent takes (stdio always; HTTP and
@@ -461,10 +461,11 @@ impl App {
 				self.apply_mode(&mode);
 			}
 			if let Some(text) = self.launch.prompt.take() {
-				self
-					.prompts
-					.queue
-					.insert(0, Queued { text, attachments: Vec::new() });
+				self.prompts.queue.insert(0, Queued {
+					text,
+					attachments: Vec::new(),
+					delivery: Delivery::Interrupt,
+				});
 			}
 		}
 		self.drain_queue(ui);
