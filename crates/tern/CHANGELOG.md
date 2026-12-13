@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 - File listings, editors and chat attachments recognize the same filename extensions, including aliases like `.jpe` for JPEG
 - File editors use softer syntax colors and zoom separately from terminals. Set text size, line height and macOS text thickness in Settings › Files & Editor
 - Closing the open tab passes its highlight on to the tab you land on: its title fades toward that tab and + slides in behind, instead of the tab being cut off at once
+- AI usage widgets name monthly limits 30d, like the 5h and 7d ones, instead of Monthly
 
 #### omp & agent chats
 

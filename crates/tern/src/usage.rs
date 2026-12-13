@@ -103,7 +103,7 @@ impl Provider {
 /// One usage window of a provider, pooled over its accounts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
-	/// Its compact name: `5h`, `7d`, `30d`, `Monthly`.
+	/// Its compact name: `5h`, `7d`, `30d`, `Epoch`.
 	pub label:    String,
 	/// How long it runs, when it is timed.
 	pub duration: Option<Duration>,
@@ -679,14 +679,16 @@ fn soonest<'a, 'b: 'a>(
 		.min()
 }
 
-/// A window's compact name: its whole days or hours (`7d`, `5h`), else
-/// `word` as omp gives it.
+/// A window's compact name: its whole days or hours (`7d`, `5h`), `30d`
+/// for omp's untimed calendar month (`Monthly`), else `word` as omp gives
+/// it.
 fn compact(duration_ms: Option<u64>, word: &str) -> String {
 	const HOUR: u64 = 3_600_000;
 	const DAY: u64 = 24 * HOUR;
 	match duration_ms {
 		Some(ms) if ms % DAY == 0 => format!("{}d", ms / DAY),
 		Some(ms) if ms % HOUR == 0 => format!("{}h", ms / HOUR),
+		None if word.eq_ignore_ascii_case("monthly") => "30d".to_owned(),
 		_ => word.to_owned(),
 	}
 }
@@ -1217,7 +1219,7 @@ mod tests {
 		assert_eq!(names, ["5h", "7d", "Fab", "extra"]);
 		assert_eq!(claude.window_name(&claude.windows[2], false), "Fable");
 		let copilot = report.provider("github-copilot").expect("copilot");
-		assert_eq!(labels(&copilot.headline()), ["Monthly"]);
+		assert_eq!(labels(&copilot.headline()), ["30d"]);
 		// Every window metered: they all head.
 		let codex = report.provider("openai-codex").expect("codex");
 		assert_eq!(labels(&codex.headline()), ["7d"]);
@@ -1362,7 +1364,7 @@ mod tests {
 		assert_eq!(derived.len(), 2);
 		assert_eq!((derived[0].0, derived[0].2, derived[0].3), ("5h", 2, at(3)));
 		assert!((derived[0].1 - 0.3).abs() < 1e-6);
-		assert_eq!(derived[1], ("Monthly", 0.25, 1, None));
+		assert_eq!(derived[1], ("30d", 0.25, 1, None));
 		assert_eq!(labels(&acme.headline()), ["5h"]);
 	}
 
