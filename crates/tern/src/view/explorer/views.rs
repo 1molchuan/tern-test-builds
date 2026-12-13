@@ -26,13 +26,13 @@ use super::{
 	items::{self, Cx},
 	model::{
 		EntryItem, PlaceItem, breadcrumbs, format_mode, format_mtime, format_size, git_badge,
-		local_volumes, sort_entries, standard_favorites,
+		group_entries, local_volumes, sort_entries, standard_favorites,
 	},
 	ops,
 };
 use crate::{
 	session::{
-		explorer::{ExplorerBlock, MAX_GRID_SIZE, MIN_GRID_SIZE, ViewMode},
+		explorer::{ExplorerBlock, GroupBy, MAX_GRID_SIZE, MIN_GRID_SIZE, ViewMode},
 		file::{FileRef, Where},
 		hosts::{self, HostId},
 	},
@@ -367,7 +367,7 @@ pub fn sync_stage(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		let Some(view) = stage.explorer_mut(pane_id) else {
 			return;
 		};
-		refresh_visible(view, block);
+		refresh_visible(view, block, (cx.now_secs, today));
 		let rec = view.recursive_search && !view.filter.is_empty();
 
 		for m in ViewMode::ALL {
@@ -528,8 +528,18 @@ fn entry_key(e: &EntryItem) -> u64 {
 
 /// Recomputes [`ExplorerView::visible`] when the listing, filter or order
 /// changed, then lands pending selections and keeps the cursor in range.
-fn refresh_visible(view: &mut ExplorerView, block: &ExplorerBlock) {
+///
+/// `visible` is in display order: where List and Grid show groups, their
+/// entries run group by group, so key steps, ranges and Grid rows follow what
+/// shows. `now` (seconds, and the local day) places entries in date groups.
+fn refresh_visible(
+	view: &mut ExplorerView,
+	block: &ExplorerBlock,
+	(now_secs, today): (i64, jiff::civil::Date),
+) {
 	let rec = view.recursive_search && !view.filter.is_empty();
+	let grouped =
+		!rec && block.group != GroupBy::None && matches!(block.mode, ViewMode::List | ViewMode::Grid);
 	let key = stencil_hash::hash((
 		view.backend.rev,
 		&block.dir,
@@ -537,6 +547,7 @@ fn refresh_visible(view: &mut ExplorerView, block: &ExplorerBlock) {
 		rec,
 		(block.sort, block.descending, block.folders_first),
 		(block.show_hidden, block.show_ignored),
+		grouped.then_some((block.group, today)),
 	));
 	if key != view.shown.visible {
 		view.shown.visible = key;
@@ -559,6 +570,14 @@ fn refresh_visible(view: &mut ExplorerView, block: &ExplorerBlock) {
 				});
 			}
 			sort_entries(&mut items, block.sort, block.descending, block.folders_first);
+			if grouped {
+				let order: Vec<usize> = group_entries(&items, block.group, now_secs)
+					.into_iter()
+					.flat_map(|g| g.indices)
+					.collect();
+				let mut sorted: Vec<Option<EntryItem>> = items.into_iter().map(Some).collect();
+				items = order.into_iter().filter_map(|i| sorted[i].take()).collect();
+			}
 			(load, error, items)
 		};
 		let mut entries = stencil_hash::hasher();

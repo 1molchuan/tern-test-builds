@@ -152,22 +152,11 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 		.map_or(ViewMode::List, |b| b.mode);
 
 	match key {
-		Key::Down => {
-			let step = if mode == ViewMode::Grid {
-				grid_columns(app, pane_id) as isize
-			} else {
-				1
-			};
-			move_selection(app, pane_id, step, shift);
+		Key::Down | Key::Up if mode == ViewMode::Grid => {
+			grid_step(app, pane_id, key == Key::Down, shift);
 		},
-		Key::Up => {
-			let step = if mode == ViewMode::Grid {
-				-(grid_columns(app, pane_id) as isize)
-			} else {
-				-1
-			};
-			move_selection(app, pane_id, step, shift);
-		},
+		Key::Down => move_selection(app, pane_id, 1, shift),
+		Key::Up => move_selection(app, pane_id, -1, shift),
 		Key::Right => match mode {
 			ViewMode::Grid | ViewMode::Gallery => move_selection(app, pane_id, 1, shift),
 			ViewMode::Columns | ViewMode::List => {
@@ -323,8 +312,22 @@ fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 	}
 }
 
-fn grid_columns(app: &mut Tern, pane_id: u64) -> usize {
-	app.stage
-		.explorer(pane_id)
-		.map_or(1, |v| v.shown.stage.cols())
+/// Moves the cursor one Grid row down (or up) as the tiles show, keeping its
+/// column; nothing past the first and last rows.
+fn grid_step(app: &mut Tern, pane_id: u64, down: bool, extend: bool) {
+	let Some(view) = app.stage.explorer_mut(pane_id) else {
+		return;
+	};
+	let next = match view.cursor {
+		Some(cur) => view.shown.stage.grid_step(cur, down),
+		None => view
+			.visible
+			.len()
+			.checked_sub(1)
+			.map(|last| if down { 0 } else { last }),
+	};
+	if let Some(next) = next {
+		apply_cursor(view, next, extend);
+		app.render();
+	}
 }

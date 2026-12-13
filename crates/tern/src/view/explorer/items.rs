@@ -66,8 +66,6 @@ pub(super) struct Stage {
 	lines:                 Vec<Line>,
 	/// Group headers: title and item count.
 	groups:                Vec<(String, usize)>,
-	/// Grid: indices into `visible` in display order, sliced by tile rows.
-	order:                 Vec<usize>,
 	/// The List or Grid item showing each index into `visible`.
 	line_of:               Vec<usize>,
 	/// Miller columns from the column root down to the current folder.
@@ -81,9 +79,24 @@ pub(super) struct Stage {
 }
 
 impl Stage {
-	/// Grid tiles per row, for keyboard steps up and down.
-	pub(super) fn cols(&self) -> usize {
-		self.cols.max(1)
+	/// The index into `visible` one Grid row down (or up) from `cursor`, in
+	/// the same column or the row's last; across group headers, `None` past
+	/// the first and last rows.
+	pub(super) fn grid_step(&self, cursor: usize, down: bool) -> Option<usize> {
+		let line = *self.line_of.get(cursor)?;
+		let Line::Tiles { at, .. } = *self.lines.get(line)? else {
+			return None;
+		};
+		let tiles = |line: &Line| match *line {
+			Line::Tiles { at, len } => Some((at, len)),
+			Line::Group(_) | Line::Row(_) => None,
+		};
+		let (next, len) = if down {
+			self.lines.get(line + 1..)?.iter().find_map(tiles)
+		} else {
+			self.lines[..line].iter().rev().find_map(tiles)
+		}?;
+		Some(next + (cursor - at).min(len - 1))
 	}
 }
 
@@ -119,7 +132,7 @@ enum Line {
 	Group(usize),
 	/// A List row: index into `visible`.
 	Row(usize),
-	/// A Grid row: the tiles of `Stage::order[at..at + len]`.
+	/// A Grid row: the tiles of `visible[at..at + len]`.
 	Tiles { at: usize, len: usize },
 }
 
@@ -386,7 +399,6 @@ fn build_lines(ui: &mut Ui<Tern>, view: &mut ExplorerView, cx: &Cx, container: N
 	};
 	let mut lines = Vec::new();
 	let mut titles = Vec::new();
-	let mut order = Vec::new();
 	let mut line_of = vec![0; view.visible.len()];
 	for group in groups {
 		if !group.title.is_empty() {
@@ -395,11 +407,11 @@ fn build_lines(ui: &mut Ui<Tern>, view: &mut ExplorerView, cx: &Cx, container: N
 		}
 		if grid {
 			for tiles in group.indices.chunks(cols) {
+				// Groups are runs of `visible` (`views::refresh_visible`).
 				for &i in tiles {
 					line_of[i] = lines.len();
 				}
-				lines.push(Line::Tiles { at: order.len(), len: tiles.len() });
-				order.extend_from_slice(tiles);
+				lines.push(Line::Tiles { at: tiles[0], len: tiles.len() });
 			}
 		} else {
 			for i in group.indices {
@@ -422,7 +434,7 @@ fn build_lines(ui: &mut Ui<Tern>, view: &mut ExplorerView, cx: &Cx, container: N
 				Line::Group(g) => stencil_hash::hash(("group", &titles[g].0)),
 				Line::Row(i) => stencil_hash::hash(&visible[i].path),
 				Line::Tiles { at, len } => {
-					stencil_hash::hash(("tiles", &visible[order[at]].path, len, block.grid_size))
+					stencil_hash::hash(("tiles", &visible[at].path, len, block.grid_size))
 				},
 			};
 			(key, 0)
@@ -439,7 +451,6 @@ fn build_lines(ui: &mut Ui<Tern>, view: &mut ExplorerView, cx: &Cx, container: N
 	let stage = &mut view.shown.stage;
 	stage.lines = lines;
 	stage.groups = titles;
-	stage.order = order;
 	stage.line_of = line_of;
 }
 
@@ -583,7 +594,7 @@ fn mount_line(
 		},
 		Line::Tiles { at, len } => {
 			let row = ui!(ui, container => <div class="ex-grid-row"/>).root;
-			for &idx in &stage.order[at..at + len] {
+			for idx in at..at + len {
 				let tile = tile(ui, cx, row, &view.visible[idx], idx, renaming, built);
 				mark(ui, view, tile, idx);
 			}
@@ -619,7 +630,7 @@ fn sync_selection(ui: &mut Ui<Tern>, view: &mut ExplorerView) {
 				Some(Line::Row(idx)) => mark(ui, view, el, idx),
 				Some(Line::Tiles { at, len }) => {
 					let tiles = ui.children(el).to_vec();
-					for (&tile, &idx) in tiles.iter().zip(&view.shown.stage.order[at..at + len]) {
+					for (&tile, idx) in tiles.iter().zip(at..at + len) {
 						mark(ui, view, tile, idx);
 					}
 				},
