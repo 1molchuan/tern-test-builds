@@ -517,25 +517,21 @@ pub struct Settings {
 	pub font_weight:             u16,
 	/// Added to the grid's cell width (Settings › Appearance › Cell width):
 	/// whole px (`1`, `-1`) or a percentage (`"-7%"`) of the face's
-	/// advance. Letters keep their size, centered in their cells. Wherever
-	/// rows take [`Settings::adjust_cell_height`] the columns take this: file
-	/// blocks' code views, and the machine text of command lenses and agent
-	/// chats (`--sf-ls`).
+	/// advance. Letters keep their size, centered in their cells. Command
+	/// lenses and agent chats also use this for machine text (`--sf-ls`).
 	#[serde(deserialize_with = "cell_adjust_lenient")]
 	pub adjust_cell_width:       CellAdjust,
 	/// Added to the grid's row height (Settings › Appearance › Line height):
 	/// whole px (`2`, `-1`) or a percentage (`"20%"`) of the face's own line
 	/// height ([`crate::profile::GRID`]). Text stays centered in the row.
-	/// File blocks' code views take the same row
-	/// ([`crate::profile::row_height`]).
 	#[serde(deserialize_with = "cell_adjust_lenient")]
 	pub adjust_cell_height:      CellAdjust,
 	/// macOS: the grid's text thickens by
 	/// [`Settings::font_thicken_strength`] (Settings › Appearance › Thicken
 	/// text): CoreText's font smoothing, without a heavier face
-	/// (`--tv-thicken`, set by `view::stage`). So does every
-	/// view's code and program output (code views, diffs, command lenses,
-	/// agent tool output and fenced code), never prose or the interface.
+	/// (`--tv-thicken`, set by `view::stage`). This also applies to
+	/// command output, diffs and fenced code. File editors have their own
+	/// [`FileSettings::font_thicken`].
 	pub font_thicken:            bool,
 	/// How much [`Settings::font_thicken`] thickens: 0, the lightest, to
 	/// 255.
@@ -551,7 +547,7 @@ pub struct Settings {
 	pub ui_font:                 String,
 	/// The monospace text outside the grid (code in blocks: `--mono`;
 	/// editors: `--code-font`) as typed (Settings › Appearance › Code
-	/// font); empty uses the built-in face, and editors follow the Font.
+	/// font); empty uses the built-in faces.
 	pub code_font:               String,
 	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:           String,
@@ -1056,10 +1052,19 @@ impl Default for FileTreeSettings {
 	}
 }
 
+/// Code line height range, in percent of the font size.
+pub const CODE_LINE_HEIGHT: (u16, u16) = (110, 200);
+
 /// How file blocks open and show text (the Files preferences page).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileSettings {
+	/// Text size in file editors and previews (px), independent of the terminal.
+	pub font_size:                u16,
+	/// Code line height as a percentage of the editor font size.
+	pub line_height:              u16,
+	/// macOS font smoothing strength for file editors (0 disables thickening).
+	pub font_thicken:             u8,
 	/// Markdown opens as an editorial document (else as highlighted source).
 	pub markdown_rendered:        bool,
 	/// Code wraps long lines.
@@ -1129,6 +1134,9 @@ const PHONE: bool = cfg!(not(hosts));
 impl Default for FileSettings {
 	fn default() -> Self {
 		Self {
+			font_size:                DEFAULT_FONT,
+			line_height:              150,
+			font_thicken:             105,
 			markdown_rendered:        true,
 			// A phone reads code wrapped, and saves on its own: it has no
 			// ⌘S (the phone's file page).
@@ -1620,6 +1628,12 @@ impl Settings {
 	pub fn clamp(&mut self) {
 		let settings = self;
 		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		let (min, max) = stencil_code::FONT_RANGE;
+		settings.files.font_size = settings.files.font_size.clamp(min, max);
+		settings.files.line_height = settings
+			.files
+			.line_height
+			.clamp(CODE_LINE_HEIGHT.0, CODE_LINE_HEIGHT.1);
 		settings.ui_font_size = settings
 			.ui_font_size
 			.map(|px| px.clamp(FONT_RANGE.0, FONT_RANGE.1));

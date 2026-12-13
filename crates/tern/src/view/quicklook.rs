@@ -337,6 +337,21 @@ pub fn row_card(app: &Tern) -> Option<(NodeId, &FileRef)> {
 	}
 }
 
+/// Applies editor settings changed while the peek was open.
+pub fn sync(app: &mut Tern) {
+	if let Some(pop) = &mut app.quicklook.pop
+		&& let (Some(view), Some(doc)) = (&mut pop.view, &pop.doc)
+	{
+		file::sync_preview(&mut app.ui, view, doc, &app.session.settings.files);
+	}
+}
+
+/// The peek's editor when it holds keyboard focus.
+pub fn focused(app: &Tern) -> Option<&FileView> {
+	let view = app.quicklook.pop.as_ref()?.view.as_ref()?;
+	view.contains_focus(&app.ui).then_some(view)
+}
+
 /// The peek's file view and text, for [`stencil_editor::EditorHost`].
 pub fn editor(app: &mut Tern) -> Option<EditorMut<'_, Tern>> {
 	let Tern { ui, quicklook, .. } = app;
@@ -1095,34 +1110,8 @@ fn present_text(
 	cut: bool,
 	parsed: Option<Parsed>,
 ) {
-	let kind = meta.kind;
 	meta.read_only = Some(tr!("stage.quicklook.a_peek_is_read_only_open_it").into_owned());
 	let waker = stencil_editor::EditorHost::waker(app);
-	let settings = &app.session.settings;
-	let scale = app.ui.scale;
-	let row = crate::profile::row_height(&mut app.ui.fonts, settings, settings.font_size, scale);
-	let prose = matches!(kind, Kind::Markdown | Kind::Markup)
-		|| meta
-			.path
-			.rsplit_once('.')
-			.is_none_or(|(_, e)| e.eq_ignore_ascii_case("txt"));
-	let prefs = stencil_editor::Prefs {
-		font: settings.font_size,
-		line_height: row / f32::from(settings.font_size),
-		cell_width: settings.adjust_cell_width,
-		wrap: if prose {
-			settings.files.wrap_prose
-		} else {
-			settings.files.wrap_code
-		},
-		line_numbers: settings.files.line_numbers,
-		font_ligatures: settings.files.font_ligatures,
-		// A preview, never edited: the plain caret, the default input method.
-		cursor: stencil_kit::caret::CursorStyle::PLAIN,
-		ime: true,
-		vim_mode: false,
-		..stencil_editor::Prefs::default()
-	};
 	{
 		let Tern { ui, quicklook, .. } = app;
 		let Some(pop) = quicklook.pop.as_mut() else {
@@ -1132,7 +1121,7 @@ fn present_text(
 		let Some(view) = pop.view.as_mut() else {
 			return;
 		};
-		view.set_prefs(ui, Some(doc), prefs);
+		file::sync_preview(ui, view, doc, &app.session.settings.files);
 		match parsed {
 			Some(parsed) => view.show_parsed(ui, doc, parsed),
 			None => view.show(ui, Some(doc)),

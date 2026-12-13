@@ -227,7 +227,6 @@ use stencil_ui::{
 };
 
 pub use self::{
-	cell::row_height,
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
 	prompt::{PromptGlyphs, PromptSample},

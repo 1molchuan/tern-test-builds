@@ -267,9 +267,8 @@ impl CodeView {
 		changed
 	}
 
-	/// Measures the cell at the font size and face (the computed
-	/// `font-family`: the host's `--code-font`, else its `--tv-font`) and
-	/// follows the box size; true when the layout must be redone.
+	/// Measures the cell at the editor's font size and computed `font-family`
+	/// and follows the box size; true when the layout must be redone.
 	///
 	/// An inline view fills its rows around the window's viewport, so it
 	/// reads where it lies on a layout brought up to date here. A block
@@ -304,24 +303,17 @@ impl CodeView {
 			}
 			// The probe as the face and the size now lay it out.
 			ui.flush();
-			let advance = ui.box_size(self.nodes.probe).w / PROBE as f32;
-			if advance <= 0.0 {
+			let w = ui.box_size(self.nodes.probe).w / PROBE as f32;
+			if w <= 0.0 {
 				return false;
 			}
-			// Adjusted in CSS px, so a zoomed view is the same grid scaled,
-			// on whole device pixels.
-			let w = self
-				.font
-				.cell_width
-				.apply(advance / self.font.zoom, ui.scale * self.font.zoom)
-				* self.font.zoom;
 			let face = ui
 				.node(self.nodes.probe)
 				.style()
 				.computed
 				.get(P::FontFamily);
 			self.font.face = Some(face.clone());
-			self.font.metrics = Some(Metrics { font: px, w, h, advance });
+			self.font.metrics = Some(Metrics { font: px, w, h });
 			{
 				let mut frame = self.rows.frame.borrow_mut();
 				frame.metrics = self.font.metrics;

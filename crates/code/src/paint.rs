@@ -55,23 +55,11 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
 	/// Font size as painted (window px: the view's size times its zoom).
-	pub font:    f32,
-	/// Cell width (px).
-	pub w:       f32,
+	pub font: f32,
+	/// Cell width (the face's advance in px).
+	pub w:    f32,
 	/// Row height (px).
-	pub h:       f32,
-	/// The face's own advance (px), which the view's Cell width adjusts
-	/// into `w`.
-	pub advance: f32,
-}
-
-impl Metrics {
-	/// How far right of its cell's left edge a one-cell glyph starts (px):
-	/// half what the Cell width added to the advance, so the face stays
-	/// centered in its cells.
-	fn pad(self) -> f32 {
-		(self.w - self.advance) * 0.5
-	}
+	pub h:    f32,
 }
 
 /// Ink slots: plain text, the nineteen tokens, then the view's own.
@@ -1370,7 +1358,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			scale,
 			origin: (origin_floor, origin_dev - origin_floor),
 			cell: m.w,
-			pad: m.pad(),
 			base,
 		};
 		// Whitespace rendering (`·` for spaces, `→` for tabs) per WhitespaceMode.
@@ -1459,7 +1446,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			scale,
 			origin: (origin_floor, origin_dev - origin_floor),
 			cell: m.w,
-			pad: m.pad(),
 			base,
 		};
 		let mut col = *start_col;
@@ -1771,7 +1757,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					}
 					if !is_blank(cluster) {
 						let idx = cache.clusters.get(cx.fonts, style, cluster);
-						let cell_x = content.x + col as f32 * m.w + m.pad();
+						let cell_x = content.x + col as f32 * m.w;
 						for run in &cache.clusters.arena[idx] {
 							let run_glyphs = cache.para.run_glyphs(
 								cx.fonts,
@@ -1841,7 +1827,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				let digit = [b'0' + d];
 				let digit = std::str::from_utf8(&digit).unwrap_or("0");
 				let idx = cache.clusters.get(cx.fonts, style, digit);
-				let cell_x = digits_end - k as f32 * m.w + m.pad();
+				let cell_x = digits_end - k as f32 * m.w;
 				for run in &cache.clusters.arena[idx] {
 					let run_glyphs = cache.para.run_glyphs(
 						cx.fonts,
@@ -1948,7 +1934,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					let digit = [b'0' + d];
 					let digit = std::str::from_utf8(&digit).unwrap_or("0");
 					let cidx = cache.clusters.get(cx.fonts, style, digit);
-					let cell_x = digits_end - k as f32 * m.w + m.pad();
+					let cell_x = digits_end - k as f32 * m.w;
 					for run in &cache.clusters.arena[cidx] {
 						let run_glyphs = cache.para.run_glyphs(
 							cx.fonts,
@@ -1990,7 +1976,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				scale,
 				origin: (origin_floor, origin_dev - origin_floor),
 				cell: m.w,
-				pad: m.pad(),
 				base,
 			};
 			let (mut col, mut span) = (0u32, 0usize);
@@ -2036,8 +2021,6 @@ struct Pen<'a> {
 	origin: (f32, f32),
 	/// Cell width (px).
 	cell:   f32,
-	/// A one-cell glyph's start right of its cell's edge ([`Metrics::pad`]).
-	pad:    f32,
 	/// The row's baseline (px, snapped).
 	base:   f32,
 }
@@ -2055,13 +2038,12 @@ fn stamp(
 	col: u32,
 ) {
 	let idx = clusters.get(fonts, pen.style, cluster);
-	let pad = width(cluster) as f32 * pen.pad;
 	for run in &clusters.arena[idx] {
 		let run_glyphs =
 			pen.para
 				.run_glyphs(fonts, run, pen.masks[ink as usize], pen.snap, pen.scale);
 		for g in &run.glyphs {
-			let dx = (col as f32).mul_add(pen.cell, pad + g.x) * pen.scale;
+			let dx = (col as f32).mul_add(pen.cell, g.x) * pen.scale;
 			let (key, x) = run_glyphs.key(g, pen.origin.1 + dx);
 			buckets[ink as usize].push(gfx::GlyphInstance {
 				key: gfx::GlyphKey(key.0),
@@ -2114,7 +2096,6 @@ fn place(
 			shift += hint.width;
 		}
 		let dcol = logical + shift;
-		let start = col;
 		col += advance(cluster, col, tab);
 		if is_blank(cluster) {
 			continue;
@@ -2160,11 +2141,10 @@ fn place(
 			col += (end - at - 1) as u32;
 		}
 		let idx = clusters.get(fonts, style, draw);
-		let pad = (col - start) as f32 * m.pad();
 		for run in &clusters.arena[idx] {
 			let run_glyphs = para.run_glyphs(fonts, run, masks[ink as usize], snap, scale);
 			for g in &run.glyphs {
-				let dev = frac + (dcol as f32).mul_add(m.w, pad + g.x) * scale;
+				let dev = frac + (dcol as f32).mul_add(m.w, g.x) * scale;
 				let (key, pen) = run_glyphs.key(g, dev);
 				glyphs.push(Placed { key: key.0, pen, y: g.y, ink });
 			}
@@ -2188,7 +2168,7 @@ mod tests {
 			size: 16.0,
 			..TextStyle::default()
 		};
-		let metrics = Metrics { font: style.size, w: 8.0, h: 20.0, advance: 8.0 };
+		let metrics = Metrics { font: style.size, w: 8.0, h: 20.0 };
 		let mut cache = Cache::default();
 		let mut pens = |row: &mut Row, ligatures| {
 			place(

@@ -445,6 +445,9 @@ pub fn sync(app: &mut Tern, pane_id: u64) {
 	let host = hosts::host_of(pane_id);
 	let wake = app.source_wake(Source::Explorer);
 	if let Some(view) = app.stage.explorer_mut(pane_id) {
+		if let (Some(fv), Some(doc)) = (&mut view.preview.view, &view.preview.doc) {
+			super::file::sync_preview(&mut app.ui, fv, doc, &app.session.settings.files);
+		}
 		view.backend.sync_target(
 			&app.session,
 			wake,

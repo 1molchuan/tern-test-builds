@@ -870,7 +870,7 @@ impl HexView {
 		self.bytes.len()
 	}
 
-	/// Sets the font size (the shared terminal size).
+	/// Sets the editor font size in CSS px.
 	pub fn set_font<A: 'static>(&mut self, ui: &mut Ui<A>, px: u16) {
 		if px != self.font {
 			self.font = px;
@@ -1032,7 +1032,7 @@ impl HexView {
 					.computed
 					.get(Property::FontFamily);
 				self.face = Some(face.clone());
-				self.metrics = Some(Metrics { font: f32::from(self.font), w, h, advance: w });
+				self.metrics = Some(Metrics { font: f32::from(self.font), w, h });
 				let mut frame = self.frame.borrow_mut();
 				frame.metrics = self.metrics;
 				frame.invalidate();

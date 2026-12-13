@@ -2,6 +2,42 @@
 //! linked, blocks bound to documents.
 
 use super::*;
+use crate::settings::FileSettings;
+
+/// The file editor's grid, shared by drafts and read-only previews.
+pub(in crate::view) fn text_prefs(files: &FileSettings) -> stencil_editor::Prefs {
+	stencil_editor::Prefs {
+		font: files.font_size,
+		line_height: f32::from(files.line_height) / 100.0,
+		line_numbers: files.line_numbers,
+		font_ligatures: files.font_ligatures,
+		..stencil_editor::Prefs::default()
+	}
+}
+
+/// Keeps a mounted Files or Quick Look preview in step with editor preferences.
+pub(in crate::view) fn sync_preview(
+	ui: &mut Ui<Tern>,
+	view: &mut FileView,
+	doc: &Document,
+	files: &FileSettings,
+) {
+	let meta = &doc.meta;
+	let prose = matches!(meta.kind, Kind::Markdown | Kind::Markup)
+		|| meta
+			.path
+			.rsplit_once('.')
+			.is_none_or(|(_, e)| e.eq_ignore_ascii_case("txt"));
+	let prefs = stencil_editor::Prefs {
+		wrap: if prose {
+			files.wrap_prose
+		} else {
+			files.wrap_code
+		},
+		..text_prefs(files)
+	};
+	view.set_prefs(ui, Some(doc), prefs);
+}
 
 /// Links hubs, binds blocks to documents and shows each block's state.
 /// Runs at the end of every stage sync.
@@ -24,14 +60,6 @@ pub fn sync(app: &mut Tern) {
 	}
 	let Tern { ui, stage, files, session, system, crumbs, .. } = app;
 	let auto_save = matches!(session.settings.files.auto_save, AutoSave::AfterDelay(_));
-	let line_height = if files.blocks.is_empty() {
-		0.0
-	} else {
-		let settings = &session.settings;
-		let scale = ui.scale;
-		let row = crate::profile::row_height(&mut ui.fonts, settings, settings.font_size, scale);
-		row / f32::from(settings.font_size)
-	};
 	let mut placed = Vec::new();
 	let mut viewed = Vec::new();
 	let mut want_hex = Vec::new();
@@ -99,9 +127,6 @@ pub fn sync(app: &mut Tern) {
 			}
 		}
 		let prefs = stencil_editor::Prefs {
-			font: settings.font_size,
-			line_height,
-			cell_width: settings.adjust_cell_width,
 			wrap: resolved.wrap,
 			line_numbers: resolved.line_numbers.shows_gutter(),
 			sticky_scroll: settings.files.sticky_scroll,
@@ -116,6 +141,7 @@ pub fn sync(app: &mut Tern) {
 			cursor: settings.cursor.style(settings.cursor.editors),
 			ime: settings.editor_ime,
 			vim_mode: settings.files.vim_mode,
+			..text_prefs(&settings.files)
 		};
 		view.set_prefs(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), prefs);
 		match (&doc.text, &doc.bytes, &doc.pages) {

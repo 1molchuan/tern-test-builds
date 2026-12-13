@@ -141,8 +141,7 @@
 //! instead), page and document scrolling, ⌘↑↓ (document start/end), ⌘D (add
 //! the next occurrence in text; split right stays on the header and the
 //! palette), ⌘L (select lines in code; PCs: Ctrl+L), ⌘⏎ (a new line below in
-//! code), ⌘+/−/0 in images (zoom; in text the shared font size, as in
-//! terminals).
+//! code), ⌘+/−/0 in images (zoom) or code (the editor font size).
 //! Tern's chords that apply there:
 //!
 //! | keys | action |

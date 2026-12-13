@@ -16201,7 +16201,7 @@ zh-Hans = "代码字体"
 zh-Hant = "程式碼字型"
 
 [prefs.appearance.monospace_text_outside_the_grid_editors_and]
-en = "Monospace text outside the grid: editors and code in blocks. Empty: editors follow Font, the rest use the built-in Ioskeley Mono Term."
+en = "Monospace text outside the grid. Leave empty for the built-in fonts. Set the editor’s size and spacing in Files & Editor."
 ar = "خط النص ثابت العرض خارج الشبكة، في المحرّرات والشيفرة داخل الكتل. عند تركه فارغًا، تتبع المحرّرات إعداد «الخط»، ويُستخدم الخط المضمّن Ioskeley Mono Term في المواضع الأخرى."
 bg = "Едноширинен шрифт извън решетката: за редакторите и кода в блоковете. При празно поле редакторите следват настройката „Шрифт“, а за останалото се използва вграденият Ioskeley Mono Term."
 bn = "গ্রিডের বাইরে মনোস্পেস টেক্সট: এডিটর এবং ব্লকে কোড। খালি: এডিটর Font অনুসরণ করে, বাকিগুলো বিল্ট-ইন Ioskeley Mono Term ব্যবহার করে।"
@@ -20791,7 +20791,7 @@ zh-Hans = "加粗文字"
 zh-Hant = "加粗文字"
 
 [prefs.appearance.thickens_the_letters_of_terminals_code_and]
-en = "Thickens the letters of terminals, code and command output with macOS font smoothing rather than a heavier face: beside it, the strength, from 0, the lightest, to 255."
+en = "Thickens terminal text and command output with macOS font smoothing. File editors have their own setting in Files & Editor."
 ar = "يزيد سماكة حروف الطرفيات والشيفرة ومخرجات الأوامر باستخدام تنعيم الخطوط في macOS بدلًا من اختيار خط أثقل. وبجواره مستوى السماكة، من 0 (الأخف) إلى 255."
 bg = "Удебелява буквите в терминалите, кода и изхода от команди чрез изглаждането на шрифтове в macOS, без да сменя начертанието с по-дебело. Отстрани се задава степента на удебеляване — от 0 (най-слабо) до 255."
 bn = "ভারী ফেসের বদলে macOS ফন্ট স্মুদিং দিয়ে টার্মিনাল, কোড ও কমান্ড আউটপুটের অক্ষরগুলো মোটা করে: পাশে রয়েছে শক্তি, 0 (সবচেয়ে হালকা) থেকে 255 পর্যন্ত।"
@@ -22096,7 +22096,7 @@ zh-Hans = "单元格宽度"
 zh-Hant = "單元格寬度"
 
 [prefs.appearance.line_height_hint]
-en = "Added to each terminal and code row: whole px (2, -1) or a percentage (20%)."
+en = "Added to each terminal row: whole px (2, -1) or a percentage (20%)."
 ar = "يُضاف إلى كل سطر في الطرفية والشيفرة: عدد صحيح من البكسلات (2 أو -1) أو نسبة مئوية (20%)."
 bg = "Добавя се към височината на всеки ред в терминалите и кода: цяло число в px (2, -1) или процент (20%)."
 bn = "প্রতিটি টার্মিনাল ও কোড সারিতে যোগ করা হয়: পূর্ণ px (2, -1) বা শতাংশ (20%)।"
@@ -22141,7 +22141,7 @@ zh-Hans = "加到终端和代码的每一行。可输入整数像素（2、-1）
 zh-Hant = "加到終端機和程式碼的每一行。可輸入整數像素（2、-1）或百分比（20%）。"
 
 [prefs.appearance.cell_width_hint]
-en = "Added to each terminal and code column: whole px (1, -1) or a percentage (-7%). Letters keep their size."
+en = "Added to each terminal column: whole px (1, -1) or a percentage (-7%). Letters keep their size."
 ar = "يُضاف إلى كل عمود في الطرفية والشيفرة: عدد صحيح من البكسلات (1 أو -1) أو نسبة مئوية (-7%). يظل حجم الحروف كما هو."
 bg = "Добавя се към ширината на всяка колона в терминалите и кода: цяло число в px (1, -1) или процент (-7%). Размерът на буквите не се променя."
 bn = "প্রতিটি টার্মিনাল ও কোড কলামে যোগ করা হয়: পূর্ণ px (1, -1) বা শতাংশ (-7%)। অক্ষরগুলো তাদের আকার ধরে রাখে।"
@@ -54133,6 +54133,24 @@ ur = "JSON، YAML اور TOML فائلیں آؤٹ لائن کے طور پر کھ
 vi = "Tệp JSON, YAML và TOML mở dưới dạng đề cương, package.json và Cargo.toml dưới dạng biểu mẫu, tệp lockfile, justfile và tệp ignore dưới dạng danh sách. Khi tắt, chúng mở dưới dạng văn bản thuần."
 zh-Hans = "JSON、YAML 和 TOML 文件以大纲形式打开,package.json 和 Cargo.toml 以表单形式打开,锁文件、justfile 和忽略文件以列表形式打开。关闭后,它们将以纯文本形式打开。"
 zh-Hant = "JSON、YAML 和 TOML 檔案以大綱開啟，package.json 和 Cargo.toml 以表單開啟，鎖定檔、justfile 和忽略檔案以清單開啟。關閉後，這些檔案會以純文字開啟。"
+
+[prefs.files.font_size]
+en = "Editor font size"
+
+[prefs.files.font_size_hint]
+en = "Text size in file editors and previews. Zooming in a code editor leaves terminals unchanged."
+
+[prefs.files.line_height]
+en = "Code line height"
+
+[prefs.files.line_height_hint]
+en = "Space from one line of code to the next, as a percentage of the editor font size."
+
+[prefs.files.font_thicken]
+en = "Editor text thickness"
+
+[prefs.files.font_thicken_hint]
+en = "Thicken strokes with macOS font smoothing, from 0 (off) to 255."
 
 [prefs.files.sticky_scroll]
 en = "Sticky scroll"

@@ -13,9 +13,9 @@
 //! (`stencil_surface::View`) zoom their regions by the same ratio (their
 //! sheets are drawn for the same default), so equal px read equal in a
 //! surface and in a block beside it; their text in the terminal's face
-//! keeps the terminal's size, as grids and editors do. Browser blocks' pages
-//! take the same ratio as a page zoom (`browser::sync`), times the block's
-//! own: a pinch over a page zooms that page alone ([`magnify_page`]). A
+//! keeps the terminal's size. File editors have their own zoom. Browser blocks'
+//! pages take the same ratio as a page zoom (`browser::sync`), times the
+//! block's own: a pinch over a page zooms that page alone ([`magnify_page`]). A
 //! notebook's cells follow the notebook's text size instead (`--nb-zoom`:
 //! the terminal's font size until ⌘+ ⌘− change it in that block). Dims and
 //! backdrops, dragged widths (the Files pane) and live thumbnails stay
@@ -39,6 +39,7 @@
 //! [`PAGE_STEPS`] within [`PAGE_RANGE`], kept with the block's page.
 //! Phaseless steps (Ctrl+wheel) are left to the page.
 
+use stencil_code::Mode;
 use stencil_ui::{Event, EventKind, ScrollPhase};
 
 use super::Tern;
@@ -84,6 +85,46 @@ pub fn sync(app: &mut Tern) {
 	}
 	let html = app.ui.root();
 	app.ui.style(html).var("--tn-zoom", zoom);
+}
+
+/// The size keys target the topmost active editor, not the pane underneath it.
+fn editor_active(app: &Tern) -> bool {
+	let mode = super::quicklook::focused(app)
+		.map(|view| view.mode())
+		.or_else(|| super::draft::focused(app))
+		.or_else(|| {
+			let pane = app.session.focused()?;
+			if let Some(file) = pane.file() {
+				return Some(file.mode);
+			}
+			let view = app.stage.explorer(pane.id)?.preview.view.as_ref()?;
+			view.contains_focus(&app.ui).then(|| view.mode())
+		});
+	matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex))
+}
+
+/// Size shown by the phone's text stepper for the active view.
+pub fn font_size(app: &Tern) -> u16 {
+	let settings = &app.session.settings;
+	if editor_active(app) {
+		settings.files.font_size
+	} else {
+		settings.font_size
+	}
+}
+
+/// Steps the focused view's font, or resets it when `by` is absent.
+pub fn step_font(app: &mut Tern, by: Option<i16>) {
+	let s = &app.session.settings;
+	if editor_active(app) {
+		let px = by.map_or(DEFAULT_FONT, |step| s.files.font_size.saturating_add_signed(step));
+		app.session.set_editor_font(px);
+	} else if let Some(step) = by {
+		app.session
+			.zoom_font(s.font_size.saturating_add_signed(step));
+	} else {
+		app.session.reset_font();
+	}
 }
 
 /// Listens for pinches anywhere in the window.

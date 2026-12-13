@@ -58,7 +58,7 @@ use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Breadcrumb, Breadcrumbs, Chip, ChipTone, IconButton, Kbds, Segmented, SegmentedHandle, Toolbar,
-	caret::CursorStyle, cell::CellAdjust,
+	caret::CursorStyle,
 };
 use stencil_math::Size;
 use stencil_textbuf::Rope;
@@ -103,15 +103,11 @@ const PROSE_LINE_HEIGHT: f32 = 1.55;
 /// What the host's settings say about text views ([`FileView::set_prefs`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
-	/// The shared text size (CSS px; the terminal's).
+	/// Code and hex editor font size in CSS px.
 	pub font:              u16,
-	/// The code view's row height as a multiple of `font` (the terminal's
-	/// row, so terminals and files read alike); Markdown source keeps the
-	/// prose line height.
+	/// Code row height as a multiple of `font`; Markdown source keeps the prose
+	/// line height.
 	pub line_height:       f32,
-	/// The code view's cells' width over the face's advance (the
-	/// terminal's Cell width, so terminals and files share a grid).
-	pub cell_width:        CellAdjust,
 	/// Soft wrap for this block's kind (code or prose).
 	pub wrap:              bool,
 	/// Line numbers in the gutter.
@@ -151,7 +147,6 @@ impl Default for Prefs {
 		Self {
 			font:              12,
 			line_height:       1.42,
-			cell_width:        CellAdjust::NONE,
 			wrap:              false,
 			line_numbers:      true,
 			line_number_mode:  None,
@@ -1829,7 +1824,6 @@ fn apply_prefs<A: 'static>(
 	kind: Kind,
 ) {
 	code.set_font(ui, prefs.font);
-	code.set_cell_width(ui, prefs.cell_width);
 	let ln_mode = prefs.line_number_mode.unwrap_or(if prefs.line_numbers {
 		LineNumberMode::Absolute
 	} else {

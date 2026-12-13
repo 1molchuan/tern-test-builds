@@ -47,7 +47,8 @@ use stencil_ui::{
 };
 
 pub use self::attach::{atom_hover, paste, poll};
-use super::{Tern, glimpse};
+use super::{Tern, file, glimpse};
+use crate::settings::Settings;
 
 mod attach;
 
@@ -328,7 +329,7 @@ fn mount_file(
 	mode: Mode,
 ) -> FileView {
 	let waker = EditorHost::waker(app);
-	let prefs = prefs(app, doc.meta.kind);
+	let prefs = prefs(&app.session.settings, doc.meta.kind);
 	let y = app.ui.rect(app.stage.root()).h * glimpse::RECT.h / 3.0;
 	let ui = &mut app.ui;
 	let mut view = FileView::mount(ui, card.body, BLOCK, doc.meta.kind, mode, false, waker);
@@ -499,6 +500,8 @@ pub fn sync(app: &mut Tern) {
 		shut(app, Exit::Discard);
 	} else if shown {
 		open.hidden = false;
+		let prefs = prefs(&app.session.settings, open.doc.meta.kind);
+		open.view.set_prefs(&mut app.ui, Some(&open.doc), prefs);
 		if composer {
 			attach::sync(app);
 		}
@@ -554,26 +557,17 @@ pub fn owner(app: &Tern) -> Option<u64> {
 }
 
 /// The editor's text settings, choosing wrap for its contents' kind.
-fn prefs(app: &mut Tern, kind: Kind) -> Prefs {
-	let settings = &app.session.settings;
-	let scale = app.ui.scale;
-	let row = crate::profile::row_height(&mut app.ui.fonts, settings, settings.font_size, scale);
+fn prefs(settings: &Settings, kind: Kind) -> Prefs {
 	Prefs {
-		font: settings.font_size,
-		line_height: row / f32::from(settings.font_size),
-		cell_width: settings.adjust_cell_width,
 		wrap: if kind == Kind::Markdown {
 			settings.files.wrap_prose
 		} else {
 			settings.files.wrap_code
 		},
-		line_numbers: settings.files.line_numbers,
-		sticky_scroll: false,
-		font_ligatures: settings.files.font_ligatures,
 		cursor: settings.cursor.style(settings.cursor.editors),
 		ime: settings.editor_ime,
 		vim_mode: settings.files.vim_mode,
-		..Prefs::default()
+		..file::text_prefs(&settings.files)
 	}
 }
 
@@ -648,11 +642,6 @@ pub fn action(app: &mut Tern, what: FileAction) {
 			};
 			*wrap = !*wrap;
 			app.session.save_settings();
-			let prefs = prefs(app, kind);
-			let Tern { ui, draft, .. } = app;
-			if let Some(open) = draft.open.as_mut() {
-				open.view.set_prefs(ui, Some(&open.doc), prefs);
-			}
 			app.render();
 		},
 		_ => {},

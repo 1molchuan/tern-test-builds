@@ -27,9 +27,6 @@ use crate::{
 	widgets::Look,
 };
 
-/// One-step font size change (px).
-const FONT_STEP: u16 = 1;
-
 /// Tern's documentation site (`docs/book.toml` publishes it there).
 pub const DOCS_URL: &str = "https://docs.stencil.so/tern/";
 
@@ -2861,7 +2858,6 @@ impl Command {
 			return;
 		}
 		let s = &mut app.session;
-		let font = s.settings.font_size;
 		match self {
 			Self::NewTab => s.new_tab(),
 			Self::Carly => {
@@ -3220,9 +3216,9 @@ impl Command {
 					s.restart(id);
 				}
 			},
-			Self::FontUp => s.zoom_font(font.saturating_add(FONT_STEP)),
-			Self::FontDown => s.zoom_font(font.saturating_sub(FONT_STEP)),
-			Self::FontReset => s.reset_font(),
+			Self::FontUp => super::zoom::step_font(app, Some(1)),
+			Self::FontDown => super::zoom::step_font(app, Some(-1)),
+			Self::FontReset => super::zoom::step_font(app, None),
 			Self::Theme => {
 				palette::close(app);
 				theme_picker::open(app);

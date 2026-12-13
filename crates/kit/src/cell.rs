@@ -1,8 +1,4 @@
-//! Cell metric modifiers ([`CellAdjust`]).
-//!
-//! Shared by the views that lay text on a monospace cell grid, terminal
-//! grids (`stencil-termview`) and code views (`stencil-code`), so the same
-//! setting sizes both.
+//! Terminal cell metric modifiers ([`CellAdjust`]).
 
 use std::{fmt, str::FromStr};
 

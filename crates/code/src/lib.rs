@@ -144,7 +144,6 @@ pub use stencil_ast::{Runnable, RunnableKind};
 use stencil_highlight::{Grammar, Lines, Tracker};
 use stencil_kit::{
 	caret::{self, CursorStyle},
-	cell::CellAdjust,
 	rail,
 };
 use stencil_math::Vec2;
@@ -589,10 +588,6 @@ struct Font {
 	zoom:        f32,
 	/// Row height as a multiple of the font size.
 	line_height: f32,
-	/// Added to the face's advance for the cells' width (the host's Cell
-	/// width): glyphs keep their size,
-	/// centered in their cells.
-	cell_width:  CellAdjust,
 	/// Pinch scale gathered toward the next font size step.
 	pinch:       f64,
 	/// The row a pinch was anchored at (line, row within it, y in the
@@ -921,7 +916,6 @@ impl CodeView {
 				size:        12,
 				zoom:        1.0,
 				line_height: 1.42,
-				cell_width:  CellAdjust::NONE,
 				pinch:       1.0,
 				zoom_anchor: None,
 			},

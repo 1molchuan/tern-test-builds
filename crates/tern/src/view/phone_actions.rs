@@ -337,7 +337,7 @@ fn move_page(app: &mut Tern) {
 /// Text size: a stepper over the font size, a selection tick per step and
 /// a rigid tap at the ends.
 fn text_size(app: &mut Tern, group: NodeId) {
-	let font = app.session.settings.font_size;
+	let font = super::zoom::font_size(app);
 	let ui = &mut app.ui;
 	let row = phone_sheet::control_row(ui, group, &tr!("phone.actions.text_size"), Some(Icon::Type));
 	let parts = Rc::new(Cell::new(None));
@@ -358,7 +358,7 @@ fn text_size(app: &mut Tern, group: NodeId) {
 /// showing the new size.
 fn step_font(app: &mut Tern, command: Command, step: Option<phone_sheet::Stepper>) {
 	command.run(app);
-	let now = app.session.settings.font_size;
+	let now = super::zoom::font_size(app);
 	let (min, max) = stencil_termview::FONT_RANGE;
 	touch::haptic(
 		app,

@@ -110,6 +110,7 @@ pub use actions::{
 };
 pub(crate) use bind::shown_kind;
 pub use bind::sync;
+pub(super) use bind::{sync_preview, text_prefs};
 pub(super) use close::loses_text;
 use close::*;
 pub use close::{close_now, close_pane, guard_close, quit, show_table};

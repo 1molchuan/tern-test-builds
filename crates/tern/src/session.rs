@@ -3737,6 +3737,14 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Zooms file editors and previews without resizing the terminal or
+	/// interface.
+	pub fn set_editor_font(&mut self, px: u16) {
+		let (min, max) = stencil_code::FONT_RANGE;
+		self.settings.files.font_size = px.clamp(min, max);
+		self.save_settings();
+	}
+
 	/// Zooms the text to terminal size `px`, the interface by as much
 	/// ([`Settings::zoom_font`]), and saves it.
 	pub fn zoom_font(&mut self, px: u16) {

@@ -1522,22 +1522,24 @@ fn resized(app: &mut Tern, _: NodeId, size: stencil_ui::gfx::Size) {
 /// bold italic variants (in [`FontStyle::ALL`] order), Font weight, Thicken
 /// text, UI font and Code font.
 struct Faces {
-	grid:    [String; 4],
-	weight:  u16,
-	thicken: Option<u8>,
-	ui:      String,
-	code:    String,
+	grid:           [String; 4],
+	weight:         u16,
+	thicken:        Option<u8>,
+	editor_thicken: u8,
+	ui:             String,
+	code:           String,
 }
 
 impl Faces {
 	/// The font settings of `s`.
 	fn of(s: &Settings) -> Self {
 		Self {
-			grid:    FontStyle::ALL.map(|style| style.typed(s).to_owned()),
-			weight:  s.font_weight,
-			thicken: Self::thickening(s),
-			ui:      s.ui_font.clone(),
-			code:    s.code_font.clone(),
+			grid:           FontStyle::ALL.map(|style| style.typed(s).to_owned()),
+			weight:         s.font_weight,
+			thicken:        Self::thickening(s),
+			editor_thicken: s.files.font_thicken,
+			ui:             s.ui_font.clone(),
+			code:           s.code_font.clone(),
 		}
 	}
 
@@ -1551,6 +1553,7 @@ impl Faces {
 	fn is(&self, s: &Settings) -> bool {
 		self.weight == s.font_weight
 			&& self.thicken == Self::thickening(s)
+			&& self.editor_thicken == s.files.font_thicken
 			&& self.ui == s.ui_font
 			&& self.code == s.code_font
 			&& FontStyle::ALL
@@ -1568,10 +1571,8 @@ impl Faces {
 /// parked panes' hand, and the interface's faces
 /// (`--sans`, the UI font; `--mono`, the Code font, else the built-in
 /// face) on the document, with
-/// `--code-font` (the Code font, unset while empty) ahead of `--tv-font` in
-/// editors so they follow the Font setting until a Code font is named,
-/// when a setting changed; grids and file views measure their cells again
-/// at their next fit.
+/// `--code-font` ahead of `--tv-font` in embedded code views. File editors
+/// use the Code font or the stock mono stack, never a custom grid face.
 fn sync_face(app: &mut Tern) {
 	let s = &app.session.settings;
 	if app.stage.face.as_ref().is_some_and(|face| face.is(s)) {
@@ -1604,6 +1605,20 @@ fn sync_face(app: &mut Tern) {
 	let html = app.ui.root();
 	let mut style = app.ui.style(html);
 	style.var("--sans", &sans).var("--mono", &mono);
+	style.var(
+		"--tn-editor-font",
+		if named {
+			mono.as_str()
+		} else {
+			profile::FONT_FAMILY
+		},
+	);
+	#[cfg(target_os = "macos")]
+	if faces.editor_thicken == 0 {
+		style.clear_var("--tn-editor-thicken");
+	} else {
+		style.var("--tn-editor-thicken", u32::from(faces.editor_thicken));
+	}
 	if named {
 		style.var("--code-font", &mono);
 	} else {
@@ -2973,6 +2988,7 @@ pub fn sync(app: &mut Tern) {
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
 	}
 	super::file::sync(app);
+	super::quicklook::sync(app);
 	super::procs::sync(app);
 	super::screen::sync(app);
 	super::sqlite::sync(app);

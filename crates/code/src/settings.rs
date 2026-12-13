@@ -1,10 +1,10 @@
 //! The view's host-facing accessors and settings: elements, selections,
-//! focus, the caret style, font, line height, cell width, line numbers,
+//! focus, the caret style, font, line height, line numbers,
 //! touch, wrap, tab stops and an inline view's range.
 
 use std::{ops::Range, rc::Rc};
 
-use stencil_kit::{caret::CursorStyle, cell::CellAdjust};
+use stencil_kit::caret::CursorStyle;
 use stencil_textbuf::Selections;
 use stencil_ui::{NodeId, Ui};
 
@@ -208,8 +208,7 @@ impl CodeView {
 		}
 	}
 
-	/// Sets the font size (the shared terminal size); the cell is
-	/// re-measured on the next tick.
+	/// Sets the font size; the cell is re-measured on the next tick.
 	pub fn set_font<A: 'static>(&mut self, ui: &mut Ui<A>, px: u16) {
 		let px = px.clamp(FONT_RANGE.0, FONT_RANGE.1);
 		if px != self.font.size {
@@ -220,23 +219,10 @@ impl CodeView {
 		}
 	}
 
-	/// Sets the row height as a multiple of the font size (1.42 for code,
-	/// 1.55 for Markdown source).
+	/// Sets the row height as a multiple of the font size.
 	pub fn set_line_height<A: 'static>(&mut self, ui: &mut Ui<A>, factor: f32) {
 		if (factor - self.font.line_height).abs() > f32::EPSILON {
 			self.font.line_height = factor;
-			self.font.metrics = None;
-			self.rows.stale = true;
-			ui.mark_paint(self.nodes.text);
-		}
-	}
-
-	/// Sets how much wider or narrower than the face's advance the cells
-	/// are (the host terminal's Cell width, so code and terminals share a
-	/// grid); the cell is re-measured on the next tick.
-	pub fn set_cell_width<A: 'static>(&mut self, ui: &mut Ui<A>, adjust: CellAdjust) {
-		if adjust != self.font.cell_width {
-			self.font.cell_width = adjust;
 			self.font.metrics = None;
 			self.rows.stale = true;
 			ui.mark_paint(self.nodes.text);

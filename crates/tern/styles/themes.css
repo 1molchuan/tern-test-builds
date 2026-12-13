@@ -172,6 +172,28 @@ html.tn-themed {
 		display: none;
 	}
 }
+
+/* Keep the theme's hues, but give names and punctuation a quiet base in files.
+   Other code surfaces (command output, chat, notebooks) keep the full palette. */
+.ed-body > .ed-code {
+	font-family: var(--tn-editor-font, var(--mono));
+	--tv-thicken: var(--tn-editor-thicken, none);
+	--ed-fg: color-mix(in oklab, var(--tv-fg) 90%, var(--tv-bg));
+	--tk-variable: var(--ed-fg);
+	--tk-property: var(--ed-fg);
+	--tk-operator: color-mix(in oklab, var(--ed-fg) 84%, var(--tv-bg));
+	--tk-punct: var(--tk-operator);
+	--tk-keyword: color-mix(in oklab, var(--omp-syntaxKeyword, var(--accent-ink)) 72%, var(--ed-fg));
+	--tk-function: color-mix(in oklab, var(--omp-syntaxFunction, var(--accent-ink)) 72%, var(--ed-fg));
+	--tk-type: color-mix(in oklab, var(--omp-syntaxType, var(--accent-ink)) 72%, var(--ed-fg));
+	--tk-string: color-mix(in oklab, var(--omp-syntaxString, var(--ok-ink)) 78%, var(--ed-fg));
+	--tk-number: color-mix(in oklab, var(--omp-syntaxNumber, var(--warn-ink)) 78%, var(--ed-fg));
+	--tk-tag: var(--tk-keyword);
+	--tk-macro: var(--tk-function);
+	--tk-escape: var(--tk-string);
+	--tk-constant: var(--tk-number);
+}
+
 /* rows on glass (menus, completions, the palette, pickers, overlay cards): the theme's selection
    face is opaque and picked against the panel, and glass shows whatever lies under it, where
    that face can match the glass and vanish; ink over the glass marks the row on any

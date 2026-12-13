@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - While Tern's window isn't focused, floating glass frosts over and working panes' glows pause
 - The palette's tabs fit on one row: Branches and Commits are one Git tab, and the Sessions tab lists your hosts too
 - File listings, editors and chat attachments recognize the same filename extensions, including aliases like `.jpe` for JPEG
+- File editors use softer syntax colors and zoom separately from terminals. Set text size, line height and macOS text thickness in Settings › Files & Editor
 - Closing the open tab passes its highlight on to the tab you land on: its title fades toward that tab and + slides in behind, instead of the tab being cut off at once
 
 #### omp & agent chats

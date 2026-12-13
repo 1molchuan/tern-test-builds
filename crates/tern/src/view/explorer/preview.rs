@@ -433,33 +433,8 @@ fn present_text(
 	cut: bool,
 	parsed: Option<Parsed>,
 ) {
-	let kind = meta.kind;
 	meta.read_only = Some(String::from("Preview — double-click or press ⏎ to open"));
 	let waker = stencil_editor::EditorHost::waker(app);
-	let settings = &app.session.settings;
-	let scale = app.ui.scale;
-	let row = crate::profile::row_height(&mut app.ui.fonts, settings, settings.font_size, scale);
-	let prose = matches!(kind, Kind::Markdown | Kind::Markup)
-		|| meta
-			.path
-			.rsplit_once('.')
-			.is_none_or(|(_, e)| e.eq_ignore_ascii_case("txt"));
-	let prefs = stencil_editor::Prefs {
-		font: settings.font_size,
-		line_height: row / f32::from(settings.font_size),
-		cell_width: settings.adjust_cell_width,
-		wrap: if prose {
-			settings.files.wrap_prose
-		} else {
-			settings.files.wrap_code
-		},
-		line_numbers: settings.files.line_numbers,
-		font_ligatures: settings.files.font_ligatures,
-		cursor: stencil_kit::caret::CursorStyle::PLAIN,
-		ime: true,
-		vim_mode: false,
-		..stencil_editor::Prefs::default()
-	};
 	{
 		let Tern { ui, stage, .. } = app;
 		let Some(view) = stage.explorer_mut(pane_id) else {
@@ -468,7 +443,7 @@ fn present_text(
 		let pv = &mut view.preview;
 		let doc = pv.doc.insert(Document::new(text, meta, &waker));
 		if let Some(fv) = pv.view.as_mut() {
-			fv.set_prefs(ui, Some(doc), prefs);
+			file::sync_preview(ui, fv, doc, &app.session.settings.files);
 			match parsed {
 				Some(parsed) => fv.show_parsed(ui, doc, parsed),
 				None => fv.show(ui, Some(doc)),

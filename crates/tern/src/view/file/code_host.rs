@@ -220,7 +220,7 @@ impl CodeHost for Tern {
 			crate::view::notebook::set_font_size(self, id, px);
 			return;
 		}
-		self.session.zoom_font(px);
+		self.session.set_editor_font(px);
 		self.render();
 	}
 

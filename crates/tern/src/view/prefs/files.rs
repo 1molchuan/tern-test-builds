@@ -171,6 +171,37 @@ fn opening(app: &mut Tern) {
 /// Reading: how file blocks show text.
 fn reading(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.files.reading"));
+	let (min, max) = stencil_code::FONT_RANGE;
+	stepper(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.font_size"),
+		&stencil_i18n::tr!("prefs.files.font_size_hint"),
+		|s| i64::from(s.files.font_size),
+		|s, v| s.files.font_size = u16::try_from(v).unwrap_or(settings::DEFAULT_FONT),
+		Steps::new(i64::from(min), i64::from(max), 1).unit(stencil_i18n::tr!("prefs.units.px")),
+	);
+	let (min, max) = settings::CODE_LINE_HEIGHT;
+	stepper(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.line_height"),
+		&stencil_i18n::tr!("prefs.files.line_height_hint"),
+		|s| i64::from(s.files.line_height),
+		|s, v| s.files.line_height = u16::try_from(v).unwrap_or(settings::CODE_LINE_HEIGHT.0),
+		Steps::new(i64::from(min), i64::from(max), 5).unit(stencil_i18n::tr!("prefs.units.percent")),
+	);
+	if cfg!(target_os = "macos") {
+		stepper(
+			app,
+			sec,
+			&stencil_i18n::tr!("prefs.files.font_thicken"),
+			&stencil_i18n::tr!("prefs.files.font_thicken_hint"),
+			|s| i64::from(s.files.font_thicken),
+			|s, v| s.files.font_thicken = u8::try_from(v).unwrap_or(u8::MAX),
+			Steps::new(0, i64::from(u8::MAX), 15),
+		);
+	}
 	segmented(
 		app,
 		sec,

@@ -362,22 +362,6 @@ pub const GRID: Options = Options {
 	scrollbar:      Scrollbar::Auto,
 };
 
-/// The grid's row height (px) at font size `font` and device `scale`.
-///
-/// As its cells measure it: the face the Font setting's families resolve to
-/// (then the built-in [`FONT_FAMILY`]) at the Font weight, [`GRID`]'s line
-/// height adjusted by the Line height setting. For views that take the
-/// terminal's row, such as file blocks' code views.
-pub fn row_height(fonts: &mut FontSystem, s: &Settings, font: u16, scale: f32) -> f32 {
-	let face = TextStyle {
-		families: text_families(&font_family(&s.font_family)),
-		size: f32::from(font),
-		weight: f32::from(s.font_weight),
-		..TextStyle::default()
-	};
-	stencil_termview::row_height(fonts, &face, GRID.line_height, s.adjust_cell_height, scale)
-}
-
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's
 /// default (a 500 MB budget is in bytes; this is its order of
 /// magnitude in lines of a wide window).
