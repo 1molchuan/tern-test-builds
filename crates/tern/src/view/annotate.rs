@@ -71,7 +71,7 @@
 //! (`.tn-an-edge`, the picture's ring and shadow under the canvas's `.cv`,
 //! which holds `.tn-an-pick > .tn-an-band` over its painter) +
 //! `.tn-an-top > .tn-an-bar[role=toolbar]` (`.tn-an-tool[data-mode]`,
-//! `.tn-an-dots > .tn-an-dot`, undo, redo, Cancel, Done).
+//! `.tn-an-dots > .tn-an-dot`, undo, redo, `.tn-an-end` > Cancel, Done).
 //!
 //! [`Batch::repaint`]: stencil_canvas::editor::Batch::repaint
 
@@ -332,10 +332,12 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 					<div ref=ops class="tn-an-group"/>
 					<div ref=dots class="tn-an-group tn-an-dots" role="radiogroup" aria-label={tr!("stage.annotate.color")}/>
 					<div ref=edits class="tn-an-group"/>
-					<button ref=cancel class="btn sm quiet tn-an-cancel" title={tr!("stage.annotate.discard_the_drawing_esc")}
-						on:click={|app: &mut Tern, _| { close(app); }}>{tr!("stage.annotate.cancel")}</button>
-					<button class="btn sm primary tn-an-done" title={done_title}
-						on:click={|app: &mut Tern, _| done(app)}>{tr!("stage.annotate.done")}</button>
+					<div class="tn-an-group tn-an-end">
+						<button ref=cancel class="btn quiet" title={tr!("stage.annotate.discard_the_drawing_esc")}
+							on:click={|app: &mut Tern, _| { close(app); }}>{tr!("stage.annotate.cancel")}</button>
+						<button class="btn accent" title={done_title}
+							on:click={|app: &mut Tern, _| done(app)}>{tr!("stage.annotate.done")}</button>
+					</div>
 				</div>
 			</div>
 		</div>

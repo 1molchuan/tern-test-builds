@@ -910,13 +910,12 @@ html:not(.tn-phone) div.tn-find {
 		0 12px 30px -10px rgba(0, 0, 0, 0.6);
 	animation: tnLbZoom 0.24s var(--out);
 }
-/* tools | steps, redact, crop | colors | undo, redo | Cancel, Done */
+/* tools | steps, redact, crop | colors | undo, redo | Cancel, Done (.tn-an-end) */
 .tn-an-group {
 	display: flex;
 	align-items: center;
 	gap: 1px;
-	& + .tn-an-group,
-	& + .tn-an-cancel {
+	& + .tn-an-group {
 		margin-left: 4px;
 		padding-left: 5px;
 		box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.1);
@@ -938,11 +937,25 @@ html:not(.tn-phone) div.tn-find {
 	&.on,
 	&.on:hover {
 		color: #fff;
-		background: var(--accent);
+		background: var(--accent-fill);
 	}
 	&[disabled] {
 		opacity: 0.35;
 		background: none;
+	}
+}
+/* Cancel and Done: text buttons on the tools' row, their corners concentric with the bar's */
+.tn-an-end {
+	gap: 4px;
+	.btn {
+		height: 30px;
+		padding: 0 12px;
+		border-radius: 8px;
+	}
+	/* Escape armed it: the next one discards the drawing */
+	.armed,
+	.armed:hover {
+		color: var(--bad);
 	}
 }
 .tn-an-dot {
@@ -980,28 +993,16 @@ html.tn-touch .tn-an {
 		width: 30px;
 		height: 38px;
 	}
-}
-/* the phone's bar wraps its groups into rows: no rule at a row's start */
-.tn-an.phone .tn-an-group {
-	& + .tn-an-group,
-	& + .tn-an-cancel {
-		margin-left: 0;
-		padding-left: 0;
-		box-shadow: none;
+	.tn-an-end .btn {
+		height: 38px;
+		padding: 0 14px;
 	}
 }
-.tn-an-cancel {
-	margin-left: 4px;
-}
-.tn-an-done,
-.tn-an-done:hover {
-	color: #fff;
-	background: var(--accent);
+/* the phone's bar wraps its groups into rows: no rule at a row's start */
+.tn-an.phone .tn-an-group + .tn-an-group {
+	margin-left: 0;
+	padding-left: 0;
 	box-shadow: none;
-}
-/* Escape armed it: the next one discards the drawing */
-.tn-an-cancel.armed {
-	color: var(--bad);
 }
 /* An armed op's pointer layer over the canvas's painter */
 .tn-an-pick {
