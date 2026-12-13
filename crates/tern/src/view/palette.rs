@@ -2621,13 +2621,13 @@ fn symbols_status(app: &mut Tern) {
 	if app.palette.scope != Scope::Symbols {
 		return;
 	}
-	if !in_text_file(app) {
+	if in_text_file(app) {
+		app.palette.empty_note.replace(None);
+	} else {
 		app.palette.empty_note.replace(Some((
 			String::from("No open text file"),
 			String::from("Focus a text file block to jump to its document symbols."),
 		)));
-	} else {
-		app.palette.empty_note.replace(None);
 	}
 	let hint = app.palette.hint;
 	app.ui.clear_children(hint);
