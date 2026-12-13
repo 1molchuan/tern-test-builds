@@ -83,8 +83,10 @@ pub mod ink {
 	pub const BAD: u8 = 23;
 	/// Deleted lines shown inline (`--ed-ghost`).
 	pub const GHOST: u8 = 24;
+	/// Inline inlay hints (`--ed-inlay-fg`).
+	pub const INLAY: u8 = 25;
 	/// Number of ink slots.
-	pub const COUNT: usize = 25;
+	pub const COUNT: usize = 26;
 }
 
 /// The ink of a highlight token.
@@ -139,6 +141,7 @@ const INK_VARS: [&str; ink::COUNT] = [
 	"--ed-num-cur",
 	"--ed-bad",
 	"--ed-ghost",
+	"--ed-inlay-fg",
 ];
 
 /// Fill slots.
@@ -177,32 +180,35 @@ mod fill {
 	pub const WORD_MOD: usize = 15;
 	/// Inline diff: changed words of a deleted line.
 	pub const WORD_DEL: usize = 16;
-	/// Diagnostics: error squiggles (then warning, info: by severity code).
+	/// Diagnostics: error squiggles (then warning, info, hint: by severity
+	/// code).
 	pub const DIAG: usize = 17;
 	/// The ⌘-hovered link's underline.
-	pub const LINK: usize = 20;
+	pub const LINK: usize = 21;
 	/// The drop caret of dragged text.
-	pub const DROP: usize = 21;
+	pub const DROP: usize = 22;
 	/// Fold chevrons and the placeholder's dots.
-	pub const FOLD: usize = 22;
+	pub const FOLD: usize = 23;
 	/// The fold placeholder chip.
-	pub const FOLD_BG: usize = 23;
+	pub const FOLD_BG: usize = 24;
 	/// The selection's other occurrences.
-	pub const OCCUR: usize = 24;
+	pub const OCCUR: usize = 25;
 	/// Atom pills: images (then videos, text, audio: by kind code).
-	pub const ATOM: usize = 25;
+	pub const ATOM: usize = 26;
 	/// Sticky Scroll header backdrop.
-	pub const STICKY_BG: usize = 29;
+	pub const STICKY_BG: usize = 30;
 	/// Sticky Scroll hovered row fill.
-	pub const STICKY_HOVER: usize = 30;
+	pub const STICKY_HOVER: usize = 31;
 	/// Sticky Scroll bottom hairline.
-	pub const STICKY_LINE: usize = 31;
+	pub const STICKY_LINE: usize = 32;
 	/// Gutter runnable play triangle (`▶`).
-	pub const RUN: usize = 32;
+	pub const RUN: usize = 33;
 	/// Gutter runnable hover pill.
-	pub const RUN_HOVER: usize = 33;
+	pub const RUN_HOVER: usize = 34;
+	/// Inline inlay hint pill background (`--ed-inlay-bg`).
+	pub const INLAY_BG: usize = 35;
 	/// Number of fill slots.
-	pub const COUNT: usize = 34;
+	pub const COUNT: usize = 36;
 }
 
 /// Custom properties of the fills, by slot.
@@ -227,6 +233,7 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-diag-error",
 	"--ed-diag-warn",
 	"--ed-diag-info",
+	"--ed-diag-hint",
 	"--ed-link",
 	"--ed-drop",
 	"--ed-fold",
@@ -241,6 +248,7 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-sticky-line",
 	"--ed-run",
 	"--ed-run-hover",
+	"--ed-inlay-bg",
 ];
 
 /// Git marker: added lines.
@@ -340,6 +348,19 @@ struct Placed {
 	ink: u8,
 }
 
+/// One inline inlay hint positioned on a [`Row`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowInlay {
+	/// Logical display column where the hint is anchored.
+	pub col:   u32,
+	/// Width of the hint in monospace cells.
+	pub width: u32,
+	/// Rendered hint label text.
+	pub text:  String,
+	/// Hint kind code (`1` = type, `2` = parameter, `0` = other).
+	pub kind:  u8,
+}
+
 /// One visible (or overscanned) row: its text and what the view computed
 /// for it; the painter places its glyphs.
 #[derive(Debug, Default)]
@@ -403,6 +424,11 @@ pub struct Row {
 	/// Diagnostic squiggles: display-column ranges and the severity code
 	/// ([`super::Severity`]).
 	pub diags:        SmallVec<[(u32, u32, u8); 1]>,
+	/// Highest diagnostic severity on this line for the gutter indicator
+	/// (`0`: none, `1`: error, `2`: warn, `3`: info, `4`: hint).
+	pub diag_gutter:  u8,
+	/// Inline inlay hints anchored on this row, sorted by logical column.
+	pub inlays:       SmallVec<[RowInlay; 2]>,
 	/// Atom pills: display-column ranges and the kind code
 	/// ([`super::AtomKind::code`]).
 	pub atoms:        SmallVec<[(u32, u32, u8); 1]>,
@@ -439,6 +465,8 @@ impl Row {
 		self.marks.clear();
 		self.occur.clear();
 		self.diags.clear();
+		self.diag_gutter = 0;
+		self.inlays.clear();
 		self.atoms.clear();
 		self.preedit = None;
 		self.lossy = false;
@@ -456,6 +484,66 @@ impl Row {
 		self.words.clear();
 		self.dirty = true;
 		self.placed = None;
+	}
+
+	/// Maps a logical display column to its visual display column for glyphs
+	/// and text starting at `logical` (hints anchored at `<= logical` shift
+	/// the glyph right).
+	#[must_use]
+	pub fn visual_col_glyph(&self, logical: u32) -> u32 {
+		if self.inlays.is_empty() {
+			return logical;
+		}
+		let mut shift = 0u32;
+		for h in &self.inlays {
+			if h.col <= logical {
+				shift += h.width;
+			} else {
+				break;
+			}
+		}
+		logical + shift
+	}
+
+	/// Maps a logical display column to its visual display column for carets
+	/// and selection endpoints (a caret at a hint's anchor stays immediately
+	/// before the hint).
+	#[must_use]
+	pub fn visual_col_caret(&self, logical: u32) -> u32 {
+		if self.inlays.is_empty() {
+			return logical;
+		}
+		let mut shift = 0u32;
+		for h in &self.inlays {
+			if h.col < logical {
+				shift += h.width;
+			} else {
+				break;
+			}
+		}
+		logical + shift
+	}
+
+	/// Maps a visual fractional column (from pointer hit-testing) back to the
+	/// logical column on this row.
+	#[must_use]
+	pub fn logical_col(&self, visual: f64) -> f64 {
+		if self.inlays.is_empty() {
+			return visual;
+		}
+		let mut shift = 0u32;
+		for h in &self.inlays {
+			let start = f64::from(h.col + shift);
+			let end = start + f64::from(h.width);
+			if visual < start {
+				break;
+			}
+			if visual < end {
+				return f64::from(h.col);
+			}
+			shift += h.width;
+		}
+		(visual - f64::from(shift)).max(0.0)
 	}
 }
 
@@ -900,6 +988,20 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				&solid(fill::ATOM + usize::from(kind)),
 			);
 		}
+		// Inline inlay hint pill backgrounds.
+		if !row.inlays.is_empty() {
+			let inset = (m.h * 0.1).round().max(1.0);
+			let mut prior_shift = 0u32;
+			for hint in &row.inlays {
+				let vcol = hint.col + prior_shift;
+				prior_shift += hint.width;
+				let x = snap(x_of(vcol));
+				let w = snap(hint.width as f32 * m.w);
+				let pill = gfx::Rect::new(x, y + inset, w, m.h - 2.0 * inset);
+				cx.scene
+					.fill(pill, gfx::Radii::all((pill.h * 0.25).min(4.0)), &solid(fill::INLAY_BG));
+			}
+		}
 		for &(a, b, current) in &row.marks {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
 			let slot = if current { fill::HIT } else { fill::MARK };
@@ -1050,6 +1152,29 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				col += w;
 			}
 		}
+		// Inline inlay hint text glyphs in muted `--ed-inlay-fg`.
+		if !row.inlays.is_empty() {
+			let mut prior_shift = 0u32;
+			for hint in &row.inlays {
+				let mut vcol = hint.col + prior_shift;
+				prior_shift += hint.width;
+				for (_, cluster) in Clusters::from(&hint.text, 0) {
+					let w = width(cluster).max(1);
+					if !is_blank(cluster) {
+						stamp(
+							&pen,
+							&mut cache.clusters,
+							&mut cache.buckets,
+							cx.fonts,
+							cluster,
+							ink::INLAY,
+							vcol,
+						);
+					}
+					vcol += w;
+				}
+			}
+		}
 		// A bracket fold's closer after its chip, in its tokens' inks.
 		if let Some(end) = row.chip {
 			let (mut col, mut span) = (0, 0);
@@ -1122,7 +1247,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		};
 		let base = y + m.h - 2.5;
 		for &(a, b, severity) in &row.diags {
-			let paint = solid(fill::DIAG + usize::from(severity.min(2)));
+			let paint = solid(fill::DIAG + usize::from(severity.min(3)));
 			let (x0, x1) = (x_of(a), x_of(b));
 			let mut points: SmallVec<[gfx::Vec2; 64]> = SmallVec::new();
 			let steps = ((x1 - x0) / 2.0).ceil().max(0.0) as usize;
@@ -1198,6 +1323,27 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	cx.scene.pop_clip();
 	if flash_a.is_some_and(|(_, a)| a > 0.0) || copied_a > 0.0 || marks_a < 1.0 {
 		cx.request_frame();
+	}
+	// Gutter diagnostic indicator dots in the leading margin.
+	if *gutter > GUTTER_PAD {
+		let dot_r = (m.h * 0.19).clamp(2.2, 3.6);
+		let cx_dot = snap(content.x + m.w * 0.85);
+		for (i, row) in rows.iter().enumerate() {
+			if row.diag_gutter == 0 || row.sub != 0 || row.ghost.is_some() {
+				continue;
+			}
+			let Some(y) = row_top(first + i as u64) else {
+				continue;
+			};
+			let sev = (row.diag_gutter - 1).min(3) as usize;
+			let paint = gfx::Paint::Solid(cache.inks.fill[fill::DIAG + sev]);
+			let cy = y + m.h * 0.5;
+			cx.scene.fill(
+				gfx::Rect::new(cx_dot - dot_r, cy - dot_r, dot_r * 2.0, dot_r * 2.0),
+				gfx::Radii::all(dot_r),
+				&paint,
+			);
+		}
 	}
 	// The git lane in the gap right of the numbers.
 	if *gutter > GUTTER_PAD {
@@ -1552,7 +1698,7 @@ fn place(
 	let mut picture = [0u8; char::MAX_LEN_UTF8];
 	for (at, cluster) in Clusters::from(&row.text, 0) {
 		let w = advance(cluster, col, tab);
-		let dcol = col - row.col0 + row.x0;
+		let dcol = row.visual_col_glyph(col - row.col0 + row.x0);
 		col += w;
 		if is_blank(cluster) {
 			continue;

@@ -79,6 +79,7 @@ mod grammars;
 mod handles;
 mod info;
 mod loading;
+mod lsp;
 mod notes;
 mod opening;
 mod outline;
@@ -234,6 +235,8 @@ pub struct Files {
 	reveals:      Vec<data::Reveal>,
 	/// Rules files' censuses and workflows' runs under way.
 	probes:       gitfiles::GitFiles,
+	/// Window-side LSP state (overlays, diagnostics cache, server status).
+	lsp:          lsp::LspState,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

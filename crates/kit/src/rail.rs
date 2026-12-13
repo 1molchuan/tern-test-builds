@@ -99,6 +99,10 @@ pub enum Tone {
 	Occurrence,
 	/// A landmark (a chat's prompt): a dash, `--rail-mark`.
 	Landmark,
+	/// A diagnostic error: a point at the right edge, `-stencil-rail-error`.
+	Error,
+	/// A diagnostic warning: a point at the right edge, `-stencil-rail-warn`.
+	Warning,
 }
 
 impl Tone {
@@ -209,6 +213,10 @@ struct Props {
 	lit:   Property,
 	/// `-stencil-rail-hover`.
 	hover: Property,
+	/// `-stencil-rail-error`.
+	error: Property,
+	/// `-stencil-rail-warn`.
+	warn:  Property,
 }
 
 /// The rail's longhands, registered on first use.
@@ -235,6 +243,8 @@ static PROPS: LazyLock<Props> = LazyLock::new(|| {
 		mark:  color("-stencil-rail-mark", plain),
 		lit:   color("-stencil-rail-lit", plain),
 		hover: color("-stencil-rail-hover", plain),
+		error: color("-stencil-rail-error", "rgb(239 68 68 / 92%)"),
+		warn:  color("-stencil-rail-warn", "rgb(245 158 11 / 88%)"),
 	}
 });
 
@@ -268,6 +278,10 @@ struct Colors {
 	lit:   Rgba,
 	/// The landmark under the pointer.
 	hover: Rgba,
+	/// Diagnostic errors.
+	error: Rgba,
+	/// Diagnostic warnings.
+	warn:  Rgba,
 }
 
 impl Colors {
@@ -286,6 +300,8 @@ impl Colors {
 			mark:  get(p.mark),
 			lit:   get(p.lit),
 			hover: get(p.hover),
+			error: get(p.error),
+			warn:  get(p.warn),
 		}
 	}
 }
@@ -539,11 +555,12 @@ impl Painted for Rail {
 						cx.scene.fill(stripe, gfx::Radii::all(1.0), &paint);
 					}
 				},
-				Tone::Found | Tone::Occurrence => {
-					let color = if m.tone == Tone::Found {
-						colors.find
-					} else {
-						colors.occur
+				Tone::Found | Tone::Occurrence | Tone::Error | Tone::Warning => {
+					let color = match m.tone {
+						Tone::Found => colors.find,
+						Tone::Occurrence => colors.occur,
+						Tone::Error => colors.error,
+						_ => colors.warn,
 					};
 					let lane = POINT_W.min(w);
 					let rect = gfx::Rect::new(c.x + w - lane, y, lane, len + lit);

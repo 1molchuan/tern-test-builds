@@ -774,5 +774,12 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			true
 		},
+		FileEvent::LspResponse { ticket, ok, payload_json } => {
+			lsp::on_response(app, ticket, ok, payload_json)
+		},
+		FileEvent::LspDiagnostics { doc, diagnostics } => lsp::on_diagnostics(app, doc, diagnostics),
+		FileEvent::LspStatus { host, server, language, workspace, status, capabilities } => {
+			lsp::on_status(app, host, server, language, workspace, status, capabilities)
+		},
 	}
 }

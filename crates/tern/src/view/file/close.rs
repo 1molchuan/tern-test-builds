@@ -68,6 +68,7 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 /// [`crate::view::canvas::close_block`] or [`close_note`] says, any other
 /// block at once, unsaved text with it.
 pub fn close_now(app: &mut Tern, id: u64) {
+	lsp::close_all_popups(app);
 	if crate::view::canvas::close_block(app, id) {
 		return;
 	}

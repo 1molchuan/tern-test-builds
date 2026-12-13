@@ -6,9 +6,9 @@ use std::ops::Range;
 
 use crate::{
 	CodeView, Document, DragMode, Layout,
-	cells::{Clusters, advance},
+	cells::{Clusters, advance, width},
 	git,
-	paint::{self, Caret, Frame, Row},
+	paint::{self, Caret, Frame, Row, RowInlay},
 };
 
 impl CodeView {
@@ -61,12 +61,15 @@ impl CodeView {
 			row.marks.clear();
 			row.occur.clear();
 			row.diags.clear();
+			row.diag_gutter = 0;
 			row.atoms.clear();
 			if row.line == usize::MAX {
+				row.inlays.clear();
 				continue;
 			}
 			// Phantom rows hold no text: no carets, selections or finds.
 			if let Some(k) = row.ghost {
+				row.inlays.clear();
 				let room = self.room_rows(row.line);
 				if k < room {
 					continue;
@@ -114,15 +117,45 @@ impl CodeView {
 			let row_end = row_start + text_len;
 			let at_end = row_end == line_end;
 			let vis_row = first + i as u64;
+			// Populate inline inlay hints for this row; mark row dirty if they
+			// changed.
+			if self.inlays.list.is_empty() {
+				if !row.inlays.is_empty() {
+					row.inlays.clear();
+					row.dirty = true;
+				}
+			} else {
+				let mut next_inlays: smallvec::SmallVec<[RowInlay; 2]> = smallvec::SmallVec::new();
+				let from = self.inlays.list.partition_point(|h| h.byte < row_start);
+				for h in &self.inlays.list[from..] {
+					if h.byte > row_end || (h.byte == row_end && !at_end) {
+						break;
+					}
+					if let Some(col) = Self::col_in_row(row, line_start, h.byte, tab) {
+						let text = h.display_text();
+						let cells: u32 = Clusters::from(&text, 0).map(|(_, c)| width(c).max(1)).sum();
+						if cells > 0 {
+							next_inlays.push(RowInlay { col, width: cells, text, kind: h.kind.code() });
+						}
+					}
+				}
+				if row.inlays != next_inlays {
+					row.inlays = next_inlays;
+					row.dirty = true;
+				}
+			}
 			for (k, sel) in self.sels.iter().enumerate() {
 				let r = sel.range();
 				if !sel.is_empty() && r.start <= row_end && r.end > row_start {
-					let a =
-						Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0);
-					let b = Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(a);
+					let a = row.visual_col_glyph(
+						Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0),
+					);
+					let b = row.visual_col_caret(
+						Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(row.x0),
+					);
 					let eol = at_end && r.end > line_end;
 					if a < b || eol {
-						row.sel.push((a, b, eol));
+						row.sel.push((a, b.max(a), eol));
 					}
 				}
 				// A caret at a wrapped row's break belongs to the next row.
@@ -133,6 +166,7 @@ impl CodeView {
 					&& head >= row_start
 					&& (head < row_end || (head == row_end && at_end));
 				if on_row && let Some(col) = Self::col_in_row(row, line_start, head, tab) {
+					let col = row.visual_col_caret(col);
 					let col = if k == primary {
 						col + self.preedit_caret(row)
 					} else {
@@ -156,9 +190,12 @@ impl CodeView {
 				&& r.start < row_end
 				&& r.end > row_start
 			{
-				let a =
-					Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0);
-				let b = Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(a);
+				let a = row.visual_col_glyph(
+					Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0),
+				);
+				let b = row.visual_col_caret(
+					Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(row.x0),
+				);
 				if a < b {
 					link.push((vis_row, a, b));
 				}
@@ -168,22 +205,37 @@ impl CodeView {
 				&& (at < row_end || (at == row_end && at_end))
 				&& let Some(col) = Self::col_in_row(row, line_start, at, tab)
 			{
-				*drop = Some(Caret { row: vis_row, col });
+				*drop = Some(Caret { row: vis_row, col: row.visual_col_caret(col) });
 			}
 			// Continuation rows of a current line are current too.
 			if focused && !any_selected && current.contains(&row.line) && !lines.contains(&vis_row) {
 				lines.push(vis_row);
 			}
 			for d in &self.diags.list {
+				// Track highest severity (lowest code + 1) for the line's gutter
+				// dot.
+				if row.sub == 0
+					&& d.range.start <= line_end
+					&& d.range.end.max(d.range.start + 1) > line_start
+				{
+					let sev = d.severity.code() + 1;
+					if row.diag_gutter == 0 || sev < row.diag_gutter {
+						row.diag_gutter = sev;
+					}
+				}
 				// An empty range marks one character (or the line end).
 				let end = d.range.end.max(d.range.start + 1);
 				if end <= row_start || d.range.start > row_end || (d.range.start == row_end && !at_end)
 				{
 					continue;
 				}
-				let a = Self::col_in_row(row, line_start, d.range.start.max(row_start), tab)
-					.unwrap_or(row.x0);
-				let b = Self::col_in_row(row, line_start, end.min(row_end), tab).unwrap_or(a);
+				let a = row.visual_col_glyph(
+					Self::col_in_row(row, line_start, d.range.start.max(row_start), tab)
+						.unwrap_or(row.x0),
+				);
+				let b = row.visual_col_caret(
+					Self::col_in_row(row, line_start, end.min(row_end), tab).unwrap_or(row.x0),
+				);
 				row.diags.push((a, b.max(a + 1), d.severity.code()));
 			}
 			// A mark's display columns on the row, when it shows there.
@@ -191,9 +243,12 @@ impl CodeView {
 				if m.end < row_start || m.start > row_end {
 					return None;
 				}
-				let a =
-					Self::col_in_row(row, line_start, m.start.max(row_start), tab).unwrap_or(row.x0);
-				let b = Self::col_in_row(row, line_start, m.end.min(row_end), tab).unwrap_or(a);
+				let a = row.visual_col_glyph(
+					Self::col_in_row(row, line_start, m.start.max(row_start), tab).unwrap_or(row.x0),
+				);
+				let b = row.visual_col_caret(
+					Self::col_in_row(row, line_start, m.end.min(row_end), tab).unwrap_or(row.x0),
+				);
 				(a < b).then_some((a, b))
 			};
 			let found = &self.atoms.found;
@@ -231,7 +286,7 @@ impl CodeView {
 						&& let Some(col) = Self::col_in_row(row, line_start, at, tab)
 						&& at < line_start + row.byte0 + row.text.len()
 					{
-						brackets.push((first + i as u64, col, 1));
+						brackets.push((first + i as u64, row.visual_col_glyph(col), 1));
 						break;
 					}
 				}

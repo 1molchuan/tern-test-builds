@@ -66,6 +66,9 @@ pub fn sync(app: &mut Tern) {
 		};
 		let mut status = status(doc, block, trail, now);
 		status.auto_save = auto_save;
+		if session.settings.lsp.enabled && !doc.file.is_note() {
+			status.lsp = lsp_chip_for(files, doc);
+		}
 		view.set_touch(ui, phone_on);
 		view.status(ui, &status, now);
 		let settings = &session.settings;
@@ -192,6 +195,15 @@ pub fn sync(app: &mut Tern) {
 	crate::view::stage::sync_heads(app);
 	disk::sync(app);
 	data::sync(app);
+	lsp::sync(app);
+}
+
+/// Computes the toolbar LSP status chip for `doc` without borrowing all of
+/// `Tern`.
+fn lsp_chip_for(files: &Files, doc: &Doc) -> Option<stencil_editor::LspChip> {
+	let lang = stencil_lsp::registry::language_id_for_path(&doc.file.path)?;
+	let path_str = doc.file.path.to_string_lossy();
+	files.lsp.chip_for(doc.file.host, lang, &path_str)
 }
 
 /// Links every attached host's hub through its daemon connection, again

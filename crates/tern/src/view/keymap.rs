@@ -909,6 +909,7 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("apple:alt+cmd+i", Action::Run(Command::InspectPage)),
 	("apple:alt+cmd+i", Action::Run(Command::Devtools)),
 	("f12", Action::Run(Command::InspectPage)),
+	("f12", Action::Run(Command::LspGoToDefinition)),
 	("f12", Action::Run(Command::Devtools)),
 	("apple:cmd+,", Action::Run(Command::Preferences)),
 	("pc:ctrl+,", Action::Run(Command::Preferences)),
@@ -970,6 +971,16 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("alt+cmd+l", Action::Run(Command::SendSelectionToAgent)),
 	("alt+f5", Action::Run(Command::NextChange)),
 	("alt+shift+f5", Action::Run(Command::PrevChange)),
+	// LSP code intelligence keys in code views.
+	("f8", Action::Run(Command::LspNextDiagnostic)),
+	("shift+f8", Action::Run(Command::LspPrevDiagnostic)),
+	("f2", Action::Run(Command::LspRenameSymbol)),
+	("shift+f12", Action::Run(Command::LspFindReferences)),
+	("apple:cmd+.", Action::Run(Command::LspCodeActions)),
+	("pc:ctrl+.", Action::Run(Command::LspCodeActions)),
+	("alt+shift+f", Action::Run(Command::LspFormatDocument)),
+	("ctrl+space", Action::Run(Command::LspTriggerCompletion)),
+	("alt+k", Action::Run(Command::LspHover)),
 	// Git keys, in a git block or the Files pane's Changes and Refs tabs.
 	// Undo, redo, back and forward take the PC's own keys there (Ctrl
 	// chords reach no program in a git block); back and forward are VS
@@ -2509,7 +2520,21 @@ mod tests {
 			Action::Code(CodeChord::Find(_) | CodeChord::FindStep(_) | CodeChord::UseSelection) => {
 				&[Place::Code, Place::Markdown]
 			},
-			Action::Code(_) | Action::Run(Command::ToggleWrap) => &[Place::Code],
+			Action::Code(_)
+			| Action::Run(
+				Command::ToggleWrap
+				| Command::LspGoToDefinition
+				| Command::LspGoToTypeDefinition
+				| Command::LspGoToImplementation
+				| Command::LspFindReferences
+				| Command::LspRenameSymbol
+				| Command::LspCodeActions
+				| Command::LspHover
+				| Command::LspNextDiagnostic
+				| Command::LspPrevDiagnostic
+				| Command::LspFormatDocument
+				| Command::LspTriggerCompletion,
+			) => &[Place::Code],
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
 			Action::Sqlite(_) => &[Place::Sqlite],
 			Action::Notebook(_) => &[Place::Notebook],

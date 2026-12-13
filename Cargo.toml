@@ -75,6 +75,7 @@ stencil-kit = { path = "crates/kit" }
 stencil-layout = { path = "crates/layout" }
 stencil-lens = { path = "crates/lens" }
 stencil-login = { path = "crates/login" }
+stencil-lsp = { path = "crates/lsp" }
 stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-markdown-view = { path = "crates/markdown-view" }

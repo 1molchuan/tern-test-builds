@@ -258,5 +258,6 @@ pub(super) fn status(
 			.as_ref()
 			.filter(|_| !note)
 			.map(|t| t.borrow().meta.stored.eol.localized_label().into_owned()),
+		lsp: None,
 	}
 }

@@ -118,7 +118,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use flume::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, Sender};
 use stencil_textbuf::{
 	Builder, ChangeSet, Rope,
 	encoding::{self, Decoder, Encoding, Meta as TextMeta},
@@ -194,7 +194,7 @@ pub(crate) enum Sink {
 
 impl Sink {
 	/// Sends `reply`.
-	fn send(&self, reply: Reply) {
+	pub(crate) fn send(&self, reply: Reply) {
 		match self {
 			Self::Frames(tx) => {
 				if let Some(frame) = frame(&reply) {
@@ -1090,6 +1090,8 @@ struct State {
 	/// Each connection's running search ([`Request::Search`]): its id and
 	/// the flag that stops it.
 	searches:     HashMap<u64, (u64, Arc<AtomicBool>)>,
+	/// Daemon-side language server manager (default disabled).
+	lsp:          super::lsp::HubLsp,
 }
 
 impl State {
@@ -1116,6 +1118,7 @@ impl State {
 			git_watch: HashMap::new(),
 			watched: HashMap::new(),
 			searches: HashMap::new(),
+			lsp: super::lsp::HubLsp::new(),
 		}
 	}
 
@@ -1149,23 +1152,67 @@ impl State {
 		}
 	}
 
-	/// The loop: messages, then files that rested, due journals and
+	/// The loop: messages, LSP events, then files that rested, due journals and
 	/// lingering buffers.
 	fn run(&mut self, rx: &Receiver<Msg>) {
+		enum Wake {
+			Msg(Result<Msg, flume::RecvError>),
+			Lsp(Result<stencil_lsp::ManagerEvent, flume::RecvError>),
+		}
 		loop {
-			let timeout = self
+			let lsp_rx = self.lsp.events().clone();
+			let deadline = self
 				.next_deadline()
-				.map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(Instant::now()));
-			match rx.recv_timeout(timeout) {
-				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
-					break;
-				},
-				Ok(msg) => self.handle(msg),
-				Err(RecvTimeoutError::Timeout) => {},
+				.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
+			let woke = flume::Selector::new()
+				.recv(rx, Wake::Msg)
+				.recv(&lsp_rx, Wake::Lsp)
+				.wait_deadline(deadline);
+			match woke {
+				Ok(Wake::Msg(Ok(Msg::Stop) | Err(_))) => break,
+				Ok(Wake::Msg(Ok(msg))) => self.handle(msg),
+				Ok(Wake::Lsp(Ok(ev))) => self.handle_lsp_event(ev),
+				Ok(Wake::Lsp(Err(_))) => {},
+				Err(flume::select::SelectError::Timeout) => {},
 			}
 			self.timers();
 		}
 		self.stop(rx);
+	}
+
+	/// Forwards an LSP manager event (diagnostics or server status) to windows.
+	fn handle_lsp_event(&mut self, ev: stencil_lsp::ManagerEvent) {
+		match ev {
+			stencil_lsp::ManagerEvent::Diagnostics { path, diagnostics } => {
+				let canonical = dunce::canonicalize(&path).unwrap_or(path);
+				let Some(&handle) = self.paths.get(&canonical) else {
+					return;
+				};
+				let Some(entry) = self.files.get(&handle) else {
+					return;
+				};
+				let converted = super::lsp::convert_diagnostics(&entry.rope, diagnostics);
+				self.broadcast(handle, &Reply::LspDiagnostics { handle, diagnostics: converted });
+			},
+			stencil_lsp::ManagerEvent::Status {
+				server,
+				language,
+				workspace,
+				status,
+				capabilities,
+			} => {
+				let reply = Reply::LspStatus {
+					handle: 0,
+					server,
+					language,
+					workspace: workspace.to_string_lossy().into_owned(),
+					status,
+					capabilities,
+				};
+				let sinks: Vec<&Sink> = self.conns.values().map(|c| &c.sink).collect();
+				broadcast(sinks, &reply);
+			},
+		}
 	}
 
 	/// When a changed file has rested, a journal or a note's save is due,
@@ -1575,7 +1622,143 @@ impl State {
 					self.delete_note(&path);
 				}
 			},
+			Request::LspConfig { config } => {
+				let turning_on = config.enabled && !self.lsp.is_enabled();
+				let turning_off = !config.enabled && self.lsp.is_enabled();
+				self.lsp.set_config(config);
+				if turning_on {
+					// Open all currently loaded text buffers with the newly enabled
+					// LSP manager.
+					let loaded_docs: Vec<(PathBuf, u64, Rope)> = self
+						.files
+						.values()
+						.filter(|e| e.loading.is_none() && e.note.is_none())
+						.map(|e| (e.path.clone(), e.version(), e.rope.snapshot()))
+						.collect();
+					for (path, version, rope) in loaded_docs {
+						self.lsp.did_open(path, version, rope);
+					}
+				} else if turning_off {
+					// Clear diagnostics in every connected window.
+					let handles: Vec<u64> = self.files.keys().copied().collect();
+					for handle in handles {
+						self
+							.broadcast(handle, &Reply::LspDiagnostics { handle, diagnostics: Vec::new() });
+					}
+				}
+			},
+			Request::LspRequest { id, handle, method, params_json } => {
+				if method == "applyWorkspaceEdit" {
+					self.apply_workspace_edit(conn, id, &params_json, sink);
+					return;
+				}
+				if method == "restart" {
+					let path = self
+						.files
+						.get(&handle)
+						.map(|e| e.path.clone())
+						.unwrap_or_default();
+					self
+						.lsp
+						.dispatch_request(conn, id, path, Rope::new(), method, params_json, sink);
+					return;
+				}
+				let Some(entry) = self.files.get(&handle) else {
+					sink.send(Reply::LspResponse {
+						id,
+						ok: false,
+						payload_json: "\"file not open\"".to_owned(),
+					});
+					return;
+				};
+				self.lsp.dispatch_request(
+					conn,
+					id,
+					entry.path.clone(),
+					entry.rope.snapshot(),
+					method,
+					params_json,
+					sink,
+				);
+			},
+			Request::LspCancel { id } => {
+				self.lsp.cancel(conn, id);
+			},
 		}
+	}
+
+	/// Applies a multi-file LSP `WorkspaceEdit`: open buffers are edited
+	/// through the hub's OT server (broadcasting `Reply::Edited` to every
+	/// attached window); closed files are updated atomically on disk.
+	fn apply_workspace_edit(&mut self, conn: u64, id: u64, params_json: &str, sink: Sink) {
+		if !self
+			.conns
+			.get(&conn)
+			.is_some_and(|c| c.access == Access::Edit)
+		{
+			sink.send(Reply::LspResponse { id, ok: false, payload_json: "\"read-only\"".to_owned() });
+			return;
+		}
+		let edit = match super::lsp::parse_workspace_edit(params_json) {
+			Ok(e) => e,
+			Err(err) => {
+				sink.send(Reply::LspResponse {
+					id,
+					ok: false,
+					payload_json: serde_json::to_string(&err)
+						.unwrap_or_else(|_| "\"invalid edit\"".to_owned()),
+				});
+				return;
+			},
+		};
+		let file_edits = edit.file_edits();
+		let mut open_applied = 0usize;
+		let mut closed = Vec::new();
+		for (uri, edits) in file_edits {
+			if edits.is_empty() {
+				continue;
+			}
+			let path = match super::lsp::resolve_uri_path(&uri) {
+				Ok(p) => p,
+				Err(err) => {
+					sink.send(Reply::LspResponse {
+						id,
+						ok: false,
+						payload_json: serde_json::to_string(&err)
+							.unwrap_or_else(|_| "\"invalid uri\"".to_owned()),
+					});
+					return;
+				},
+			};
+			if let Some(&handle) = self.paths.get(&path)
+				&& let Some(entry) = self.files.get_mut(&handle)
+				&& entry.loading.is_none()
+			{
+				let before = entry.rope.snapshot();
+				let changes = stencil_lsp::position::text_edits_to_changeset(&entry.rope, &edits);
+				if !changes.is_empty() {
+					let version = entry.server.commit(changes.clone());
+					entry.apply(version, DISK, 0, changes.clone());
+					let after = entry.rope.snapshot();
+					let entry_path = entry.path.clone();
+					self
+						.lsp
+						.did_change(&entry_path, version, &before, &changes, after);
+					self.after_edit(handle);
+					self.broadcast(handle, &Reply::Edited {
+						handle,
+						version,
+						origin: DISK,
+						seq: 0,
+						changes,
+					});
+				}
+				open_applied += 1;
+			} else {
+				closed.push((path, edits));
+			}
+		}
+		super::lsp::apply_closed_edits_async(id, open_applied, closed, sink);
 	}
 
 	/// Resolves `path` on a worker (a note's file is created on its first
@@ -1749,6 +1932,13 @@ impl State {
 		if recheck {
 			self.changed_on_disk(handle);
 		}
+		if let Some(entry) = self.files.get(&handle)
+			&& entry.note.is_none()
+		{
+			self
+				.lsp
+				.did_open(entry.path.clone(), entry.version(), entry.rope.snapshot());
+		}
 		self.read_git([handle]);
 	}
 
@@ -1894,6 +2084,27 @@ impl State {
 		if entry.git_known {
 			self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: None });
 		}
+		if entry.note.is_none() {
+			let diags = self.lsp.diagnostics_for(&entry.path, &entry.rope);
+			if !diags.is_empty() {
+				self.send(conn, Reply::LspDiagnostics { handle, diagnostics: diags });
+			}
+			if let Some((server, language, status, caps)) = self.lsp.status_for(&entry.path) {
+				let workspace = entry
+					.path
+					.parent()
+					.map(|p| p.to_string_lossy().into_owned())
+					.unwrap_or_default();
+				self.send(conn, Reply::LspStatus {
+					handle,
+					server,
+					language,
+					workspace,
+					status,
+					capabilities: caps,
+				});
+			}
+		}
 	}
 
 	/// Picks up `handle` for `conn` from `version`, or opens `path` afresh
@@ -1928,6 +2139,27 @@ impl State {
 		}
 		if entry.git_known {
 			self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: None });
+		}
+		if entry.note.is_none() {
+			let diags = self.lsp.diagnostics_for(&entry.path, &entry.rope);
+			if !diags.is_empty() {
+				self.send(conn, Reply::LspDiagnostics { handle, diagnostics: diags });
+			}
+			if let Some((server, language, status, caps)) = self.lsp.status_for(&entry.path) {
+				let workspace = entry
+					.path
+					.parent()
+					.map(|p| p.to_string_lossy().into_owned())
+					.unwrap_or_default();
+				self.send(conn, Reply::LspStatus {
+					handle,
+					server,
+					language,
+					workspace,
+					status,
+					capabilities: caps,
+				});
+			}
 		}
 	}
 
@@ -1965,8 +2197,14 @@ impl State {
 				return self.send(conn, Reply::Refused { handle, reason });
 			},
 		};
+		let before = entry.rope.snapshot();
 		let version = entry.server.commit(changes.clone());
 		entry.apply(version, origin, seq, changes.clone());
+		if entry.note.is_none() {
+			self
+				.lsp
+				.did_change(&entry.path, version, &before, &changes, entry.rope.snapshot());
+		}
 		self.after_edit(handle);
 		self.broadcast(handle, &Reply::Edited { handle, version, origin, seq, changes });
 	}
@@ -2147,6 +2385,12 @@ impl State {
 					self.read_git([handle]);
 				}
 				self.broadcast(handle, &Reply::Saved { handle, version, disk: written.disk });
+				if let Some(entry) = self.files.get(&handle)
+					&& entry.note.is_none()
+				{
+					let snap = entry.rope.snapshot();
+					self.lsp.did_save(&entry.path, Some(&snap));
+				}
 			},
 			Err(failure) if conn == AUTO => {
 				self.broadcast(handle, &Reply::SaveFailed { handle, failure });
@@ -2307,11 +2551,17 @@ impl State {
 		let Some(entry) = self.files.get_mut(&handle) else {
 			return;
 		};
+		let before = entry.rope.snapshot();
 		let version = entry.server.commit(changes.clone());
 		let meta_changed = entry.text != text || entry.lossy != lossy;
 		entry.text = text;
 		entry.lossy = lossy;
 		entry.apply(version, DISK, 0, changes.clone());
+		if entry.note.is_none() {
+			self
+				.lsp
+				.did_change(&entry.path, version, &before, &changes, entry.rope.snapshot());
+		}
 		entry.disk = Some(disk);
 		entry.clean = Some(version);
 		entry.restored = false;
@@ -2441,12 +2691,16 @@ impl State {
 			}
 			self.unwatch(&entry.path);
 			self.watch_git(&[], &entry.probes);
+			if entry.note.is_none() {
+				self.lsp.did_close(&entry.path);
+			}
 		}
 	}
 
 	/// Stops: finishes the disk work, applies what it reported, and
 	/// journals every dirty buffer whose journal is behind.
 	fn stop(&mut self, rx: &Receiver<Msg>) {
+		self.lsp.shutdown();
 		self.watch = None;
 		self.pool.finish();
 		while let Ok(msg) = rx.try_recv() {
@@ -2490,6 +2744,12 @@ impl State {
 					entry.clean = Some(version);
 					entry.save_at = None;
 					self.broadcast(handle, &Reply::Saved { handle, version, disk: written.disk });
+					if let Some(entry) = self.files.get(&handle)
+						&& entry.note.is_none()
+					{
+						let snap = entry.rope.snapshot();
+						self.lsp.did_save(&entry.path, Some(&snap));
+					}
 				}
 			} else if let Some(dir) = &self.journals
 				&& entry.journaled != Some(entry.version())

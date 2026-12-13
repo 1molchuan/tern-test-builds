@@ -62,7 +62,12 @@
 use std::{ops::Range, sync::Arc};
 
 use bytes::Bytes;
+use serde::{Deserialize, Serialize};
 use stencil_files::search;
+use stencil_lsp::{
+	LspConfig, ServerStatus,
+	types::{Diagnostic as LspRawDiagnostic, ServerCapabilities},
+};
 use stencil_textbuf::{
 	Rope,
 	change::ChangeSet,
@@ -235,6 +240,17 @@ impl From<std::io::Error> for Error {
 	}
 }
 
+/// An LSP diagnostic paired with its UTF-8 byte range in the hub's buffer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspDiagnostic {
+	/// Inclusive start byte offset in the buffer.
+	pub start:      usize,
+	/// Exclusive end byte offset in the buffer.
+	pub end:        usize,
+	/// Raw LSP diagnostic (preserved for code actions & severity/source).
+	pub diagnostic: LspRawDiagnostic,
+}
+
 /// What a window asks a file hub.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -375,6 +391,27 @@ pub enum Request {
 	/// Stop search `id`: nothing more is heard of it.
 	EndSearch {
 		/// The search.
+		id: u64,
+	},
+	/// Configure daemon-side language servers on this host.
+	LspConfig {
+		/// Full LSP configuration (when `enabled == false`, all servers stop).
+		config: LspConfig,
+	},
+	/// Run a code-intelligence request against the server for `handle`.
+	LspRequest {
+		/// The window's id for the answer.
+		id:          u64,
+		/// The file handle (0 for workspace-wide requests like `restart`).
+		handle:      u64,
+		/// Method name (`completion`, `hover`, `definition`, `rename`, …).
+		method:      String,
+		/// JSON-encoded request parameters.
+		params_json: String,
+	},
+	/// Cancel an in-flight [`Request::LspRequest`].
+	LspCancel {
+		/// The request id to cancel.
 		id: u64,
 	},
 }
@@ -532,6 +569,37 @@ pub enum Reply {
 		/// It ended at a bound: the files are the first ones found.
 		capped: bool,
 	},
+	/// Response to [`Request::LspRequest`] `id`.
+	LspResponse {
+		/// The request id.
+		id:           u64,
+		/// Whether the request succeeded.
+		ok:           bool,
+		/// JSON-encoded payload (or error message string when `!ok`).
+		payload_json: String,
+	},
+	/// Diagnostics published by a language server for open buffer `handle`.
+	LspDiagnostics {
+		/// The buffer handle.
+		handle:      u64,
+		/// Current diagnostics (empty clears them).
+		diagnostics: Vec<LspDiagnostic>,
+	},
+	/// Language server lifecycle status update.
+	LspStatus {
+		/// Optional buffer handle this update applies to (0 for workspace-wide).
+		handle:       u64,
+		/// Server registry name.
+		server:       String,
+		/// Language ID.
+		language:     String,
+		/// Workspace root path string.
+		workspace:    String,
+		/// Server status.
+		status:       ServerStatus,
+		/// Negotiated capabilities once ready.
+		capabilities: Option<ServerCapabilities>,
+	},
 }
 
 impl From<&Request> for pb::Request {
@@ -584,6 +652,18 @@ impl From<&Request> for pb::Request {
 				Kind::Search(w::Search { id: *id, dir: dir.clone(), query: query.clone() })
 			},
 			Request::EndSearch { id } => Kind::EndSearch(w::EndSearch { id: *id }),
+			Request::LspConfig { config } => Kind::LspConfig(w::LspConfig {
+				config_json: serde_json::to_string(config).unwrap_or_default(),
+			}),
+			Request::LspRequest { id, handle, method, params_json } => {
+				Kind::LspRequest(w::LspRequest {
+					id:          *id,
+					handle:      *handle,
+					method:      method.clone(),
+					params_json: params_json.clone(),
+				})
+			},
+			Request::LspCancel { id } => Kind::LspCancel(w::LspCancel { id: *id }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -630,6 +710,16 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Unwatch(m) => Self::Unwatch { id: m.id },
 			Kind::Search(m) => Self::Search { id: m.id, dir: m.dir, query: m.query },
 			Kind::EndSearch(m) => Self::EndSearch { id: m.id },
+			Kind::LspConfig(m) => Self::LspConfig {
+				config: serde_json::from_str(&m.config_json).map_err(|_| DecodeError::Malformed)?,
+			},
+			Kind::LspRequest(m) => Self::LspRequest {
+				id:          m.id,
+				handle:      m.handle,
+				method:      m.method,
+				params_json: m.params_json,
+			},
+			Kind::LspCancel(m) => Self::LspCancel { id: m.id },
 		})
 	}
 }
@@ -729,6 +819,28 @@ impl From<&Reply> for pb::Reply {
 				done:   *done,
 				capped: *capped,
 			}),
+			Reply::LspResponse { id, ok, payload_json } => Kind::LspResponse(w::LspResponse {
+				id:           *id,
+				ok:           *ok,
+				payload_json: payload_json.clone(),
+			}),
+			Reply::LspDiagnostics { handle, diagnostics } => Kind::LspDiagnostics(w::LspDiagnostics {
+				handle:           *handle,
+				diagnostics_json: serde_json::to_string(diagnostics).unwrap_or_default(),
+			}),
+			Reply::LspStatus { handle, server, language, workspace, status, capabilities } => {
+				Kind::LspStatus(w::LspStatus {
+					handle:            *handle,
+					server:            server.clone(),
+					language:          language.clone(),
+					workspace:         workspace.clone(),
+					status_json:       serde_json::to_string(status).unwrap_or_default(),
+					capabilities_json: capabilities
+						.as_ref()
+						.and_then(|c| serde_json::to_string(c).ok())
+						.unwrap_or_default(),
+				})
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -823,6 +935,29 @@ impl TryFrom<pb::Reply> for Reply {
 					.collect::<Result<_, _>>()?,
 				done:   m.done,
 				capped: m.capped,
+			},
+			Kind::LspResponse(m) => Self::LspResponse {
+				id:           m.id,
+				ok:           m.ok,
+				payload_json: m.payload_json,
+			},
+			Kind::LspDiagnostics(m) => Self::LspDiagnostics {
+				handle:      m.handle,
+				diagnostics: serde_json::from_str(&m.diagnostics_json)
+					.map_err(|_| DecodeError::Malformed)?,
+			},
+			Kind::LspStatus(m) => Self::LspStatus {
+				handle:       m.handle,
+				server:       m.server,
+				language:     m.language,
+				workspace:    m.workspace,
+				status:       serde_json::from_str(&m.status_json)
+					.map_err(|_| DecodeError::Malformed)?,
+				capabilities: if m.capabilities_json.is_empty() {
+					None
+				} else {
+					serde_json::from_str(&m.capabilities_json).map_err(|_| DecodeError::Malformed)?
+				},
 			},
 		})
 	}
@@ -1167,6 +1302,14 @@ mod tests {
 				query: String::from("fn ünï"),
 			},
 			Request::EndSearch { id: 21 },
+			Request::LspConfig { config: LspConfig { enabled: true, ..LspConfig::default() } },
+			Request::LspRequest {
+				id:          22,
+				handle:      3,
+				method:      String::from("hover"),
+				params_json: String::from(r#"{"byte":10}"#),
+			},
+			Request::LspCancel { id: 22 },
 		];
 		for request in requests {
 			let framed = DaemonRequest::File(request);
@@ -1280,6 +1423,36 @@ mod tests {
 				files:  Vec::new(),
 				done:   true,
 				capped: true,
+			},
+			Reply::LspResponse {
+				id:           33,
+				ok:           true,
+				payload_json: String::from(r#"{"contents":"hi"}"#),
+			},
+			Reply::LspDiagnostics {
+				handle:      3,
+				diagnostics: vec![LspDiagnostic {
+					start:      0,
+					end:        5,
+					diagnostic: LspRawDiagnostic {
+						range:               stencil_lsp::types::Range::default(),
+						severity:            Some(stencil_lsp::types::DiagnosticSeverity::Warning),
+						code:                None,
+						source:              Some(String::from("rustc")),
+						message:             String::from("unused variable"),
+						tags:                None,
+						related_information: None,
+						data:                None,
+					},
+				}],
+			},
+			Reply::LspStatus {
+				handle:       0,
+				server:       String::from("rust-analyzer"),
+				language:     String::from("rust"),
+				workspace:    String::from("/w/proj"),
+				status:       ServerStatus::Ready,
+				capabilities: Some(ServerCapabilities { hover: true, ..ServerCapabilities::default() }),
 			},
 		];
 		for reply in replies {

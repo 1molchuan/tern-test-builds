@@ -25,6 +25,8 @@ mod git;
 pub mod hub;
 #[cfg(native)]
 mod journal;
+#[cfg(native)]
+pub(crate) mod lsp;
 #[cfg(all(test, native))]
 mod tests;
 pub mod wire;

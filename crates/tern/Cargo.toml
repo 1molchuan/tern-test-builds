@@ -70,6 +70,7 @@ stencil-media.workspace = true
 stencil-path.workspace = true
 stencil-platform = { workspace = true, features = ["associations", "audio", "camera", "locale", "tray"] }
 stencil-lens.workspace = true
+stencil-lsp.workspace = true
 stencil-markdown.workspace = true
 stencil-macros.workspace = true
 # Model fences in markdown views (the `stencil_model::Models` plugin).

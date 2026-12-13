@@ -61,6 +61,9 @@ pub fn wire<A: CodeHost>(
 			view.close_hover(ui);
 			view.hover_diagnostic(ui, &doc, None);
 			view.input.pointer = None;
+			if let Some(prev) = view.input.hover_timer.take() {
+				ui.cancel_timer(prev);
+			}
 			view.set_link(ui, &doc, None);
 			ui.remove_class(view.nodes.text, "gutter");
 			view.hover_gutter(ui, false);
@@ -68,6 +71,7 @@ pub fn wire<A: CodeHost>(
 			view.hover_runnable(ui, None);
 			view.hover_atom(ui, &doc, None)
 		};
+		app.lsp_hover(id, None, None);
 		if let Some(atom::Hovered(hover)) = atom {
 			app.atom_hover(id, slot, hover);
 		}
@@ -305,8 +309,8 @@ impl CodeView {
 	}
 
 	/// The document byte under viewport point (`x`, `y`) and its visual
-	/// row and display column (fractional); `None` before the cell is
-	/// measured.
+	/// row and display column (fractional, mapped back to logical column when
+	/// inline inlay hints are present); `None` before the cell is measured.
 	pub(crate) fn hit_at<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -318,8 +322,92 @@ impl CodeView {
 		let origin = ui.rect(self.nodes.text);
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
 		let row = self.row_at(ui, y)?;
-		let col = (f64::from(x - origin.x - gutter) + self.scroll.x) / f64::from(m.w);
-		Some((self.text.map.hit(&doc.text, row, col.max(0.0)), row, col.max(0.0)))
+		let vis_col = ((f64::from(x - origin.x - gutter) + self.scroll.x) / f64::from(m.w)).max(0.0);
+		let col = {
+			let frame = self.rows.frame.borrow();
+			let idx = row
+				.checked_sub(frame.first)
+				.and_then(|d| usize::try_from(d).ok());
+			match idx.and_then(|i| frame.rows.get(i)) {
+				Some(r) => r.logical_col(vis_col),
+				None => vis_col,
+			}
+		};
+		Some((self.text.map.hit(&doc.text, row, col), row, col))
+	}
+
+	/// Viewport rectangle of document byte `byte` (one cell wide, one row tall),
+	/// accounting for inline inlay hints, for anchoring popups (autocomplete,
+	/// hover, signature help, inline rename).
+	pub fn byte_rect<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		byte: usize,
+	) -> Option<stencil_ui::gfx::Rect> {
+		let m = self.font.metrics?;
+		let origin = ui.rect(self.nodes.text);
+		let byte = byte.min(doc.text.len());
+		let (_, vis_row, logical_col) = self.text.map.point(&doc.text, byte);
+		let col = {
+			let frame = self.rows.frame.borrow();
+			let idx = vis_row
+				.checked_sub(frame.first)
+				.and_then(|d| usize::try_from(d).ok());
+			match idx.and_then(|i| frame.rows.get(i)) {
+				Some(r) => r.visual_col_caret(logical_col),
+				None => logical_col,
+			}
+		};
+		let gutter = f64::from(self.gutter_cols(doc) as f32 * m.w);
+		let x = f64::from(origin.x) + gutter + f64::from(col as f32 * m.w) - self.scroll.x;
+		let y = f64::from(origin.y)
+			+ (vis_row as f64).mul_add(f64::from(m.h), -self.offset())
+			+ f64::from(self.scroll.band.over);
+		Some(stencil_ui::gfx::Rect::new(x as f32, y as f32, m.w, m.h))
+	}
+
+	/// Viewport rectangle of the primary caret.
+	pub fn caret_rect<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+	) -> Option<stencil_ui::gfx::Rect> {
+		let head = self.sels.primary().head;
+		self.byte_rect(ui, doc, head)
+	}
+
+	/// Document byte range currently covered by the filled visual rows.
+	#[must_use]
+	pub fn visible_byte_range(&self, doc: &crate::Document) -> std::ops::Range<usize> {
+		let frame = self.rows.frame.borrow();
+		let first = frame
+			.rows
+			.iter()
+			.find(|r| r.line != usize::MAX)
+			.map(|r| r.line);
+		let last = frame
+			.rows
+			.iter()
+			.rev()
+			.find(|r| r.line != usize::MAX)
+			.map(|r| r.line);
+		match first.zip(last) {
+			Some((a, b)) => doc.text.line_to_byte(a)..doc.text.line_range(b).end,
+			None => 0..doc.text.len(),
+		}
+	}
+
+	/// The primary caret's current UTF-8 byte offset.
+	#[must_use]
+	pub fn primary_head(&self) -> usize {
+		self.sels.primary().head
+	}
+
+	/// The view's root DOM node (`.ed-code`), for anchoring overlays.
+	#[must_use]
+	pub const fn root_node(&self) -> NodeId {
+		self.nodes.root
 	}
 
 	/// The visual row under viewport y `y` (clamped to the rows); `None`
@@ -826,6 +914,7 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			} else {
 				run(app, id, slot, |cx| edit::insert(cx, &s));
 			}
+			app.lsp_typed(id, &s);
 		},
 		BeforeInput::Preedit { text, cursor } => {
 			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
@@ -1276,6 +1365,11 @@ fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
+	if app.lsp_key(id, &press) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	if app.keeps(&press) {
 		return;
 	}
@@ -1482,7 +1576,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 		Nothing,
 		Menu(MenuContext),
 		Peek(OpenTarget, stencil_ui::gfx::Rect, MenuContext),
-		Open(OpenTarget),
+		LspClick(usize, Option<OpenTarget>),
 		Run(stencil_ast::Runnable),
 		Moved,
 	}
@@ -1546,12 +1640,9 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 					block:     false,
 					diagram:   false,
 				})
-			} else if ev.button == PointerButton::Primary
-				&& ev.mods.primary
-				&& !in_gutter
-				&& let Some((_, target)) = view.link_under(ui, &doc, ev.x, ev.y)
-			{
-				Then::Open(target)
+			} else if ev.button == PointerButton::Primary && ev.mods.primary && !in_gutter {
+				let link_target = view.link_under(ui, &doc, ev.x, ev.y).map(|(_, t)| t);
+				Then::LspClick(at, link_target)
 			} else if ev.button == PointerButton::Auxiliary {
 				// The middle button: a drag makes a column box; a click leaves
 				// the caret here and pastes the primary selection at release.
@@ -1664,8 +1755,24 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 				app.menu(id, x, y, ctx);
 			}
 		},
-		Then::Open(target) => app.open(id, &target, mods),
 		Then::Run(runnable) => app.run_target(id, &runnable),
+		Then::LspClick(at, fallback) => {
+			if !app.lsp_click(id, at, mods) {
+				if let Some(target) = fallback {
+					app.open(id, &target, mods);
+				} else {
+					let moved = if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+						view.set_caret(ui, &doc, at);
+						true
+					} else {
+						false
+					};
+					if moved {
+						app.selection_changed(id);
+					}
+				}
+			}
+		},
 		Then::Moved => app.selection_changed(id),
 	}
 	true
@@ -1798,6 +1905,25 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 			view.hover_diagnostic(ui, &doc, over);
 		}
 		let atom = view.hover_atom(ui, &doc, Some((ev.x, ev.y)));
+		// Arm a 350ms dwell timer for LSP hover documentation over text.
+		if let Some(prev) = view.input.hover_timer.take() {
+			ui.cancel_timer(prev);
+		}
+		if !gutter {
+			let (px, py) = (ev.x, ev.y);
+			let timer = ui.after(350.0, move |app: &mut A| {
+				let target = app.code(id, slot).and_then(|CodeMut { ui, view, doc }| {
+					view.input.hover_timer = None;
+					let (at, ..) = view.hit_at(ui, &doc, px, py)?;
+					let rect = view.byte_rect(ui, &doc, at);
+					Some((at, rect))
+				});
+				if let Some((at, rect)) = target {
+					app.lsp_hover(id, Some(at), rect);
+				}
+			});
+			view.input.hover_timer = Some(timer);
+		}
 		drop(doc);
 		if let Some(atom::Hovered(hover)) = atom {
 			app.atom_hover(id, slot, hover);

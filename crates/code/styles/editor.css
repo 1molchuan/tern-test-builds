@@ -46,6 +46,9 @@
 	--ed-diag-error: var(--bad);
 	--ed-diag-warn: var(--warn);
 	--ed-diag-info: var(--accent);
+	--ed-diag-hint: var(--t3);
+	--ed-inlay-fg: color-mix(in srgb, var(--ed-fg) 52%, var(--tv-bg, var(--card)));
+	--ed-inlay-bg: light-dark(rgb(from var(--ed-fg) r g b/6%), rgb(from var(--ed-fg) r g b/8%));
 	--ed-link: var(--accent);
 	--ed-drop: var(--ed-fg);
 	/* Fold chevrons and the placeholder chip's dots sit between the numbers'
@@ -153,6 +156,8 @@
 		rgb(from var(--accent) r g b/70%),
 		rgb(from var(--accent) r g b/80%)
 	);
+	-stencil-rail-error: var(--bad);
+	-stencil-rail-warn: var(--warn);
 	position: absolute;
 	top: 2px;
 	bottom: 2px;

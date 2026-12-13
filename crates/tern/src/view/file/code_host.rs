@@ -379,4 +379,20 @@ impl CodeHost for Tern {
 			&stencil_i18n::tr!("files_carly.file_code_host.save_as_to_keep_changes_s"),
 		);
 	}
+
+	fn lsp_key(&mut self, id: u64, press: &KeyPress) -> bool {
+		lsp::on_key(self, id, press)
+	}
+
+	fn lsp_click(&mut self, id: u64, byte: usize, mods: Modifiers) -> bool {
+		lsp::on_cmd_click(self, id, byte, mods)
+	}
+
+	fn lsp_hover(&mut self, id: u64, byte: Option<usize>, rect: Option<stencil_ui::gfx::Rect>) {
+		lsp::on_hover_dwell(self, id, byte, rect);
+	}
+
+	fn lsp_typed(&mut self, id: u64, text: &str) {
+		lsp::on_typed(self, id, text);
+	}
 }

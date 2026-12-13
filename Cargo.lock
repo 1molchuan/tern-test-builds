@@ -7785,6 +7785,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-lsp"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-hash",
+ "stencil-textbuf",
+ "stencil-thread",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "stencil-macros"
 version = "0.1.0"
 dependencies = [
@@ -8578,6 +8594,7 @@ dependencies = [
  "stencil-kit",
  "stencil-lens",
  "stencil-login",
+ "stencil-lsp",
  "stencil-macros",
  "stencil-markdown",
  "stencil-markdown-view",

@@ -111,6 +111,29 @@ pub trait CodeHost: HasUi + Sized + 'static {
 	/// (a test, suite, benchmark, or program entry point). Hosts without an
 	/// execution target ignore it.
 	fn run_target(&mut self, _id: u64, _runnable: &stencil_ast::Runnable) {}
+
+	/// Intercepts a key press in `id` for host-managed code-intelligence
+	/// popups (autocomplete navigation/accept, hover/references/actions
+	/// dismissal). Returns `true` when the key was consumed.
+	fn lsp_key(&mut self, _id: u64, _press: &KeyPress) -> bool {
+		false
+	}
+
+	/// Handles ⌘-click (PC: Ctrl-click) at document byte `byte` in `id` for
+	/// LSP Go to Definition; returns `true` if handled, or `false` to fall
+	/// back to URL/path links or normal click handling.
+	fn lsp_click(&mut self, _id: u64, _byte: usize, _mods: Modifiers) -> bool {
+		false
+	}
+
+	/// Called after the pointer rests over text in `id` (`Some(byte)`) or
+	/// leaves the view (`None`), so the host can display an LSP hover popover
+	/// anchored at `rect`.
+	fn lsp_hover(&mut self, _id: u64, _byte: Option<usize>, _rect: Option<stencil_ui::gfx::Rect>) {}
+
+	/// Called after text `text` is inserted by typing in `id`, so the host can
+	/// trigger or update autocomplete / signature help.
+	fn lsp_typed(&mut self, _id: u64, _text: &str) {}
 }
 
 /// The atom under the pointer ([`CodeHost::atom_hover`]).

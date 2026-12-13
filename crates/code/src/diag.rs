@@ -23,6 +23,8 @@ pub enum Severity {
 	Warning,
 	/// A remark (`--ed-diag-info`).
 	Info,
+	/// A subtle hint (`--ed-diag-hint`).
+	Hint,
 }
 
 impl Severity {
@@ -32,6 +34,7 @@ impl Severity {
 			Self::Error => 0,
 			Self::Warning => 1,
 			Self::Info => 2,
+			Self::Hint => 3,
 		}
 	}
 
@@ -40,7 +43,7 @@ impl Severity {
 		match self {
 			Self::Error => "error",
 			Self::Warning => "warn",
-			Self::Info => "info",
+			Self::Info | Self::Hint => "info",
 		}
 	}
 }
@@ -152,6 +155,63 @@ impl CodeView {
 	pub fn diagnostic_note(&self) -> Option<&str> {
 		let (i, _) = self.diags.note?;
 		self.diags.list.get(i).map(|d| d.message.as_str())
+	}
+
+	/// Jumps to the next (`backward == false`, F8) or previous (`true`, ⇧F8)
+	/// diagnostic in the view, wrapping around the ends of the document.
+	/// Returns `true` when the caret moved to a diagnostic.
+	pub fn step_diagnostic<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		backward: bool,
+	) -> bool {
+		self.catch_up(doc);
+		if self.diags.list.is_empty() {
+			return false;
+		}
+		let head = self.sels.primary().head;
+		let target = if backward {
+			self
+				.diags
+				.list
+				.iter()
+				.rev()
+				.find(|d| d.range.start < head)
+				.or_else(|| self.diags.list.last())
+		} else {
+			self
+				.diags
+				.list
+				.iter()
+				.find(|d| d.range.start > head)
+				.or_else(|| self.diags.list.first())
+		};
+		let Some(at) = target.map(|d| d.range.start) else {
+			return false;
+		};
+		self.goto_diagnostic(ui, doc, at)
+	}
+
+	/// Moves the primary caret to diagnostic byte `at`, glides scroll to center
+	/// it, flashes its line, and opens its diagnostic note.
+	pub(crate) fn goto_diagnostic<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		at: usize,
+	) -> bool {
+		let at = at.min(doc.text.len());
+		let from = self.offset();
+		self.sels = stencil_textbuf::Selections::caret(at);
+		self.diags.hover = None;
+		self.reveal(ui, doc, at, true);
+		self.glide_from(ui, doc, from, at);
+		let line = doc.text.byte_to_line(at);
+		self.rows.frame.borrow_mut().flash = Some((line, ui.now));
+		self.layout(ui, doc);
+		self.sync_note(ui, doc);
+		true
 	}
 
 	/// The pointer rests over diagnostic `i` (`None`: over none).

@@ -41,6 +41,7 @@ impl CodeView {
 			row_h:   self.row_h().to_bits(),
 			change:  git::find(self.git.changes.hunks(), line),
 			current: self.search.find.current().map(|r| r.start),
+			diags:   self.diags.list.len(),
 		}
 	}
 
@@ -81,6 +82,11 @@ impl CodeView {
 				.jumps
 				.extend(self.search.occur.tick_starts(TICKS).map(Jump::Occurrence));
 		}
+		for (i, d) in self.diags.list.iter().enumerate() {
+			if matches!(d.severity, crate::Severity::Error | crate::Severity::Warning) {
+				self.rail.jumps.push(Jump::Diagnostic(i));
+			}
+		}
 		let (text, map, labels) = (&doc.text, &self.text.map, &self.rail.change_labels);
 		let y = |row: u64| row as f64 * h;
 		let at = |b: usize| y(map.row_of(text.byte_to_line(b.min(text.len()))));
@@ -112,6 +118,14 @@ impl CodeView {
 			},
 			Jump::Found(b) => Mark::new(at(b), 0.0, Tone::Found).lit(key.current == Some(b)),
 			Jump::Occurrence(b) => Mark::new(at(b), 0.0, Tone::Occurrence),
+			Jump::Diagnostic(k) => {
+				let d = &self.diags.list[k];
+				let tone = match d.severity {
+					crate::Severity::Error => Tone::Error,
+					_ => Tone::Warning,
+				};
+				Mark::new(at(d.range.start), 0.0, tone).label(Rc::from(d.message.as_str()))
+			},
 		});
 		rail::set_marks(ui, self.nodes.bar, marks);
 		self.rail.marks_key = Some(key);
@@ -129,6 +143,12 @@ impl CodeView {
 				self.glide_from(ui, doc, from, at);
 				false
 			},
+			Some(Jump::Diagnostic(k)) => self
+				.diags
+				.list
+				.get(k)
+				.map(|d| d.range.start)
+				.is_some_and(|at| self.goto_diagnostic(ui, doc, at)),
 			None => false,
 		}
 	}

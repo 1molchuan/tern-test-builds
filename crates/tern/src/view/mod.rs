@@ -370,6 +370,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("glimpse.css", "../../styles/glimpse.css"),
 	sheet!("draft.css", "../../styles/draft.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
+	sheet!("lsp.css", "../../styles/lsp.css"),
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("signin.css", "../../styles/signin.css"),
 	sheet!("update.css", "../../styles/update.css"),

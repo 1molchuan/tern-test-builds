@@ -147,6 +147,9 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				app.files.client.save_creating(doc, None, over);
 			}
 		},
+		FileAction::LspMenu => {
+			lsp::open_chip_menu(app, id);
+		},
 	}
 	app.render();
 }
@@ -154,6 +157,13 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 /// Runs a file-block command on the focused file block.
 pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 	use crate::view::{commands::Command, draft};
+	match command {
+		Command::ToggleLsp | Command::RestartLsp => {
+			lsp::run_command(app, command);
+			return;
+		},
+		_ => {},
+	}
 	if draft::value_focused(app) {
 		match command {
 			Command::Save => {
@@ -161,6 +171,19 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 			},
 			Command::GoToLine => draft::focus_goto(app),
 			Command::ToggleWrap => draft::action(app, FileAction::ToggleWrap),
+			Command::LspGoToDefinition
+			| Command::LspGoToTypeDefinition
+			| Command::LspGoToImplementation
+			| Command::LspFindReferences
+			| Command::LspRenameSymbol
+			| Command::LspCodeActions
+			| Command::LspHover
+			| Command::LspNextDiagnostic
+			| Command::LspPrevDiagnostic
+			| Command::LspFormatDocument
+			| Command::LspTriggerCompletion => {
+				lsp::run_command(app, command);
+			},
 			_ => {},
 		}
 		return;
@@ -243,6 +266,19 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 				};
 				menu(app, id, r.x + r.w - 8.0, r.y + r.h, &at);
 			}
+		},
+		Command::LspGoToDefinition
+		| Command::LspGoToTypeDefinition
+		| Command::LspGoToImplementation
+		| Command::LspFindReferences
+		| Command::LspRenameSymbol
+		| Command::LspCodeActions
+		| Command::LspHover
+		| Command::LspNextDiagnostic
+		| Command::LspPrevDiagnostic
+		| Command::LspFormatDocument
+		| Command::LspTriggerCompletion => {
+			lsp::run_command(app, command);
 		},
 		_ => {},
 	}

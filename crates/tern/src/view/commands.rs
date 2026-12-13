@@ -1889,6 +1889,123 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.previous_change"),
 		icon: Icon::Diff,
 	}],
+	/// Enable or disable daemon-side Language Servers (LSP).
+	ToggleLsp => [{
+		id: "toggle_lsp",
+		label: "Toggle Language Server (LSP)",
+		localized: Cow::Borrowed("Toggle Language Server (LSP)"),
+		icon: Icon::Code,
+		keywords: &["lsp", "language server", "intellisense", "code intelligence"],
+		localized_keywords: "core.commands.toggle_wrap",
+	}],
+	/// Restart the active language server for the focused file (or all servers).
+	RestartLsp => [{
+		id: "restart_lsp",
+		label: "Restart Language Server",
+		localized: Cow::Borrowed("Restart Language Server"),
+		icon: Icon::Refresh,
+		keywords: &["lsp", "language server", "reload"],
+		localized_keywords: "core.commands.toggle_wrap",
+	}],
+	/// Jump to the symbol definition under the caret via LSP.
+	LspGoToDefinition => [{
+		id: "lsp_go_to_definition",
+		label: "Go to Definition",
+		localized: Cow::Borrowed("Go to Definition"),
+		icon: Icon::ArrowRight,
+		keywords: &["lsp", "definition", "jump", "symbol"],
+		localized_keywords: "core.commands.go_to_line",
+	}],
+	/// Jump to the symbol type definition under the caret via LSP.
+	LspGoToTypeDefinition => [{
+		id: "lsp_go_to_type_definition",
+		label: "Go to Type Definition",
+		localized: Cow::Borrowed("Go to Type Definition"),
+		icon: Icon::ArrowRight,
+		keywords: &["lsp", "type", "definition"],
+		localized_keywords: "core.commands.go_to_line",
+	}],
+	/// Jump to the symbol implementation under the caret via LSP.
+	LspGoToImplementation => [{
+		id: "lsp_go_to_implementation",
+		label: "Go to Implementation",
+		localized: Cow::Borrowed("Go to Implementation"),
+		icon: Icon::ArrowRight,
+		keywords: &["lsp", "implementation", "trait", "interface"],
+		localized_keywords: "core.commands.go_to_line",
+	}],
+	/// Find all references to the symbol under the caret via LSP.
+	LspFindReferences => [{
+		id: "lsp_find_references",
+		label: "Find References",
+		localized: Cow::Borrowed("Find References"),
+		icon: Icon::Search,
+		keywords: &["lsp", "references", "usages"],
+		localized_keywords: "core.commands.go_to_line",
+	}],
+	/// Rename the symbol under the caret across workspace files via LSP.
+	LspRenameSymbol => [{
+		id: "lsp_rename_symbol",
+		label: "Rename Symbol",
+		localized: Cow::Borrowed("Rename Symbol"),
+		icon: Icon::Pen,
+		keywords: &["lsp", "rename", "refactor"],
+		localized_keywords: "core.commands.go_to_line",
+	}],
+	/// Show available LSP quick-fixes and refactorings at the caret.
+	LspCodeActions => [{
+		id: "lsp_code_actions",
+		label: "Code Actions",
+		localized: Cow::Borrowed("Code Actions"),
+		icon: Icon::Sparkle,
+		keywords: &["lsp", "quick fix", "refactor", "actions"],
+		localized_keywords: "core.commands.go_to_line",
+	}],
+	/// Show LSP hover documentation at the caret.
+	LspHover => [{
+		id: "lsp_hover",
+		label: "Hover",
+		localized: Cow::Borrowed("Hover"),
+		icon: Icon::Info,
+		keywords: &["lsp", "hover", "documentation", "type"],
+		localized_keywords: "core.commands.go_to_line",
+	}],
+	/// Jump to the next diagnostic in the focused file (wrapping).
+	LspNextDiagnostic => [{
+		id: "lsp_next_diagnostic",
+		label: "Next Diagnostic",
+		localized: Cow::Borrowed("Next Diagnostic"),
+		icon: Icon::Warn,
+		keywords: &["lsp", "error", "warning", "diagnostic", "problem"],
+		localized_keywords: "core.commands.next_change",
+	}],
+	/// Jump to the previous diagnostic in the focused file (wrapping).
+	LspPrevDiagnostic => [{
+		id: "lsp_prev_diagnostic",
+		label: "Previous Diagnostic",
+		localized: Cow::Borrowed("Previous Diagnostic"),
+		icon: Icon::Warn,
+		keywords: &["lsp", "error", "warning", "diagnostic", "problem"],
+		localized_keywords: "core.commands.previous_change",
+	}],
+	/// Format the focused document via LSP.
+	LspFormatDocument => [{
+		id: "lsp_format_document",
+		label: "Format Document",
+		localized: Cow::Borrowed("Format Document"),
+		icon: Icon::FileCode,
+		keywords: &["lsp", "format", "pretty", "rustfmt", "prettier"],
+		localized_keywords: "core.commands.toggle_wrap",
+	}],
+	/// Trigger LSP autocomplete popup at the caret.
+	LspTriggerCompletion => [{
+		id: "lsp_trigger_completion",
+		label: "Trigger Autocomplete",
+		localized: Cow::Borrowed("Trigger Autocomplete"),
+		icon: Icon::Code,
+		keywords: &["lsp", "complete", "autocomplete", "suggest"],
+		localized_keywords: "core.commands.toggle_wrap",
+	}],
 	/// Fold every foldable range of the focused file block.
 	FoldAll => [{
 		id: "fold_all",
@@ -2281,6 +2398,22 @@ impl Command {
 			}),
 			Self::NextChange | Self::PrevChange => {
 				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
+			},
+			Self::ToggleLsp => true,
+			Self::RestartLsp => app.session.settings.lsp.enabled,
+			Self::LspNextDiagnostic | Self::LspPrevDiagnostic => {
+				file.is_some_and(|b| b.mode.is_code())
+			},
+			Self::LspGoToDefinition
+			| Self::LspGoToTypeDefinition
+			| Self::LspGoToImplementation
+			| Self::LspFindReferences
+			| Self::LspRenameSymbol
+			| Self::LspCodeActions
+			| Self::LspHover
+			| Self::LspFormatDocument
+			| Self::LspTriggerCompletion => {
+				app.session.settings.lsp.enabled && file.is_some_and(|b| b.mode.is_code())
 			},
 			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
 			Self::SendSelectionToAgent => super::file::send::available(app),
@@ -3357,7 +3490,20 @@ impl Command {
 			| Self::BrowseFolder
 			| Self::RevealFile
 			| Self::OpenFileOutside
-			| Self::CopyFilePath => {
+			| Self::CopyFilePath
+			| Self::ToggleLsp
+			| Self::RestartLsp
+			| Self::LspGoToDefinition
+			| Self::LspGoToTypeDefinition
+			| Self::LspGoToImplementation
+			| Self::LspFindReferences
+			| Self::LspRenameSymbol
+			| Self::LspCodeActions
+			| Self::LspHover
+			| Self::LspNextDiagnostic
+			| Self::LspPrevDiagnostic
+			| Self::LspFormatDocument
+			| Self::LspTriggerCompletion => {
 				palette::close(app);
 				super::file::command(app, self);
 				return;

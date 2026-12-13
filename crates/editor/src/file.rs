@@ -288,6 +288,31 @@ pub struct Status {
 	pub encoding:    Option<String>,
 	/// The text's line endings (`LF`, `CRLF`, `Mixed`).
 	pub eol:         Option<String>,
+	/// Optional language server status chip shown in the toolbar when LSP is
+	/// enabled.
+	pub lsp:         Option<LspChip>,
+}
+
+/// Tone of the toolbar's optional LSP status chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LspChipTone {
+	/// Server is starting / initializing.
+	Starting,
+	/// Server is ready.
+	Ready,
+	/// Server failed to start or crashed.
+	Error,
+}
+
+/// Language server status chip shown in the file toolbar when LSP is enabled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LspChip {
+	/// Short label (e.g. `LSP · rust-analyzer`).
+	pub label: String,
+	/// Hover tooltip explaining state and click action.
+	pub title: String,
+	/// Status tone.
+	pub tone:  LspChipTone,
 }
 
 /// A file block's view (see the module docs).

@@ -893,6 +893,9 @@ pub struct Settings {
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
 	pub files:                   FileSettings,
+	/// Language servers (LSP): disabled by default; inlay hints, hover,
+	/// completion, diagnostics, and custom server commands.
+	pub lsp:                     lsp::LspSettings,
 	/// The Files pane (the file tree): shown, width, what it lists.
 	pub file_tree:               FileTreeSettings,
 	/// Git blocks: identity, signing, fetching, the AI, the graph and diff
@@ -1252,6 +1255,7 @@ impl Default for Settings {
 			renderer:                Renderer::default(),
 			opengl:                  false,
 			files:                   FileSettings::default(),
+			lsp:                     lsp::LspSettings::default(),
 			file_tree:               FileTreeSettings::default(),
 			git:                     stencil_git::settings::GitSettings::default(),
 			#[cfg(desktop)]
@@ -1898,6 +1902,7 @@ pub mod cloud;
 pub mod disasm;
 mod keybinds;
 mod layout;
+pub mod lsp;
 pub mod notebook;
 pub mod prompt;
 pub(crate) mod schema;

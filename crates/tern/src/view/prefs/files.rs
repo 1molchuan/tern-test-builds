@@ -3,9 +3,7 @@
 //! which editor "Open in editor" starts. These settings used to be spread
 //! over General, Appearance and Git.
 
-#[cfg(desktop)]
-use stencil_kit::prefs::text;
-use stencil_kit::prefs::{Steps, section, segmented, stepper, switch};
+use stencil_kit::prefs::{Steps, section, segmented, stepper, switch, text};
 
 use super::Tern;
 use crate::{
@@ -22,8 +20,85 @@ pub fn build(app: &mut Tern) {
 	opening(app);
 	reading(app);
 	saving(app);
+	language_servers(app);
 	#[cfg(desktop)]
 	editor(app);
+}
+
+/// `settings` without free-form text fields edited live while typing so
+/// keystrokes never rebuild the page and drop focus.
+pub fn discrete_lsp(
+	settings: &crate::settings::lsp::LspSettings,
+) -> crate::settings::lsp::LspSettings {
+	crate::settings::lsp::LspSettings { custom_commands: String::new(), ..settings.clone() }
+}
+
+/// Language Servers (LSP): master toggle (default off) and code-intelligence
+/// toggles.
+fn language_servers(app: &mut Tern) {
+	let sec = section(app, "Language Servers (LSP)");
+	switch(
+		app,
+		sec,
+		"Enable Language Servers",
+		"Run language servers in the host daemon for diagnostics, autocomplete, hover, go to \
+		 definition, rename, and inlay hints. Off by default; zero servers run while off.",
+		|s| s.lsp.enabled,
+		|s, v| s.lsp.enabled = v,
+	);
+	if app.session.settings.lsp.enabled {
+		switch(
+			app,
+			sec,
+			"Autocomplete",
+			"Show fuzzy-filtered completion suggestions while typing or on Ctrl+Space.",
+			|s| s.lsp.completion,
+			|s, v| s.lsp.completion = v,
+		);
+		switch(
+			app,
+			sec,
+			"Hover documentation",
+			"Show symbol type and Markdown documentation popovers on hover.",
+			|s| s.lsp.hover,
+			|s, v| s.lsp.hover = v,
+		);
+		switch(
+			app,
+			sec,
+			"Signature help",
+			"Show parameter hints while typing inside function call parentheses.",
+			|s| s.lsp.signature_help,
+			|s, v| s.lsp.signature_help = v,
+		);
+		switch(
+			app,
+			sec,
+			"Inlay hints",
+			"Render inline type and parameter hints inside code lines.",
+			|s| s.lsp.inlay_hints,
+			|s, v| s.lsp.inlay_hints = v,
+		);
+		switch(
+			app,
+			sec,
+			"Diagnostics",
+			"Show language server errors and warnings as squiggles, gutter indicators, and scrollbar \
+			 ticks.",
+			|s| s.lsp.diagnostics,
+			|s, v| s.lsp.diagnostics = v,
+		);
+		text(
+			app,
+			sec,
+			"Custom server commands",
+			"Override server binaries per language as semicolon-separated `lang=command [args]` \
+			 entries.",
+			"rust=rust-analyzer; python=basedpyright-langserver --stdio",
+			|s| s.lsp.custom_commands.clone(),
+			|s, v| s.lsp.custom_commands = v,
+		);
+	}
 }
 
 /// Files pane: what it lists and what a click does.

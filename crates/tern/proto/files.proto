@@ -238,6 +238,21 @@ message Request {
   message EndSearch {
     uint64 id = 1;
   }
+  // Configure daemon-side language servers (JSON-encoded `stencil_lsp::LspConfig`).
+  message LspConfig {
+    string config_json = 1;
+  }
+  // Forward a code-intelligence request to the host's language server.
+  message LspRequest {
+    uint64 id = 1;
+    uint64 handle = 2;
+    string method = 3;
+    string params_json = 4;
+  }
+  // Cancel an in-flight `LspRequest` (`$/cancelRequest`).
+  message LspCancel {
+    uint64 id = 1;
+  }
 
 
   oneof kind {
@@ -256,6 +271,9 @@ message Request {
     Unwatch unwatch = 13;
     Search search = 14;
     EndSearch end_search = 15;
+    LspConfig lsp_config = 16;
+    LspRequest lsp_request = 17;
+    LspCancel lsp_cancel = 18;
   }
 }
 
@@ -423,6 +441,26 @@ message Reply {
     // It ended at a bound: the files are the first ones found.
     bool capped = 5;
   }
+  // Response to `Request.LspRequest`.
+  message LspResponse {
+    uint64 id = 1;
+    bool ok = 2;
+    string payload_json = 3;
+  }
+  // Diagnostics published by a language server for an open buffer.
+  message LspDiagnostics {
+    uint64 handle = 1;
+    string diagnostics_json = 2;
+  }
+  // Lifecycle status update from a language server on this host.
+  message LspStatus {
+    uint64 handle = 1;
+    string server = 2;
+    string language = 3;
+    string workspace = 4;
+    string status_json = 5;
+    string capabilities_json = 6;
+  }
 
   oneof kind {
     Meta meta = 1;
@@ -438,5 +476,8 @@ message Reply {
     Resumed resumed = 11;
     Git git = 12;
     Found found = 13;
+    LspResponse lsp_response = 14;
+    LspDiagnostics lsp_diagnostics = 15;
+    LspStatus lsp_status = 16;
   }
 }

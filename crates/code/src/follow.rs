@@ -63,6 +63,7 @@ impl CodeView {
 						Change::Edit(cs, splices) => {
 							self.sels.map(cs);
 							self.diags.map(cs);
+							self.inlays.map(cs);
 							self.atoms.map(cs);
 							self.splice(splices);
 							self.edit_inline_tracker(doc, splices);
@@ -73,6 +74,7 @@ impl CodeView {
 						},
 						Change::Reset => {
 							self.diags.list.clear();
+							self.inlays.clear();
 							self.atoms.rescan(doc.text.len());
 							self.reset(doc);
 						},
@@ -82,6 +84,7 @@ impl CodeView {
 			},
 			Since::Lost => {
 				self.diags.list.clear();
+				self.inlays.clear();
 				self.atoms.rescan(doc.text.len());
 				self.reset(doc);
 			},

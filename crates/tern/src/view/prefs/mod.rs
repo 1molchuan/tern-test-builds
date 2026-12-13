@@ -432,6 +432,7 @@ fn discrete(settings: &Settings) -> Settings {
 		park_pile: 0.0,
 		park_pile_size: 0.0,
 		git: git::discrete(&settings.git),
+		lsp: files::discrete_lsp(&settings.lsp),
 		sqlite: databases::discrete(&settings.sqlite),
 		disasm: disasm::discrete(&settings.disasm),
 		notebook: notebooks::discrete(&settings.notebook),
@@ -512,14 +513,14 @@ impl PrefsApp for Tern {
 			return;
 		}
 		// Choosing auto-save after a delay shows its Delay row (and hides
-		// it again): the page rebuilds.
+		// it again); toggling LSP shows or hides its feature rows: the page
+		// rebuilds.
 		let delay =
 			|s: &Settings| matches!(s.files.auto_save, crate::settings::AutoSave::AfterDelay(_));
-		let rows = self
-			.prefs
-			.seen
-			.as_ref()
-			.is_some_and(|seen| delay(seen) != delay(&self.session.settings));
+		let rows = self.prefs.seen.as_ref().is_some_and(|seen| {
+			delay(seen) != delay(&self.session.settings)
+				|| seen.lsp.enabled != self.session.settings.lsp.enabled
+		});
 		// A new preset, prefix or modifier swap changes every Keyboard row.
 		let keymap = |s: &Settings| (s.keymap, s.keymap_prefix.clone(), s.swap_ctrl_cmd);
 		let keys = self

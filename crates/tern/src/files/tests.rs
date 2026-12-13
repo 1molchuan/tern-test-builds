@@ -792,3 +792,87 @@ fn a_search_brings_the_projects_matching_lines_and_a_newer_one_silences_it() {
 		|e| matches!(e, FileEvent::Failed { ticket, error: Error::NotFound } if *ticket == missing),
 	);
 }
+
+#[test]
+fn lsp_is_off_by_default_and_workspace_edits_apply_to_open_and_closed_files() {
+	let dir = tempfile::tempdir().unwrap();
+	let open_path = dir.path().join("open.rs");
+	let closed_path = dir.path().join("closed.rs");
+	std::fs::write(&open_path, "fn old_name() {}\n").unwrap();
+	std::fs::write(&closed_path, "fn call() { old_name(); }\n").unwrap();
+
+	let hub = hub();
+	let mut w = Window::open(&hub, &open_path);
+	assert_eq!(w.text(), "fn old_name() {}\n");
+
+	// With default config (LSP off), zero servers spawn and requests fail
+	// cleanly.
+	let req_ticket = w
+		.files
+		.lsp_request(w.doc, "hover", r#"{"byte":3}"#.to_owned())
+		.expect("open doc produces a ticket");
+	let mut heard = Vec::new();
+	wait(
+		&mut w.files,
+		&mut heard,
+		|e| matches!(e, FileEvent::LspResponse { ticket, .. } if *ticket == req_ticket),
+	);
+	assert!(heard.iter().any(|e| matches!(
+		e,
+		FileEvent::LspResponse { ticket, ok: false, .. } if *ticket == req_ticket
+	)));
+	assert!(
+		!heard
+			.iter()
+			.any(|e| matches!(e, FileEvent::LspStatus { .. }))
+	);
+
+	// Multi-file WorkspaceEdit updates the open buffer through OT and the closed
+	// file on disk.
+	let open_uri = stencil_lsp::uri::path_to_uri(&dunce::canonicalize(&open_path).unwrap());
+	let closed_uri = stencil_lsp::uri::path_to_uri(&dunce::canonicalize(&closed_path).unwrap());
+	let edit_json = serde_json::json!({
+		"changes": {
+			open_uri: [{
+				"range": {
+					"start": { "line": 0, "character": 3 },
+					"end": { "line": 0, "character": 11 }
+				},
+				"newText": "new_name"
+			}],
+			closed_uri: [{
+				"range": {
+					"start": { "line": 0, "character": 12 },
+					"end": { "line": 0, "character": 20 }
+				},
+				"newText": "new_name"
+			}]
+		}
+	})
+	.to_string();
+
+	let apply_ticket = w
+		.files
+		.lsp_host_request(LOCAL, "applyWorkspaceEdit", edit_json);
+	w.until(|w| {
+		w.text() == "fn new_name() {}\n"
+			&& w.heard(
+				|e| matches!(e, FileEvent::LspResponse { ticket, ok: true, .. } if *ticket == apply_ticket),
+			)
+	});
+	assert_eq!(w.text(), "fn new_name() {}\n");
+	assert_eq!(std::fs::read_to_string(&closed_path).unwrap(), "fn call() { new_name(); }\n");
+
+	// Toggling LSP off broadcasts empty diagnostics to clear open windows.
+	let mut cfg = stencil_lsp::LspConfig::default();
+	cfg.enabled = true;
+	w.files.set_lsp_config(cfg.clone());
+	cfg.enabled = false;
+	w.files.set_lsp_config(cfg);
+	let mut cleared = Vec::new();
+	wait(
+		&mut w.files,
+		&mut cleared,
+		|e| matches!(e, FileEvent::LspDiagnostics { doc, diagnostics } if *doc == w.doc && diagnostics.is_empty()),
+	);
+}

@@ -105,6 +105,7 @@ mod follow;
 pub mod git;
 mod highlight;
 mod host;
+mod inlay;
 mod input;
 pub mod keys;
 mod kill;
@@ -156,6 +157,7 @@ pub use self::{
 	display::{DisplayMap, Slot},
 	document::{Document, FileMeta},
 	host::{AtomHover, CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
+	inlay::{InlayHint, InlayKind},
 	input::{command, run_chord},
 	kind::{COMPOUND_EXT_TABLE, CompoundExtEntry, EXT_TABLE, ExtEntry, Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
@@ -465,6 +467,8 @@ pub struct CodeView {
 	git:       GitView,
 	/// The host's diagnostics and their note.
 	diags:     diag::Diagnostics,
+	/// The host's inline inlay hints.
+	inlays:    inlay::InlayHints,
 	/// The host's atoms and their occurrences.
 	atoms:     atom::Atoms,
 	/// Highlighting of an inline view and the caches read off highlighting.
@@ -622,6 +626,8 @@ struct Input {
 	hunk_bar:       Option<touch::HunkBar>,
 	/// A finger's key strip over the keyboard (`.ed-keys`).
 	strip:          Option<NodeId>,
+	/// Timer for pointer dwell hover notifications (`CodeHost::lsp_hover`).
+	hover_timer:    Option<TimerId>,
 }
 
 /// How the carets show and type: focus, blink, the host's style, the
@@ -747,6 +753,8 @@ enum Jump {
 	Found(usize),
 	/// The selection's occurrence starting at this byte: centered.
 	Occurrence(usize),
+	/// Diagnostic `i`: the caret goes to it.
+	Diagnostic(usize),
 }
 
 /// What the rail's marks depend on besides the find and occurrence counts
@@ -764,6 +772,9 @@ struct MarksKey {
 	change:  Option<usize>,
 	/// The current find match's start (lit).
 	current: Option<usize>,
+	/// Diagnostic count (triggers rail re-marking when diagnostics
+	/// arrive/clear).
+	diags:   usize,
 }
 
 impl CodeView {
@@ -877,6 +888,7 @@ impl CodeView {
 				find_from_text: false,
 				hunk_bar:       None,
 				strip:          None,
+				hover_timer:    None,
 			},
 			carets: Carets {
 				focused:     false,
@@ -910,6 +922,7 @@ impl CodeView {
 				hover:    None,
 			},
 			diags: diag::Diagnostics::default(),
+			inlays: inlay::InlayHints::default(),
 			atoms: atom::Atoms::default(),
 			highlight: Highlight {
 				tracker: None,
